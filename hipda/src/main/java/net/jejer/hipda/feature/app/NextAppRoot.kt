@@ -194,10 +194,14 @@ fun NextAppRoot(
         externalLinkOpener ?: AndroidExternalLinkOpener(context)
     }
     val latestForumServer by rememberUpdatedState(settings.forumServer)
-    val postLinkDispatcher = remember(hostViewModel, resolvedExternalLinkOpener, snackbarController, resources) {
+    val postLinkDispatcher = remember(hostViewModel, forumViewModel, resolvedExternalLinkOpener, snackbarController, resources) {
         DefaultPostLinkDispatcher(
             forumServerProvider = { latestForumServer },
-            onOpenForum = { fid -> hostViewModel.selectForumSource(ForumListSource.Forum(fid)) },
+            onOpenForum = { fid ->
+                val target = ForumListSource.Forum(fid)
+                forumViewModel.bindSource(target)
+                hostViewModel.selectForumSource(target)
+            },
             onOpenThread = { tid, page -> hostViewModel.applyInDetailLink(DeepLinkTarget.Thread(tid, page)) },
             onOpenThreadLastPage = { tid -> hostViewModel.applyInDetailLink(DeepLinkTarget.ThreadLastPage(tid)) },
             onOpenPost = { tid, pid -> hostViewModel.applyInDetailLink(DeepLinkTarget.Post(tid, pid)) },
@@ -444,7 +448,21 @@ fun NextAppRoot(
                         }
                     },
                     sidebarState = sidebarState,
-                    onSelectSidebarEntry = { entry -> hostViewModel.selectSidebarEntry(entry, currentPaneLayout.layoutMode) },
+                    onSelectSidebarEntry = { entry ->
+                        val nextForumSource = when (entry) {
+                            ShellSidebarEntry.TodayNew -> ForumListSource.TodayNew
+                            is ShellSidebarEntry.Forum -> ForumListSource.Forum(entry.fid)
+                            else -> null
+                        }
+                        if (nextForumSource != null) {
+                            forumViewModel.bindSource(nextForumSource)
+                        }
+                        hostViewModel.selectSidebarEntry(
+                            entry = entry,
+                            layoutMode = currentPaneLayout.layoutMode,
+                            refreshOnReselect = settings.refreshOnForumSwitch,
+                        )
+                    },
                     onToggleSidebarCollapsed = { next -> hostViewModel.persistSidebarCollapsed(isLandscape, next) },
                     onAccountClick = { openLoginOrAccount(if (account != null) LoginOverlayMode.AccountMenu else LoginOverlayMode.Login) },
                     onManageForumsClick = openManageForums,
@@ -471,6 +489,7 @@ fun NextAppRoot(
                         onPaneSplitChange = { next -> hostViewModel.persistPaneSplit(isLandscape, next) },
                         onMiddleWidthChange = { widthDp -> hostViewModel.persistPaneMiddleWidth(isLandscape, widthDp) },
                         forumSwitchStyle = settings.forumSwitchStyle,
+                        refreshOnForumSwitch = settings.refreshOnForumSwitch,
                         onOpenSidebarDrawer = onOpenSidebarDrawer,
                         sidebarUnreadCount = sidebarUnreadCount,
                         destination = destination,
@@ -489,7 +508,10 @@ fun NextAppRoot(
                                 source = appState.activeForumSource,
                                 chromeSpec = chromeSpec,
                                 selectedTid = appState.selectedThread?.tid,
-                                onSelectSource = hostViewModel::selectForumSource,
+                                onSelectSource = { target ->
+                                    forumViewModel.bindSource(target)
+                                    hostViewModel.selectForumSource(target)
+                                },
                                 onOpenThread = hostViewModel::openThread,
                                 onOpenLogin = openLogin,
                                 listState = listState,
@@ -540,7 +562,11 @@ fun NextAppRoot(
                                 entry == ShellSidebarEntry.Search && searchMinePaneRenderer != null ->
                                     searchMinePaneRenderer.SearchContent(
                                         showBack, onBack, hostViewModel::openThread,
-                                        { fid -> hostViewModel.selectForumSource(ForumListSource.Forum(fid)) },
+                                        { fid ->
+                                            val target = ForumListSource.Forum(fid)
+                                            forumViewModel.bindSource(target)
+                                            hostViewModel.selectForumSource(target)
+                                        },
                                         hostViewModel::pushUserProfile, openLogin, padding, listState,
                                         searchFocusRequest, hostViewModel::consumeSearchFocusRequest,
                                     )

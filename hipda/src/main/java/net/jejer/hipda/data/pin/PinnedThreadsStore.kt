@@ -2,6 +2,7 @@ package net.jejer.hipda.data.pin
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +41,16 @@ object PinnedThreadsStore {
     private val _entries = MutableStateFlow<List<PinnedThreadEntry>>(emptyList())
     val entries: StateFlow<List<PinnedThreadEntry>> = _entries.asStateFlow()
 
+    /** 仅确保持久化存储已就绪，不覆盖当前已绑定的账号键（供详情页等非权威账号源安全调用）。 */
+    fun ensureStorageInitialized(context: Context) {
+        synchronized(lock) {
+            if (prefs == null) {
+                prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                _entries.value = loadLocked(activeAccountKey)
+            }
+        }
+    }
+
     fun ensureInitialized(context: Context, uid: String? = null) {
         synchronized(lock) {
             if (prefs == null) {
@@ -50,15 +61,6 @@ object PinnedThreadsStore {
                 activeAccountKey = targetKey
                 _entries.value = loadLocked(targetKey)
             }
-        }
-    }
-
-    fun switchAccount(uid: String?) {
-        synchronized(lock) {
-            val targetKey = normalizeAccountKey(uid)
-            if (targetKey == activeAccountKey) return
-            activeAccountKey = targetKey
-            _entries.value = loadLocked(targetKey)
         }
     }
 
@@ -127,6 +129,6 @@ object PinnedThreadsStore {
 
     private fun persistLocked(accountKey: String, list: List<PinnedThreadEntry>) {
         val encoded = runCatching { json.encodeToString(list) }.getOrNull() ?: return
-        prefs?.edit()?.putString("$KEY_PREFIX$accountKey", encoded)?.apply()
+        prefs?.edit { putString("$KEY_PREFIX$accountKey", encoded) }
     }
 }

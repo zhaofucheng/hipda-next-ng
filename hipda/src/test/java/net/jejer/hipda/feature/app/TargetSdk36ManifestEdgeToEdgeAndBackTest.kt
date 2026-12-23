@@ -160,7 +160,7 @@ class TargetSdk36ManifestEdgeToEdgeAndBackTest {
     fun manifestAndSdk36_complyWithPermissionsBackCallbackAndLargeScreenRules() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         assertEquals("targetSdkVersion 必须为 36", 36, app.applicationInfo.targetSdkVersion)
-        assertEquals("applicationId 必须保持 net.jejer.hipda.next", "net.jejer.hipda.next", app.packageName)
+        assertEquals("applicationId 必须为 net.jejer.hipda.ngnext", "net.jejer.hipda.ngnext", app.packageName)
 
         val moduleDir = resolveHipdaModuleDir().canonicalFile
         val tomlText = File(moduleDir.parentFile, "gradle/libs.versions.toml").readText()

@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -203,8 +204,12 @@ class SmartDohDns internal constructor(
         }
 
         internal fun querySingleDohEndpoint(endpoint: String, hostname: String): DohResult? {
+            val url = endpoint.toHttpUrl().newBuilder()
+                .addQueryParameter("name", hostname)
+                .addQueryParameter("type", "A")
+                .build()
             val request = Request.Builder()
-                .url("$endpoint?name=$hostname&type=A")
+                .url(url)
                 .header("Accept", "application/dns-json")
                 .get()
                 .build()

@@ -2,17 +2,27 @@ package net.jejer.hipda.feature.threaddetail
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,10 +56,28 @@ import net.jejer.hipda.ui.designsystem.topbar.hiTopBarTapToScrollTop
 /** 帖子详情透明顶栏固定高度（不含状态栏内边距），与 `FORUM_TOP_BAR_TITLE_ROW_HEIGHT` 严格对齐 48dp。 */
 internal val ThreadDetailTopBarHeight: Dp = 48.dp
 
+/** 帖子详情顶栏右上角「更多」菜单动作集合。 */
+@Immutable
+internal data class ThreadDetailTopBarMenu(
+    val isAuthorOnly: Boolean,
+    val showAuthorOnlyAction: Boolean = true,
+    val isFavorited: Boolean,
+    val isAttention: Boolean,
+    val isPinned: Boolean,
+    val onToggleAuthorOnly: () -> Unit,
+    val onToggleFavorite: () -> Unit,
+    val onTogglePin: (() -> Unit)? = null,
+    val onRefresh: () -> Unit,
+    val onToggleAttention: () -> Unit,
+    val onCopyLink: () -> Unit,
+    val onOpenInBrowser: () -> Unit,
+    val onShare: () -> Unit,
+)
+
 /**
  * 帖子详情透明极简顶栏（严格 1 个 `HiGlassStyle.TopBar` 玻璃区域，未滚动纯 `surface` 无底线，向下滚动以
  * `HiMotion.effectsDefault()` 渐进显露玻璃与 `0.5dp` 底线；单行标题 + `48dp` 无底纯图标窗口级动作，零嵌套玻璃；
- * 「只看楼主」已收纳至底部工具条「更多」菜单，单栏右侧彻底清爽、三栏仅保留「全屏阅读 / 显示列表」）。
+ * 右上角收纳「更多」菜单，三栏额外保留「全屏阅读 / 显示列表」）。
  */
 @Composable
 internal fun ThreadDetailTopBar(
@@ -63,6 +91,7 @@ internal fun ThreadDetailTopBar(
     modifier: Modifier = Modifier,
     onScrollToTop: (() -> Unit)? = null,
     titleVisible: () -> Boolean = { true },
+    moreMenu: ThreadDetailTopBarMenu? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val isNgClassic = HiTheme.state.isNgClassic
@@ -71,6 +100,8 @@ internal fun ThreadDetailTopBar(
     val titleAlphaState = animateFloatAsState(if (showTitle) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarTitle")
     val surfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
     val dividerColor = if (isNgClassic) HiNgClassicTokens.TopBarDivider else cs.outlineVariant
+    val hasTrailingActions = chromeSpec.fullScreenState != null || moreMenu != null
+    var moreMenuExpanded by remember { mutableStateOf(false) }
 
     HiGlassSurface(
         state = glassState,
@@ -100,7 +131,7 @@ internal fun ThreadDetailTopBar(
                         .height(ThreadDetailTopBarHeight)
                         .padding(
                             start = if (chromeSpec.showBack) 4.dp else 16.dp,
-                            end = if (chromeSpec.fullScreenState != null) 4.dp else 16.dp,
+                            end = if (hasTrailingActions) 4.dp else 16.dp,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -112,7 +143,7 @@ internal fun ThreadDetailTopBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .then(if (onScrollToTop != null) Modifier.hiTopBarTapToScrollTop(onScrollToTop, enabled = isScrolledState.value) else Modifier)
-                            .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (chromeSpec.fullScreenState != null) 8.dp else 0.dp),
+                            .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (hasTrailingActions) 4.dp else 0.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
@@ -134,6 +165,22 @@ internal fun ThreadDetailTopBar(
                             onClick = fs.onToggle,
                         )
                     }
+                    if (moreMenu != null) {
+                        Box {
+                            TopBarActionButton(
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.thread_detail_toolbar_more),
+                                active = false,
+                                showStatusDot = moreMenu.isFavorited || moreMenu.isPinned || moreMenu.isAuthorOnly,
+                                onClick = { moreMenuExpanded = true },
+                            )
+                            ThreadTopBarMoreDropdownMenu(
+                                expanded = moreMenuExpanded,
+                                menu = moreMenu,
+                                onDismiss = { moreMenuExpanded = false },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -146,6 +193,7 @@ private fun TopBarActionButton(
     contentDescription: String,
     active: Boolean,
     onClick: () -> Unit,
+    showStatusDot: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
@@ -158,7 +206,64 @@ private fun TopBarActionButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = if (active) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
+        if (showStatusDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 11.dp, end = 10.dp)
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(cs.primary),
+            )
+        }
     }
+}
+
+@Composable
+private fun ThreadTopBarMoreDropdownMenu(
+    expanded: Boolean,
+    menu: ThreadDetailTopBarMenu,
+    onDismiss: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        if (menu.showAuthorOnlyAction) {
+            ThreadTopBarMoreMenuItem(
+                stringResource(if (menu.isAuthorOnly) R.string.thread_detail_action_view_all else R.string.thread_detail_action_author_only),
+            ) {
+                onDismiss()
+                menu.onToggleAuthorOnly()
+            }
+        }
+        ThreadTopBarMoreMenuItem(
+            stringResource(if (menu.isFavorited) R.string.thread_detail_toolbar_unfavorite else R.string.thread_detail_toolbar_favorite),
+        ) {
+            onDismiss()
+            menu.onToggleFavorite()
+        }
+        if (menu.onTogglePin != null) {
+            ThreadTopBarMoreMenuItem(
+                stringResource(if (menu.isPinned) R.string.thread_detail_more_unpin else R.string.thread_detail_more_pin),
+            ) {
+                onDismiss()
+                menu.onTogglePin.invoke()
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        ThreadTopBarMoreMenuItem(stringResource(R.string.common_action_refresh)) { onDismiss(); menu.onRefresh() }
+        ThreadTopBarMoreMenuItem(stringResource(if (menu.isAttention) R.string.thread_detail_more_unattention else R.string.thread_detail_more_attention)) { onDismiss(); menu.onToggleAttention() }
+        ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_copy_link)) { onDismiss(); menu.onCopyLink() }
+        ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_open_in_browser)) { onDismiss(); menu.onOpenInBrowser() }
+        ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_share)) { onDismiss(); menu.onShare() }
+    }
+}
+
+@Composable
+private fun ThreadTopBarMoreMenuItem(label: String, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label, maxLines = 1) }, onClick = onClick, modifier = Modifier.heightIn(min = 48.dp))
 }
 
 private object TopBarVectorIcons {

@@ -6,6 +6,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -41,6 +43,28 @@ object HiNgClassicTokens {
     val TopBarDivider = Color(0xFFE0E0E0)
     val QuoteBackground = Color(0x22C0C0C0)
     val FloorBadgeBackground = Color(0x2AC0C0C0)
+}
+
+/** 统一列表/楼层/侧栏分割线颜色：浅色 NG 用经典灰线，深色与 OLED 纯黑提亮避免隐形，标准浅色保持细腻半透。 */
+fun hiListDividerColor(colorScheme: ColorScheme, themeState: HiThemeState): Color = when {
+    themeState.isNgClassic -> HiNgClassicTokens.ListDivider
+    themeState.pureBlack -> colorScheme.outlineVariant.copy(alpha = 0.78f)
+    themeState.darkTheme -> colorScheme.outlineVariant.copy(alpha = 0.70f)
+    else -> colorScheme.outlineVariant.copy(alpha = 0.50f)
+}
+
+/** 统一列表/楼层分割线线宽：NG 经典 1dp、深色/纯黑 0.75dp、标准浅色 0.5dp。 */
+fun hiListDividerThickness(themeState: HiThemeState): Dp = when {
+    themeState.isNgClassic -> 1.dp
+    themeState.darkTheme -> 0.75.dp
+    else -> 0.5.dp
+}
+
+/** 悬浮按钮/胶囊描边色：纯黑与深色提亮描边，避免轮廓融入暗底。 */
+fun hiFloatingBorderColor(colorScheme: ColorScheme, themeState: HiThemeState): Color = when {
+    themeState.pureBlack -> colorScheme.outlineVariant.copy(alpha = 0.80f)
+    themeState.darkTheme -> colorScheme.outlineVariant.copy(alpha = 0.65f)
+    else -> colorScheme.outlineVariant.copy(alpha = 0.58f)
 }
 
 /** 主题配色种子：Android 12+ 默认跟随壁纸，或使用预设/自定义种子色。 */
@@ -277,12 +301,13 @@ fun hiColorSchemeFromSeed(
     return when {
         darkTheme && pureBlack -> base.toPureBlack()
         !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
-            val ngPrimary = if (isAchromatic) seedColor else seedColor
+            val ngPrimary = seedColor
+            val ngOnPrimary = if (ngPrimary.cieLightness() > 74f) Color(0xFF1A1A1A) else Color.White
             val ngPrimaryContainer = ngPrimary.copy(alpha = 0.14f).compositeOver(Color.White)
             val ngOnPrimaryContainer = p(20f)
             base.toLightBackground(HiLightBackground.NG_CLASSIC).copy(
                 primary = ngPrimary,
-                onPrimary = Color.White,
+                onPrimary = ngOnPrimary,
                 primaryContainer = ngPrimaryContainer,
                 onPrimaryContainer = ngOnPrimaryContainer,
                 surfaceTint = ngPrimary,
@@ -335,7 +360,7 @@ fun ColorScheme.toPureBlack(): ColorScheme = copy(
     surfaceContainerHighest = surfaceContainerHighest.atOklchTone(16f),
     surfaceBright = surfaceBright.atOklchTone(18f),
     surfaceVariant = surfaceVariant.atOklchTone(18f),
-    outlineVariant = outlineVariant.atOklchTone(20f),
+    outlineVariant = outlineVariant.atOklchTone(28f),
     scrim = Color.Black,
 )
 

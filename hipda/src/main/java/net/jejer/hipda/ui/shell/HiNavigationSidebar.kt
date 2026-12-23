@@ -132,6 +132,9 @@ import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
+import net.jejer.hipda.ui.designsystem.hiListDividerColor
+import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.feedback.HiCountBadge
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
@@ -371,8 +374,9 @@ internal fun HiNavigationSidebarModalOverlay(
         )
 
         HiCappedFontScale {
-            val darkTheme = HiTheme.state.darkTheme
-            val drawerEdgeBorder = cs.outlineVariant.copy(alpha = if (darkTheme) 0.42f else 0.55f)
+            val themeState = HiTheme.state
+            val darkTheme = themeState.darkTheme
+            val drawerEdgeBorder = hiFloatingBorderColor(cs, themeState)
             val drawerModifier = Modifier
                 .align(Alignment.CenterStart)
                 .graphicsLayer { translationX = -(1f - controller.progress) * sheetWidthPx }
@@ -581,11 +585,12 @@ private fun SidebarColumnBody(
                 )
             }
             item(key = "forums_divider") {
+                val themeState = HiTheme.state
                 Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = if (expanded) 12.dp else 10.dp),
-                        thickness = 0.5.dp,
-                        color = cs.outlineVariant.copy(alpha = 0.5f),
+                        thickness = hiListDividerThickness(themeState),
+                        color = hiListDividerColor(cs, themeState),
                     )
                 }
             }
@@ -605,11 +610,12 @@ private fun SidebarColumnBody(
                 }
                 if (pinnedOpener != null && pinnedThreads.isNotEmpty()) {
                     item(key = "pinned_divider") {
+                        val themeState = HiTheme.state
                         Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 12.dp),
-                                thickness = 0.5.dp,
-                                color = cs.outlineVariant.copy(alpha = 0.5f),
+                                thickness = hiListDividerThickness(themeState),
+                                color = hiListDividerColor(cs, themeState),
                             )
                         }
                     }
@@ -663,13 +669,14 @@ private fun SidebarColumnBody(
             }
         }
 
-        // 底部固定区（48dp，展开/收起态统一固定“设置”+ 0.5dp 顶线）
+        // 底部固定区（48dp，展开/收起态统一固定“设置”+ 清晰顶线）
+        val footerThemeState = HiTheme.state
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
         ) {
-            HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(thickness = hiListDividerThickness(footerThemeState), color = hiListDividerColor(cs, footerThemeState))
             Box(Modifier.fillMaxWidth().heightIn(min = SidebarBottomFixedBarHeight), contentAlignment = Alignment.Center) {
                 SidebarNavigationRow(
                     label = stringResource(R.string.shell_sidebar_settings),

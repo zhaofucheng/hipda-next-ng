@@ -293,10 +293,11 @@ internal fun ListLoadMoreButton(onClick: () -> Unit) {
 
 @Composable
 internal fun MineThreadDivider(startIndent: Dp) {
+    val themeState = HiTheme.state
     HorizontalDivider(
-        Modifier.padding(start = startIndent),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        thickness = 0.5.dp,
+        Modifier.padding(start = if (themeState.isNgClassic) 0.dp else startIndent),
+        color = hiListDividerColor(MaterialTheme.colorScheme, themeState),
+        thickness = hiListDividerThickness(themeState),
     )
 }
 

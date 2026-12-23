@@ -25,11 +25,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "net.jejer.hipda.next"
+        applicationId = "net.jejer.hipda.ngnext"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1000
-        versionName = "1.0"
+        versionCode = 1010
+        versionName = "1.1"
     }
 
     compileOptions {

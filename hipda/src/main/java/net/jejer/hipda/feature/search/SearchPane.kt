@@ -170,7 +170,17 @@ internal fun SearchScreenContent(
                             query = uiState.query,
                             onQueryChange = { vm?.onQueryChange(it) },
                             onClear = { vm?.clearQuery() },
-                            onSubmit = { vm?.submitSearch() },
+                            onSubmit = {
+                                val trimmedQuery = uiState.query.trim()
+                                val submitLink = uiState.resolvedLink
+                                    ?: ForumLinkResolver.resolveDirectInput(trimmedQuery, uiState.forumServer)
+                                        ?.takeIf { !trimmedQuery.all { ch -> ch in '0'..'9' } }
+                                when {
+                                    uiState.resolvedLink != null -> onOpenResolvedLink()
+                                    submitLink is ResolvedForumLink.Thread -> onOpenThread(ThreadNavArgs(tid = submitLink.tid))
+                                    else -> vm?.submitSearch()
+                                }
+                            },
                             clearDesc = clearDesc,
                             searchFocusRequest = searchFocusRequest,
                             isFocusEligible = isSearchFocusEligible,

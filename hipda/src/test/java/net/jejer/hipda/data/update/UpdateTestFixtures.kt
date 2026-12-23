@@ -39,7 +39,7 @@ import org.robolectric.shadows.ShadowPackageInstaller
 import org.robolectric.shadows.ShadowPackageParser
 import org.robolectric.util.ReflectionHelpers
 
-internal const val TEST_PACKAGE_NAME: String = "net.jejer.hipda.next"
+internal const val TEST_PACKAGE_NAME: String = "net.jejer.hipda.ngnext"
 internal val TEST_CURRENT_VC: Int = BuildConfig.VERSION_CODE
 internal val TEST_OLDER_VC: Int = TEST_CURRENT_VC - 1
 internal val TEST_NEXT_VC: Int = TEST_CURRENT_VC + 1

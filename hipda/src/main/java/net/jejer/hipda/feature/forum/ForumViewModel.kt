@@ -46,9 +46,10 @@ data class ForumUiState(
     val challengeFailure: ChallengeFailureKind? = null,
     val challengeState: ChallengeState = ChallengeState.Idle,
     val selectedTypeId: String? = null,
-    val referenceDate: LocalDate = LocalDate.EPOCH,
+    val referenceDate: LocalDate = LocalDate.ofEpochDay(0),
     val autoLoadMorePaused: Boolean = false,
     val refreshOnForumSwitch: Boolean = true,
+    val scrollResetToken: Long = 0L,
 )
 
 private data class TodayNewState(
@@ -69,11 +70,13 @@ private data class AuthSessionKey(val uid: String?, val lastLoginAt: Long?, val 
 private data class ForumAuxState(
     val newThreadsBySource: Map<ForumListSource, Int> = emptyMap(),
     val refreshFeedbackBySource: Map<ForumListSource, ForumRefreshFeedback> = emptyMap(),
+    val switchRefreshingSource: ForumListSource? = null,
+    val scrollResetToken: Long = 0L,
     val authGeneration: Int = 0,
     val uidGeneration: Int = 0,
     val queryUidGenerations: Map<ThreadListQuery, Int> = emptyMap(),
     val activeLoadMoreQueries: Set<ThreadListQuery> = emptySet(),
-    val referenceDate: LocalDate = LocalDate.EPOCH,
+    val referenceDate: LocalDate = LocalDate.ofEpochDay(0),
 )
 
 /**
@@ -119,10 +122,12 @@ class ForumViewModel internal constructor(
         .flatMapLatest { (src, s, typeId) ->
             when (src) {
                 ForumListSource.TodayNew -> combine(todayNewState, todayNewItems, auxState, siteAccessGateway.challengeState) { tn, items, aux, ch ->
-                    val loading = tn.isLoading || (!tn.hasLoadedOnce && items.isEmpty() && tn.error == null)
-                    val isRefreshing = tn.isLoading && items.isNotEmpty()
-                    val paused = tn.autoLoadMorePaused && tn.hasMore && !loading && !isRefreshing && !tn.isLoadingMore && tn.error == null
-                    ForumUiState(src, s.followedForums, false, items, loading && items.isEmpty(), isRefreshing, tn.isLoadingMore, tn.hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], tn.error, tn.challengeFailure, ch, null, aux.referenceDate, paused, s.refreshOnForumSwitch)
+                    val clearingForSwitch = aux.switchRefreshingSource == src
+                    val effectiveItems = if (clearingForSwitch) emptyList() else items
+                    val loading = clearingForSwitch || tn.isLoading || (!tn.hasLoadedOnce && effectiveItems.isEmpty() && tn.error == null)
+                    val isRefreshing = !clearingForSwitch && tn.isLoading && effectiveItems.isNotEmpty()
+                    val paused = !clearingForSwitch && tn.autoLoadMorePaused && tn.hasMore && !loading && !isRefreshing && !tn.isLoadingMore && tn.error == null
+                    ForumUiState(src, s.followedForums, false, effectiveItems, loading && effectiveItems.isEmpty(), isRefreshing, tn.isLoadingMore, !clearingForSwitch && tn.hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], if (clearingForSwitch) null else tn.error, if (clearingForSwitch) null else tn.challengeFailure, ch, null, aux.referenceDate, paused, s.refreshOnForumSwitch, aux.scrollResetToken)
                 }
                 is ForumListSource.Forum -> {
                     val q = ThreadListQuery(fid = src.fid, sortByPostTime = s.isSortByPostTime(src.fid), typeId = typeId)
@@ -130,14 +135,15 @@ class ForumViewModel internal constructor(
                         val err = load.error
                         val cf = (err as? ThreadListError.ChallengeRequired)?.let { if (it.rejected) ChallengeFailureKind.Rejected else ChallengeFailureKind.Incomplete }
                         val staleUidCache = aux.uidGeneration > 0 && aux.queryUidGenerations[q] != aux.uidGeneration
-                        val visibleItems = if (staleUidCache) emptyList() else load.items
-                        val unsettled = (staleUidCache || (load.fetchedPage == 0 && load.stopReason == null)) && err == null
-                        val loading = load.isLoading || (unsettled && visibleItems.isEmpty())
-                        val isRefreshing = load.isLoading && visibleItems.isNotEmpty()
-                        val isLoadingMore = load.isLoadingMore || q in aux.activeLoadMoreQueries
-                        val hasMore = !staleUidCache && load.hasMore
+                        val clearingForSwitch = aux.switchRefreshingSource == src
+                        val visibleItems = if (staleUidCache || clearingForSwitch) emptyList() else load.items
+                        val unsettled = (staleUidCache || clearingForSwitch || (load.fetchedPage == 0 && load.stopReason == null)) && err == null
+                        val loading = clearingForSwitch || load.isLoading || (unsettled && visibleItems.isEmpty())
+                        val isRefreshing = !clearingForSwitch && load.isLoading && visibleItems.isNotEmpty()
+                        val isLoadingMore = !clearingForSwitch && (load.isLoadingMore || q in aux.activeLoadMoreQueries)
+                        val hasMore = !staleUidCache && !clearingForSwitch && load.hasMore
                         val paused = hasMore && !loading && !isRefreshing && !isLoadingMore && err == null && load.stopReason == ThreadListBackfillStopReason.SAFETY_LIMIT_REACHED
-                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], err?.let(UiErrorMapper::map), cf, ch, typeId, aux.referenceDate, paused, s.refreshOnForumSwitch)
+                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], if (clearingForSwitch) null else err?.let(UiErrorMapper::map), if (clearingForSwitch) null else cf, ch, typeId, aux.referenceDate, paused, s.refreshOnForumSwitch, aux.scrollResetToken)
                     }
                 }
             }
@@ -154,21 +160,40 @@ class ForumViewModel internal constructor(
                 .collectLatest { (src, sort, typeId) ->
                     val isSourceSwitch = previousSource != null && previousSource != src
                     previousSource = src
+                    val shouldSwitchRefresh = isSourceSwitch && latestSettings.value.refreshOnForumSwitch
                     when (src) {
-                        ForumListSource.TodayNew -> if (!todayNewInitialized || (isSourceSwitch && latestSettings.value.refreshOnForumSwitch)) {
+                        ForumListSource.TodayNew -> if (!todayNewInitialized || shouldSwitchRefresh) {
+                            val wasUninitialized = !todayNewInitialized
                             todayNewInitialized = true
-                            try { loadTodayNew(1, false, AccessPriority.UserBlocking, emptyList()) }
-                            catch (e: CancellationException) { todayNewInitialized = false; throw e }
+                            activeRefreshJob?.cancel()
+                            activeRefreshJob = viewModelScope.launch {
+                                try {
+                                    loadTodayNew(1, false, AccessPriority.UserBlocking, emptyList(), clearSwitchMarker = true, emitErrorOnCachedFallback = !wasUninitialized)
+                                } catch (e: CancellationException) {
+                                    if (wasUninitialized) todayNewInitialized = false
+                                    clearSwitchRefreshingSource(src)
+                                    throw e
+                                }
+                            }
+                        } else {
+                            clearSwitchRefreshingSource(src)
                         }
                         is ForumListSource.Forum -> {
                             val q = ThreadListQuery(src.fid, sort ?: latestSettings.value.isSortByPostTime(src.fid), typeId)
                             val newlyAdded = initializedQueries.add(q)
-                            if (newlyAdded || (isSourceSwitch && latestSettings.value.refreshOnForumSwitch)) {
-                                try { executeForumRefresh(src, q, AccessPriority.UserBlocking, emptyList()) }
-                                catch (e: CancellationException) {
-                                    if (newlyAdded) initializedQueries.remove(q)
-                                    throw e
+                            if (newlyAdded || shouldSwitchRefresh) {
+                                activeRefreshJob?.cancel()
+                                activeRefreshJob = viewModelScope.launch {
+                                    try {
+                                        executeForumRefresh(src, q, AccessPriority.UserBlocking, emptyList(), clearSwitchMarker = true, emitErrorOnCachedFallback = !newlyAdded)
+                                    } catch (e: CancellationException) {
+                                        if (newlyAdded) initializedQueries.remove(q)
+                                        clearSwitchRefreshingSource(src)
+                                        throw e
+                                    }
                                 }
+                            } else {
+                                clearSwitchRefreshingSource(src)
                             }
                         }
                     }
@@ -196,7 +221,22 @@ class ForumViewModel internal constructor(
         }
     }
 
-    fun bindSource(source: ForumListSource) { if (activeSource.value != source) { syncReferenceDate(); activeSource.value = source } }
+    fun bindSource(source: ForumListSource) {
+        if (activeSource.value != source) {
+            syncReferenceDate()
+            if (latestSettings.value.refreshOnForumSwitch) {
+                auxState.update {
+                    it.copy(
+                        switchRefreshingSource = source,
+                        scrollResetToken = it.scrollResetToken + 1L,
+                        newThreadsBySource = it.newThreadsBySource - source,
+                        refreshFeedbackBySource = it.refreshFeedbackBySource - source,
+                    )
+                }
+            }
+            activeSource.value = source
+        }
+    }
 
     internal fun armSwipeHandoff(targetSource: ForumListSource, enterFromSign: Float) { pendingSwipeHandoff = ForumSwipeHandoff(targetSource, enterFromSign) }
     internal fun consumeSwipeHandoff(source: ForumListSource): Float? = pendingSwipeHandoff?.also { pendingSwipeHandoff = null }?.takeIf { it.targetSource == source }?.enterFromSign
@@ -271,6 +311,7 @@ class ForumViewModel internal constructor(
     private fun refreshInternal(priority: AccessPriority, computeDiff: Boolean) {
         syncReferenceDate()
         val src = activeSource.value
+        clearSwitchRefreshingSource(src)
         val previous = if (computeDiff) uiState.value.takeIf { it.source == src }?.items.orEmpty() else emptyList()
         activeRefreshJob?.cancel()
         activeRefreshJob = when (src) {
@@ -286,7 +327,14 @@ class ForumViewModel internal constructor(
         }
     }
 
-    private suspend fun executeForumRefresh(src: ForumListSource.Forum, query: ThreadListQuery, priority: AccessPriority, diffPrevious: List<ThreadListItem>) {
+    private suspend fun executeForumRefresh(
+        src: ForumListSource.Forum,
+        query: ThreadListQuery,
+        priority: AccessPriority,
+        diffPrevious: List<ThreadListItem>,
+        clearSwitchMarker: Boolean = false,
+        emitErrorOnCachedFallback: Boolean = false,
+    ) {
         syncReferenceDate()
         val snap = auxState.value
         val result = threadListRepository.refresh(query, priority = priority)
@@ -297,6 +345,7 @@ class ForumViewModel internal constructor(
                 val feedback = if (diffPrevious.isNotEmpty()) ForumRefreshFeedback(++refreshFeedbackSeq, newCount) else null
                 auxState.update {
                     it.copy(
+                        switchRefreshingSource = if (clearSwitchMarker && it.switchRefreshingSource == src) null else it.switchRefreshingSource,
                         queryUidGenerations = it.queryUidGenerations + (query to snap.uidGeneration),
                         newThreadsBySource = it.newThreadsBySource + (src to newCount),
                         refreshFeedbackBySource = if (feedback != null) it.refreshFeedbackBySource + (src to feedback) else it.refreshFeedbackBySource - src,
@@ -304,12 +353,22 @@ class ForumViewModel internal constructor(
                 }
             }
             is ThreadListError -> {
-                if (diffPrevious.isNotEmpty() && result !is ThreadListError.AuthRequired) _refreshErrors.tryEmit(UiErrorMapper.map(result))
+                if (clearSwitchMarker) clearSwitchRefreshingSource(src)
+                if ((diffPrevious.isNotEmpty() || emitErrorOnCachedFallback) && result !is ThreadListError.AuthRequired) {
+                    _refreshErrors.tryEmit(UiErrorMapper.map(result))
+                }
             }
         }
     }
 
-    private suspend fun loadTodayNew(page: Int, append: Boolean, priority: AccessPriority, diffPrevious: List<ThreadListItem>) {
+    private suspend fun loadTodayNew(
+        page: Int,
+        append: Boolean,
+        priority: AccessPriority,
+        diffPrevious: List<ThreadListItem>,
+        clearSwitchMarker: Boolean = false,
+        emitErrorOnCachedFallback: Boolean = false,
+    ) {
         syncReferenceDate()
         val gen = auxState.value.authGeneration
         val prevVisibleCount = if (append) todayNewItems.first().size else 0
@@ -330,6 +389,7 @@ class ForumViewModel internal constructor(
                     val feedback = if (diffPrevious.isNotEmpty()) ForumRefreshFeedback(++refreshFeedbackSeq, newCount) else null
                     auxState.update {
                         it.copy(
+                            switchRefreshingSource = if (clearSwitchMarker && it.switchRefreshingSource == ForumListSource.TodayNew) null else it.switchRefreshingSource,
                             newThreadsBySource = it.newThreadsBySource + (ForumListSource.TodayNew to newCount),
                             refreshFeedbackBySource = if (feedback != null) it.refreshFeedbackBySource + (ForumListSource.TodayNew to feedback) else it.refreshFeedbackBySource - ForumListSource.TodayNew,
                         )
@@ -338,12 +398,17 @@ class ForumViewModel internal constructor(
             }
             is SearchError -> {
                 if (auxState.value.authGeneration != gen) return
+                if (clearSwitchMarker) clearSwitchRefreshingSource(ForumListSource.TodayNew)
                 val mappedErr = UiErrorMapper.map(res)
                 val cf = (res as? SearchError.ChallengeRequired)?.let { if (it.rejected) ChallengeFailureKind.Rejected else ChallengeFailureKind.Incomplete }
                 todayNewState.update { it.copy(hasLoadedOnce = true, isLoading = false, isLoadingMore = false, error = mappedErr, challengeFailure = cf, autoLoadMorePaused = false) }
-                if (!append && diffPrevious.isNotEmpty() && res !is SearchError.AuthRequired) _refreshErrors.tryEmit(mappedErr)
+                if (!append && (diffPrevious.isNotEmpty() || emitErrorOnCachedFallback) && res !is SearchError.AuthRequired) _refreshErrors.tryEmit(mappedErr)
             }
         }
+    }
+
+    private fun clearSwitchRefreshingSource(src: ForumListSource) {
+        auxState.update { if (it.switchRefreshingSource == src) it.copy(switchRefreshingSource = null) else it }
     }
 
     private fun resetForAuthChange(uidChanged: Boolean) {
@@ -355,6 +420,8 @@ class ForumViewModel internal constructor(
         auxState.update {
             it.copy(
                 newThreadsBySource = emptyMap(),
+                refreshFeedbackBySource = emptyMap(),
+                switchRefreshingSource = null,
                 authGeneration = it.authGeneration + 1,
                 uidGeneration = if (uidChanged) it.uidGeneration + 1 else it.uidGeneration,
                 queryUidGenerations = if (uidChanged) emptyMap() else it.queryUidGenerations,

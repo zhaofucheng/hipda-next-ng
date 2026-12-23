@@ -60,10 +60,10 @@ enum class PaneSplit {
 data class AppSettings(
     // 外观与阅读
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val pureBlack: Boolean = false,
+    val pureBlack: Boolean = true,
     val lightBackground: LightBackground = LightBackground.NG_CLASSIC,
     val themeSeed: String = THEME_SEED_HIPDA,
-    val threadListLayout: ThreadListLayout = ThreadListLayout.STANDARD,
+    val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,
     val threadListZebra: Boolean = false,
     val fontStep: Int = DEFAULT_FONT_STEP,
     val lineSpacing: LineSpacing = LineSpacing.STANDARD,

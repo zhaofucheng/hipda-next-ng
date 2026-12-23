@@ -70,6 +70,9 @@ import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
+import net.jejer.hipda.ui.designsystem.hiListDividerColor
+import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
@@ -522,12 +525,11 @@ fun ThreadDetailPane(
     var activeWarningFloor by activeWarningFloorState
     val isJumpBarExpandedState = remember(args.tid) { mutableStateOf(false) }
     var isJumpBarExpanded by isJumpBarExpandedState
-    val isMoreMenuExpandedState = remember(args.tid) { mutableStateOf(false) }
     val touchExplorationState = rememberTouchExplorationEnabledState()
-    val toolbarForceVisibleState = remember(args.tid, listState, isJumpBarExpandedState, isMoreMenuExpandedState, touchExplorationState) {
+    val toolbarForceVisibleState = remember(args.tid, listState, isJumpBarExpandedState, touchExplorationState) {
         derivedStateOf {
             val s = latestUiState
-            isJumpBarExpandedState.value || isMoreMenuExpandedState.value || touchExplorationState.value ||
+            isJumpBarExpandedState.value || touchExplorationState.value ||
                 s.isLoading || s.pendingScroll != null || isThreadListAtEndOrShort(listState)
         }
     }
@@ -903,6 +905,26 @@ fun ThreadDetailPane(
             activeReplyTarget = target
         }
     }
+    val openReplyForFloor: (PostFloor) -> Unit = { floor ->
+        val snap = latestUiState
+        openQuickReplyOrCallback(
+            QuickReplyTarget(
+                tid = snap.tid.ifBlank { args.tid },
+                fid = snap.fid.takeIf { it > 0 } ?: args.fid,
+                mode = QuickReplyMode.ReplyPost,
+                targetPid = floor.postId,
+                targetAuthor = floor.author,
+                targetFloor = floor.floor,
+                threadAuthor = snap.threadAuthorName ?: args.author,
+            ),
+            ReplyRequest(tid = snap.tid, quotePid = null, quoteAuthor = floor.author, quoteFloor = floor.floor),
+        )
+    }
+    val refreshCurrentPageAnchored: () -> Unit = {
+        viewModel.refreshCurrentPage(
+            resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true),
+        )
+    }
 
     Surface(modifier = modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -999,17 +1021,18 @@ fun ThreadDetailPane(
                                         onJumpToFloor = { targetPid, targetTid ->
                                             viewModel.jumpToFloor(targetPid, targetTid, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
                                         },
+                                        onReplyClick = openReplyForFloor,
                                         onLongPress = onOpenFloorMenu,
                                         onWarningClick = onOpenFloorWarning,
                                         highlightToken = highlightToken,
                                         onHighlightFinished = viewModel::onHighlightFinished,
                                         pollSlot = floorPollSlot,
                                     )
-                                    val isNgClassic = HiTheme.state.isNgClassic
+                                    val themeState = HiTheme.state
                                     HorizontalDivider(
-                                        modifier = Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = if (isNgClassic) 0.dp else 16.dp),
-                                        thickness = if (isNgClassic) 1.dp else 0.5.dp,
-                                        color = if (isNgClassic) HiNgClassicTokens.ListDivider else cs.outlineVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = if (themeState.isNgClassic) 0.dp else 16.dp),
+                                        thickness = hiListDividerThickness(themeState),
+                                        color = hiListDividerColor(cs, themeState),
                                     )
                                 }
                                 val tailFooter = when {
@@ -1040,15 +1063,88 @@ fun ThreadDetailPane(
                 .coerceAtLeast(uiState.floors.size)
                 .coerceAtLeast(1)
             val currentTid = uiState.tid.ifBlank { args.tid }
-            LaunchedEffect(context, uiState.currentUserUid) {
-                PinnedThreadsStore.ensureInitialized(context, uiState.currentUserUid)
+            LaunchedEffect(context) {
+                PinnedThreadsStore.ensureStorageInitialized(context)
             }
             val pinnedEntries by PinnedThreadsStore.entries.collectAsStateWithLifecycle()
             val isThreadPinned = remember(pinnedEntries, currentTid) { pinnedEntries.any { it.tid == currentTid } }
             val pinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_pinned)
             val unpinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_unpinned)
 
-            // 严格兄弟节点 2：透明液态玻璃顶栏（HiGlassMarker == 1）+ 过滤胶囊 + 刷新反馈胶囊
+            val latestVisiblePage by rememberUpdatedState(visiblePage)
+            val isAuthorOnly = uiState.filter is ThreadDetailFilterUi.AuthorOnly
+            val showAuthorOnlyAction = uiState.floors.isNotEmpty() || isAuthorOnly
+            val topBarMenu = remember(
+                isAuthorOnly,
+                showAuthorOnlyAction,
+                uiState.isFavorited,
+                uiState.isAttention,
+                isThreadPinned,
+                currentTid,
+                resolvedTitle,
+                args.fid,
+                args.forumName,
+                args.author,
+                viewModel,
+                listState,
+                context,
+                snackbarController,
+                coroutineScope,
+                externalLinkOpener,
+            ) {
+                ThreadDetailTopBarMenu(
+                    isAuthorOnly = isAuthorOnly,
+                    showAuthorOnlyAction = showAuthorOnlyAction,
+                    isFavorited = uiState.isFavorited,
+                    isAttention = uiState.isAttention,
+                    isPinned = isThreadPinned,
+                    onToggleAuthorOnly = {
+                        val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
+                        viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
+                    },
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onTogglePin = {
+                        val snap = latestUiState
+                        val nowPinned = PinnedThreadsStore.toggle(
+                            PinnedThreadEntry(
+                                tid = currentTid,
+                                title = latestResolvedTitle,
+                                fid = snap.fid.takeIf { it > 0 } ?: args.fid,
+                                forumName = args.forumName,
+                                author = snap.threadAuthorName ?: args.author,
+                            ),
+                        )
+                        coroutineScope.launch {
+                            snackbarController.show(
+                                if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
+                                target = PaneSnackbarTarget.DetailPane,
+                            )
+                        }
+                    },
+                    onRefresh = refreshCurrentPageAnchored,
+                    onToggleAttention = viewModel::toggleAttention,
+                    onCopyLink = {
+                        val snap = latestUiState
+                        val url = buildSafeThreadUrl(snap.forumServer, snap.tid, latestVisiblePage)
+                        if (copyThreadLinkPlainText(context, copyLinkLabel, url)) {
+                            coroutineScope.launch { snackbarController.show(linkCopiedSnackbarMessage, target = PaneSnackbarTarget.DetailPane) }
+                        }
+                    },
+                    onOpenInBrowser = {
+                        val snap = latestUiState
+                        val url = buildSafeThreadUrl(snap.forumServer, snap.tid, latestVisiblePage)
+                        if (url != null && !openExternalHttpUrl(context, url, externalLinkOpener)) {
+                            coroutineScope.launch { snackbarController.show(noBrowserSnackbarMessage, target = PaneSnackbarTarget.DetailPane) }
+                        }
+                    },
+                    onShare = {
+                        val snap = latestUiState
+                        shareExternalHttpUrl(context, snap.title.ifBlank { args.title }, buildSafeThreadUrl(snap.forumServer, snap.tid, latestVisiblePage), shareChooserTitle)
+                    },
+                )
+            }
+
+            // 严格兄弟节点 2：透明液态玻璃顶栏（HiGlassMarker == 1，右上角收拢「更多」菜单）+ 过滤胶囊 + 刷新反馈胶囊
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 ThreadDetailTopBar(
                     title = resolvedTitle,
@@ -1058,6 +1154,7 @@ fun ThreadDetailPane(
                     onBack = onBack,
                     onScrollToTop = if (bodySlot == DetailBodySlot.CONTENT) onTopBarScrollToTop else null,
                     titleVisible = { topBarTitleVisibleState.value },
+                    moreMenu = topBarMenu,
                 )
                 FilterCapsuleBar(uiState.filter, viewModel::clearFilter)
                 ThreadRefreshFeedbackPill(
@@ -1071,12 +1168,15 @@ fun ThreadDetailPane(
                 )
             }
 
-            // 严格兄弟节点 3：底部一整条液态玻璃工具条与内联楼层/跳页条（快速回复面板展开或 suppressBottomGlass == true 时整块卸载 HiGlassRegion）
+            // 严格兄弟节点 3：底部高透楼层导航胶囊 + 圆形快捷回复按钮（快速回复面板展开或 suppressBottomGlass == true 时整块卸载 HiGlassRegion）
             if (!effectiveSuppressBottomGlass && bodySlot == DetailBodySlot.CONTENT) {
                 ThreadBottomToolbar(
-                    page = visiblePage, lastPage = uiState.lastPage, isFavorited = uiState.isFavorited, isAttention = uiState.isAttention,
-                    glassState = detailGlassState, suppressBottomGlass = effectiveSuppressBottomGlass,
-                    isJumpBarExpanded = isJumpBarExpanded, onExpandedChange = { isJumpBarExpanded = it },
+                    page = visiblePage,
+                    lastPage = uiState.lastPage,
+                    glassState = detailGlassState,
+                    suppressBottomGlass = effectiveSuppressBottomGlass,
+                    isJumpBarExpanded = isJumpBarExpanded,
+                    onExpandedChange = { isJumpBarExpanded = it },
                     onReplyClick = {
                         openQuickReplyOrCallback(
                             QuickReplyTarget(
@@ -1089,33 +1189,11 @@ fun ThreadDetailPane(
                         )
                     },
                     onJumpToPage = { targetPage -> viewModel.jumpToPage(targetPage, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)) },
-                    onToggleFavorite = viewModel::toggleFavorite, onRefreshClick = viewModel::refreshCurrentPage,
-                    onToggleAttention = viewModel::toggleAttention,
-                    onCopyLinkClick = {
-                        val url = buildSafeThreadUrl(uiState.forumServer, uiState.tid, visiblePage)
-                        if (copyThreadLinkPlainText(context, copyLinkLabel, url)) {
-                            coroutineScope.launch { snackbarController.show(linkCopiedSnackbarMessage, target = PaneSnackbarTarget.DetailPane) }
-                        }
-                    },
-                    onOpenInBrowserClick = {
-                        val url = buildSafeThreadUrl(uiState.forumServer, uiState.tid, visiblePage)
-                        if (url != null && !openExternalHttpUrl(context, url, externalLinkOpener)) {
-                            coroutineScope.launch { snackbarController.show(noBrowserSnackbarMessage, target = PaneSnackbarTarget.DetailPane) }
-                        }
-                    },
-                    onShareClick = {
-                        shareExternalHttpUrl(context, uiState.title.ifBlank { args.title }, buildSafeThreadUrl(uiState.forumServer, uiState.tid, visiblePage), shareChooserTitle)
-                    },
                     bottomInset = bottomInset,
                     currentFloor = visibleFloor,
                     totalFloors = totalLoadedFloors,
-                    isAuthorOnly = uiState.filter is ThreadDetailFilterUi.AuthorOnly,
                     isAtTop = isAtTop,
                     isAtBottom = isAtBottom,
-                    onToggleAuthorOnly = {
-                        val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
-                        viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
-                    },
                     onJumpToFirstFloor = {
                         viewModel.jumpToFirstFloor(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
                     },
@@ -1126,36 +1204,16 @@ fun ThreadDetailPane(
                         viewModel.jumpToFloorNumber(targetFloor, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
                     },
                     scrollController = toolbarScrollController,
-                    onMoreMenuExpandedChange = { isMoreMenuExpandedState.value = it },
-                    isPinned = isThreadPinned,
-                    onTogglePin = {
-                        val nowPinned = PinnedThreadsStore.toggle(
-                            PinnedThreadEntry(
-                                tid = currentTid,
-                                title = resolvedTitle,
-                                fid = uiState.fid.takeIf { it > 0 } ?: args.fid,
-                                forumName = args.forumName,
-                                author = uiState.threadAuthorName ?: args.author,
-                            ),
-                        )
-                        coroutineScope.launch {
-                            snackbarController.show(
-                                if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
-                                target = PaneSnackbarTarget.DetailPane,
-                            )
-                        }
-                    },
                 )
             }
 
-            if (bodySlot == DetailBodySlot.CONTENT && activeReplyTarget == null && !isJumpBarExpanded) {
-                HiFloatingRefreshButton(
-                    isRefreshing = uiState.isLoading,
-                    onRefresh = viewModel::refreshCurrentPage,
-                    topInset = topClearance + 12.dp,
-                    bottomInset = effectiveListBottomClearance + 12.dp,
-                )
-            }
+            HiFloatingRefreshButton(
+                isRefreshing = uiState.isLoading,
+                onRefresh = refreshCurrentPageAnchored,
+                topInset = topClearance + 12.dp,
+                bottomInset = effectiveListBottomClearance + 12.dp,
+                visible = bodySlot == DetailBodySlot.CONTENT && activeReplyTarget == null && !isJumpBarExpanded,
+            )
 
             // 严格兄弟节点 4：楼层长按菜单（纯色表面，零玻璃标记开销）
             FloorContextMenuOverlay(
@@ -1176,20 +1234,7 @@ fun ThreadDetailPane(
                         ReplyRequest(tid = uiState.tid, quotePid = floor.postId, quoteAuthor = floor.author, quoteFloor = floor.floor),
                     )
                 },
-                onReply = { floor ->
-                    openQuickReplyOrCallback(
-                        QuickReplyTarget(
-                            tid = uiState.tid.ifBlank { args.tid },
-                            fid = uiState.fid.takeIf { it > 0 } ?: args.fid,
-                            mode = QuickReplyMode.ReplyPost,
-                            targetPid = floor.postId,
-                            targetAuthor = floor.author,
-                            targetFloor = floor.floor,
-                            threadAuthor = uiState.threadAuthorName ?: args.author,
-                        ),
-                        ReplyRequest(tid = uiState.tid, quotePid = null, quoteAuthor = floor.author, quoteFloor = floor.floor),
-                    )
-                },
+                onReply = openReplyForFloor,
                 onFilterByUser = { floor ->
                     val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "$FLOOR_KEY_PREFIX${floor.postId}" }
                     val anchorOffset = itemInfo?.let { (-it.offset).coerceAtLeast(0) } ?: 0
@@ -1391,8 +1436,9 @@ private fun ThreadRefreshFeedbackPill(
                 )
             }
         } else {
-            val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.90f)
-            val pillBorder = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (darkTheme) 0.40f else 0.55f))
+            val themeState = HiTheme.state
+            val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.92f else 0.86f) else Color.White.copy(alpha = 0.90f)
+            val pillBorder = BorderStroke(0.75.dp, hiFloatingBorderColor(cs, themeState))
             Surface(
                 shape = HiShapeTokens.Full,
                 color = pillBg,

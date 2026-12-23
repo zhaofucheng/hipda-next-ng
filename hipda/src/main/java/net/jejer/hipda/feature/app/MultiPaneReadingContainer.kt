@@ -278,6 +278,7 @@ fun MultiPaneReadingContainer(
     forumSwitchStyle: ForumSwitchStyle,
     onOpenSidebarDrawer: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    refreshOnForumSwitch: Boolean = false,
     sidebarUnreadCount: Int = 0,
     destination: ShellDestination = appState.selectedDestination,
     slotHolder: MultiPaneSlotHolder = rememberMultiPaneSlotHolder(hostViewModel),
@@ -302,6 +303,7 @@ fun MultiPaneReadingContainer(
     val saveableStateHolder = slotHolder.saveableStateHolder
 
     val currentForumContent by rememberUpdatedState(forumContent)
+    val latestRefreshOnForumSwitch by rememberUpdatedState(refreshOnForumSwitch)
     val currentSecondaryList by rememberUpdatedState(secondaryListContent)
     val currentMineMenu by rememberUpdatedState(mineMenuContent)
     val currentSettingsDetail by rememberUpdatedState(settingsDetailContent)
@@ -326,7 +328,8 @@ fun MultiPaneReadingContainer(
 
     val forumMovable = remember(saveableStateHolder) {
         movableContentOf { source: ForumListSource, chromeSpec: ForumChromeSpec, padding: PaddingValues ->
-            saveableStateHolder.SaveableStateProvider(key = forumSaveableKey(source)) {
+            val forumKey = if (latestRefreshOnForumSwitch) "forum:active" else forumSaveableKey(source)
+            saveableStateHolder.SaveableStateProvider(key = forumKey) {
                 currentForumContent(chromeSpec, padding, rememberLazyListState())
             }
         }

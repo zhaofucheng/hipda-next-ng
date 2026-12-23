@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="hipda/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="92" height="92" alt="hipda-NG-next 图标">
+<img src="hipda/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="92" height="92" alt="HiPDA NG+ 图标">
 
-<h1>hipda-NG-next</h1>
+<h1>HiPDA NG+</h1>
 
 <p>
   基于 <a href="https://github.com/mailwmj/hipda-next"><strong>hipda-next</strong></a> 的 <strong>HiPDA（4d4y.com）</strong> 非官方融合改版<br>
@@ -224,11 +224,11 @@
 
 ## 下载与安装
 
-前往 **[GitHub Releases](https://github.com/zhaofucheng/hipda-next-ng/releases)** 下载最新正式签名安装包（`hipda-NG-next-v*.apk`）。
+前往 **[GitHub Releases](https://github.com/zhaofucheng/hipda-next-ng/releases)** 下载最新正式签名安装包（`HiPDA-NG-Plus-v*.apk`）。
 
 - **应用内自动检查更新**：正式版内置检查更新功能（自动拉取本仓库 `releases/latest/download/update.json`），支持 SHA-256 与签名校验后直接安装；也可在「设置 → 关于 → 检查更新」手动触发。
 - **系统要求**：Android 8.0（API 26）及以上；实时模糊需要 Android 12+，液态边缘折射需要 Android 13+。
-- **独立包名**：使用 `net.jejer.hipda.next`，可与 HiPDA·NG 等旧版客户端并存安装，互不覆盖数据（如曾安装过同包名其他签名版本，首次切换需先卸载旧包）。
+- **独立包名（可共存）**：使用 `net.jejer.hipda.ngnext`，可与原版 **hipda-next**、**HiPDA·NG** 同机共存安装，数据与账号完全独立互不覆盖。
 - **账号说明**：本应用为论坛客户端，不提供论坛注册功能，使用前需拥有 HiPDA 账号。
 
 ### 权限说明

@@ -210,7 +210,7 @@ class DataStoreSettingsRepository(
             entries = ThemeMode.entries,
             default = ThemeMode.SYSTEM,
         ),
-        pureBlack = prefs.safeBoolean(SettingsPreferenceKeys.PURE_BLACK) ?: false,
+        pureBlack = prefs.safeBoolean(SettingsPreferenceKeys.PURE_BLACK) ?: true,
         lightBackground = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.LIGHT_BACKGROUND),
             entries = LightBackground.entries,
@@ -220,7 +220,7 @@ class DataStoreSettingsRepository(
         threadListLayout = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_LAYOUT),
             entries = ThreadListLayout.entries,
-            default = ThreadListLayout.STANDARD,
+            default = ThreadListLayout.AVATAR,
         ),
         threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: false,
         fontStep = clampFontStep(

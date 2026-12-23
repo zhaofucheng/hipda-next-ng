@@ -30,6 +30,9 @@ import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiListDividerColor
+import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.*
@@ -120,6 +123,9 @@ fun FloorContextMenuOverlay(
         ) {
             val activeFloor = displayedFloor ?: return@AnimatedVisibility
             val cs = MaterialTheme.colorScheme
+            val themeState = HiTheme.state
+            val dividerColor = hiListDividerColor(cs, themeState)
+            val dividerThickness = hiListDividerThickness(themeState)
             val title = stringResource(R.string.thread_detail_floor_title, activeFloor.floor, activeFloor.author)
             val isOwnFloor = isLoggedIn && !currentUserUid.isNullOrBlank() && currentUserUid == activeFloor.uid
 
@@ -135,7 +141,7 @@ fun FloorContextMenuOverlay(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
                     )
-                    HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(thickness = dividerThickness, color = dividerColor)
 
                     FloorMenuActionRow(stringResource(R.string.thread_detail_menu_quote_reply)) {
                         if (isLoggedIn) { onDismiss(); onQuoteReply(activeFloor) } else showLoginPrompt = true
@@ -150,7 +156,7 @@ fun FloorContextMenuOverlay(
                     FloorMenuActionRow(stringResource(R.string.thread_detail_menu_select_text)) { onDismiss(); onSelectText(activeFloor) }
                     FloorMenuActionRow(stringResource(R.string.thread_detail_menu_share)) { onDismiss(); onShare(activeFloor) }
                     if (isOwnFloor) {
-                        HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
+                        HorizontalDivider(thickness = dividerThickness, color = dividerColor)
                         FloorMenuActionRow(stringResource(R.string.thread_detail_menu_edit)) { onDismiss(); onEdit(activeFloor) }
                         FloorMenuActionRow(stringResource(R.string.thread_detail_menu_delete), isDestructive = true) { onDismiss(); onDelete(activeFloor) }
                     }

@@ -10,6 +10,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +37,9 @@ import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
-import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiListDividerColor
+import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
@@ -80,12 +82,16 @@ fun ForumPane(
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
 ) {
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
-    var lastBoundSource by remember { mutableStateOf<ForumListSource?>(null) }
     LaunchedEffect(source) {
-        val isSwitch = lastBoundSource != null && lastBoundSource != source
-        lastBoundSource = source
         viewModel.bindSource(source)
-        if (isSwitch && uiState.refreshOnForumSwitch) {
+    }
+    var handledScrollResetToken by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(uiState.scrollResetToken) {
+        if (uiState.scrollResetToken == 0L) {
+            handledScrollResetToken = 0L
+        } else if (uiState.scrollResetToken != handledScrollResetToken) {
+            handledScrollResetToken = uiState.scrollResetToken
+            topBarScrollState.expand()
             listState.scrollToItem(0)
         }
     }
@@ -107,7 +113,7 @@ fun ForumPane(
     }
 
     // U19：切版块保持顶栏上行收起/展开状态；收起态下若目标版块位于顶部附近，首帧布局前对齐至 (0, collapsePx) 避免标签行下方露空条
-    val canAlignList = sourceMatched && uiState.items.isNotEmpty()
+    val canAlignList = sourceMatched && uiState.items.isNotEmpty() && !uiState.refreshOnForumSwitch
     val pendingCollapseAlign = remember(source, listState, topBarScrollState) { booleanArrayOf(true) }
     SideEffect {
         if (canAlignList && pendingCollapseAlign[0]) {
@@ -202,7 +208,7 @@ fun ForumPane(
 
         Box(modifier = swipeContainerModifier) {
             when {
-                !sourceMatched -> Box(Modifier.fillMaxSize())
+                !sourceMatched -> if (uiState.refreshOnForumSwitch) ForumListSkeleton(listContentPadding) else Box(Modifier.fillMaxSize())
                 showChallenge -> Box(Modifier.fillMaxSize().padding(listContentPadding), Alignment.Center) {
                     ChallengeStatusView(uiState.challengeState, viewModel::retry, failure = uiState.challengeFailure, errorDetails = uiState.error?.details)
                 }
@@ -299,15 +305,16 @@ fun ForumPane(
                                     )
                                     if (showDividers) {
                                         val isNgClassic = themeState.isNgClassic
+                                        val dividerThickness = hiListDividerThickness(themeState)
                                         val nextIsSelected = selectedTid != null && uiState.items.getOrNull(index + 1)?.tid == selectedTid
                                         if (!isSelected && !nextIsSelected) {
                                             HorizontalDivider(
                                                 Modifier.padding(start = if (isNgClassic) 0.dp else dividerStartIndent),
-                                                color = if (isNgClassic) HiNgClassicTokens.ListDivider else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                                thickness = if (isNgClassic) 1.dp else 0.5.dp,
+                                                color = hiListDividerColor(MaterialTheme.colorScheme, themeState),
+                                                thickness = dividerThickness,
                                             )
                                         } else {
-                                            Spacer(Modifier.height(if (isNgClassic) 1.dp else 0.5.dp))
+                                            Spacer(Modifier.height(dividerThickness))
                                         }
                                     }
                                 }
@@ -343,6 +350,7 @@ fun ForumPane(
                 viewModel.dismissRefreshFeedback()
                 scrollToTop()
             },
+            onDismissCount = viewModel::dismissNewThreadsPill,
             statusMessage = if (refreshFeedback != null && refreshFeedback.newCount == 0) upToDateLabel else null,
             statusToken = refreshFeedback?.id ?: 0L,
             onDismissStatus = viewModel::dismissRefreshFeedback,
@@ -352,17 +360,16 @@ fun ForumPane(
                 .graphicsLayer { translationY = -topBarScrollState.collapseOffsetPx },
         )
 
-        if (sourceMatched && uiState.items.isNotEmpty()) {
-            HiFloatingRefreshButton(
-                isRefreshing = uiState.isRefreshing,
-                onRefresh = {
-                    scrollToTop()
-                    viewModel.refresh()
-                },
-                topInset = topBarExpandedHeight + 12.dp,
-                bottomInset = contentPadding.calculateBottomPadding() + 16.dp,
-            )
-        }
+        HiFloatingRefreshButton(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = {
+                scrollToTop()
+                viewModel.refresh()
+            },
+            topInset = topBarExpandedHeight + 12.dp,
+            bottomInset = contentPadding.calculateBottomPadding() + 16.dp,
+            visible = sourceMatched && uiState.items.isNotEmpty(),
+        )
 
         ForumTopBar(
             title = headerTitle,

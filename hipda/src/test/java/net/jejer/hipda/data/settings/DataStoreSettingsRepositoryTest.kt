@@ -64,9 +64,10 @@ class DataStoreSettingsRepositoryTest {
 
             // 外观与阅读
             assertEquals(ThemeMode.SYSTEM, settings.themeMode)
-            assertFalse(settings.pureBlack)
+            assertTrue(settings.pureBlack)
             assertEquals(LightBackground.NG_CLASSIC, settings.lightBackground)
             assertEquals(AppSettings.THEME_SEED_HIPDA, settings.themeSeed)
+            assertEquals(ThreadListLayout.AVATAR, settings.threadListLayout)
             assertFalse(settings.threadListZebra)
             assertEquals(2, settings.fontStep)
             assertEquals(LineSpacing.STANDARD, settings.lineSpacing)
@@ -116,6 +117,9 @@ class DataStoreSettingsRepositoryTest {
 
             repository.setThemeMode(ThemeMode.LIGHT)
             assertEquals(ThemeMode.LIGHT, awaitItem().themeMode)
+
+            repository.setPureBlack(false)
+            assertFalse(awaitItem().pureBlack)
 
             repository.setPureBlack(true)
             assertTrue(awaitItem().pureBlack)
@@ -244,7 +248,7 @@ class DataStoreSettingsRepositoryTest {
             val repo1: SettingsRepository = DataStoreSettingsRepository(createDataStore(file, scope1))
 
             repo1.setThemeMode(ThemeMode.DARK)
-            repo1.setPureBlack(true)
+            repo1.setPureBlack(false)
             repo1.setLightBackground(LightBackground.WARM_PAPER)
             repo1.setThemeSeed("emerald")
             repo1.setFontStep(3)

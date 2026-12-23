@@ -216,7 +216,11 @@ private fun ThreadListRowContent(
     val isNgClassic = themeState.isNgClassic
     val titleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic) {
         if (summary.titleColor.isNullOrBlank() && item.isVisited) {
-            if (darkTheme) cs.onSurfaceVariant.copy(alpha = 0.56f) else HiNgClassicTokens.TextVisited
+            when {
+                darkTheme -> cs.onSurfaceVariant.copy(alpha = 0.68f)
+                isNgClassic -> HiNgClassicTokens.TextVisited
+                else -> resolveThreadTitleColor(cs, isVisited = true, darkTheme = false)
+            }
         } else {
             resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
         }

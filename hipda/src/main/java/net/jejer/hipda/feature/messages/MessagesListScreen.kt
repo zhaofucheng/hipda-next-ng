@@ -121,12 +121,15 @@ fun MessagesListScreen(
                 { viewModel.refresh(target, it, forceFullLoad = true) }, onOpenLogin, skeleton = { MessagesListSkeleton(compact, listBottomPadding) },
             ) {
                 PullToRefreshBox(isRefreshing = isRefreshing, onRefresh = { viewModel.refresh(target) }, modifier = Modifier.fillMaxSize()) {
+                    val themeState = HiTheme.state
+                    val dividerColor = hiListDividerColor(MaterialTheme.colorScheme, themeState)
+                    val dividerThickness = hiListDividerThickness(themeState)
                     LazyColumn(state = tabState, modifier = Modifier.fillMaxSize(), contentPadding = listBottomPadding) {
                         if (isNotify) {
                             items(uiState.notify.entries, key = { it.key }) { item ->
                                 Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
                                     NotifyEntryRow(item, compact, referenceDate) { viewModel.onNotificationOpened(item); dispatchNotificationTarget(item, onOpenThread, onOpenUserProfile) }
-                                    HorizontalDivider(Modifier.padding(start = dividerStartIndent), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
+                                    HorizontalDivider(Modifier.padding(start = dividerStartIndent), color = dividerColor, thickness = dividerThickness)
                                 }
                             }
                         } else {
@@ -141,9 +144,9 @@ fun MessagesListScreen(
                                         { clearDialogTarget = item },
                                     )
                                     if (!isSelected && !nextIsSelected) {
-                                        HorizontalDivider(Modifier.padding(start = dividerStartIndent), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
+                                        HorizontalDivider(Modifier.padding(start = dividerStartIndent), color = dividerColor, thickness = dividerThickness)
                                     } else {
-                                        Spacer(Modifier.height(0.5.dp))
+                                        Spacer(Modifier.height(dividerThickness))
                                     }
                                 }
                             }

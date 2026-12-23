@@ -3,6 +3,7 @@ package net.jejer.hipda.data.pin
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.LightBackground
+import net.jejer.hipda.data.settings.ThreadListLayout
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
@@ -41,8 +42,10 @@ class PinnedThreadsAndNgDefaultsTest {
     @Test
     fun ngDefaults_matchRequestedDefaultsAndClassicPalette() {
         val defaults = AppSettings()
+        assertTrue(defaults.pureBlack)
         assertEquals(LightBackground.NG_CLASSIC, defaults.lightBackground)
         assertEquals(AppSettings.THEME_SEED_HIPDA, defaults.themeSeed)
+        assertEquals(ThreadListLayout.AVATAR, defaults.threadListLayout)
         assertFalse(defaults.threadListZebra)
         assertEquals(ForumSwitchStyle.SIDEBAR, defaults.forumSwitchStyle)
         assertTrue(defaults.refreshOnForumSwitch)

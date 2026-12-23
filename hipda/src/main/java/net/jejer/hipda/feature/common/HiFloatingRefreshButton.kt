@@ -46,12 +46,19 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 
 private val FLOATING_REFRESH_SIZE: Dp = 46.dp
 private val FLOATING_REFRESH_EDGE_MARGIN: Dp = 16.dp
 private const val FLOATING_REFRESH_DEFAULT_Y_RATIO: Float = 0.96f
+
+/** 跨版块与跨帖子共享的悬浮刷新球停靠位置（进程内记忆，切页/切版块不重置）。 */
+private object FloatingRefreshDockMemory {
+    var onRight by mutableStateOf(true)
+    var yRatio by mutableFloatStateOf(FLOATING_REFRESH_DEFAULT_Y_RATIO)
+}
 
 /**
  * 参照 `lucaslus/LinDo` `FloatingRefreshButton` 实现的高透可拖拽悬浮圆形刷新球：
@@ -69,18 +76,20 @@ fun HiFloatingRefreshButton(
     visible: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
-    val darkTheme = HiTheme.state.darkTheme
+    val themeState = HiTheme.state
+    val darkTheme = themeState.darkTheme
+    val pureBlack = themeState.pureBlack
     val reducedMotion = HiTheme.isReducedMotion
     val density = LocalDensity.current
     val latestOnRefresh by rememberUpdatedState(onRefresh)
     val latestRefreshing by rememberUpdatedState(isRefreshing)
     val refreshLabel = stringResource(R.string.common_action_refresh)
 
-    var onRight by remember { mutableStateOf(true) }
-    var yRatio by remember { mutableFloatStateOf(FLOATING_REFRESH_DEFAULT_Y_RATIO) }
     var isDragging by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    val onRight = FloatingRefreshDockMemory.onRight
+    val yRatio = FloatingRefreshDockMemory.yRatio
 
     val visibilityAlpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
@@ -130,8 +139,12 @@ fun HiFloatingRefreshButton(
         val posX = if (isDragging) dragX else animatedX
         val posY = if (isDragging) dragY else animatedY
 
-        val surfaceBg = cs.surfaceContainerHigh.copy(alpha = if (darkTheme) 0.56f else 0.62f)
-        val borderColor = cs.outlineVariant.copy(alpha = if (darkTheme) 0.45f else 0.65f)
+        val surfaceBg = cs.surfaceContainerHigh.copy(alpha = when {
+            pureBlack -> 0.86f
+            darkTheme -> 0.70f
+            else -> 0.68f
+        })
+        val borderColor = hiFloatingBorderColor(cs, themeState)
         val iconTint = if (isRefreshing) cs.primary else cs.onSurface.copy(alpha = 0.86f)
         val interaction = remember { MutableInteractionSource() }
 
@@ -144,11 +157,12 @@ fun HiFloatingRefreshButton(
                 .clip(CircleShape)
                 .background(surfaceBg, CircleShape)
                 .border(0.75.dp, borderColor, CircleShape)
-                .pointerInput(containerW, containerH, topPx, bottomPx) {
+                .pointerInput(visible, containerW, containerH, topPx, bottomPx) {
+                    if (!visible) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        var currentX = if (onRight) maxX else minX
-                        var currentY = minY + yRatio.coerceIn(0.05f, 1f) * (maxY - minY)
+                        var currentX = if (FloatingRefreshDockMemory.onRight) maxX else minX
+                        var currentY = minY + FloatingRefreshDockMemory.yRatio.coerceIn(0.05f, 1f) * (maxY - minY)
                         val dragStart = awaitTouchSlopOrCancellation(down.id) { change, over ->
                             change.consume()
                             isDragging = true
@@ -171,9 +185,9 @@ fun HiFloatingRefreshButton(
                                 isDragging = false
                             }
                             val midX = minX + (maxX - minX) * 0.5f
-                            onRight = currentX >= midX
+                            FloatingRefreshDockMemory.onRight = currentX >= midX
                             val spanY = (maxY - minY).coerceAtLeast(1f)
-                            yRatio = ((currentY - minY) / spanY).coerceIn(0.05f, 1f)
+                            FloatingRefreshDockMemory.yRatio = ((currentY - minY) / spanY).coerceIn(0.05f, 1f)
                         }
                     }
                 }

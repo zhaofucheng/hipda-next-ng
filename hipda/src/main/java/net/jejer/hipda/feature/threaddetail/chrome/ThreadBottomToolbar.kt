@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -54,6 +53,7 @@ import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.glass.HiGlassRegion
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
@@ -134,45 +134,45 @@ fun shareExternalHttpUrl(
 }
 
 /**
- * 参照 `lucaslus/LinDo` 设计的帖子详情右下角高透双胶囊悬浮控制栏：
+ * 参照 `lucaslus/LinDo` 设计的帖子详情右下角高透悬浮控制栏：
  * - 收起态靠右下角紧凑排布，左侧完全留白不遮挡楼层正文与作者信息：
- *   - 胶囊一（三段式楼层导航）：`[ ⤒ | 当前 / 总楼 楼 | ⤓ ]`，左翼顶楼、右翼末楼、中段点按原地展开精确跳楼/跳页条、上下拖拽快刷楼层；
- *   - 胶囊二（两键操作）：`[ ⋮ | ✎ ]`，左侧收拢收藏/本地固定/只看楼主/刷新/链接操作，右侧一键快速回复。
+ *   - 胶囊一（三段式实时液态玻璃楼层/页码导航）：`[ ⤒ | 5 / 26 楼 (或 5 楼 · 1/5 页) | ⤓ ]`，左翼顶楼、右翼末楼、中段点按原地展开精确跳楼/跳页条、上下拖拽快刷楼层或页码；
+ *   - 按钮二（独立圆形快捷回复）：`[ ✎ ]`，一键唤起快速回复（「更多」菜单已收拢至标题栏右上角 `⋮`）。
  * - 展开态切换为单块 `HiGlassRegion` + `HiGlassSurface` 承载 [InlinePageJumpBar]。
  */
 @Composable
 fun ThreadBottomToolbar(
     page: Int,
     lastPage: Int,
-    isFavorited: Boolean,
-    isAttention: Boolean,
+    @Suppress("UNUSED_PARAMETER") isFavorited: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isAttention: Boolean = false,
     glassState: HiGlassState,
     suppressBottomGlass: Boolean,
     isJumpBarExpanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onReplyClick: () -> Unit,
     onJumpToPage: (Int) -> Unit,
-    onToggleFavorite: () -> Unit,
-    onRefreshClick: () -> Unit,
-    onToggleAttention: () -> Unit,
-    onCopyLinkClick: () -> Unit,
-    onOpenInBrowserClick: () -> Unit,
-    onShareClick: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onToggleFavorite: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onRefreshClick: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onToggleAttention: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onCopyLinkClick: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenInBrowserClick: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onShareClick: () -> Unit = {},
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
     currentFloor: Int = 1,
     totalFloors: Int = currentFloor.coerceAtLeast(1),
-    isAuthorOnly: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isAuthorOnly: Boolean = false,
     isAtTop: Boolean = page <= 1 && currentFloor <= 1,
     isAtBottom: Boolean = if (lastPage > 1) page >= lastPage else currentFloor >= totalFloors.coerceAtLeast(1),
-    onToggleAuthorOnly: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onToggleAuthorOnly: () -> Unit = {},
     onJumpToFirstFloor: () -> Unit = { onJumpToPage(1) },
     onJumpToLatestReply: () -> Unit = { onJumpToPage(lastPage.coerceAtLeast(1)) },
     onJumpToFloorNumber: (Int) -> Unit = {},
     scrollController: ScrollHideBarController? = null,
-    onMoreMenuExpandedChange: (Boolean) -> Unit = {},
-    isPinned: Boolean = false,
-    onTogglePin: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onMoreMenuExpandedChange: (Boolean) -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") isPinned: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onTogglePin: (() -> Unit)? = null,
 ) {
     if (suppressBottomGlass) return
 
@@ -180,40 +180,42 @@ fun ThreadBottomToolbar(
     val safePage = page.coerceIn(1, safeLastPage)
     val safeFloor = currentFloor.coerceAtLeast(1)
     val safeTotalFloors = totalFloors.coerceAtLeast(1)
-    val hasJumpSlider = safeLastPage > 1 || safeTotalFloors > 1
-    var moreMenuExpanded by remember { mutableStateOf(false) }
+    val isMultiPage = safeLastPage > 1
+    val hasJumpSlider = isMultiPage || safeTotalFloors > 1
     var toolbarHasFocus by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val isFullyHidden by remember(scrollController) { derivedStateOf { scrollController?.isFullyHidden == true } }
-    val latestOnMoreMenuExpandedChange by rememberUpdatedState(onMoreMenuExpandedChange)
-    LaunchedEffect(isJumpBarExpanded) { if (isJumpBarExpanded) moreMenuExpanded = false }
     LaunchedEffect(isFullyHidden) { if (isFullyHidden && toolbarHasFocus) focusManager.clearFocus() }
-    DisposableEffect(moreMenuExpanded) {
-        latestOnMoreMenuExpandedChange(moreMenuExpanded)
-        onDispose { latestOnMoreMenuExpandedChange(false) }
-    }
     BackHandler(enabled = isJumpBarExpanded) { onExpandedChange(false) }
 
     val cs = MaterialTheme.colorScheme
-    val darkTheme = HiTheme.state.darkTheme
+    val themeState = HiTheme.state
+    val darkTheme = themeState.darkTheme
     val replyLabel = stringResource(R.string.thread_detail_toolbar_reply)
     val firstFloorDesc = stringResource(R.string.thread_detail_jump_first_floor)
     val latestReplyDesc = stringResource(R.string.thread_detail_jump_latest_reply)
-    val moreDesc = stringResource(R.string.thread_detail_toolbar_more)
-    val floorLabel = if (safeTotalFloors > 1) "$safeFloor / $safeTotalFloors 楼" else stringResource(R.string.common_floor_badge, safeFloor)
+    val floorLabel = when {
+        isMultiPage -> "$safeFloor 楼 · $safePage/$safeLastPage 页"
+        safeTotalFloors > 1 -> "$safeFloor / $safeTotalFloors 楼"
+        else -> stringResource(R.string.common_floor_badge, safeFloor)
+    }
     val capsuleDesc = stringResource(R.string.thread_detail_floor_capsule_description_jumpable, safeFloor)
     val tabularLabelStyle = MaterialTheme.typography.labelLarge.let { style ->
         remember(style) { style.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium) }
     }
 
-    var dragScrubFloor by remember { mutableStateOf<Int?>(null) }
+    var dragScrubValue by remember { mutableStateOf<Int?>(null) }
+    val latestIsMultiPage by rememberUpdatedState(isMultiPage)
+    val latestSafePage by rememberUpdatedState(safePage)
+    val latestSafeLastPage by rememberUpdatedState(safeLastPage)
     val latestSafeFloor by rememberUpdatedState(safeFloor)
     val latestSafeTotalFloors by rememberUpdatedState(safeTotalFloors)
+    val latestOnJumpToPage by rememberUpdatedState(onJumpToPage)
     val latestOnJumpToFloorNumber by rememberUpdatedState(onJumpToFloorNumber)
 
-    val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.86f)
-    val pillBorder = cs.outlineVariant.copy(alpha = if (darkTheme) 0.42f else 0.55f)
-    val pillDividerColor = cs.outlineVariant.copy(alpha = if (darkTheme) 0.35f else 0.50f)
+    val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.90f else 0.84f) else Color.White.copy(alpha = 0.86f)
+    val pillBorder = hiFloatingBorderColor(cs, themeState)
+    val pillDividerColor = cs.outlineVariant.copy(alpha = if (themeState.pureBlack) 0.70f else if (darkTheme) 0.58f else 0.50f)
 
     Box(modifier = modifier.fillMaxSize()) {
         if (isJumpBarExpanded) {
@@ -228,14 +230,14 @@ fun ThreadBottomToolbar(
         val effectiveBottomInset = maxOf(bottomInset, imeBottomDp)
         Box(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(bottom = effectiveBottomInset + ThreadBottomToolbarBottomGap)
                 .padding(horizontal = ToolbarHorizontalMargin),
-            contentAlignment = Alignment.BottomEnd,
+            contentAlignment = Alignment.BottomCenter,
         ) {
             HiCappedFontScale {
-                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomEnd) {
+                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                     val availableWidth = maxWidth
                     val containerWidth = availableWidth + ToolbarHorizontalMargin * 2
                     val isTwoRowJumpBar = hasJumpSlider && containerWidth < InlinePageJumpCompactBreakpoint
@@ -259,7 +261,7 @@ fun ThreadBottomToolbar(
                                     hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))
                                 ).using(null)
                         },
-                        contentAlignment = Alignment.BottomEnd,
+                        contentAlignment = Alignment.BottomCenter,
                         label = "ThreadBottomToolbarContent",
                     ) { expanded ->
                         if (expanded) {
@@ -293,10 +295,10 @@ fun ThreadBottomToolbar(
                                 }
                             }
                         } else {
-                            // 参照 LinDo 右下角紧凑高透双胶囊：[ ⤒ | 5 / 26 楼 | ⤓ ]   [ ⋮ | ✎ ]
-                            // 严格 1 个 HiGlassRegion + 1 个 HiGlassSurface（楼层主胶囊享实时液态毛玻璃，操作胶囊高透磨砂匹配，严守玻璃预算与单测拓扑）
+                            // 底部居中高透悬浮控制栏：[ ⤒ | 楼层/页码 | ⤓ ]   [ ✎ ]
+                            // 严格 1 个 HiGlassRegion + 1 个 HiGlassSurface（楼层主胶囊享实时液态毛玻璃，回复圆钮高透磨砂匹配，严守玻璃预算与单测拓扑）
                             HiGlassRegion(
-                                contentAlignment = Alignment.BottomEnd,
+                                contentAlignment = Alignment.BottomCenter,
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -336,7 +338,9 @@ fun ThreadBottomToolbar(
                                             Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
 
                                             val floorInteraction = remember { MutableInteractionSource() }
-                                            val displayFloorLabel = dragScrubFloor?.let { "$it / $safeTotalFloors 楼" } ?: floorLabel
+                                            val displayFloorLabel = dragScrubValue?.let { target ->
+                                                if (isMultiPage) "第 $target / $safeLastPage 页" else "$target / $safeTotalFloors 楼"
+                                            } ?: floorLabel
                                             Box(
                                                 modifier = Modifier
                                                     .height(ThreadBottomToolbarHeight)
@@ -345,28 +349,32 @@ fun ThreadBottomToolbar(
                                                     .pointerInput(hasJumpSlider, isFullyHidden) {
                                                         if (!hasJumpSlider || isFullyHidden) return@pointerInput
                                                         var accDy = 0f
-                                                        var startFloor = 1
+                                                        var startValue = 1
                                                         detectVerticalDragGestures(
                                                             onDragStart = {
                                                                 accDy = 0f
-                                                                startFloor = latestSafeFloor
-                                                                dragScrubFloor = startFloor
+                                                                startValue = if (latestIsMultiPage) latestSafePage else latestSafeFloor
+                                                                dragScrubValue = startValue
                                                             },
-                                                            onDragCancel = { dragScrubFloor = null },
+                                                            onDragCancel = { dragScrubValue = null },
                                                             onDragEnd = {
-                                                                val target = dragScrubFloor
-                                                                dragScrubFloor = null
-                                                                if (target != null && target != latestSafeFloor) {
-                                                                    latestOnJumpToFloorNumber(target)
+                                                                val target = dragScrubValue
+                                                                dragScrubValue = null
+                                                                if (target != null) {
+                                                                    if (latestIsMultiPage && target != latestSafePage) {
+                                                                        latestOnJumpToPage(target)
+                                                                    } else if (!latestIsMultiPage && target != latestSafeFloor) {
+                                                                        latestOnJumpToFloorNumber(target)
+                                                                    }
                                                                 }
                                                             },
                                                             onVerticalDrag = { change, dragAmount ->
                                                                 change.consume()
                                                                 accDy += dragAmount
-                                                                val total = latestSafeTotalFloors.coerceAtLeast(1)
-                                                                val stepPx = 14.dp.toPx().coerceAtLeast(12f)
-                                                                val deltaFloors = (-accDy / stepPx).roundToInt()
-                                                                dragScrubFloor = (startFloor + deltaFloors).coerceIn(1, total)
+                                                                val maxValue = if (latestIsMultiPage) latestSafeLastPage else latestSafeTotalFloors.coerceAtLeast(1)
+                                                                val stepPx = (if (latestIsMultiPage) 22.dp else 14.dp).toPx().coerceAtLeast(12f)
+                                                                val delta = (-accDy / stepPx).roundToInt()
+                                                                dragScrubValue = (startValue + delta).coerceIn(1, maxValue)
                                                             },
                                                         )
                                                     }
@@ -377,8 +385,8 @@ fun ThreadBottomToolbar(
                                             ) {
                                                 Text(
                                                     text = displayFloorLabel,
-                                                    style = if (dragScrubFloor != null) tabularLabelStyle.copy(fontWeight = FontWeight.SemiBold) else tabularLabelStyle,
-                                                    color = if (dragScrubFloor != null) cs.primary else cs.onSurface,
+                                                    style = if (dragScrubValue != null) tabularLabelStyle.copy(fontWeight = FontWeight.SemiBold) else tabularLabelStyle,
+                                                    color = if (dragScrubValue != null) cs.primary else cs.onSurface,
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     modifier = Modifier.clearAndSetSemantics {},
@@ -406,83 +414,25 @@ fun ThreadBottomToolbar(
                                         }
                                     }
 
-                                    // 胶囊二：两键紧凑操作胶囊 [ ⋮ | ✎ ]（收藏/固定/只看楼主/刷新/链接 + 一键快速回复）
-                                    Row(
+                                    // 按钮二：独立圆形紧凑快捷回复 [ ✎ ]（「更多」菜单已移至标题栏右上角）
+                                    val replyInteraction = remember { MutableInteractionSource() }
+                                    Box(
                                         modifier = Modifier
-                                            .height(ThreadBottomToolbarHeight)
+                                            .size(ThreadBottomToolbarHeight)
                                             .shadow(elevation = 4.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
+                                            .hiPressScale(replyInteraction)
                                             .clip(CircleShape)
                                             .background(pillBg, CircleShape)
                                             .border(0.75.dp, pillBorder, CircleShape)
-                                            .padding(horizontal = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .clickable(replyInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button, onClick = onReplyClick),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        val moreInteraction = remember { MutableInteractionSource() }
-                                        Box(
-                                            modifier = Modifier.size(width = 40.dp, height = ThreadBottomToolbarHeight),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .hiPressScale(moreInteraction)
-                                                    .clip(CircleShape)
-                                                    .clickable(moreInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) { moreMenuExpanded = true },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.MoreVert,
-                                                    contentDescription = moreDesc,
-                                                    tint = cs.onSurface.copy(alpha = 0.88f),
-                                                    modifier = Modifier.size(19.dp),
-                                                )
-                                                if (isFavorited || isPinned) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .padding(top = 9.dp, end = 7.dp)
-                                                            .size(5.dp)
-                                                            .clip(CircleShape)
-                                                            .background(cs.primary),
-                                                    )
-                                                }
-                                            }
-                                            ThreadMoreDropdownMenu(
-                                                expanded = moreMenuExpanded,
-                                                isAuthorOnly = isAuthorOnly,
-                                                isFavorited = isFavorited,
-                                                isAttention = isAttention,
-                                                isPinned = isPinned,
-                                                onDismiss = { moreMenuExpanded = false },
-                                                onToggleAuthorOnly = onToggleAuthorOnly,
-                                                onToggleFavorite = onToggleFavorite,
-                                                onTogglePin = onTogglePin,
-                                                onRefresh = onRefreshClick,
-                                                onToggleAttention = onToggleAttention,
-                                                onCopyLink = onCopyLinkClick,
-                                                onOpenInBrowser = onOpenInBrowserClick,
-                                                onShare = onShareClick,
-                                            )
-                                        }
-
-                                        Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
-
-                                        val replyInteraction = remember { MutableInteractionSource() }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(width = 40.dp, height = ThreadBottomToolbarHeight)
-                                                .hiPressScale(replyInteraction)
-                                                .clip(CircleShape)
-                                                .clickable(replyInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button, onClick = onReplyClick),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = replyLabel,
-                                                tint = cs.onSurface.copy(alpha = 0.88f),
-                                                modifier = Modifier.size(19.dp),
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = replyLabel,
+                                            tint = cs.onSurface.copy(alpha = 0.88f),
+                                            modifier = Modifier.size(19.dp),
+                                        )
                                     }
                                 }
                             }
@@ -492,58 +442,6 @@ fun ThreadBottomToolbar(
             }
         }
     }
-}
-
-@Composable
-private fun ThreadMoreDropdownMenu(
-    expanded: Boolean,
-    isAuthorOnly: Boolean,
-    isFavorited: Boolean,
-    isAttention: Boolean,
-    isPinned: Boolean,
-    onDismiss: () -> Unit,
-    onToggleAuthorOnly: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onTogglePin: (() -> Unit)?,
-    onRefresh: () -> Unit,
-    onToggleAttention: () -> Unit,
-    onCopyLink: () -> Unit,
-    onOpenInBrowser: () -> Unit,
-    onShare: () -> Unit,
-) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        ThreadMoreMenuItem(
-            stringResource(if (isAuthorOnly) R.string.thread_detail_action_view_all else R.string.thread_detail_action_author_only),
-        ) {
-            onDismiss()
-            onToggleAuthorOnly()
-        }
-        ThreadMoreMenuItem(
-            stringResource(if (isFavorited) R.string.thread_detail_toolbar_unfavorite else R.string.thread_detail_toolbar_favorite),
-        ) {
-            onDismiss()
-            onToggleFavorite()
-        }
-        if (onTogglePin != null) {
-            ThreadMoreMenuItem(
-                stringResource(if (isPinned) R.string.thread_detail_more_unpin else R.string.thread_detail_more_pin),
-            ) {
-                onDismiss()
-                onTogglePin()
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        ThreadMoreMenuItem(stringResource(R.string.common_action_refresh)) { onDismiss(); onRefresh() }
-        ThreadMoreMenuItem(stringResource(if (isAttention) R.string.thread_detail_more_unattention else R.string.thread_detail_more_attention)) { onDismiss(); onToggleAttention() }
-        ThreadMoreMenuItem(stringResource(R.string.thread_detail_more_copy_link)) { onDismiss(); onCopyLink() }
-        ThreadMoreMenuItem(stringResource(R.string.thread_detail_more_open_in_browser)) { onDismiss(); onOpenInBrowser() }
-        ThreadMoreMenuItem(stringResource(R.string.thread_detail_more_share)) { onDismiss(); onShare() }
-    }
-}
-
-@Composable
-private fun ThreadMoreMenuItem(label: String, onClick: () -> Unit) {
-    DropdownMenuItem(text = { Text(label, maxLines = 1) }, onClick = onClick, modifier = Modifier.heightIn(min = 48.dp))
 }
 
 private object ToolbarVectorIcons {

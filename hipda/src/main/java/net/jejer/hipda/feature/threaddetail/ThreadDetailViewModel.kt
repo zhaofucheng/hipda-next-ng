@@ -508,10 +508,19 @@ class ThreadDetailViewModel(
         readingPositionController.flushIfHydrated()
     }
 
-    /** 刷新当前页（保留当前页码与过滤态）。 */
-    fun refreshCurrentPage() {
+    /** 刷新当前页（保留当前页码、过滤态与阅读楼层锚点，失败时保留正文仅提示错误）。 */
+    fun refreshCurrentPage(restoreAnchor: ReadingPositionAnchor? = null) {
         val cur = metaState.value
         if (cur.tid.isBlank()) return
+        val anchor = restoreAnchor ?: latestObservedAnchor
+        val filterAnchor = anchor?.takeIf { !it.postId.isNullOrBlank() }?.let {
+            FilterReturnAnchor(
+                page = it.page.coerceIn(1, cur.lastPage.coerceAtLeast(1)),
+                postId = it.postId,
+                scrollOffset = it.scrollOffsetPx.coerceAtLeast(0),
+            )
+        }
+        val targetPage = (filterAnchor?.page ?: cur.page).coerceAtLeast(1)
         val snapshot = if (cur.rawFloors.isNotEmpty()) {
             ThreadRefreshSnapshot(
                 floorIds = cur.rawFloors.mapTo(HashSet(cur.rawFloors.size)) { it.postId },
@@ -521,7 +530,15 @@ class ThreadDetailViewModel(
         } else {
             null
         }
-        loadInternal(cur.page, cur.filter, AccessPriority.UserExplicit, scrollToTop = false, refreshSnapshot = snapshot)
+        loadInternal(
+            page = targetPage,
+            filter = cur.filter,
+            priority = AccessPriority.UserExplicit,
+            scrollToTop = false,
+            restoreAnchor = filterAnchor,
+            keepExistingFloorsOnError = true,
+            refreshSnapshot = snapshot,
+        )
     }
 
     fun dismissRefreshFeedback() {
@@ -1266,6 +1283,7 @@ class ThreadDetailViewModel(
         scrollToLast: Boolean = false,
         restoreAnchor: FilterReturnAnchor? = null,
         authRetryAttempted: Boolean = false,
+        keepExistingFloorsOnError: Boolean = false,
         refreshSnapshot: ThreadRefreshSnapshot? = null,
     ) {
         val targetPage = page.coerceAtLeast(1)
@@ -1273,7 +1291,7 @@ class ThreadDetailViewModel(
         launchSinglePageLoad(
             requestedPage = targetPage,
             requestedFilter = filter,
-            keepExistingFloorsOnError = false,
+            keepExistingFloorsOnError = keepExistingFloorsOnError,
             fetch = { cur -> threadDetailRepository.loadPage(cur.tid, targetPage, filter.toRepositoryFilter(), forumName = cur.forumName, priority = priority) },
             onSuccess = { cur, res ->
                 val floors = res.page.floors
@@ -1300,7 +1318,7 @@ class ThreadDetailViewModel(
             },
             onAuthRetry = {
                 if (!authRetryAttempted && authVersion != startedAuthVersion) {
-                    loadInternal(targetPage, filter, priority, scrollToTop, scrollToLast, restoreAnchor, authRetryAttempted = true, refreshSnapshot = refreshSnapshot)
+                    loadInternal(targetPage, filter, priority, scrollToTop, scrollToLast, restoreAnchor, authRetryAttempted = true, keepExistingFloorsOnError = keepExistingFloorsOnError, refreshSnapshot = refreshSnapshot)
                     true
                 } else {
                     false

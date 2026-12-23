@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.*
 
@@ -28,6 +29,7 @@ fun NewThreadsPill(
     count: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissCount: (() -> Unit)? = null,
     statusMessage: String? = null,
     statusToken: Long = 0L,
     onDismissStatus: (() -> Unit)? = null,
@@ -36,6 +38,12 @@ fun NewThreadsPill(
     val showStatus = !showNewCount && !statusMessage.isNullOrBlank()
     val visible = showNewCount || showStatus
 
+    LaunchedEffect(count, statusToken, showNewCount) {
+        if (showNewCount && onDismissCount != null) {
+            delay(3_500L)
+            onDismissCount()
+        }
+    }
     LaunchedEffect(statusToken, showStatus) {
         if (showStatus && onDismissStatus != null) {
             delay(1_800L)
@@ -51,7 +59,8 @@ fun NewThreadsPill(
         label = "ForumNewThreadsPill",
     ) {
         val cs = MaterialTheme.colorScheme
-        val darkTheme = HiTheme.state.darkTheme
+        val themeState = HiTheme.state
+        val darkTheme = themeState.darkTheme
         if (showNewCount) {
             val interaction = remember { MutableInteractionSource() }
             Surface(
@@ -68,8 +77,8 @@ fun NewThreadsPill(
                 }
             }
         } else if (!statusMessage.isNullOrBlank()) {
-            val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.90f)
-            val pillBorder = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (darkTheme) 0.40f else 0.55f))
+            val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.92f else 0.86f) else Color.White.copy(alpha = 0.90f)
+            val pillBorder = BorderStroke(0.75.dp, hiFloatingBorderColor(cs, themeState))
             Surface(
                 shape = HiShapeTokens.Full,
                 color = pillBg,

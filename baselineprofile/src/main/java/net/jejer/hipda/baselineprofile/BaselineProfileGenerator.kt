@@ -163,7 +163,7 @@ class BaselineProfileGenerator {
 
     companion object {
         private const val TAG = "BaselineProfile"
-        private const val TARGET_PACKAGE = "net.jejer.hipda.next"
+        private const val TARGET_PACKAGE = "net.jejer.hipda.ngnext"
         private const val HOST_ACTIVITY = "net.jejer.hipda.baselineprofile.BaselineProfileHostActivity"
         private const val EXTRA_FORUM_SERVER = "net.jejer.hipda.baselineprofile.EXTRA_FORUM_SERVER"
         private const val HARNESS_PACKAGE_DESCRIPTOR = "Lnet/jejer/hipda/baselineprofile/"

@@ -20,6 +20,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -45,6 +51,7 @@ import net.jejer.hipda.parser.threaddetail.ThreadPoll
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 
 internal val PostMaxContentWidth = 680.dp
 
@@ -62,6 +69,7 @@ internal fun PostFloorCard(
     modifier: Modifier = Modifier,
     onLinkClick: ((String) -> Unit)? = null,
     onJumpToFloor: ((targetPid: String, targetTid: String?) -> Unit)? = null,
+    onReplyClick: ((PostFloor) -> Unit)? = null,
     onLongPress: ((PostFloor) -> Unit)? = null,
     onWarningClick: ((PostFloor) -> Unit)? = null,
     highlightToken: Long? = null,
@@ -143,28 +151,36 @@ internal fun PostFloorCard(
                     Text(floor.timePost, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (floor.isWarned && !item.isAuthorBlocked) {
-                WarnedFloorBadge(
-                    floorNumber = floor.floor,
-                    clickable = onWarningClick != null && floor.uid.isNotBlank(),
-                    onClick = { onWarningClick?.invoke(floor) },
-                )
-            } else {
-                val floorNumberStyle = MaterialTheme.typography.labelMedium.let { style ->
-                    remember(style) { style.copy(fontFeatureSettings = "tnum") }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (onReplyClick != null && !item.isAuthorBlocked) {
+                    FloorQuickReplyButton(onClick = { onReplyClick(floor) })
                 }
-                if (isNgClassic) {
-                    Surface(shape = HiShapeTokens.Small, color = HiNgClassicTokens.FloorBadgeBackground) {
-                        Text(
-                            stringResource(R.string.common_floor_badge, floor.floor),
-                            style = floorNumberStyle,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
+                if (floor.isWarned && !item.isAuthorBlocked) {
+                    WarnedFloorBadge(
+                        floorNumber = floor.floor,
+                        clickable = onWarningClick != null && floor.uid.isNotBlank(),
+                        onClick = { onWarningClick?.invoke(floor) },
+                    )
                 } else {
-                    Text(stringResource(R.string.common_floor_badge, floor.floor), style = floorNumberStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                    val floorNumberStyle = MaterialTheme.typography.labelMedium.let { style ->
+                        remember(style) { style.copy(fontFeatureSettings = "tnum") }
+                    }
+                    if (isNgClassic) {
+                        Surface(shape = HiShapeTokens.Small, color = HiNgClassicTokens.FloorBadgeBackground) {
+                            Text(
+                                stringResource(R.string.common_floor_badge, floor.floor),
+                                style = floorNumberStyle,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    } else {
+                        Text(stringResource(R.string.common_floor_badge, floor.floor), style = floorNumberStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                    }
                 }
             }
         }
@@ -194,6 +210,47 @@ internal fun PostFloorCard(
             }
         }
     }
+}
+
+@Composable
+private fun FloorQuickReplyButton(onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val desc = stringResource(R.string.thread_detail_menu_reply)
+    Box(
+        modifier = Modifier
+            .size(width = 34.dp, height = 36.dp)
+            .hiPressScale(interaction)
+            .clip(HiShapeTokens.Full)
+            .clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = FloorReplyVectorIcon,
+            contentDescription = desc,
+            tint = cs.onSurfaceVariant.copy(alpha = 0.78f),
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
+private val FloorReplyVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("PostFloor.Reply", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(9.5f, 5f)
+            lineTo(4.5f, 9.5f)
+            lineTo(9.5f, 14f)
+            moveTo(4.5f, 9.5f)
+            horizontalLineTo(14.5f)
+            quadTo(19.5f, 9.5f, 19.5f, 14.5f)
+            verticalLineTo(18.5f)
+        }
+    }.build()
 }
 
 @Composable

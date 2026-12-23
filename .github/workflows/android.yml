@@ -153,7 +153,7 @@ jobs:
           DEBUG_BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging hipda/build/outputs/apk/debug/hipda-debug.apk)
           echo "=== aapt2 dump badging (debug) ==="
           grep -E "^package:|^sdkVersion:|^targetSdkVersion:" <<< "$DEBUG_BADGING"
-          grep -q "^package: name='net.jejer.hipda.next'" <<< "$DEBUG_BADGING"
+          grep -q "^package: name='net.jejer.hipda.ngnext'" <<< "$DEBUG_BADGING"
 
       - name: Verify update.json generator script
         run: |
@@ -282,7 +282,7 @@ jobs:
           RELEASE_BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging hipda/build/outputs/apk/release/hipda-ng-release.apk)
           echo "=== aapt2 dump badging (release) ==="
           grep -E "^package:|^sdkVersion:|^targetSdkVersion:" <<< "$RELEASE_BADGING"
-          grep -q "^package: name='net.jejer.hipda.next'" <<< "$RELEASE_BADGING"
+          grep -q "^package: name='net.jejer.hipda.ngnext'" <<< "$RELEASE_BADGING"
           echo "=== Verify Baseline Profile & shrunk emoji resources in release APK ==="
           if "$BUILD_TOOLS_DIR/aapt2" dump xmltree hipda/build/outputs/apk/release/hipda-ng-release.apk --file AndroidManifest.xml | grep -q "BaselineProfileHostActivity"; then
             echo "::error::BaselineProfileHostActivity leaked into release APK manifest!"
@@ -466,10 +466,10 @@ jobs:
             test -n "$apk_path"
             test -f "$apk_path"
 
-            adb uninstall net.jejer.hipda.next || true
+            adb uninstall net.jejer.hipda.ngnext || true
             adb logcat -c
             adb install -r "$apk_path"
-            adb shell am start -W -n net.jejer.hipda.next/net.jejer.hipda.feature.app.MainActivity
+            adb shell am start -W -n net.jejer.hipda.ngnext/net.jejer.hipda.feature.app.MainActivity
             sleep 15
 
             local log_file="smoke-artifacts/logcat-${variant}.txt"
@@ -486,17 +486,17 @@ jobs:
               failed=1
             fi
 
-            if grep -n "ANR in net\.jejer\.hipda\.next" "$log_file"; then
-              echo "ERROR [$variant]: Found ANR for net.jejer.hipda.next in logcat!"
-              grep -n -A 20 "ANR in net\.jejer\.hipda\.next" "$log_file" || true
+            if grep -n "ANR in net\.jejer\.hipda\.ngnext" "$log_file"; then
+              echo "ERROR [$variant]: Found ANR for net.jejer.hipda.ngnext in logcat!"
+              grep -n -A 20 "ANR in net\.jejer\.hipda\.ngnext" "$log_file" || true
               failed=1
             fi
 
             local pid
-            pid=$(adb shell pidof net.jejer.hipda.next | tr -d '\r' || true)
+            pid=$(adb shell pidof net.jejer.hipda.ngnext | tr -d '\r' || true)
             echo "[$variant] App PID: ${pid:-<not running>}"
             if [ -z "$pid" ]; then
-              echo "ERROR [$variant]: net.jejer.hipda.next process is not running!"
+              echo "ERROR [$variant]: net.jejer.hipda.ngnext process is not running!"
               if [ "$failed" -eq 0 ]; then
                 tail -n 100 "$log_file"
               fi

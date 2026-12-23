@@ -292,14 +292,18 @@ class NextAppHostViewModel internal constructor(
         if (destination == ShellDestination.Search) requestSearchFocus()
     }
 
-    fun selectSidebarEntry(entry: ShellSidebarEntry, layoutMode: ShellPaneLayoutMode = ShellPaneLayoutMode.CompactThreePane) {
+    fun selectSidebarEntry(
+        entry: ShellSidebarEntry,
+        layoutMode: ShellPaneLayoutMode = ShellPaneLayoutMode.CompactThreePane,
+        refreshOnReselect: Boolean = false,
+    ) {
         cancelDeepLinkResolve()
         hasMutatedState = true
         val nextSource = entry.toForumListSourceOrNull()
         if (nextSource != null) hasUserSelectedForum = true
         val current = _state.value
         if (nextSource != null && current.selectedDestination == ShellDestination.Forum && current.selectedSidebarEntry == entry) {
-            handleForumReselect(layoutMode)
+            handleForumReselect(layoutMode, forceRefresh = refreshOnReselect)
             return
         }
         updateReleasingStaleThreads { cur ->
@@ -318,9 +322,14 @@ class NextAppHostViewModel internal constructor(
         if (entry == ShellSidebarEntry.Search) requestSearchFocus()
     }
 
-    private fun handleForumReselect(layoutMode: ShellPaneLayoutMode) {
+    private fun handleForumReselect(layoutMode: ShellPaneLayoutMode, forceRefresh: Boolean = false) {
         if (!layoutMode.isThreePane && _state.value.hasDetailContent) {
             updateReleasingStaleThreads { it.clearDetailIf(true) }
+            return
+        }
+        if (forceRefresh) {
+            lastForumReselectMs = null
+            _forumReselectCommands.tryEmit(ForumReselectCommand.ScrollToTopAndRefresh)
             return
         }
         val now = clockMs()

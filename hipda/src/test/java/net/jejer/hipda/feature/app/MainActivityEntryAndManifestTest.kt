@@ -68,7 +68,7 @@ class MainActivityEntryAndManifestTest {
     @Test
     fun packageNameNamespaceAndSigning_remainUnchanged() {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("applicationId 必须保持 net.jejer.hipda.next", "net.jejer.hipda.next", context.packageName)
+        assertEquals("applicationId 必须为 net.jejer.hipda.ngnext", "net.jejer.hipda.ngnext", context.packageName)
 
         val buildGradle = File(resolveHipdaModuleDir(), "build.gradle.kts").readText()
         assertTrue(
@@ -76,8 +76,8 @@ class MainActivityEntryAndManifestTest {
             Regex("""namespace\s*=\s*"net\.jejer\.hipda"""").containsMatchIn(buildGradle),
         )
         assertTrue(
-            "applicationId 必须保持 net.jejer.hipda.next",
-            Regex("""applicationId\s*=\s*"net\.jejer\.hipda\.next"""").containsMatchIn(buildGradle),
+            "applicationId 必须为 net.jejer.hipda.ngnext",
+            Regex("""applicationId\s*=\s*"net\.jejer\.hipda\.ngnext"""").containsMatchIn(buildGradle),
         )
         assertFalse("严禁新增或修改签名配置", buildGradle.contains("signingConfigs"))
         assertFalse("严禁新增或修改 signingConfig", buildGradle.contains("signingConfig"))
@@ -244,7 +244,7 @@ class MainActivityEntryAndManifestTest {
 
         assertEquals(listOf("new_posts", "search", "sms", "favorite"), shortcuts.map { it.id })
         shortcuts.forEach { shortcut ->
-            assertEquals("快捷方式 targetPackage 必须保持 net.jejer.hipda.next", "net.jejer.hipda.next", shortcut.targetPackage)
+            assertEquals("快捷方式 targetPackage 必须为 net.jejer.hipda.ngnext", "net.jejer.hipda.ngnext", shortcut.targetPackage)
             assertEquals("快捷方式 targetClass 必须指向新版 MainActivity", MainActivity::class.java.name, shortcut.targetClass)
         }
 
