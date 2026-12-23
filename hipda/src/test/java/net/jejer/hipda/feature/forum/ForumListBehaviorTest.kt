@@ -124,7 +124,7 @@ class ForumListBehaviorTest {
     @Test
     fun vc1ContrastCalibration_all20PresetsLightDarkOled_meetWcag4_5AndClearDarkSeparation() {
         assertEquals(20, HiColorPresets.ALL.size)
-        assertEquals(4, HiLightBackground.entries.size)
+        assertEquals(5, HiLightBackground.entries.size)
         var checkedSchemes = 0
         HiColorPresets.ALL.forEach { preset ->
             val sixModes = HiLightBackground.entries.map { lightBg ->
@@ -177,7 +177,7 @@ class ForumListBehaviorTest {
                 }
             }
         }
-        assertEquals("必须覆盖 20 预设 × (4 浅色档 + 深色 + 纯黑) = 120 套配色", 120, checkedSchemes)
+        assertEquals("必须覆盖 20 预设 × (5 浅色档 + 深色 + 纯黑) = 140 套配色", 140, checkedSchemes)
     }
 
     /** 验收 4：荧光笔峰值 alpha 严守 HiGlassTokens 上限、严禁 #FFB003、叠在 TopBar 玻璃上对 onSurface 对比度 >= 4.5:1。 */

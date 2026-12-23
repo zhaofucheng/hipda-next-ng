@@ -58,5 +58,12 @@ class PinnedThreadsAndNgDefaultsTest {
         assertEquals(HiNgClassicTokens.WindowBackground, scheme.background)
         assertEquals(HiNgClassicTokens.TextPrimary, scheme.onSurface)
         assertEquals(HiNgClassicTokens.TopBarBackground, scheme.surfaceContainer)
+
+        val redScheme = hiColorSchemeFromSeed(
+            seedColor = HiColorPresets.Red.color,
+            darkTheme = false,
+            lightBackground = HiLightBackground.NG_CLASSIC,
+        )
+        assertEquals(HiColorPresets.Red.color, redScheme.primary)
     }
 }

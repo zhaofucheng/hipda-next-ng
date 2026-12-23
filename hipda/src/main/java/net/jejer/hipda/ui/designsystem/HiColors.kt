@@ -5,6 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -32,13 +33,12 @@ enum class HiLightBackground {
 object HiNgClassicTokens {
     val WindowBackground = Color(0xFFFFFFFF)
     val TopBarBackground = Color(0xFFF5F5F5)
-    val TextPrimary = Color(0xFF333333)
-    val TextSecondary = Color(0xFF757575)
+    val TextPrimary = Color(0xFF222222)
+    val TextVisited = Color(0xFF969696)
+    val TextSecondary = Color(0xFF6E6E6E)
     val BrandBlue = Color(0xFF33B6EA)
-    val BrandBlueContainer = Color(0xFFDDF4FD)
-    val OnBrandBlueContainer = Color(0xFF004F6E)
     val ListDivider = Color(0x38C0C0C0)
-    val TopBarDivider = Color(0xFFDFDFDF)
+    val TopBarDivider = Color(0xFFE0E0E0)
     val QuoteBackground = Color(0x22C0C0C0)
     val FloorBadgeBackground = Color(0x2AC0C0C0)
 }
@@ -276,6 +276,18 @@ fun hiColorSchemeFromSeed(
 
     return when {
         darkTheme && pureBlack -> base.toPureBlack()
+        !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
+            val ngPrimary = if (isAchromatic) seedColor else seedColor
+            val ngPrimaryContainer = ngPrimary.copy(alpha = 0.14f).compositeOver(Color.White)
+            val ngOnPrimaryContainer = p(20f)
+            base.toLightBackground(HiLightBackground.NG_CLASSIC).copy(
+                primary = ngPrimary,
+                onPrimary = Color.White,
+                primaryContainer = ngPrimaryContainer,
+                onPrimaryContainer = ngOnPrimaryContainer,
+                surfaceTint = ngPrimary,
+            )
+        }
         !darkTheme && lightBackground != HiLightBackground.STANDARD -> base.toLightBackground(lightBackground)
         else -> base
     }
@@ -334,26 +346,21 @@ fun ColorScheme.toPureBlack(): ColorScheme = copy(
  */
 fun ColorScheme.toLightBackground(background: HiLightBackground): ColorScheme = when (background) {
     HiLightBackground.NG_CLASSIC -> copy(
-        primary = HiNgClassicTokens.BrandBlue,
-        onPrimary = Color.White,
-        primaryContainer = HiNgClassicTokens.BrandBlueContainer,
-        onPrimaryContainer = HiNgClassicTokens.OnBrandBlueContainer,
-        surfaceTint = HiNgClassicTokens.BrandBlue,
         background = HiNgClassicTokens.WindowBackground,
         onBackground = HiNgClassicTokens.TextPrimary,
         surface = HiNgClassicTokens.WindowBackground,
         onSurface = HiNgClassicTokens.TextPrimary,
         onSurfaceVariant = HiNgClassicTokens.TextSecondary,
         surfaceBright = HiNgClassicTokens.WindowBackground,
-        surfaceDim = Color(0xFFE8E8E8),
+        surfaceDim = Color(0xFFEAEAEA),
         surfaceContainerLowest = HiNgClassicTokens.WindowBackground,
-        surfaceContainerLow = HiNgClassicTokens.TopBarBackground,
+        surfaceContainerLow = Color(0xFFFAFAFA),
         surfaceContainer = HiNgClassicTokens.TopBarBackground,
         surfaceContainerHigh = Color(0xFFEEEEEE),
-        surfaceContainerHighest = Color(0xFFE0E0E0),
+        surfaceContainerHighest = Color(0xFFE5E5E5),
         surfaceVariant = Color(0xFFEEEEEE),
         outline = Color(0xFF999999),
-        outlineVariant = Color(0xFFC0C0C0),
+        outlineVariant = Color(0xFFD8D8D8),
     )
     HiLightBackground.STANDARD -> this
     HiLightBackground.PURE_WHITE -> {

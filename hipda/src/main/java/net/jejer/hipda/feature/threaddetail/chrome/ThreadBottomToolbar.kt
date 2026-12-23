@@ -7,32 +7,25 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -43,7 +36,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,7 +44,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -63,7 +54,6 @@ import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.feedback.HiIconSwitch
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.glass.HiGlassRegion
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
@@ -72,23 +62,19 @@ import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
 import net.jejer.hipda.ui.designsystem.motion.*
 import net.jejer.hipda.ui.shell.ScrollHideBarController
 
-/** 帖子详情底部一整条液态玻璃工具条基础高度（与触控区最小高对齐）。 */
-val ThreadBottomToolbarHeight: Dp = 48.dp
+/** 帖子详情底部紧凑双胶囊高度。 */
+val ThreadBottomToolbarHeight: Dp = 44.dp
 
 /** 工具条距底部手势区/窗口底边间距。 */
-val ThreadBottomToolbarBottomGap: Dp = 8.dp
+val ThreadBottomToolbarBottomGap: Dp = 10.dp
 
-/** 供楼层 `LazyColumn` 固定预留的底部留白，不随内联楼层/跳页条展开收起、抑制底栏或 IME 弹出跳动。 */
-val ThreadBottomToolbarClearance: Dp = ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap + 8.dp
+/** 供楼层 `LazyColumn` 固定预留的底部留白，不随展开收起或 IME 弹出跳动。 */
+val ThreadBottomToolbarClearance: Dp = ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap + 10.dp
 
-private val ToolbarHorizontalMargin: Dp = 16.dp
-private val ToolbarCollapsedMaxWidth: Dp = 560.dp
-private val ToolbarInnerStartPadding: Dp = 6.dp
-private val ToolbarInnerEndPadding: Dp = 4.dp
-private val ReplySlotVisualHeight: Dp = 36.dp
-private val RightActionsWidth: Dp = ThreadBottomToolbarHeight * 2
+private val ToolbarHorizontalMargin: Dp = 14.dp
+private val PillDividerHeight: Dp = 16.dp
 
-/** 底部一体化工具条内左侧轻回复槽微底色（守 WCAG 4.5:1 对比度）。 */
+/** 保留供单测与内部调用使用的柔和槽底色计算函数。 */
 internal fun resolveReplySlotBackground(colorScheme: ColorScheme, darkTheme: Boolean): Color =
     colorScheme.onSurface.copy(alpha = if (darkTheme) 0.08f else 0.05f)
 
@@ -148,10 +134,11 @@ fun shareExternalHttpUrl(
 }
 
 /**
- * 帖子详情底部一整条液态玻璃工具条（点击当前楼层 `{N}楼` 原地展开 [InlinePageJumpBar] 呈现顶楼/最新回复/楼层或页码切换）：
- * - [suppressBottomGlass] 为 `true` 时整块卸载外层 `HiGlassRegion`（闭合 `B4-E4 ②`）；
- * - 正常态单个 `HiGlassRegion` + 单个 `HiGlassSurface`（1 个 `HiGlassMarker`、1 次 `drawBackdrop` pass），仅自身外层承载 `imePadding()`；
- * - 左区柔和内凹轻回复槽 + 当前楼层可点按钮 `{N}楼` + `收藏` + `更多`（顶部分组收纳 `只看楼主`）。
+ * 参照 `lucaslus/LinDo` 设计的帖子详情右下角高透双胶囊悬浮控制栏：
+ * - 收起态靠右下角紧凑排布，左侧完全留白不遮挡楼层正文与作者信息：
+ *   - 胶囊一（三段式楼层导航）：`[ ⤒ | 当前 / 总楼 楼 | ⤓ ]`，左翼顶楼、右翼末楼、中段点按原地展开精确跳楼/跳页条、上下拖拽快刷楼层；
+ *   - 胶囊二（两键操作）：`[ ⋮ | ✎ ]`，左侧收拢收藏/本地固定/只看楼主/刷新/链接操作，右侧一键快速回复。
+ * - 展开态切换为单块 `HiGlassRegion` + `HiGlassSurface` 承载 [InlinePageJumpBar]。
  */
 @Composable
 fun ThreadBottomToolbar(
@@ -184,11 +171,10 @@ fun ThreadBottomToolbar(
     onJumpToFloorNumber: (Int) -> Unit = {},
     scrollController: ScrollHideBarController? = null,
     onMoreMenuExpandedChange: (Boolean) -> Unit = {},
-    isRefreshing: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isRefreshing: Boolean = false,
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
 ) {
-    // 闭合 R-BATCH5 B4-E4 ②：suppressBottomGlass=true 时必须整块卸载外层 HiGlassRegion，禁止留在树上仅隐藏子内容
     if (suppressBottomGlass) return
 
     val safeLastPage = lastPage.coerceAtLeast(1)
@@ -212,31 +198,23 @@ fun ThreadBottomToolbar(
     val cs = MaterialTheme.colorScheme
     val darkTheme = HiTheme.state.darkTheme
     val replyLabel = stringResource(R.string.thread_detail_toolbar_reply)
-    val refreshDesc = stringResource(R.string.common_action_refresh)
     val firstFloorDesc = stringResource(R.string.thread_detail_jump_first_floor)
     val latestReplyDesc = stringResource(R.string.thread_detail_jump_latest_reply)
-    val favoriteDesc = stringResource(if (isFavorited) R.string.thread_detail_toolbar_unfavorite else R.string.thread_detail_toolbar_favorite)
     val moreDesc = stringResource(R.string.thread_detail_toolbar_more)
-    val floorLabel = if (safeTotalFloors > 1) "$safeFloor/$safeTotalFloors" else stringResource(R.string.common_floor_badge, safeFloor)
+    val floorLabel = if (safeTotalFloors > 1) "$safeFloor / $safeTotalFloors 楼" else stringResource(R.string.common_floor_badge, safeFloor)
     val capsuleDesc = stringResource(R.string.thread_detail_floor_capsule_description_jumpable, safeFloor)
-    val replyTextStyle = MaterialTheme.typography.labelLarge
-    val tabularLabelStyle = MaterialTheme.typography.labelLarge.let { style -> remember(style) { style.copy(fontFeatureSettings = "tnum") } }
-    val replySlotBg = remember(cs, darkTheme) { resolveReplySlotBackground(cs, darkTheme) }
+    val tabularLabelStyle = MaterialTheme.typography.labelLarge.let { style ->
+        remember(style) { style.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium) }
+    }
+
     var dragScrubFloor by remember { mutableStateOf<Int?>(null) }
     val latestSafeFloor by rememberUpdatedState(safeFloor)
     val latestSafeTotalFloors by rememberUpdatedState(safeTotalFloors)
     val latestOnJumpToFloorNumber by rememberUpdatedState(onJumpToFloorNumber)
-    val refreshSpinAngle = if (isRefreshing && !HiTheme.isReducedMotion) {
-        val transition = rememberInfiniteTransition(label = "ToolbarRefreshSpin")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(850, easing = LinearEasing), RepeatMode.Restart),
-            label = "ToolbarRefreshAngle",
-        ).value
-    } else {
-        0f
-    }
+
+    val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.86f)
+    val pillBorder = cs.outlineVariant.copy(alpha = if (darkTheme) 0.42f else 0.55f)
+    val pillDividerColor = cs.outlineVariant.copy(alpha = if (darkTheme) 0.35f else 0.50f)
 
     Box(modifier = modifier.fillMaxSize()) {
         if (isJumpBarExpanded) {
@@ -251,82 +229,52 @@ fun ThreadBottomToolbar(
         val effectiveBottomInset = maxOf(bottomInset, imeBottomDp)
         Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.BottomEnd)
                 .fillMaxWidth()
                 .padding(bottom = effectiveBottomInset + ThreadBottomToolbarBottomGap)
                 .padding(horizontal = ToolbarHorizontalMargin),
-            contentAlignment = Alignment.BottomCenter,
+            contentAlignment = Alignment.BottomEnd,
         ) {
             HiCappedFontScale {
-                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomEnd) {
                     val availableWidth = maxWidth
                     val containerWidth = availableWidth + ToolbarHorizontalMargin * 2
-                    val density = LocalDensity.current
-                    val textMeasurer = rememberTextMeasurer()
-
-                    val replyTextWidthDp = remember(replyLabel, replyTextStyle, density) {
-                        with(density) { textMeasurer.measure(replyLabel, style = replyTextStyle, maxLines = 1).size.width.toDp() }
-                    }
-                    val floorTextWidthDp = remember(floorLabel, tabularLabelStyle, density) {
-                        with(density) { textMeasurer.measure(floorLabel, style = tabularLabelStyle, maxLines = 1).size.width.toDp() }
-                    }
-
-                    val collapsedBarWidth = availableWidth.coerceAtMost(ToolbarCollapsedMaxWidth)
-                    val floorButtonWidth = (floorTextWidthDp + 20.dp).coerceAtLeast(ThreadBottomToolbarHeight)
-                    val innerHorizontalPadding = ToolbarInnerStartPadding + ToolbarInnerEndPadding
-                    val minFullReplyWidth = 18.dp + 8.dp + replyTextWidthDp + 28.dp
-                    val remainingReplyWidth = collapsedBarWidth - innerHorizontalPadding - floorButtonWidth - RightActionsWidth
-                    val isCompactReply = remainingReplyWidth < minFullReplyWidth
-
-                    val reducedMotion = HiTheme.isReducedMotion
                     val isTwoRowJumpBar = hasJumpSlider && containerWidth < InlinePageJumpCompactBreakpoint
                     val expandedJumpHeight = if (isTwoRowJumpBar) InlinePageJumpTwoRowHeight else InlinePageJumpSingleRowHeight
-                    val targetWidth = if (isJumpBarExpanded) availableWidth else collapsedBarWidth
-                    val targetHeight = if (isJumpBarExpanded) expandedJumpHeight else ThreadBottomToolbarHeight
-                    val sizeSpec = if (isJumpBarExpanded) {
-                        HiMotion.spatialDefault(Dp.VisibilityThreshold)
-                    } else {
-                        HiMotion.exit(HiMotion.spatialDefault(Dp.VisibilityThreshold))
-                    }
-                    val animatedWidth by animateDpAsState(targetWidth, sizeSpec, label = "ThreadToolbarUnifiedWidth")
-                    val animatedHeight by animateDpAsState(targetHeight, sizeSpec, label = "ThreadToolbarUnifiedHeight")
-                    val effectiveWidth = if (reducedMotion) targetWidth else animatedWidth
-                    val effectiveHeight = if (reducedMotion) targetHeight else animatedHeight
 
-                    // 整块底部工具条（收起态与展开态内联楼层/跳页条）共用单个 HiGlassRegion + 单个 HiGlassSurface（1 Marker，1 drawBackdrop pass）
-                    HiGlassRegion(
-                        modifier = Modifier.fillMaxWidth().graphicsLayer { translationY = scrollController?.hiddenOffsetPx ?: 0f },
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
-                        HiGlassSurface(
-                            state = glassState,
-                            style = HiGlassStyle.Toolbar,
-                            shape = if (isJumpBarExpanded && isTwoRowJumpBar) HiShapeTokens.Large else HiShapeTokens.Full,
-                            floating = true,
-                            modifier = Modifier.width(effectiveWidth).height(effectiveHeight),
-                        ) {
-                            AnimatedContent(
-                                targetState = isJumpBarExpanded,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .onFocusChanged { toolbarHasFocus = it.hasFocus }
-                                    .focusProperties {
-                                        val hidden = scrollController?.isFullyHidden == true
-                                        canFocus = false
-                                        onEnter = { if (hidden) cancelFocusChange() }
-                                    }
-                                    .focusGroup()
-                                    .then(if (isFullyHidden) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier),
-                                transitionSpec = {
-                                    (
-                                        hiFadeIn(HiMotion.effectsFast()) togetherWith
-                                            hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))
-                                        ).using(null)
-                                },
-                                contentAlignment = Alignment.Center,
-                                label = "ThreadBottomToolbarContent",
-                            ) { expanded ->
-                                if (expanded) {
+                    AnimatedContent(
+                        targetState = isJumpBarExpanded,
+                        modifier = Modifier
+                            .graphicsLayer { translationY = scrollController?.hiddenOffsetPx ?: 0f }
+                            .onFocusChanged { toolbarHasFocus = it.hasFocus }
+                            .focusProperties {
+                                val hidden = scrollController?.isFullyHidden == true
+                                canFocus = false
+                                onEnter = { if (hidden) cancelFocusChange() }
+                            }
+                            .focusGroup()
+                            .then(if (isFullyHidden) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier),
+                        transitionSpec = {
+                            (
+                                hiFadeIn(HiMotion.effectsFast()) togetherWith
+                                    hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))
+                                ).using(null)
+                        },
+                        contentAlignment = Alignment.BottomEnd,
+                        label = "ThreadBottomToolbarContent",
+                    ) { expanded ->
+                        if (expanded) {
+                            HiGlassRegion(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                HiGlassSurface(
+                                    state = glassState,
+                                    style = HiGlassStyle.Toolbar,
+                                    shape = if (isTwoRowJumpBar) HiShapeTokens.Large else HiShapeTokens.Full,
+                                    floating = true,
+                                    modifier = Modifier.fillMaxWidth().height(expandedJumpHeight),
+                                ) {
                                     Box(Modifier.requiredSize(availableWidth, expandedJumpHeight), contentAlignment = Alignment.Center) {
                                         InlinePageJumpBar(
                                             currentPage = safePage,
@@ -343,195 +291,190 @@ fun ThreadBottomToolbar(
                                             onJumpToFloorNumber = { targetFloor -> onExpandedChange(false); onJumpToFloorNumber(targetFloor) },
                                         )
                                     }
-                                } else {
-                                    Row(
+                                }
+                            }
+                        } else {
+                            // 参照 LinDo 右下角紧凑高透双胶囊：[ ⤒ | 5 / 26 楼 | ⤓ ]   [ ⋮ | ✎ ]
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                // 胶囊一：三段式高透楼层导航 [ ⤒ | 5 / 26 楼 | ⤓ ]
+                                Row(
+                                    modifier = Modifier
+                                        .height(ThreadBottomToolbarHeight)
+                                        .shadow(elevation = 4.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
+                                        .clip(CircleShape)
+                                        .background(pillBg, CircleShape)
+                                        .border(0.75.dp, pillBorder, CircleShape)
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val topInteraction = remember { MutableInteractionSource() }
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(start = ToolbarInnerStartPadding, end = ToolbarInnerEndPadding),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            .size(width = 36.dp, height = ThreadBottomToolbarHeight)
+                                            .hiPressScale(topInteraction)
+                                            .clip(CircleShape)
+                                            .clickable(topInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtTop, role = Role.Button, onClick = onJumpToFirstFloor),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        // 1. 参照 LinDo ReaderQuickNav 的三段式高透楼层导航胶囊 [ ⤒ | 当前/总楼 | ⤓ ]
-                                        //    左翼一键回首楼、右翼一键达末楼、中段轻点展开精确跳楼/跳页条，上下拖拽单手快刷楼层
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(ReplySlotVisualHeight)
-                                                .clip(HiShapeTokens.Full)
-                                                .background(replySlotBg),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            val topInteraction = remember { MutableInteractionSource() }
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(38.dp)
-                                                    .fillMaxHeight()
-                                                    .hiPressScale(topInteraction)
-                                                    .clip(HiShapeTokens.Full)
-                                                    .clickable(topInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtTop, role = Role.Button, onClick = onJumpToFirstFloor),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = ToolbarVectorIcons.QuickJumpToTop,
-                                                    contentDescription = firstFloorDesc,
-                                                    tint = cs.onSurface.copy(alpha = if (isAtTop) 0.32f else 0.85f),
-                                                    modifier = Modifier.size(18.dp),
+                                        Icon(
+                                            imageVector = ToolbarVectorIcons.QuickJumpToTop,
+                                            contentDescription = firstFloorDesc,
+                                            tint = cs.onSurface.copy(alpha = if (isAtTop) 0.30f else 0.85f),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+
+                                    Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
+
+                                    val floorInteraction = remember { MutableInteractionSource() }
+                                    val displayFloorLabel = dragScrubFloor?.let { "$it / $safeTotalFloors 楼" } ?: floorLabel
+                                    Box(
+                                        modifier = Modifier
+                                            .height(ThreadBottomToolbarHeight)
+                                            .hiPressScale(floorInteraction)
+                                            .clip(CircleShape)
+                                            .pointerInput(hasJumpSlider, isFullyHidden) {
+                                                if (!hasJumpSlider || isFullyHidden) return@pointerInput
+                                                var accDy = 0f
+                                                var startFloor = 1
+                                                detectVerticalDragGestures(
+                                                    onDragStart = {
+                                                        accDy = 0f
+                                                        startFloor = latestSafeFloor
+                                                        dragScrubFloor = startFloor
+                                                    },
+                                                    onDragCancel = { dragScrubFloor = null },
+                                                    onDragEnd = {
+                                                        val target = dragScrubFloor
+                                                        dragScrubFloor = null
+                                                        if (target != null && target != latestSafeFloor) {
+                                                            latestOnJumpToFloorNumber(target)
+                                                        }
+                                                    },
+                                                    onVerticalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        accDy += dragAmount
+                                                        val total = latestSafeTotalFloors.coerceAtLeast(1)
+                                                        val stepPx = 14.dp.toPx().coerceAtLeast(12f)
+                                                        val deltaFloors = (-accDy / stepPx).roundToInt()
+                                                        dragScrubFloor = (startFloor + deltaFloors).coerceIn(1, total)
+                                                    },
                                                 )
                                             }
+                                            .clickable(floorInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) { onExpandedChange(true) }
+                                            .semantics(mergeDescendants = true) { contentDescription = capsuleDesc }
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = displayFloorLabel,
+                                            style = if (dragScrubFloor != null) tabularLabelStyle.copy(fontWeight = FontWeight.SemiBold) else tabularLabelStyle,
+                                            color = if (dragScrubFloor != null) cs.primary else cs.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.clearAndSetSemantics {},
+                                        )
+                                    }
 
-                                            val floorInteraction = remember { MutableInteractionSource() }
-                                            val displayFloorLabel = dragScrubFloor?.let { "$it/$safeTotalFloors" } ?: floorLabel
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .fillMaxHeight()
-                                                    .hiPressScale(floorInteraction)
-                                                    .clip(HiShapeTokens.Full)
-                                                    .pointerInput(hasJumpSlider, isFullyHidden) {
-                                                        if (!hasJumpSlider || isFullyHidden) return@pointerInput
-                                                        var accDy = 0f
-                                                        var startFloor = 1
-                                                        detectVerticalDragGestures(
-                                                            onDragStart = {
-                                                                accDy = 0f
-                                                                startFloor = latestSafeFloor
-                                                                dragScrubFloor = startFloor
-                                                            },
-                                                            onDragCancel = { dragScrubFloor = null },
-                                                            onDragEnd = {
-                                                                val target = dragScrubFloor
-                                                                dragScrubFloor = null
-                                                                if (target != null && target != latestSafeFloor) {
-                                                                    latestOnJumpToFloorNumber(target)
-                                                                }
-                                                            },
-                                                            onVerticalDrag = { change, dragAmount ->
-                                                                change.consume()
-                                                                accDy += dragAmount
-                                                                val total = latestSafeTotalFloors.coerceAtLeast(1)
-                                                                val stepPx = 14.dp.toPx().coerceAtLeast(12f)
-                                                                val deltaFloors = (-accDy / stepPx).roundToInt()
-                                                                dragScrubFloor = (startFloor + deltaFloors).coerceIn(1, total)
-                                                            },
-                                                        )
-                                                    }
-                                                    .clickable(floorInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) { onExpandedChange(true) }
-                                                    .semantics(mergeDescendants = true) { contentDescription = capsuleDesc },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = displayFloorLabel,
-                                                    style = if (dragScrubFloor != null) tabularLabelStyle.copy(fontWeight = FontWeight.SemiBold) else tabularLabelStyle,
-                                                    color = if (dragScrubFloor != null) cs.primary else cs.onSurface,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.clearAndSetSemantics {},
-                                                )
-                                            }
+                                    Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
 
-                                            val bottomInteraction = remember { MutableInteractionSource() }
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(38.dp)
-                                                    .fillMaxHeight()
-                                                    .hiPressScale(bottomInteraction)
-                                                    .clip(HiShapeTokens.Full)
-                                                    .clickable(bottomInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtBottom, role = Role.Button, onClick = onJumpToLatestReply),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = ToolbarVectorIcons.QuickJumpToBottom,
-                                                    contentDescription = latestReplyDesc,
-                                                    tint = cs.onSurface.copy(alpha = if (isAtBottom) 0.32f else 0.85f),
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
+                                    val bottomInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 36.dp, height = ThreadBottomToolbarHeight)
+                                            .hiPressScale(bottomInteraction)
+                                            .clip(CircleShape)
+                                            .clickable(bottomInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtBottom, role = Role.Button, onClick = onJumpToLatestReply),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = ToolbarVectorIcons.QuickJumpToBottom,
+                                            contentDescription = latestReplyDesc,
+                                            tint = cs.onSurface.copy(alpha = if (isAtBottom) 0.30f else 0.85f),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
 
-                                        // 2. 快速回复独立高透按钮（对齐 LinDo 底栏快速回复动作）
-                                        val replyInteraction = remember { MutableInteractionSource() }
+                                // 胶囊二：两键紧凑操作胶囊 [ ⋮ | ✎ ]（收藏/固定/只看楼主/刷新/链接 + 一键快速回复）
+                                Row(
+                                    modifier = Modifier
+                                        .height(ThreadBottomToolbarHeight)
+                                        .shadow(elevation = 4.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
+                                        .clip(CircleShape)
+                                        .background(pillBg, CircleShape)
+                                        .border(0.75.dp, pillBorder, CircleShape)
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val moreInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier.size(width = 40.dp, height = ThreadBottomToolbarHeight),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(44.dp)
-                                                .hiPressScale(replyInteraction)
-                                                .clip(HiShapeTokens.Full)
-                                                .clickable(replyInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button, onClick = onReplyClick),
+                                                .fillMaxSize()
+                                                .hiPressScale(moreInteraction)
+                                                .clip(CircleShape)
+                                                .clickable(moreInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) { moreMenuExpanded = true },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = replyLabel,
-                                                tint = cs.primary,
-                                                modifier = Modifier.size(20.dp),
+                                                imageVector = Icons.Rounded.MoreVert,
+                                                contentDescription = moreDesc,
+                                                tint = cs.onSurface.copy(alpha = 0.88f),
+                                                modifier = Modifier.size(19.dp),
                                             )
-                                        }
-
-                                        // 3. 刷新按钮（帖子内一键刷新，加载时旋转）
-                                        val refreshInteraction = remember { MutableInteractionSource() }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .hiPressScale(refreshInteraction)
-                                                .clip(HiShapeTokens.Full)
-                                                .clickable(refreshInteraction, LocalIndication.current, enabled = !isFullyHidden && !isRefreshing, role = Role.Button, onClick = onRefreshClick),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = refreshDesc,
-                                                tint = if (isRefreshing) cs.primary else cs.onSurface,
-                                                modifier = Modifier
-                                                    .size(21.dp)
-                                                    .graphicsLayer { rotationZ = refreshSpinAngle },
-                                            )
-                                        }
-
-                                        // 4. 收藏
-                                        val favInteraction = remember { MutableInteractionSource() }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .hiPressScale(favInteraction)
-                                                .clip(HiShapeTokens.Full)
-                                                .clickable(favInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button, onClick = onToggleFavorite),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            HiIconSwitch(
-                                                target = if (isFavorited) Icons.Rounded.Star else ToolbarVectorIcons.StarOutline,
-                                                contentDescription = favoriteDesc,
-                                                tint = if (isFavorited) cs.primary else cs.onSurface,
-                                                iconSize = 21.dp,
-                                            )
-                                        }
-
-                                        // 5. 更多（只看楼主 / 本地固定帖子 / 刷新 / 关注 / 链接操作）
-                                        val moreInteraction = remember { MutableInteractionSource() }
-                                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .hiPressScale(moreInteraction)
-                                                    .clip(HiShapeTokens.Full)
-                                                    .clickable(moreInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) { moreMenuExpanded = true },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(Icons.Rounded.MoreVert, contentDescription = moreDesc, tint = cs.onSurface, modifier = Modifier.size(21.dp))
+                                            if (isFavorited || isPinned) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(top = 9.dp, end = 7.dp)
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(cs.primary),
+                                                )
                                             }
-                                            ThreadMoreDropdownMenu(
-                                                expanded = moreMenuExpanded,
-                                                isAuthorOnly = isAuthorOnly,
-                                                isAttention = isAttention,
-                                                isPinned = isPinned,
-                                                onDismiss = { moreMenuExpanded = false },
-                                                onToggleAuthorOnly = onToggleAuthorOnly,
-                                                onTogglePin = onTogglePin,
-                                                onRefresh = onRefreshClick,
-                                                onToggleAttention = onToggleAttention,
-                                                onCopyLink = onCopyLinkClick,
-                                                onOpenInBrowser = onOpenInBrowserClick,
-                                                onShare = onShareClick,
-                                            )
                                         }
+                                        ThreadMoreDropdownMenu(
+                                            expanded = moreMenuExpanded,
+                                            isAuthorOnly = isAuthorOnly,
+                                            isFavorited = isFavorited,
+                                            isAttention = isAttention,
+                                            isPinned = isPinned,
+                                            onDismiss = { moreMenuExpanded = false },
+                                            onToggleAuthorOnly = onToggleAuthorOnly,
+                                            onToggleFavorite = onToggleFavorite,
+                                            onTogglePin = onTogglePin,
+                                            onRefresh = onRefreshClick,
+                                            onToggleAttention = onToggleAttention,
+                                            onCopyLink = onCopyLinkClick,
+                                            onOpenInBrowser = onOpenInBrowserClick,
+                                            onShare = onShareClick,
+                                        )
+                                    }
+
+                                    Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
+
+                                    val replyInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 40.dp, height = ThreadBottomToolbarHeight)
+                                            .hiPressScale(replyInteraction)
+                                            .clip(CircleShape)
+                                            .clickable(replyInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button, onClick = onReplyClick),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = replyLabel,
+                                            tint = cs.onSurface.copy(alpha = 0.88f),
+                                            modifier = Modifier.size(19.dp),
+                                        )
                                     }
                                 }
                             }
@@ -547,10 +490,12 @@ fun ThreadBottomToolbar(
 private fun ThreadMoreDropdownMenu(
     expanded: Boolean,
     isAuthorOnly: Boolean,
+    isFavorited: Boolean,
     isAttention: Boolean,
     isPinned: Boolean,
     onDismiss: () -> Unit,
     onToggleAuthorOnly: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onTogglePin: (() -> Unit)?,
     onRefresh: () -> Unit,
     onToggleAttention: () -> Unit,
@@ -564,6 +509,12 @@ private fun ThreadMoreDropdownMenu(
         ) {
             onDismiss()
             onToggleAuthorOnly()
+        }
+        ThreadMoreMenuItem(
+            stringResource(if (isFavorited) R.string.thread_detail_toolbar_unfavorite else R.string.thread_detail_toolbar_favorite),
+        ) {
+            onDismiss()
+            onToggleFavorite()
         }
         if (onTogglePin != null) {
             ThreadMoreMenuItem(
@@ -607,15 +558,6 @@ private object ToolbarVectorIcons {
             moveTo(5.5f, 19.25f); lineTo(18.5f, 19.25f)
             moveTo(12f, 4.5f); lineTo(12f, 15.25f)
             moveTo(7.5f, 10.75f); lineTo(12f, 15.25f); lineTo(16.5f, 10.75f)
-        }
-    }.build()
-
-    val StarOutline: ImageVector = ImageVector.Builder(
-        name = "ThreadToolbar.StarOutline", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
-    ).apply {
-        path(stroke = strokeBrush, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(12f, 3.2f); lineTo(14.7f, 8.7f); lineTo(20.8f, 9.6f); lineTo(16.4f, 13.9f); lineTo(17.4f, 20f)
-            lineTo(12f, 17.1f); lineTo(6.6f, 20f); lineTo(7.6f, 13.9f); lineTo(3.2f, 9.6f); lineTo(9.3f, 8.7f); close()
         }
     }.build()
 }

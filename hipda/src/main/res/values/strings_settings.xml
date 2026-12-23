@@ -71,8 +71,8 @@
     <string name="settings_quiet_hours_end">结束时间</string>
 
     <!-- 网络与缓存 -->
-    <string name="settings_auto_direct_connect_title">自动直连（IPv4 优先 + DoH）</string>
-    <string name="settings_auto_direct_connect_summary">开启后优先 IPv4 并自动使用加密 DNS 兜底与读重试；关闭则使用默认网络</string>
+    <string name="settings_auto_direct_connect_title">智能直连（IPv4 优先）</string>
+    <string name="settings_auto_direct_connect_summary">默认开启：优先使用 IPv4 连接并自动加密解析域名、超时自动重试，国内访问更稳定；关闭后恢复系统默认网络</string>
     <string name="settings_forum_server_title">论坛服务器</string>
     <string name="settings_image_cache_limit_title">图片缓存上限</string>
     <string name="settings_clear_image_cache_title">清除图片缓存</string>

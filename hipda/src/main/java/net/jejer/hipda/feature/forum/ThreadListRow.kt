@@ -41,6 +41,7 @@ import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThreadListLayout
@@ -212,8 +213,13 @@ private fun ThreadListRowContent(
     } else {
         resolveThreadRowZebraBackground(cs, rowIndex, pureBlack = false, zebraEnabled = themeState.threadListZebra)
     }
-    val titleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme) {
-        resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
+    val isNgClassic = themeState.isNgClassic
+    val titleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic) {
+        if (summary.titleColor.isNullOrBlank() && item.isVisited) {
+            if (darkTheme) cs.onSurfaceVariant.copy(alpha = 0.56f) else HiNgClassicTokens.TextVisited
+        } else {
+            resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
+        }
     }
     val baseTitleStyle = if (item.isVisited) HiTheme.typography.threadTitleRead else HiTheme.typography.threadTitle
     val titleWeight = resolveThreadTitleFontWeight(item.isVisited, summary.isTitleBold)
@@ -223,7 +229,6 @@ private fun ThreadListRowContent(
     val bodySmall = MaterialTheme.typography.bodySmall
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
 
-    val isNgClassic = themeState.isNgClassic
     val inlineContent = remember(summary.isSticky, stickyLabel, cs.onSurfaceVariant, cs.primary, isNgClassic) {
         if (!summary.isSticky) emptyMap()
         else mapOf(
