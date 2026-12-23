@@ -169,8 +169,9 @@ class ImageLoadingPolicyTest {
         )
         assertEquals(
             ResolvedImageUrls(
-                displayUrl = "https://img.example.invalid/thumb.jpg",
+                displayUrl = "https://img.example.invalid/full.jpg",
                 viewerUrl = "https://img.example.invalid/full.jpg",
+                fallbackUrl = "https://img.example.invalid/thumb.jpg",
             ),
             normal,
         )

@@ -63,6 +63,8 @@ import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.designsystem.state.hiSkeleton
 
+private const val MAX_POST_IMAGE_DECODE_HEIGHT_PX: Int = 4096
+
 private sealed interface PostImageLoadState {
     data object TapToLoad : PostImageLoadState
     data class Loading(val userInitiated: Boolean) : PostImageLoadState
@@ -163,6 +165,7 @@ fun PostImageBlock(
     val resolvedUrls = remember(image.thumbUrl, image.fullUrl) { resolveImageUrls(image) }
     val displayUrl = resolvedUrls?.displayUrl
     val viewerUrl = resolvedUrls?.viewerUrl
+    val fallbackUrl = resolvedUrls?.fallbackUrl
     val verifiedViewerUrl = remember(viewerUrl) { sanitizeImageUrl(viewerUrl) }
 
     val context = LocalContext.current
@@ -197,29 +200,35 @@ fun PostImageBlock(
     }
 
     val hasMeasuredWidth = containerWidthPx > 0
-    LaunchedEffect(displayUrl, loadToken, imageLoader, hasMeasuredWidth) {
+    LaunchedEffect(displayUrl, fallbackUrl, loadToken, imageLoader, hasMeasuredWidth) {
         if (displayUrl == null || imageLoader == null || loadToken <= 0 || !hasMeasuredWidth) return@LaunchedEffect
         val widthPx = containerWidthPx
         if (widthPx <= 0) return@LaunchedEffect
         val maxDecodeHeightPx = (widthPx / ImageAspectRatioCache.MIN_ASPECT_RATIO)
             .roundToInt()
-            .coerceAtLeast(widthPx)
-        val request = ImageRequest.Builder(context)
-            .data(displayUrl)
-            .size(Dimension.Pixels(widthPx), Dimension.Pixels(maxDecodeHeightPx))
-            .scale(Scale.FIT)
-            .precision(Precision.INEXACT)
-            .build()
+            .coerceAtMost(MAX_POST_IMAGE_DECODE_HEIGHT_PX)
+            .coerceAtLeast(1)
 
-        val result = try {
-            imageLoader.execute(request)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            null
+        suspend fun executeLoad(targetUrl: String): SuccessResult? {
+            val request = ImageRequest.Builder(context)
+                .data(targetUrl)
+                .size(Dimension.Pixels(widthPx), Dimension.Pixels(maxDecodeHeightPx))
+                .scale(Scale.FIT)
+                .precision(Precision.INEXACT)
+                .build()
+            return try {
+                imageLoader.execute(request) as? SuccessResult
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
         }
 
-        if (result !is SuccessResult) {
+        val result = executeLoad(displayUrl)
+            ?: fallbackUrl?.let { executeLoad(it) }
+
+        if (result == null) {
             loadToken = -abs(loadToken)
             loadState = PostImageLoadState.Failed(canRetry = true)
             return@LaunchedEffect
@@ -319,7 +328,7 @@ fun PostImageBlock(
         modifier = containerModifier,
         shape = HiShapeTokens.Medium,
         color = cs.surfaceContainerLow,
-        border = if (loaded == null) BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.35f)) else null,
+        border = if (loaded == null) BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = if (HiTheme.state.darkTheme) 0.55f else 0.35f)) else null,
     ) {
         when (val current = loadState) {
             is PostImageLoadState.Loaded -> {
@@ -352,6 +361,7 @@ fun PostImageBlock(
                     Image(
                         painter = painter,
                         contentDescription = null,
+                        alignment = Alignment.TopCenter,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha },
                     )

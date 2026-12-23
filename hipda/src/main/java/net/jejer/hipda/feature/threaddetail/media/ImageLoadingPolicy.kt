@@ -25,20 +25,22 @@ fun sanitizeImageUrl(rawUrl: String?): String? {
     return parsed.toString()
 }
 
-/** 经白名单净化后的帖子图片地址对：`displayUrl` 优先合法缩略图，`viewerUrl` 优先合法原图。 */
+/** 经白名单净化后的帖子图片地址组：`displayUrl` 与 `viewerUrl` 均优先清晰原图（避免帖内缩略图拉伸发糊且复用看图缓存），`fallbackUrl` 在原图失败时兜底缩略图。 */
 @Immutable
 data class ResolvedImageUrls(
     val displayUrl: String,
     val viewerUrl: String,
+    val fallbackUrl: String? = null,
 )
 
-/** 解析并校验 [ContentBlock.Image] 的显示地址与看图原图地址；均不合法时返回 `null`。 */
+/** 解析并校验 [ContentBlock.Image] 的显示地址、看图原图地址与兜底缩略图地址；均不合法时返回 `null`。 */
 fun resolveImageUrls(image: ContentBlock.Image): ResolvedImageUrls? {
     val safeThumb = sanitizeImageUrl(image.thumbUrl)
     val safeFull = sanitizeImageUrl(image.fullUrl)
-    val display = safeThumb ?: safeFull ?: return null
+    val display = safeFull ?: safeThumb ?: return null
     val viewer = safeFull ?: safeThumb ?: return null
-    return ResolvedImageUrls(displayUrl = display, viewerUrl = viewer)
+    val fallback = safeThumb?.takeIf { it != display }
+    return ResolvedImageUrls(displayUrl = display, viewerUrl = viewer, fallbackUrl = fallback)
 }
 
 /** 帖子图片加载策略。 */
