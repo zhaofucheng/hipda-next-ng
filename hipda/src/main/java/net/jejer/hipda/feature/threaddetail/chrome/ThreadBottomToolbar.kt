@@ -171,7 +171,6 @@ fun ThreadBottomToolbar(
     onJumpToFloorNumber: (Int) -> Unit = {},
     scrollController: ScrollHideBarController? = null,
     onMoreMenuExpandedChange: (Boolean) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") isRefreshing: Boolean = false,
     isPinned: Boolean = false,
     onTogglePin: (() -> Unit)? = null,
 ) {

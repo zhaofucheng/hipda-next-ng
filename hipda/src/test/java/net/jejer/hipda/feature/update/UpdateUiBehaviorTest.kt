@@ -107,7 +107,7 @@ class UpdateUiBehaviorTest {
     private val sampleManifest = UpdateManifest(
         versionCode = 600,
         versionName = "0.6.0",
-        apkUrl = "https://github.com/mailwmj/hipda-next/releases/download/v0.6.0/hipda-next-v0.6.0.apk",
+        apkUrl = "https://github.com/zhaofucheng/hipda-next-ng/releases/download/v1.0/hipda-NG-next-v1.0.apk",
         sha256 = "a".repeat(64),
         size = 4_642_697L,
         notes = "1. 新增应用内检查更新与安装包校验\n2. 支持设置页手动检查更新\n3. 优化大屏分隔线连续拖动体验",
@@ -255,7 +255,7 @@ class UpdateUiBehaviorTest {
         assertEquals(3, controller.startUpdateCalls)
         onNodeWithText("前往 GitHub 下载").performClick()
         assertEquals(3, openedUrls.size)
-        assertTrue(openedUrls.all { it == "https://github.com/mailwmj/hipda-next/releases/latest" })
+        assertTrue(openedUrls.all { it == "https://github.com/zhaofucheng/hipda-next-ng/releases/latest" })
         assertEquals(5, controller.dismissCalls)
         onNodeWithText("关闭").performClick()
         assertEquals(6, controller.dismissCalls)
@@ -662,7 +662,7 @@ class UpdateUiBehaviorTest {
         assertTrue(opener.open(GITHUB_RELEASES_LATEST_URL))
         assertEquals(1, launched.size)
         assertEquals(Intent.ACTION_VIEW, launched.single().action)
-        assertEquals(Uri.parse("https://github.com/mailwmj/hipda-next/releases/latest"), launched.single().data)
+        assertEquals(Uri.parse("https://github.com/zhaofucheng/hipda-next-ng/releases/latest"), launched.single().data)
 
         val dangerousSchemes = listOf(
             "javascript:alert(1)",

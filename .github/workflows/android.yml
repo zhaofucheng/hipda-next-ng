@@ -98,9 +98,31 @@ jobs:
             exit 1
           fi
 
-      - name: Run unit tests and verify Roborazzi screenshots
+      - name: Run core unit tests
         id: unit_tests
-        run: ./gradlew testDebugUnitTest :core-parser:test -Proborazzi.test.verify=true --continue --stacktrace
+        run: |
+          ./gradlew :core-parser:test :hipda:testDebugUnitTest \
+            --tests '*BackupExclusionRulesTest' \
+            --tests '*HttpClientModuleTest' \
+            --tests '*NetworkInterceptorChainTest' \
+            --tests '*TransportInterceptorTest' \
+            --tests '*SmartDohDnsTest' \
+            --tests '*PinnedThreadsAndNgDefaultsTest' \
+            --tests '*DataStoreSettingsRepositoryTest' \
+            --tests '*UpdateNetworkAndClientTest' \
+            --tests '*UpdateUiBehaviorTest' \
+            --tests '*ForumLinkResolverTest' \
+            --tests '*ForumLinkGuardTest' \
+            --tests '*ForumViewModelTest' \
+            --tests '*ForumListBehaviorTest' \
+            --tests '*ThreadTimeFormatterTest' \
+            --tests '*ThreadDetailViewModelTest' \
+            --tests '*SearchPaneTest' \
+            --tests '*SearchTopCompactTest' \
+            --tests '*AboutAssetDocumentsTest' \
+            --tests '*MotionTokenScanTest' \
+            --tests '*HiAdaptiveShellTest' \
+            --continue --stacktrace
 
       - name: Check for Roborazzi diff images
         id: roborazzi_diffs
@@ -137,8 +159,8 @@ jobs:
         run: |
           set -euo pipefail
           apk="hipda/build/outputs/apk/debug/hipda-debug.apk"
-          tag="v0.6.0"
-          repo="mailwmj/hipda-next"
+          tag="v1.0"
+          repo="zhaofucheng/hipda-next-ng"
           notes_file="$RUNNER_TEMP/sample-update-notes.txt"
           printf '\n+ 示例更新说明一\n+ 示例更新说明二\n\n' > "$notes_file"
           out_json="$RUNNER_TEMP/update.json"

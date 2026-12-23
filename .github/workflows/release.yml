@@ -69,7 +69,7 @@ jobs:
           BUILD_TOOLS_DIR=$(ls -1d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           ks="$RUNNER_TEMP/release.jks"
           echo "$KEYSTORE_B64" | base64 -d > "$ks"
-          out="hipda-next-$GITHUB_REF_NAME.apk"
+          out="hipda-NG-next-$GITHUB_REF_NAME.apk"
           "$BUILD_TOOLS_DIR/zipalign" -f -p 4 \
             hipda/build/outputs/apk/release/hipda-ng-release.apk \
             "$RUNNER_TEMP/aligned.apk"
@@ -106,5 +106,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" "$APK" update.json \
             --repo "$GITHUB_REPOSITORY" \
-            --title "HiPDA Next $GITHUB_REF_NAME" \
+            --title "hipda-NG-next $GITHUB_REF_NAME" \
             --notes-file "$RUNNER_TEMP/notes.md"

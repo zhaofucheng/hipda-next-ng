@@ -607,11 +607,12 @@ class NetworkInterceptorChainTest {
     @Test
     fun clientInterceptors_orderedAsManualRedirectThenBrowserHeaderThenAppCookieThenTransport() {
         val interceptors = client.interceptors
-        assertEquals(4, interceptors.size)
+        assertEquals(5, interceptors.size)
         assertTrue(interceptors[0] is ManualRedirectInterceptor)
         assertTrue(interceptors[1] is BrowserHeaderInterceptor)
         assertTrue(interceptors[2] is AppCookieInterceptor)
-        assertTrue(interceptors[3] is TransportInterceptor)
+        assertTrue(interceptors[3] is IdempotentGetRetryInterceptor)
+        assertTrue(interceptors[4] is TransportInterceptor)
         val defaultUa = DefaultUserAgentProvider().userAgent()
         assertEquals(DefaultUserAgentProvider.DEFAULT_DESKTOP_CHROME_UA, defaultUa)
         assertTrue(defaultUa.contains("X11; Linux x86_64"))

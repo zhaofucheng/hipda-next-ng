@@ -45,7 +45,7 @@ internal val TEST_OLDER_VC: Int = TEST_CURRENT_VC - 1
 internal val TEST_NEXT_VC: Int = TEST_CURRENT_VC + 1
 internal val TEST_NEXT_VC_2: Int = TEST_CURRENT_VC + 2
 internal val TEST_NEXT_VC_3: Int = TEST_CURRENT_VC + 3
-internal const val TEST_APK_URL: String = "https://github.com/mailwmj/hipda-next/releases/download/v0.6.0/hipda-next-v0.6.0.apk"
+internal const val TEST_APK_URL: String = "https://github.com/zhaofucheng/hipda-next-ng/releases/download/v1.0/hipda-NG-next-v1.0.apk"
 
 internal fun sha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).toByteString().hex()

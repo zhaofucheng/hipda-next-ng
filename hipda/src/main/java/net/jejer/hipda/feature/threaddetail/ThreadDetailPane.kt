@@ -1127,7 +1127,6 @@ fun ThreadDetailPane(
                     },
                     scrollController = toolbarScrollController,
                     onMoreMenuExpandedChange = { isMoreMenuExpandedState.value = it },
-                    isRefreshing = uiState.isLoading,
                     isPinned = isThreadPinned,
                     onTogglePin = {
                         val nowPinned = PinnedThreadsStore.toggle(

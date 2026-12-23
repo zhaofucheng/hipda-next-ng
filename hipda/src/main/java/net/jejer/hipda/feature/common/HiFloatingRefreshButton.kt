@@ -1,13 +1,8 @@
 package net.jejer.hipda.feature.common
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +47,7 @@ import kotlin.math.roundToInt
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.motion.HiMotion
 
 private val FLOATING_REFRESH_SIZE: Dp = 46.dp
 private val FLOATING_REFRESH_EDGE_MARGIN: Dp = 16.dp
@@ -88,7 +84,7 @@ fun HiFloatingRefreshButton(
 
     val visibilityAlpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(stiffness = 400f),
+        animationSpec = HiMotion.effectsDefault(),
         label = "FloatingRefreshAlpha",
     )
     if (visibilityAlpha <= 0.01f && !visible) return
@@ -98,10 +94,7 @@ fun HiFloatingRefreshButton(
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 850, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
+            animationSpec = HiMotion.spinnerRepeatable(),
             label = "FloatingRefreshAngle",
         ).value
     } else {
@@ -126,12 +119,12 @@ fun HiFloatingRefreshButton(
 
         val animatedX by animateFloatAsState(
             targetValue = if (isDragging) dragX else snappedX,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+            animationSpec = HiMotion.spatialSnap(),
             label = "FloatingRefreshX",
         )
         val animatedY by animateFloatAsState(
             targetValue = if (isDragging) dragY else snappedY,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+            animationSpec = HiMotion.spatialSnap(),
             label = "FloatingRefreshY",
         )
         val posX = if (isDragging) dragX else animatedX
@@ -165,15 +158,18 @@ fun HiFloatingRefreshButton(
                             dragY = currentY
                         }
                         if (dragStart != null) {
-                            drag(dragStart.id) { change ->
-                                val delta = change.positionChange()
-                                change.consume()
-                                currentX = (currentX + delta.x).coerceIn(minX, maxX)
-                                currentY = (currentY + delta.y).coerceIn(minY, maxY)
-                                dragX = currentX
-                                dragY = currentY
+                            try {
+                                drag(dragStart.id) { change ->
+                                    val delta = change.positionChange()
+                                    change.consume()
+                                    currentX = (currentX + delta.x).coerceIn(minX, maxX)
+                                    currentY = (currentY + delta.y).coerceIn(minY, maxY)
+                                    dragX = currentX
+                                    dragY = currentY
+                                }
+                            } finally {
+                                isDragging = false
                             }
-                            isDragging = false
                             val midX = minX + (maxX - minX) * 0.5f
                             onRight = currentX >= midX
                             val spanY = (maxY - minY).coerceAtLeast(1f)

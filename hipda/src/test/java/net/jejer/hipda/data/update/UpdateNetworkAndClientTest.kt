@@ -135,7 +135,7 @@ class UpdateNetworkAndClientTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun whitelist_rejectsHttpGithubUrlWithZeroRequests() = assertDirectUrlRejected("http://github.com/mailwmj/hipda-next/releases/latest/download/update.json")
+    fun whitelist_rejectsHttpGithubUrlWithZeroRequests() = assertDirectUrlRejected("http://github.com/zhaofucheng/hipda-next-ng/releases/latest/download/update.json")
 
     @Test
     fun whitelist_rejectsEvilHostWithZeroRequests() = assertDirectUrlRejected("https://evil.example/update.json")
@@ -144,10 +144,10 @@ class UpdateNetworkAndClientTest {
     fun whitelist_rejectsSuffixSpoofHostWithZeroRequests() = assertDirectUrlRejected("https://github.com.evil.example/update.json")
 
     @Test
-    fun whitelist_rejectsUserInfoUrlWithZeroRequests() = assertDirectUrlRejected("https://user@github.com/mailwmj/hipda-next/releases/latest/download/update.json")
+    fun whitelist_rejectsUserInfoUrlWithZeroRequests() = assertDirectUrlRejected("https://user@github.com/zhaofucheng/hipda-next-ng/releases/latest/download/update.json")
 
     @Test
-    fun whitelist_rejectsNonDefaultPortWithZeroRequests() = assertDirectUrlRejected("https://github.com:8443/mailwmj/hipda-next/releases/latest/download/update.json")
+    fun whitelist_rejectsNonDefaultPortWithZeroRequests() = assertDirectUrlRejected("https://github.com:8443/zhaofucheng/hipda-next-ng/releases/latest/download/update.json")
 
     @Test
     fun whitelist_rejectsBackslashParsingDifferentialUrlWithZeroRequests() = assertDirectUrlRejected("https://github.com\\@evil.example/update.json")
@@ -200,7 +200,7 @@ class UpdateNetworkAndClientTest {
     fun whitelist_rejectsSixConsecutiveRedirects() = runBlocking {
         val client = forwardingClient()
         repeat(7) { idx ->
-            server.enqueue(redirectResponse("https://github.com/mailwmj/hipda-next/hop/${idx + 1}"))
+            server.enqueue(redirectResponse("https://github.com/zhaofucheng/hipda-next-ng/hop/${idx + 1}"))
         }
         val controller = createTestController(context, client, scope)
 
@@ -284,17 +284,17 @@ class UpdateNetworkAndClientTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val origHost = request.headers["X-Orig-Host"]
                 return when (origHost to request.url.encodedPath) {
-                    "github.com" to "/mailwmj/hipda-next/releases/latest/download/update.json" ->
-                        redirectResponse("/mailwmj/hipda-next/releases/download/v0.6.0/update.json")
-                    "github.com" to "/mailwmj/hipda-next/releases/download/v0.6.0/update.json" ->
+                    "github.com" to "/zhaofucheng/hipda-next-ng/releases/latest/download/update.json" ->
+                        redirectResponse("/zhaofucheng/hipda-next-ng/releases/download/v1.0/update.json")
+                    "github.com" to "/zhaofucheng/hipda-next-ng/releases/download/v1.0/update.json" ->
                         redirectResponse("https://release-assets.githubusercontent.com/assets/update.json")
                     "release-assets.githubusercontent.com" to "/assets/update.json" ->
                         jsonResponse(manifestJsonString(versionCode = TEST_NEXT_VC, sha256 = sha, size = apkBytes.size.toLong()))
-                    "github.com" to "/mailwmj/hipda-next/releases/download/v0.6.0/hipda-next-v0.6.0.apk" ->
-                        redirectResponse("https://objects.githubusercontent.com/redirect-hop/hipda-next-v0.6.0.apk")
-                    "objects.githubusercontent.com" to "/redirect-hop/hipda-next-v0.6.0.apk" ->
-                        redirectResponse("https://release-assets.githubusercontent.com/assets/hipda-next-v0.6.0.apk")
-                    "release-assets.githubusercontent.com" to "/assets/hipda-next-v0.6.0.apk" ->
+                    "github.com" to "/zhaofucheng/hipda-next-ng/releases/download/v1.0/hipda-NG-next-v1.0.apk" ->
+                        redirectResponse("https://objects.githubusercontent.com/redirect-hop/hipda-NG-next-v1.0.apk")
+                    "objects.githubusercontent.com" to "/redirect-hop/hipda-NG-next-v1.0.apk" ->
+                        redirectResponse("https://release-assets.githubusercontent.com/assets/hipda-NG-next-v1.0.apk")
+                    "release-assets.githubusercontent.com" to "/assets/hipda-NG-next-v1.0.apk" ->
                         MockResponse.Builder().code(200).body(okio.Buffer().write(apkBytes)).build()
                     else -> MockResponse.Builder().code(404).build()
                 }
@@ -310,8 +310,8 @@ class UpdateNetworkAndClientTest {
 
         val session = TestPackageInstallerShadow.openedSessions.single()
         assertEquals(apkBytes.toList(), session.writtenBytes().toList())
-        assertTrue(origins.contains("https://github.com:443/mailwmj/hipda-next/releases/latest/download/update.json"))
-        assertTrue(origins.contains("https://release-assets.githubusercontent.com:443/assets/hipda-next-v0.6.0.apk"))
+        assertTrue(origins.contains("https://github.com:443/zhaofucheng/hipda-next-ng/releases/latest/download/update.json"))
+        assertTrue(origins.contains("https://release-assets.githubusercontent.com:443/assets/hipda-NG-next-v1.0.apk"))
     }
 
     // -------------------------------------------------------------------------

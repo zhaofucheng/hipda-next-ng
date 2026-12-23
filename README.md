@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="hipda/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="92" height="92" alt="HiPDA 图标">
+<img src="hipda/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="92" height="92" alt="hipda-NG-next 图标">
 
-<h1>HiPDA</h1>
+<h1>hipda-NG-next</h1>
 
 <p>
   面向现代 Android 设备的 <strong>HiPDA（4d4y.com）</strong> 非官方客户端<br>
@@ -10,18 +10,18 @@
 </p>
 
 <p>
-  <a href="https://github.com/mailwmj/hipda-next/releases">
-    <img src="https://img.shields.io/github/v/release/mailwmj/hipda-next?style=flat-square&logo=github&label=Release" alt="Latest Release">
+  <a href="https://github.com/zhaofucheng/hipda-next-ng/releases">
+    <img src="https://img.shields.io/github/v/release/zhaofucheng/hipda-next-ng?style=flat-square&logo=github&label=Release" alt="Latest Release">
   </a>
-  <a href="https://github.com/mailwmj/hipda-next/actions/workflows/android.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/mailwmj/hipda-next/android.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status">
+  <a href="https://github.com/zhaofucheng/hipda-next-ng/actions/workflows/android.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/zhaofucheng/hipda-next-ng/android.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status">
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Jetpack Compose & Kotlin">
 </p>
 
 <p>
-  <a href="https://github.com/mailwmj/hipda-next/releases"><strong>下载最新版 APK</strong></a>
+  <a href="https://github.com/zhaofucheng/hipda-next-ng/releases"><strong>下载最新版 APK</strong></a>
   &nbsp;·&nbsp;
   <a href="#核心特性">核心特性</a>
   &nbsp;·&nbsp;
@@ -209,7 +209,7 @@
 
 ## 下载与安装
 
-前往 **[GitHub Releases](https://github.com/mailwmj/hipda-next/releases)** 下载最新正式签名安装包（`hipda-next-v*.apk`）。
+前往 **[GitHub Releases](https://github.com/zhaofucheng/hipda-next-ng/releases)** 下载最新正式签名安装包（`hipda-NG-next-v*.apk`）。
 
 - **系统要求**：Android 8.0（API 26）及以上；实时模糊需要 Android 12+，液态边缘折射需要 Android 13+。
 - **独立包名**：使用 `net.jejer.hipda.next`，可与其他客户端并存安装，互不覆盖数据。

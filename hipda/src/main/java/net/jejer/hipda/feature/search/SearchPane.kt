@@ -187,8 +187,9 @@ internal fun SearchScreenContent(
             if (directLink != null) {
                 Column(bodyWidthModifier) {
                     val linkInt = remember { MutableInteractionSource() }
-                    val directLabel = when (directLink) {
-                        is ResolvedForumLink.Thread -> "${stringResource(R.string.search_open_link)} · #${directLink.tid}"
+                    val directLabel = when {
+                        uiState.resolvedLink != null -> stringResource(R.string.search_open_link)
+                        directLink is ResolvedForumLink.Thread -> "${stringResource(R.string.search_open_link)} · #${directLink.tid}"
                         else -> stringResource(R.string.search_open_link)
                     }
                     Row(

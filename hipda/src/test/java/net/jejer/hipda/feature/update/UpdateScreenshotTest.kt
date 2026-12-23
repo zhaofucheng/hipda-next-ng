@@ -69,7 +69,7 @@ class UpdateScreenshotTest {
     private val sampleManifest = UpdateManifest(
         versionCode = 600,
         versionName = "0.6.0",
-        apkUrl = "https://github.com/mailwmj/hipda-next/releases/download/v0.6.0/hipda-next-v0.6.0.apk",
+        apkUrl = "https://github.com/zhaofucheng/hipda-next-ng/releases/download/v1.0/hipda-NG-next-v1.0.apk",
         sha256 = "a".repeat(64),
         size = 4_864_000L,
         notes = listOf(

@@ -60,11 +60,12 @@ class HttpClientModuleTest {
             ),
         )
 
-        assertEquals(4, client.interceptors.size)
+        assertEquals(5, client.interceptors.size)
         assertTrue(client.interceptors[0] is ManualRedirectInterceptor)
         assertTrue(client.interceptors[1] is BrowserHeaderInterceptor)
         assertTrue(client.interceptors[2] is AppCookieInterceptor)
-        assertTrue(client.interceptors[3] is TransportInterceptor)
+        assertTrue(client.interceptors[3] is IdempotentGetRetryInterceptor)
+        assertTrue(client.interceptors[4] is TransportInterceptor)
         assertTrue(client.networkInterceptors.isEmpty())
         assertEquals(0, factoryCalls.get())
     }
