@@ -359,7 +359,7 @@ fun SettingsDetailPane(
                         onPickEnd = { activeDialog = SettingsDialogKind.QuietEnd },
                     )
                     SettingsGroup.NetworkAndCache -> networkAndCacheItems(
-                        uiState, { activeDialog = SettingsDialogKind.ForumServer }, { activeDialog = SettingsDialogKind.CacheLimit },
+                        uiState, viewModel, { activeDialog = SettingsDialogKind.ForumServer }, { activeDialog = SettingsDialogKind.CacheLimit },
                         onClearImageCache = { viewModel.clearImageCache { showContentSnackbar(String.format(clearedFmt, it)) } },
                         onClearWebCache = { viewModel.clearWebCache { showContentSnackbar(String.format(clearedFmt, it)) } },
                     )
@@ -402,6 +402,7 @@ private fun LazyListScope.appearanceItems(settings: AppSettings, isDynamicColorS
             SegmentedSettingBlock(
                 stringResource(R.string.settings_light_background_title),
                 listOf(
+                    LightBackground.NG_CLASSIC to stringResource(R.string.settings_light_background_ng_classic),
                     LightBackground.STANDARD to stringResource(R.string.settings_light_background_standard),
                     LightBackground.PURE_WHITE to stringResource(R.string.settings_light_background_pure_white),
                     LightBackground.WARM_PAPER to stringResource(R.string.settings_light_background_warm_paper),
@@ -543,11 +544,20 @@ private fun NotificationPermissionDeniedBanner(onOpenSettings: () -> Unit) {
 
 private fun LazyListScope.networkAndCacheItems(
     uiState: SettingsUiState,
+    vm: SettingsViewModel,
     onEditForumServer: () -> Unit,
     onPickCacheLimit: () -> Unit,
     onClearImageCache: () -> Unit,
     onClearWebCache: () -> Unit,
 ) {
+    item("auto_direct_connect") {
+        SwitchSettingRow(
+            stringResource(R.string.settings_auto_direct_connect_title),
+            stringResource(R.string.settings_auto_direct_connect_summary),
+            uiState.settings.autoDirectConnectEnabled,
+            vm::setAutoDirectConnectEnabled,
+        )
+    }
     item("forum_server") { ClickableSettingRow(stringResource(R.string.settings_forum_server_title), uiState.settings.forumServer, onClick = onEditForumServer) }
     item("image_cache_limit") { ClickableSettingRow(stringResource(R.string.settings_image_cache_limit_title), formatCacheLimitMb(uiState.settings.imageCacheLimitMb), onClick = onPickCacheLimit) }
     cacheClearRow("clear_image_cache", R.string.settings_clear_image_cache_title, uiState.isClearingImageCache, { stringResource(R.string.settings_cache_used, formatCacheSizeBytes(uiState.imageCacheSizeBytes)) }, onClearImageCache)

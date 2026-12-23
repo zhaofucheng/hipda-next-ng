@@ -92,8 +92,8 @@ private fun Char.isAsciiAlphaNum(): Boolean =
 
 /** 21 个内置版块静态元数据注册表，供侧栏、预览页与论坛页共用。 */
 object ForumMetadataRegistry {
-    /** 默认关注的 3 个版块（Discovery、Buy & Sell、Geek Talks，与 `AppSettings.DEFAULT_FOLLOWED_FORUMS` 一致）。 */
-    val DefaultFollowedForumIds: List<Int> = listOf(2, 6, 7)
+    /** 默认关注的版块（Discovery、Buy & Sell，与 `AppSettings.DEFAULT_FOLLOWED_FORUMS` 一致）。 */
+    val DefaultFollowedForumIds: List<Int> = listOf(2, 6)
 
     val BuiltInForums: List<ForumMetadata> = listOf(
         ForumMetadata(fid = 2, fullName = "Discovery", shortLabel = "D", icon = ForumVectorIcons.Compass),

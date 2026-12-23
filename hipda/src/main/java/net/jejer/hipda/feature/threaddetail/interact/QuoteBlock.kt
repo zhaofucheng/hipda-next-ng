@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.threaddetail.body.sanitizePostUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
@@ -92,7 +93,8 @@ fun QuoteBlock(
     }
     val sizeAnimModifier = if (reducedMotion) Modifier else Modifier.hiAnimateContentSize(HiMotion.spatialDefault(IntSize.VisibilityThreshold), Alignment.TopStart)
 
-    Surface(modifier = modifier.fillMaxWidth().then(sizeAnimModifier), shape = HiShapeTokens.Medium, color = cs.surfaceContainerLow) {
+    val quoteBg = if (HiTheme.state.isNgClassic) HiNgClassicTokens.QuoteBackground else cs.surfaceContainerLow
+    Surface(modifier = modifier.fillMaxWidth().then(sizeAnimModifier), shape = HiShapeTokens.Medium, color = quoteBg) {
         Column(
             modifier = Modifier.fillMaxWidth().then(cardClickModifier).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

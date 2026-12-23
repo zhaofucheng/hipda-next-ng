@@ -42,7 +42,9 @@ import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.interact.floorHighlight
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.parser.threaddetail.ThreadPoll
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 
 internal val PostMaxContentWidth = 680.dp
 
@@ -67,6 +69,7 @@ internal fun PostFloorCard(
     pollSlot: (@Composable (ThreadPoll) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isNgClassic = HiTheme.state.isNgClassic
     val floor = item.floor
     val haptic = LocalHapticFeedback.current
     val latestFloor by rememberUpdatedState(floor)
@@ -132,7 +135,7 @@ internal fun PostFloorCard(
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(floor.author, style = MaterialTheme.typography.labelLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(floor.author, style = MaterialTheme.typography.labelLarge, color = if (isNgClassic) cs.primary else cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (isOp) {
                             Text(opBadge, style = MaterialTheme.typography.labelSmall, color = cs.primary, maxLines = 1)
                         }
@@ -150,7 +153,19 @@ internal fun PostFloorCard(
                 val floorNumberStyle = MaterialTheme.typography.labelMedium.let { style ->
                     remember(style) { style.copy(fontFeatureSettings = "tnum") }
                 }
-                Text(stringResource(R.string.common_floor_badge, floor.floor), style = floorNumberStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                if (isNgClassic) {
+                    Surface(shape = HiShapeTokens.Small, color = HiNgClassicTokens.FloorBadgeBackground) {
+                        Text(
+                            stringResource(R.string.common_floor_badge, floor.floor),
+                            style = floorNumberStyle,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                } else {
+                    Text(stringResource(R.string.common_floor_badge, floor.floor), style = floorNumberStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                }
             }
         }
 

@@ -223,11 +223,12 @@ private fun ThreadListRowContent(
     val bodySmall = MaterialTheme.typography.bodySmall
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
 
-    val inlineContent = remember(summary.isSticky, stickyLabel, cs.onSurfaceVariant) {
+    val isNgClassic = themeState.isNgClassic
+    val inlineContent = remember(summary.isSticky, stickyLabel, cs.onSurfaceVariant, cs.primary, isNgClassic) {
         if (!summary.isSticky) emptyMap()
         else mapOf(
             STICKY_PIN_INLINE_ID to InlineTextContent(Placeholder(14.sp, 14.sp, PlaceholderVerticalAlign.TextCenter)) {
-                Icon(StickyPinVectorIcon, contentDescription = stickyLabel, tint = cs.onSurfaceVariant, modifier = Modifier.fillMaxSize())
+                Icon(StickyPinVectorIcon, contentDescription = stickyLabel, tint = if (isNgClassic) cs.primary else cs.onSurfaceVariant, modifier = Modifier.fillMaxSize())
             },
         )
     }
@@ -295,7 +296,20 @@ private fun ThreadListRowContent(
                 if (showInlineAvatar && trimmedAuthor.isNotEmpty()) {
                     ThreadAuthorAvatar(summary.avatarUrl, trimmedAuthor, THREAD_ROW_AVATAR_SIZE, rowBg)
                 }
-                Text(authorMetaText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (isNgClassic && trimmedAuthor.isNotEmpty()) {
+                    val ngAuthorAnnotated = remember(authorMetaText, trimmedAuthor, cs.primary, cs.onSurfaceVariant) {
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = cs.primary, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
+                            val suffix = authorMetaText.removePrefix(trimmedAuthor)
+                            if (suffix.isNotEmpty()) {
+                                withStyle(SpanStyle(color = cs.onSurfaceVariant)) { append(suffix) }
+                            }
+                        }
+                    }
+                    Text(ngAuthorAnnotated, style = bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                } else {
+                    Text(authorMetaText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
             }
             if (countText.isNotEmpty() || timeText.isNotEmpty()) {
                 val reservedLeftPx = if (authorMetaText.isEmpty()) 0 else with(LocalDensity.current) {

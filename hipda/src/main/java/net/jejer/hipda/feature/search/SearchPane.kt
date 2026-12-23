@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import net.jejer.hipda.R
+import net.jejer.hipda.data.search.ForumLinkResolver
+import net.jejer.hipda.data.search.ResolvedForumLink
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.ComposeSendCapsuleButton
 import net.jejer.hipda.feature.mine.*
@@ -179,12 +181,29 @@ internal fun SearchScreenContent(
                 }
                 HorizontalDivider(modifier = Modifier.graphicsLayer { alpha = dividerAlpha.value }, color = cs.outlineVariant.copy(alpha = 0.6f), thickness = 0.5.dp)
             }
-            if (uiState.resolvedLink != null) {
+            val directLink = remember(uiState.resolvedLink, uiState.query, uiState.forumServer) {
+                uiState.resolvedLink ?: ForumLinkResolver.resolveDirectInput(uiState.query, uiState.forumServer)
+            }
+            if (directLink != null) {
                 Column(bodyWidthModifier) {
                     val linkInt = remember { MutableInteractionSource() }
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(cs.primaryContainer.copy(alpha = 0.28f)).clickable(linkInt, hiListItemPressIndication(), onClick = onOpenResolvedLink).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val directLabel = when (directLink) {
+                        is ResolvedForumLink.Thread -> "${stringResource(R.string.search_open_link)} · #${directLink.tid}"
+                        else -> stringResource(R.string.search_open_link)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).background(cs.primaryContainer.copy(alpha = 0.28f)).clickable(linkInt, hiListItemPressIndication()) {
+                            if (uiState.resolvedLink != null) {
+                                onOpenResolvedLink()
+                            } else if (directLink is ResolvedForumLink.Thread) {
+                                onOpenThread(ThreadNavArgs(tid = directLink.tid))
+                            }
+                        }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                        Text(stringResource(R.string.search_open_link), style = MaterialTheme.typography.titleSmall, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(directLabel, style = MaterialTheme.typography.titleSmall, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
                 }

@@ -35,6 +35,7 @@ import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
@@ -292,11 +293,16 @@ fun ForumPane(
                                         onLongClick = { onOpenThread(navArgs.copy(openLastPage = true)) },
                                     )
                                     if (showDividers) {
+                                        val isNgClassic = themeState.isNgClassic
                                         val nextIsSelected = selectedTid != null && uiState.items.getOrNull(index + 1)?.tid == selectedTid
                                         if (!isSelected && !nextIsSelected) {
-                                            HorizontalDivider(Modifier.padding(start = dividerStartIndent), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
+                                            HorizontalDivider(
+                                                Modifier.padding(start = if (isNgClassic) 0.dp else dividerStartIndent),
+                                                color = if (isNgClassic) HiNgClassicTokens.ListDivider else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                                thickness = if (isNgClassic) 1.dp else 0.5.dp,
+                                            )
                                         } else {
-                                            Spacer(Modifier.height(0.5.dp))
+                                            Spacer(Modifier.height(if (isNgClassic) 1.dp else 0.5.dp))
                                         }
                                     }
                                 }
@@ -334,6 +340,18 @@ fun ForumPane(
                 .padding(top = topBarExpandedHeight + 8.dp)
                 .graphicsLayer { translationY = -topBarScrollState.collapseOffsetPx },
         )
+
+        if (sourceMatched && uiState.items.isNotEmpty()) {
+            HiFloatingRefreshButton(
+                isRefreshing = uiState.isRefreshing,
+                onRefresh = {
+                    scrollToTop()
+                    viewModel.refresh()
+                },
+                topInset = topBarExpandedHeight + 12.dp,
+                bottomInset = contentPadding.calculateBottomPadding() + 16.dp,
+            )
+        }
 
         ForumTopBar(
             title = headerTitle,

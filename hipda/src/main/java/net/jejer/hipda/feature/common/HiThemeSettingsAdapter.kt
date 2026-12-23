@@ -11,7 +11,7 @@ data class HiThemeConfig(
     val seed: HiThemeSeed,
     val fontSizeStep: HiFontSizeStep,
     val lineHeightPreset: HiLineHeightPreset,
-    val lightBackground: HiLightBackground = HiLightBackground.STANDARD,
+    val lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     val threadListLayout: HiThreadListLayout,
     val threadListZebra: Boolean,
 )
@@ -33,6 +33,7 @@ object HiThemeSettingsAdapter {
             LineSpacing.LOOSE -> HiLineHeightPreset.RELAXED
         },
         lightBackground = when (settings.lightBackground) {
+            LightBackground.NG_CLASSIC -> HiLightBackground.NG_CLASSIC
             LightBackground.STANDARD -> HiLightBackground.STANDARD
             LightBackground.PURE_WHITE -> HiLightBackground.PURE_WHITE
             LightBackground.WARM_PAPER -> HiLightBackground.WARM_PAPER

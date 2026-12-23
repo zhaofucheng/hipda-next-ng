@@ -51,6 +51,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.RootSidebarMenuButton
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
@@ -221,30 +222,32 @@ fun ForumTopBar(
 
 @Composable
 private fun ForumTopBarDivider(isScrolled: () -> Boolean, translationY: () -> Float, modifier: Modifier = Modifier) {
-    val alpha = animateFloatAsState(if (isScrolled()) 1f else 0f, HiMotion.effectsDefault(), label = "ForumTopBarDividerAlpha")
+    val isNgClassic = HiTheme.state.isNgClassic
+    val alpha = animateFloatAsState(if (isNgClassic || isScrolled()) 1f else 0f, HiMotion.effectsDefault(), label = "ForumTopBarDividerAlpha")
     HorizontalDivider(
         modifier = modifier.graphicsLayer { this.alpha = alpha.value; this.translationY = translationY() },
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-        thickness = 0.5.dp,
+        color = if (isNgClassic) HiNgClassicTokens.TopBarDivider else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        thickness = if (isNgClassic) 1.dp else 0.5.dp,
     )
 }
 
 @Composable
 private fun ForumTopBarBackground(glassState: HiGlassState?, isScrolled: () -> Boolean, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
+    val isNgClassic = HiTheme.state.isNgClassic
     val scrolled = isScrolled()
+    val restSurfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
     if (glassState != null) {
         val glassAlpha = animateFloatAsState(if (scrolled) 1f else 0f, HiMotion.effectsDefault(), label = "ForumTopBarGlassAlpha")
-        val surfaceColor = cs.surface
         Box(modifier) {
             HiGlassSurface(state = glassState, style = HiGlassStyle.TopBar, shape = RectangleShape, floating = false, modifier = Modifier.matchParentSize().graphicsLayer { alpha = glassAlpha.value }) {}
             Box(Modifier.matchParentSize().drawBehind {
                 val solidAlpha = (1f - glassAlpha.value).coerceIn(0f, 1f)
-                if (solidAlpha > 0.001f) drawRect(surfaceColor.copy(alpha = solidAlpha))
+                if (solidAlpha > 0.001f) drawRect(restSurfaceColor.copy(alpha = solidAlpha))
             })
         }
     } else {
-        val solidColor = animateColorAsState(if (scrolled) cs.surfaceContainer else cs.surface, HiMotion.effectsDefault(), label = "ForumTopBarSolidColor")
+        val solidColor = animateColorAsState(if (scrolled) cs.surfaceContainer else restSurfaceColor, HiMotion.effectsDefault(), label = "ForumTopBarSolidColor")
         Box(modifier.drawBehind { drawRect(solidColor.value) })
     }
 }

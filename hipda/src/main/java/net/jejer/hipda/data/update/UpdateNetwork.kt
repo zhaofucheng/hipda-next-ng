@@ -31,7 +31,7 @@ internal class UpdateVerificationException(message: String) : IOException(messag
 internal const val UPDATE_USER_AGENT: String = "HiPDA-Next/${BuildConfig.VERSION_NAME}"
 
 internal object UpdateNetwork {
-    const val MANIFEST_URL: String = "https://github.com/mailwmj/hipda-next/releases/latest/download/update.json"
+    const val MANIFEST_URL: String = "https://github.com/zhaofucheng/hipda-next-ng/releases/latest/download/update.json"
     const val MAX_REDIRECTS: Int = 5
     const val MAX_MANIFEST_BYTES: Long = 64L * 1024L
     const val MAX_APK_BYTES: Long = 200L * 1024L * 1024L

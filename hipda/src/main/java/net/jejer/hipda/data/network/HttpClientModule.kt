@@ -43,6 +43,7 @@ object HttpClientModule {
         transportInterceptor: TransportInterceptor,
     ): OkHttpClient =
         OkHttpClient.Builder()
+            .dns(transportInterceptor.smartDohDns)
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -51,6 +52,7 @@ object HttpClientModule {
             .addInterceptor(ManualRedirectInterceptor())
             .addInterceptor(BrowserHeaderInterceptor(userAgentProvider))
             .addInterceptor(AppCookieInterceptor(siteCookieStore))
+            .addInterceptor(IdempotentGetRetryInterceptor())
             .addInterceptor(transportInterceptor)
             .build()
 

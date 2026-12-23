@@ -57,10 +57,13 @@ data class HiThemeState(
     val darkTheme: Boolean,
     val pureBlack: Boolean,
     val seed: HiThemeSeed,
-    val lightBackground: HiLightBackground = HiLightBackground.STANDARD,
+    val lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     val threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
-    val threadListZebra: Boolean = true,
-)
+    val threadListZebra: Boolean = false,
+) {
+    val isNgClassic: Boolean
+        get() = !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC
+}
 
 val LocalHiTypographyTokens = staticCompositionLocalOf { hiTypographyTokens() }
 
@@ -69,8 +72,9 @@ val LocalHiThemeState = staticCompositionLocalOf {
         themeMode = HiThemeMode.SYSTEM,
         darkTheme = false,
         pureBlack = false,
-        seed = HiThemeSeed.Wallpaper,
-        lightBackground = HiLightBackground.STANDARD,
+        seed = HiColorPresets.Brand.toSeed(),
+        lightBackground = HiLightBackground.NG_CLASSIC,
+        threadListZebra = false,
     )
 }
 
@@ -118,14 +122,14 @@ object HiTheme {
 fun HiTheme(
     themeMode: HiThemeMode = HiThemeMode.SYSTEM,
     pureBlack: Boolean = false,
-    seed: HiThemeSeed = HiThemeSeed.Wallpaper,
+    seed: HiThemeSeed = HiColorPresets.Brand.toSeed(),
     fontSizeStep: HiFontSizeStep = HiFontSizeStep.DEFAULT,
     lineHeightPreset: HiLineHeightPreset = HiLineHeightPreset.DEFAULT,
     glassStyle: HiGlassStyle = HiGlassStyle.Navigation,
     motionDurationScale: MotionDurationScale? = null,
-    lightBackground: HiLightBackground = HiLightBackground.STANDARD,
+    lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
-    threadListZebra: Boolean = true,
+    threadListZebra: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {

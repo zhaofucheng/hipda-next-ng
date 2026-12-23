@@ -629,6 +629,8 @@ class TransportInterceptorTest {
 
     @Test
     fun createFactory_defersOnMainThread_andBuildsRealCronetInterceptorOnWorkerThread() {
+        val prevDirect = DirectConnectConfig.enabled
+        DirectConnectConfig.enabled = false
         val fakeEngine = RedirectRecordingFakeCronetEngine()
         val builder = RecordingCronetEngineBuilder(engineFactory = { fakeEngine })
         val stubAppContext = StubCronetApplicationContext(appContext, builder)
@@ -682,6 +684,7 @@ class TransportInterceptorTest {
             assertEquals(2, fakeEngine.recordedRequests.size)
             assertEquals(1, server.requestCount)
         } finally {
+            DirectConnectConfig.enabled = prevDirect
             worker.shutdownNow()
             server.close()
         }

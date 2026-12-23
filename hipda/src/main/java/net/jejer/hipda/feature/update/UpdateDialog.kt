@@ -51,7 +51,7 @@ import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.feature.settings.formatCacheSizeBytes
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 
-const val GITHUB_RELEASES_LATEST_URL: String = "https://github.com/mailwmj/hipda-next/releases/latest"
+const val GITHUB_RELEASES_LATEST_URL: String = "https://github.com/zhaofucheng/hipda-next-ng/releases/latest"
 
 /** 全局唯一的更新弹窗与安装确认页宿主，由 `NextAppRoot` 挂载。 */
 @Composable

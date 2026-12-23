@@ -13,6 +13,7 @@ enum class ThemeMode {
  * Light-mode eye-care background surface preset.
  */
 enum class LightBackground {
+    NG_CLASSIC,
     STANDARD,
     PURE_WHITE,
     WARM_PAPER,
@@ -60,10 +61,10 @@ data class AppSettings(
     // 外观与阅读
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val pureBlack: Boolean = false,
-    val lightBackground: LightBackground = LightBackground.STANDARD,
-    val themeSeed: String = THEME_SEED_WALLPAPER,
+    val lightBackground: LightBackground = LightBackground.NG_CLASSIC,
+    val themeSeed: String = THEME_SEED_HIPDA,
     val threadListLayout: ThreadListLayout = ThreadListLayout.STANDARD,
-    val threadListZebra: Boolean = true,
+    val threadListZebra: Boolean = false,
     val fontStep: Int = DEFAULT_FONT_STEP,
     val lineSpacing: LineSpacing = LineSpacing.STANDARD,
     val swipeBackEnabled: Boolean = true,
@@ -83,6 +84,7 @@ data class AppSettings(
     val silentEndMinutes: Int = DEFAULT_SILENT_END_MINUTES,
     // 网络与缓存
     val forumServer: String = DEFAULT_FORUM_SERVER,
+    val autoDirectConnectEnabled: Boolean = true,
     val imageCacheLimitMb: Int = DEFAULT_IMAGE_CACHE_LIMIT_MB,
     // 界面状态
     val paneSplitPortrait: PaneSplit = PaneSplit.DEFAULT,
@@ -96,16 +98,17 @@ data class AppSettings(
 
     companion object {
         const val THEME_SEED_WALLPAPER: String = "WALLPAPER"
+        const val THEME_SEED_HIPDA: String = "hipda"
 
         const val MIN_FONT_STEP: Int = 0
         const val MAX_FONT_STEP: Int = 9
         const val DEFAULT_FONT_STEP: Int = 2
 
         /**
-         * Legacy default followed forums: Discovery (2), Buy & Sell (6), Geek Talks (7).
-         * Source: `HiUtils.java:81-82,110` (`DEFAULT_FORUMS`) and `HiSettingsHelper.java:671`.
+         * Default followed forums: Discovery (2), Buy & Sell (6).
+         * Geek Talks (7) remains available in "Manage Forums".
          */
-        val DEFAULT_FOLLOWED_FORUMS: List<Int> = listOf(2, 6, 7)
+        val DEFAULT_FOLLOWED_FORUMS: List<Int> = listOf(2, 6)
 
         const val MIN_MINUTES_OF_DAY: Int = 0
         const val MAX_MINUTES_OF_DAY: Int = 24 * 60 - 1

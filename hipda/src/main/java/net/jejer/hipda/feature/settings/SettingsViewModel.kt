@@ -55,6 +55,7 @@ class SettingsViewModel(
     fun setSwipeBackEnabled(enabled: Boolean) = persist { settingsRepository.setSwipeBackEnabled(enabled) }
     fun setForumSwitchStyle(style: ForumSwitchStyle) = persist { settingsRepository.setForumSwitchStyle(style) }
     fun setRefreshOnForumSwitch(enabled: Boolean) = persist { settingsRepository.setRefreshOnForumSwitch(enabled) }
+    fun setAutoDirectConnectEnabled(enabled: Boolean) = persist { settingsRepository.setAutoDirectConnectEnabled(enabled) }
     fun setShowStickyThreads(show: Boolean) = persist { settingsRepository.setShowStickyThreads(show) }
     fun setTailEnabled(enabled: Boolean) = persist { settingsRepository.setTailEnabled(enabled) }
     fun setTailText(text: String) = persist { settingsRepository.setTailText(text.trim()) }

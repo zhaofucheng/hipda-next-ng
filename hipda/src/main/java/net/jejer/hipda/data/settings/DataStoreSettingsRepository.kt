@@ -22,6 +22,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
+import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.ui.shell.SHELL_MIDDLE_PANE_DRAG_MIN_WIDTH_DP
 
 internal object SettingsPreferenceKeys {
@@ -54,6 +55,7 @@ internal object SettingsPreferenceKeys {
 
     // 网络与缓存
     val FORUM_SERVER = stringPreferencesKey("forum_server")
+    val AUTO_DIRECT_CONNECT_ENABLED = booleanPreferencesKey("auto_direct_connect_enabled")
     val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
 
     // 界面状态
@@ -153,6 +155,11 @@ class DataStoreSettingsRepository(
     override suspend fun setForumServer(server: String) =
         setPreference(SettingsPreferenceKeys.FORUM_SERVER, sanitizeForumServer(server))
 
+    override suspend fun setAutoDirectConnectEnabled(enabled: Boolean) {
+        DirectConnectConfig.enabled = enabled
+        setPreference(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED, enabled)
+    }
+
     override suspend fun setImageCacheLimitMb(limitMb: Int) =
         setPreference(SettingsPreferenceKeys.IMAGE_CACHE_LIMIT_MB, sanitizeImageCacheLimitMb(limitMb))
 
@@ -207,7 +214,7 @@ class DataStoreSettingsRepository(
         lightBackground = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.LIGHT_BACKGROUND),
             entries = LightBackground.entries,
-            default = LightBackground.STANDARD,
+            default = LightBackground.NG_CLASSIC,
         ),
         themeSeed = sanitizeThemeSeed(prefs.safeString(SettingsPreferenceKeys.THEME_SEED)),
         threadListLayout = parseEnumOrDefault(
@@ -215,7 +222,7 @@ class DataStoreSettingsRepository(
             entries = ThreadListLayout.entries,
             default = ThreadListLayout.STANDARD,
         ),
-        threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: true,
+        threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: false,
         fontStep = clampFontStep(
             prefs.safeInt(SettingsPreferenceKeys.FONT_STEP) ?: AppSettings.DEFAULT_FONT_STEP,
         ),
@@ -253,6 +260,9 @@ class DataStoreSettingsRepository(
             default = AppSettings.DEFAULT_SILENT_END_MINUTES,
         ),
         forumServer = sanitizeForumServer(prefs.safeString(SettingsPreferenceKeys.FORUM_SERVER)),
+        autoDirectConnectEnabled = (prefs.safeBoolean(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED) ?: true).also {
+            DirectConnectConfig.enabled = it
+        },
         imageCacheLimitMb = sanitizeImageCacheLimitMb(
             prefs.safeInt(SettingsPreferenceKeys.IMAGE_CACHE_LIMIT_MB),
         ),
@@ -302,7 +312,7 @@ class DataStoreSettingsRepository(
         }
 
     private fun sanitizeThemeSeed(raw: String?): String =
-        raw?.trim()?.takeIf { it.isNotEmpty() } ?: AppSettings.THEME_SEED_WALLPAPER
+        raw?.trim()?.takeIf { it.isNotEmpty() } ?: AppSettings.THEME_SEED_HIPDA
 
     private fun sanitizeForumServer(raw: String?): String =
         raw?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: AppSettings.DEFAULT_FORUM_SERVER

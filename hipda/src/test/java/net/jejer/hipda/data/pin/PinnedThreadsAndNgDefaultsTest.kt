@@ -1,0 +1,62 @@
+package net.jejer.hipda.data.pin
+
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ForumSwitchStyle
+import net.jejer.hipda.data.settings.LightBackground
+import net.jejer.hipda.ui.designsystem.HiColorPresets
+import net.jejer.hipda.ui.designsystem.HiLightBackground
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
+import net.jejer.hipda.ui.designsystem.hiColorSchemeFromSeed
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class PinnedThreadsAndNgDefaultsTest {
+
+    @Before
+    fun setUp() {
+        PinnedThreadsStore.clearInMemoryForTest()
+    }
+
+    @Test
+    fun pinnedThreadsStore_togglesDeduplicatesAndCapsAtMaxItems() {
+        assertTrue(PinnedThreadsStore.toggle(PinnedThreadEntry(tid = "1001", title = "测试贴一")))
+        assertTrue(PinnedThreadsStore.isPinned("1001"))
+        assertEquals(1, PinnedThreadsStore.entries.value.size)
+
+        // Toggle again removes it.
+        assertFalse(PinnedThreadsStore.toggle(PinnedThreadEntry(tid = "1001", title = "测试贴一")))
+        assertFalse(PinnedThreadsStore.isPinned("1001"))
+
+        // Capped at MAX_ITEMS.
+        repeat(PinnedThreadsStore.MAX_ITEMS + 5) { idx ->
+            PinnedThreadsStore.toggle(PinnedThreadEntry(tid = "${2000 + idx}", title = "贴 $idx"))
+        }
+        assertEquals(PinnedThreadsStore.MAX_ITEMS, PinnedThreadsStore.entries.value.size)
+        assertEquals("${2000 + PinnedThreadsStore.MAX_ITEMS + 4}", PinnedThreadsStore.entries.value.first().tid)
+    }
+
+    @Test
+    fun ngDefaults_matchRequestedDefaultsAndClassicPalette() {
+        val defaults = AppSettings()
+        assertEquals(LightBackground.NG_CLASSIC, defaults.lightBackground)
+        assertEquals(AppSettings.THEME_SEED_HIPDA, defaults.themeSeed)
+        assertFalse(defaults.threadListZebra)
+        assertEquals(ForumSwitchStyle.SIDEBAR, defaults.forumSwitchStyle)
+        assertTrue(defaults.refreshOnForumSwitch)
+        assertTrue(defaults.autoDirectConnectEnabled)
+        assertEquals(listOf(2, 6), defaults.followedForums)
+
+        val scheme = hiColorSchemeFromSeed(
+            seedColor = HiColorPresets.Brand.color,
+            darkTheme = false,
+            lightBackground = HiLightBackground.NG_CLASSIC,
+        )
+        assertEquals(HiNgClassicTokens.BrandBlue, scheme.primary)
+        assertEquals(HiNgClassicTokens.WindowBackground, scheme.background)
+        assertEquals(HiNgClassicTokens.TextPrimary, scheme.onSurface)
+        assertEquals(HiNgClassicTokens.TopBarBackground, scheme.surfaceContainer)
+    }
+}

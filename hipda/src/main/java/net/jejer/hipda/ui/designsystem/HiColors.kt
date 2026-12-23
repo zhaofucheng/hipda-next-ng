@@ -19,12 +19,28 @@ enum class HiThemeMode {
     DARK,
 }
 
-/** 浅色模式护眼背景档位，仅重映射浅色中性表面色阶。 */
+/** 浅色模式护眼背景档位，仅重映射浅色中性表面色阶；`NG_CLASSIC` 为经典 HiPDA·NG 白蓝高层次风格。 */
 enum class HiLightBackground {
+    NG_CLASSIC,
     STANDARD,
     PURE_WHITE,
     WARM_PAPER,
     PALE_GREEN,
+}
+
+/** HiPDA·NG 经典白视觉令牌（精确对照 `GreenSkinMonster/hipda` `res/values/colors.xml`）。 */
+object HiNgClassicTokens {
+    val WindowBackground = Color(0xFFFFFFFF)
+    val TopBarBackground = Color(0xFFF5F5F5)
+    val TextPrimary = Color(0xFF333333)
+    val TextSecondary = Color(0xFF757575)
+    val BrandBlue = Color(0xFF33B6EA)
+    val BrandBlueContainer = Color(0xFFDDF4FD)
+    val OnBrandBlueContainer = Color(0xFF004F6E)
+    val ListDivider = Color(0x38C0C0C0)
+    val TopBarDivider = Color(0xFFDFDFDF)
+    val QuoteBackground = Color(0x22C0C0C0)
+    val FloorBadgeBackground = Color(0x2AC0C0C0)
 }
 
 /** 主题配色种子：Android 12+ 默认跟随壁纸，或使用预设/自定义种子色。 */
@@ -317,6 +333,28 @@ fun ColorScheme.toPureBlack(): ColorScheme = copy(
  * - `WARM_PAPER` / `PALE_GREEN` 重映射中性表面与中性前景色相，并将强调色限幅向纸面色相旋转、收敛彩度。
  */
 fun ColorScheme.toLightBackground(background: HiLightBackground): ColorScheme = when (background) {
+    HiLightBackground.NG_CLASSIC -> copy(
+        primary = HiNgClassicTokens.BrandBlue,
+        onPrimary = Color.White,
+        primaryContainer = HiNgClassicTokens.BrandBlueContainer,
+        onPrimaryContainer = HiNgClassicTokens.OnBrandBlueContainer,
+        surfaceTint = HiNgClassicTokens.BrandBlue,
+        background = HiNgClassicTokens.WindowBackground,
+        onBackground = HiNgClassicTokens.TextPrimary,
+        surface = HiNgClassicTokens.WindowBackground,
+        onSurface = HiNgClassicTokens.TextPrimary,
+        onSurfaceVariant = HiNgClassicTokens.TextSecondary,
+        surfaceBright = HiNgClassicTokens.WindowBackground,
+        surfaceDim = Color(0xFFE8E8E8),
+        surfaceContainerLowest = HiNgClassicTokens.WindowBackground,
+        surfaceContainerLow = HiNgClassicTokens.TopBarBackground,
+        surfaceContainer = HiNgClassicTokens.TopBarBackground,
+        surfaceContainerHigh = Color(0xFFEEEEEE),
+        surfaceContainerHighest = Color(0xFFE0E0E0),
+        surfaceVariant = Color(0xFFEEEEEE),
+        outline = Color(0xFF999999),
+        outlineVariant = Color(0xFFC0C0C0),
+    )
     HiLightBackground.STANDARD -> this
     HiLightBackground.PURE_WHITE -> {
         val highest = oklchTone(90f, 0f, 0f)

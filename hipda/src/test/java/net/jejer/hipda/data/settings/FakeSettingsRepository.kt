@@ -84,6 +84,9 @@ open class FakeSettingsRepository(
     override suspend fun setForumServer(server: String) =
         state.update { it.copy(forumServer = server) }
 
+    override suspend fun setAutoDirectConnectEnabled(enabled: Boolean) =
+        state.update { it.copy(autoDirectConnectEnabled = enabled) }
+
     override suspend fun setImageCacheLimitMb(limitMb: Int) =
         state.update { it.copy(imageCacheLimitMb = limitMb) }
 

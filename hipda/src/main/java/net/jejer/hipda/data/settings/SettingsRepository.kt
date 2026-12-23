@@ -42,6 +42,7 @@ interface SettingsRepository {
 
     // 网络与缓存
     suspend fun setForumServer(server: String)
+    suspend fun setAutoDirectConnectEnabled(enabled: Boolean)
     suspend fun setImageCacheLimitMb(limitMb: Int)
 
     // 界面状态

@@ -55,6 +55,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
+import net.jejer.hipda.data.network.DirectConnectConfig
+import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.feature.common.AttachmentDownloadHandler
@@ -111,6 +113,7 @@ import net.jejer.hipda.ui.designsystem.state.HiStateAction
 import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
+import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
 import net.jejer.hipda.ui.shell.ShellDestination
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
@@ -405,6 +408,13 @@ fun NextAppRoot(
         threadListZebra = themeConfig.threadListZebra,
     ) {
         SyncHiEdgeToEdge(darkTheme = HiTheme.state.darkTheme || isImageViewerOpen)
+        val appContext = LocalContext.current
+        LaunchedEffect(settings.autoDirectConnectEnabled) {
+            DirectConnectConfig.enabled = settings.autoDirectConnectEnabled
+        }
+        LaunchedEffect(appContext, account?.uid) {
+            PinnedThreadsStore.ensureInitialized(appContext, account?.uid)
+        }
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = !currentPaneLayout.isSidebar && settings.forumSwitchStyle == ForumSwitchStyle.TABS)
         CompositionLocalProvider(
             LocalHiImageLoader provides (imageLoader ?: LocalHiImageLoader.current),
@@ -413,6 +423,9 @@ fun NextAppRoot(
             LocalPostLinkDispatcher provides postLinkDispatcher,
             LocalAttachmentDownloadHandler provides attachmentDownloadHandler,
             LocalFullEditorReplyResults provides editorHost.replyResults,
+            LocalPinnedThreadOpener provides { pinnedArgs ->
+                hostViewModel.openThread(pinnedArgs)
+            },
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 // 全屏看图或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）

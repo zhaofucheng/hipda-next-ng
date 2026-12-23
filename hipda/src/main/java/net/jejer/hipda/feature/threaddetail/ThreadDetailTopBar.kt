@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
@@ -63,11 +65,12 @@ internal fun ThreadDetailTopBar(
     titleVisible: () -> Boolean = { true },
 ) {
     val cs = MaterialTheme.colorScheme
+    val isNgClassic = HiTheme.state.isNgClassic
     val glassRevealState = animateFloatAsState(if (isScrolledState.value) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarGlass")
     val showTitle = titleVisible()
     val titleAlphaState = animateFloatAsState(if (showTitle) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarTitle")
-    val surfaceColor = cs.surface
-    val dividerColor = cs.outlineVariant
+    val surfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
+    val dividerColor = if (isNgClassic) HiNgClassicTokens.TopBarDivider else cs.outlineVariant
 
     HiGlassSurface(
         state = glassState,
@@ -84,8 +87,9 @@ internal fun ThreadDetailTopBar(
                     .drawBehind {
                         val reveal = glassRevealState.value.coerceIn(0f, 1f)
                         if (reveal < 0.999f) drawRect(surfaceColor.copy(alpha = 1f - reveal))
-                        if (reveal > 0.001f) 0.5.dp.toPx().let { h ->
-                            drawRect(dividerColor.copy(alpha = dividerColor.alpha * reveal), Offset(0f, size.height - h), Size(size.width, h))
+                        val dividerAlpha = if (isNgClassic) 1f else dividerColor.alpha * reveal
+                        if (dividerAlpha > 0.001f) (if (isNgClassic) 1.dp else 0.5.dp).toPx().let { h ->
+                            drawRect(dividerColor.copy(alpha = dividerAlpha), Offset(0f, size.height - h), Size(size.width, h))
                         }
                     }
                     .windowInsetsPadding(WindowInsets.hiTopSafeBar),

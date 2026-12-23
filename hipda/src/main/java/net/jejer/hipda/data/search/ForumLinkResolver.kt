@@ -31,6 +31,30 @@ object ForumLinkResolver {
 
     private val BUILTIN_DOMAINS: List<String> = listOf("4d4y.com", "hi-pda.com")
     private val HOST_PORT_PREFIX_REGEX = Regex("""^[^/?#:]+:\d+(?:/.*)?$""")
+    private val PSEUDO_STATIC_THREAD_REGEX = Regex("""^thread-(\d+)-(\d+)-\d+\.html$""", RegexOption.IGNORE_CASE)
+    private val DIRECT_TID_INPUT_REGEX = Regex("""^(?:(?:tid\s*[:=]\s*)|#)?(\d{4,10})$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 扩展直达解析（用于搜索栏一键直达）：除完整论坛链接外，还支持直接输入帖子 ID（如 `3478046`、`tid=3478046`、`#3478046`）
+     * 或伪静态链接（如 `thread-3478046-1-1.html`）。
+     */
+    fun resolveDirectInput(
+        rawInput: String,
+        forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
+    ): ResolvedForumLink? {
+        resolve(rawInput, forumServer)?.let { return it }
+        val trimmed = rawInput.trim()
+        DIRECT_TID_INPUT_REGEX.matchEntire(trimmed)?.let { m ->
+            val tid = parsePositiveNumericId(m.groupValues[1]) ?: return null
+            return ResolvedForumLink.Thread(tid = tid, page = 1)
+        }
+        PSEUDO_STATIC_THREAD_REGEX.matchEntire(trimmed.substringAfterLast('/'))?.let { m ->
+            val tid = parsePositiveNumericId(m.groupValues[1]) ?: return null
+            val page = parsePositiveInt(m.groupValues[2]) ?: 1
+            return ResolvedForumLink.Thread(tid = tid, page = page)
+        }
+        return null
+    }
 
     fun resolve(
         rawInput: String,

@@ -20,6 +20,8 @@
     <string name="shell_sidebar_history">浏览历史</string>
     <string name="shell_sidebar_settings">设置</string>
     <string name="shell_sidebar_forums_title">版块</string>
+    <string name="shell_sidebar_pinned_title">本地固定</string>
+    <string name="shell_sidebar_unpin_cd">取消固定</string>
     <string name="shell_sidebar_manage_forums">管理版块</string>
     <string name="shell_sidebar_login">登录</string>
     <string name="shell_sidebar_account">账号</string>

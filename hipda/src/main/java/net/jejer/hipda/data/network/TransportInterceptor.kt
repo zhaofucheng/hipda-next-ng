@@ -25,6 +25,8 @@ import org.chromium.net.CronetProvider
 class TransportInterceptor internal constructor(
     private val delegateFactory: () -> Interceptor?,
     private val isMainThread: () -> Boolean = ::isAndroidMainThread,
+    private val isDirectConnectEnabled: () -> Boolean = { false },
+    internal val smartDohDns: SmartDohDns = SmartDohDns(isDirectConnectEnabled = { false }),
 ) : Interceptor {
 
     private val initLock = Any()
@@ -37,6 +39,11 @@ class TransportInterceptor internal constructor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         if (chain.call().isCanceled()) throw IOException("Canceled")
+        // 开启「自动直连（IPv4 优先 + DoH）」时，直走 OkHttp 引擎以确保 SmartDohDns 生效并规避国内 Cronet QUIC 丢包；
+        // 关闭开关时 100% 保留原有 Cronet 代理传输行为。
+        if (isDirectConnectEnabled()) {
+            return chain.proceed(chain.request())
+        }
         val transport = resolveDelegate()
         return transport?.intercept(chain) ?: chain.proceed(chain.request())
     }
@@ -60,6 +67,8 @@ class TransportInterceptor internal constructor(
             val appContext = context.applicationContext ?: context
             return TransportInterceptor(
                 delegateFactory = { createCronetEngine(appContext)?.let(::buildCronetInterceptor) },
+                isDirectConnectEnabled = { DirectConnectConfig.enabled },
+                smartDohDns = SmartDohDns.create(appContext),
             )
         }
     }

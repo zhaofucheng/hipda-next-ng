@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
@@ -77,14 +78,17 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -121,7 +125,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.jejer.hipda.R
+import net.jejer.hipda.data.pin.PinnedThreadEntry
+import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.feature.common.AccountAvatarImage
+import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -156,6 +163,9 @@ private val SidebarCollapseVectorIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+/** 侧边栏点击「本地固定」帖子时的打开回调，由 `NextAppRoot` 注入；为空时不展示固定区（保持单测零侵入）。 */
+val LocalPinnedThreadOpener = staticCompositionLocalOf<((ThreadNavArgs) -> Unit)?> { null }
 
 /** 左侧栏账号展示信息。 */
 @Immutable
@@ -431,6 +441,8 @@ private fun SidebarColumnBody(
         ForumMetadataRegistry.resolveAll(state.followedForumIds, state.forumNames)
     }
     val collapsedDisplays = remember(forums) { resolveCollapsedForumDisplays(forums) }
+    val pinnedOpener = LocalPinnedThreadOpener.current
+    val pinnedThreads = PinnedThreadsStore.entries.collectAsState().value
 
     Column(modifier = modifier.fillMaxSize()) {
         // 顶部固定区（48dp，与中/右栏顶栏水平对齐；静止无底线，滚动后渐变 surfaceContainer + 0.5dp 底线）
@@ -544,6 +556,42 @@ private fun SidebarColumnBody(
                             forum = forum,
                             selected = state.selectedEntry == ShellSidebarEntry.Forum(forum.fid),
                             onClick = { onSelectEntry(ShellSidebarEntry.Forum(forum.fid)) },
+                        )
+                    }
+                }
+                if (pinnedOpener != null && pinnedThreads.isNotEmpty()) {
+                    item(key = "pinned_divider") {
+                        Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                thickness = 0.5.dp,
+                                color = cs.outlineVariant.copy(alpha = 0.5f),
+                            )
+                        }
+                    }
+                    item(key = "pinned_header") {
+                        Text(
+                            text = stringResource(R.string.shell_sidebar_pinned_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
+                    items(items = pinnedThreads, key = { "pinned_${it.tid}" }) { pinned ->
+                        SidebarPinnedThreadRow(
+                            entry = pinned,
+                            onOpen = {
+                                pinnedOpener(
+                                    ThreadNavArgs(
+                                        tid = pinned.tid,
+                                        title = pinned.title,
+                                        fid = pinned.fid,
+                                        forumName = pinned.forumName,
+                                        author = pinned.author,
+                                    ),
+                                )
+                            },
+                            onUnpin = { PinnedThreadsStore.unpin(pinned.tid) },
                         )
                     }
                 }
@@ -1126,4 +1174,49 @@ internal fun SidebarUnreadBadge(
     modifier: Modifier = Modifier,
 ) {
     HiCountBadge(count = count, modifier = modifier, compact = compact)
+}
+
+@Composable
+private fun SidebarPinnedThreadRow(
+    entry: PinnedThreadEntry,
+    onOpen: () -> Unit,
+    onUnpin: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val rowInteraction = remember { MutableInteractionSource() }
+    val unpinInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(HiShapeTokens.Medium)
+            .clickable(rowInteraction, LocalIndication.current, role = Role.Button, onClick = onOpen)
+            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = entry.title,
+            style = MaterialTheme.typography.bodySmall,
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(HiShapeTokens.Full)
+                .clickable(unpinInteraction, LocalIndication.current, role = Role.Button, onClick = onUnpin),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.shell_sidebar_unpin_cd),
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
 }

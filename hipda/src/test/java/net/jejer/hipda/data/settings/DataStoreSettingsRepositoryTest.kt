@@ -65,14 +65,17 @@ class DataStoreSettingsRepositoryTest {
             // 外观与阅读
             assertEquals(ThemeMode.SYSTEM, settings.themeMode)
             assertFalse(settings.pureBlack)
-            assertEquals(LightBackground.STANDARD, settings.lightBackground)
-            assertEquals(AppSettings.THEME_SEED_WALLPAPER, settings.themeSeed)
+            assertEquals(LightBackground.NG_CLASSIC, settings.lightBackground)
+            assertEquals(AppSettings.THEME_SEED_HIPDA, settings.themeSeed)
+            assertFalse(settings.threadListZebra)
             assertEquals(2, settings.fontStep)
             assertEquals(LineSpacing.STANDARD, settings.lineSpacing)
             assertTrue(settings.swipeBackEnabled)
 
             // 论坛与发帖
-            assertEquals(listOf(2, 6, 7), settings.followedForums)
+            assertEquals(listOf(2, 6), settings.followedForums)
+            assertEquals(ForumSwitchStyle.SIDEBAR, settings.forumSwitchStyle)
+            assertTrue(settings.refreshOnForumSwitch)
             assertTrue(settings.showStickyThreads)
             assertEquals(emptyMap<Int, Boolean>(), settings.sortByPostTime)
             assertFalse(settings.isSortByPostTime(2))
@@ -367,7 +370,7 @@ class DataStoreSettingsRepositoryTest {
         val settings = repository.settings.first()
 
         assertEquals(ThemeMode.SYSTEM, settings.themeMode)
-        assertEquals(LightBackground.STANDARD, settings.lightBackground)
+        assertEquals(LightBackground.NG_CLASSIC, settings.lightBackground)
         assertEquals(LineSpacing.STANDARD, settings.lineSpacing)
         assertEquals(PaneSplit.DEFAULT, settings.paneSplitPortrait)
         assertEquals(PaneSplit.DEFAULT, settings.paneSplitLandscape)
@@ -456,7 +459,7 @@ class DataStoreSettingsRepositoryTest {
         val repository: SettingsRepository = DataStoreSettingsRepository(dataStore)
 
         repository.settings.test {
-            assertEquals(listOf(2, 6, 7), awaitItem().followedForums)
+            assertEquals(listOf(2, 6), awaitItem().followedForums)
 
             repository.setFollowedForums(listOf(60, 7, 2, 59, 6))
             assertEquals(listOf(60, 7, 2, 59, 6), awaitItem().followedForums)
@@ -488,7 +491,7 @@ class DataStoreSettingsRepositoryTest {
         val settings = repository.settings.first()
         assertEquals(0, settings.silentBeginMinutes)
         assertEquals(AppSettings.MAX_MINUTES_OF_DAY, settings.silentEndMinutes)
-        assertEquals(AppSettings.THEME_SEED_WALLPAPER, settings.themeSeed)
+        assertEquals(AppSettings.THEME_SEED_HIPDA, settings.themeSeed)
         assertEquals(AppSettings.DEFAULT_FORUM_SERVER, settings.forumServer)
         assertEquals(AppSettings.DEFAULT_IMAGE_CACHE_LIMIT_MB, settings.imageCacheLimitMb)
     }

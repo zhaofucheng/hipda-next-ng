@@ -43,6 +43,8 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.network.access.ChallengeState
+import net.jejer.hipda.data.pin.PinnedThreadEntry
+import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.*
@@ -61,6 +63,7 @@ import net.jejer.hipda.feature.threaddetail.media.LocalThreadImageGallery
 import net.jejer.hipda.feature.threaddetail.media.extractThreadGalleryItems
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
@@ -996,10 +999,11 @@ fun ThreadDetailPane(
                                         onHighlightFinished = viewModel::onHighlightFinished,
                                         pollSlot = floorPollSlot,
                                     )
+                                    val isNgClassic = HiTheme.state.isNgClassic
                                     HorizontalDivider(
-                                        modifier = Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = 16.dp),
-                                        thickness = 0.5.dp,
-                                        color = cs.outlineVariant.copy(alpha = 0.5f),
+                                        modifier = Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = if (isNgClassic) 0.dp else 16.dp),
+                                        thickness = if (isNgClassic) 1.dp else 0.5.dp,
+                                        color = if (isNgClassic) HiNgClassicTokens.ListDivider else cs.outlineVariant.copy(alpha = 0.5f),
                                     )
                                 }
                                 val tailFooter = when {
@@ -1029,6 +1033,14 @@ fun ThreadDetailPane(
             val totalLoadedFloors = (uiState.floors.lastOrNull()?.floor?.floor ?: uiState.floors.size)
                 .coerceAtLeast(uiState.floors.size)
                 .coerceAtLeast(1)
+            val currentTid = uiState.tid.ifBlank { args.tid }
+            LaunchedEffect(context, uiState.currentUserUid) {
+                PinnedThreadsStore.ensureInitialized(context, uiState.currentUserUid)
+            }
+            val pinnedEntries by PinnedThreadsStore.entries.collectAsStateWithLifecycle()
+            val isThreadPinned = remember(pinnedEntries, currentTid) { pinnedEntries.any { it.tid == currentTid } }
+            val pinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_pinned)
+            val unpinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_unpinned)
 
             // 严格兄弟节点 2：透明液态玻璃顶栏（HiGlassMarker == 1）+ 过滤胶囊
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
@@ -1100,6 +1112,34 @@ fun ThreadDetailPane(
                     },
                     scrollController = toolbarScrollController,
                     onMoreMenuExpandedChange = { isMoreMenuExpandedState.value = it },
+                    isRefreshing = uiState.isLoading,
+                    isPinned = isThreadPinned,
+                    onTogglePin = {
+                        val nowPinned = PinnedThreadsStore.toggle(
+                            PinnedThreadEntry(
+                                tid = currentTid,
+                                title = resolvedTitle,
+                                fid = uiState.fid.takeIf { it > 0 } ?: args.fid,
+                                forumName = args.forumName,
+                                author = uiState.threadAuthorName ?: args.author,
+                            ),
+                        )
+                        coroutineScope.launch {
+                            snackbarController.show(
+                                if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
+                                target = PaneSnackbarTarget.DetailPane,
+                            )
+                        }
+                    },
+                )
+            }
+
+            if (bodySlot == DetailBodySlot.CONTENT && activeReplyTarget == null && !isJumpBarExpanded) {
+                HiFloatingRefreshButton(
+                    isRefreshing = uiState.isLoading,
+                    onRefresh = viewModel::refreshCurrentPage,
+                    topInset = topClearance + 12.dp,
+                    bottomInset = effectiveListBottomClearance + 12.dp,
                 )
             }
 
