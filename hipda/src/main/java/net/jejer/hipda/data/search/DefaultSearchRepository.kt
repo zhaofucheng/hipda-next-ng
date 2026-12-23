@@ -135,7 +135,7 @@ class DefaultSearchRepository @Inject constructor(
             return mapSearchIoException(e)
         }
 
-        val parsed = SimpleListParser.parseMyThreads(response.html)
+        val parsed = SimpleListParser.parseMyThreads(response.parsedDocumentOrParse())
         val siteError = parsed.meta.errorMessage
         if (siteError != null) {
             val trimmedError = siteError.trim()
@@ -175,7 +175,7 @@ class DefaultSearchRepository @Inject constructor(
             return mapSearchIoException(e)
         }
 
-        val parsed = SimpleListParser.parseMyReplies(response.html)
+        val parsed = SimpleListParser.parseMyReplies(response.parsedDocumentOrParse())
         val siteError = parsed.meta.errorMessage
         if (siteError != null) {
             val trimmedError = siteError.trim()
@@ -237,7 +237,7 @@ class DefaultSearchRepository @Inject constructor(
 
         val avatarBaseUrl = deriveAvatarBaseUrl(forumServer).ifEmpty { null }
         val parsedPage: SearchPage = SearchParser.parse(
-            html = response.html,
+            doc = response.parsedDocumentOrParse(),
             fullText = fullText,
             avatarBaseUrl = avatarBaseUrl,
         )

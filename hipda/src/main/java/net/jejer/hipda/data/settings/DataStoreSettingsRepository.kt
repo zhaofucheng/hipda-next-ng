@@ -30,10 +30,14 @@ internal object SettingsPreferenceKeys {
     // 外观与阅读
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val PURE_BLACK = booleanPreferencesKey("pure_black")
+    val DARK_BACKGROUND = stringPreferencesKey("dark_background")
     val LIGHT_BACKGROUND = stringPreferencesKey("light_background")
     val THEME_SEED = stringPreferencesKey("theme_seed")
+    val NAV_BAR_TINTED = booleanPreferencesKey("nav_bar_tinted")
     val THREAD_LIST_LAYOUT = stringPreferencesKey("thread_list_layout")
+    val THREAD_LIST_ORDER = stringPreferencesKey("thread_list_order")
     val THREAD_LIST_ZEBRA = booleanPreferencesKey("thread_list_zebra")
+    val BLACKLIST_DISPLAY_MODE = stringPreferencesKey("blacklist_display_mode")
     val FONT_STEP = intPreferencesKey("font_step")
     val LINE_SPACING = stringPreferencesKey("line_spacing")
     val READING_FONT_ID = stringPreferencesKey("reading_font_id")
@@ -95,7 +99,14 @@ class DataStoreSettingsRepository(
         setPreference(SettingsPreferenceKeys.THEME_MODE, themeMode.name)
 
     override suspend fun setPureBlack(enabled: Boolean) =
-        setPreference(SettingsPreferenceKeys.PURE_BLACK, enabled)
+        setDarkBackground(if (enabled) DarkBackground.PURE_BLACK else DarkBackground.DARK)
+
+    override suspend fun setDarkBackground(background: DarkBackground) {
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.DARK_BACKGROUND] = background.name
+            prefs[SettingsPreferenceKeys.PURE_BLACK] = (background == DarkBackground.PURE_BLACK)
+        }
+    }
 
     override suspend fun setLightBackground(background: LightBackground) =
         setPreference(SettingsPreferenceKeys.LIGHT_BACKGROUND, background.name)
@@ -103,11 +114,20 @@ class DataStoreSettingsRepository(
     override suspend fun setThemeSeed(themeSeed: String) =
         setPreference(SettingsPreferenceKeys.THEME_SEED, sanitizeThemeSeed(themeSeed))
 
+    override suspend fun setNavBarTinted(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.NAV_BAR_TINTED, enabled)
+
     override suspend fun setThreadListLayout(layout: ThreadListLayout) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_LAYOUT, layout.name)
 
+    override suspend fun setThreadListOrder(order: ThreadListOrder) =
+        setPreference(SettingsPreferenceKeys.THREAD_LIST_ORDER, order.name)
+
     override suspend fun setThreadListZebra(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_ZEBRA, enabled)
+
+    override suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) =
+        setPreference(SettingsPreferenceKeys.BLACKLIST_DISPLAY_MODE, mode.name)
 
     override suspend fun setFontStep(step: Int) =
         setPreference(SettingsPreferenceKeys.FONT_STEP, clampFontStep(step))
@@ -243,25 +263,45 @@ class DataStoreSettingsRepository(
         dataStore.edit { prefs -> prefs[key] = value }
     }
 
-    private fun mapPreferences(prefs: Preferences): AppSettings = AppSettings(
-        themeMode = parseEnumOrDefault(
-            raw = prefs.safeString(SettingsPreferenceKeys.THEME_MODE),
-            entries = ThemeMode.entries,
-            default = ThemeMode.SYSTEM,
-        ),
-        pureBlack = prefs.safeBoolean(SettingsPreferenceKeys.PURE_BLACK) ?: true,
-        lightBackground = parseEnumOrDefault(
-            raw = prefs.safeString(SettingsPreferenceKeys.LIGHT_BACKGROUND),
-            entries = LightBackground.entries,
-            default = LightBackground.NG_CLASSIC,
-        ),
-        themeSeed = sanitizeThemeSeed(prefs.safeString(SettingsPreferenceKeys.THEME_SEED)),
-        threadListLayout = parseEnumOrDefault(
-            raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_LAYOUT),
-            entries = ThreadListLayout.entries,
-            default = ThreadListLayout.AVATAR,
-        ),
-        threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: false,
+    private fun mapPreferences(prefs: Preferences): AppSettings {
+        val rawDarkBg = prefs.safeString(SettingsPreferenceKeys.DARK_BACKGROUND)
+        val legacyPureBlack = prefs.safeBoolean(SettingsPreferenceKeys.PURE_BLACK)
+        val resolvedDarkBg = if (rawDarkBg != null) {
+            parseEnumOrDefault(rawDarkBg, DarkBackground.entries, DarkBackground.PURE_BLACK)
+        } else {
+            if (legacyPureBlack == false) DarkBackground.DARK else DarkBackground.PURE_BLACK
+        }
+        return AppSettings(
+            themeMode = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.THEME_MODE),
+                entries = ThemeMode.entries,
+                default = ThemeMode.SYSTEM,
+            ),
+            pureBlack = resolvedDarkBg == DarkBackground.PURE_BLACK,
+            darkBackground = resolvedDarkBg,
+            lightBackground = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.LIGHT_BACKGROUND),
+                entries = LightBackground.entries,
+                default = LightBackground.NG_CLASSIC,
+            ),
+            themeSeed = sanitizeThemeSeed(prefs.safeString(SettingsPreferenceKeys.THEME_SEED)),
+            navBarTinted = prefs.safeBoolean(SettingsPreferenceKeys.NAV_BAR_TINTED) ?: false,
+            threadListLayout = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_LAYOUT),
+                entries = ThreadListLayout.entries,
+                default = ThreadListLayout.AVATAR,
+            ),
+            threadListOrder = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_ORDER),
+                entries = ThreadListOrder.entries,
+                default = ThreadListOrder.AUTHOR_TOP,
+            ),
+            threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: false,
+            blacklistDisplayMode = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.BLACKLIST_DISPLAY_MODE),
+                entries = BlacklistDisplayMode.entries,
+                default = BlacklistDisplayMode.HIDE,
+            ),
         fontStep = clampFontStep(
             prefs.safeInt(SettingsPreferenceKeys.FONT_STEP) ?: AppSettings.DEFAULT_FONT_STEP,
         ),
@@ -339,7 +379,8 @@ class DataStoreSettingsRepository(
             prefs.safeBoolean(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_PORTRAIT) ?: false,
         sidebarCollapsedLandscape =
             prefs.safeBoolean(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_LANDSCAPE) ?: false,
-    )
+        )
+    }
 
     private fun Preferences.safeInt(key: Preferences.Key<Int>): Int? = asMap()[key] as? Int
 

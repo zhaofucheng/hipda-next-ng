@@ -138,7 +138,7 @@ class DefaultFavoriteRepository internal constructor(
             is SessionOwnership.Invalid -> return ownership.error
         }
 
-        val parsed = SimpleListParser.parseFavoritesList(response.html)
+        val parsed = SimpleListParser.parseFavoritesList(response.parsedDocumentOrParse())
         val siteError = parsed.meta.errorMessage
         if (siteError != null) {
             return FavoriteError.SiteError(siteError.trim().ifEmpty { "加载列表失败" })

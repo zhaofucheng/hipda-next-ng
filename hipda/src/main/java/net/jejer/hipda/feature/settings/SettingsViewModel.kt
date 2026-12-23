@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.BlacklistDisplayMode
+import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.LineSpacing
@@ -17,6 +19,7 @@ import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.settings.ThreadListLayout
+import net.jejer.hipda.data.settings.ThreadListOrder
 import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
 
@@ -49,10 +52,14 @@ class SettingsViewModel(
 
     fun setThemeMode(mode: ThemeMode) = persist { settingsRepository.setThemeMode(mode) }
     fun setPureBlack(enabled: Boolean) = persist { settingsRepository.setPureBlack(enabled) }
+    fun setDarkBackground(background: DarkBackground) = persist { settingsRepository.setDarkBackground(background) }
     fun setLightBackground(background: LightBackground) = persist { settingsRepository.setLightBackground(background) }
     fun setThemeSeed(seed: String) = persist { settingsRepository.setThemeSeed(seed) }
+    fun setNavBarTinted(enabled: Boolean) = persist { settingsRepository.setNavBarTinted(enabled) }
     fun setThreadListLayout(layout: ThreadListLayout) = persist { settingsRepository.setThreadListLayout(layout) }
+    fun setThreadListOrder(order: ThreadListOrder) = persist { settingsRepository.setThreadListOrder(order) }
     fun setThreadListZebra(enabled: Boolean) = persist { settingsRepository.setThreadListZebra(enabled) }
+    fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = persist { settingsRepository.setBlacklistDisplayMode(mode) }
     fun setFontStep(step: Int) = persist { settingsRepository.setFontStep(step) }
     fun setLineSpacing(spacing: LineSpacing) = persist { settingsRepository.setLineSpacing(spacing) }
     fun setReadingFontId(fontId: String) = persist { settingsRepository.setReadingFontId(fontId) }

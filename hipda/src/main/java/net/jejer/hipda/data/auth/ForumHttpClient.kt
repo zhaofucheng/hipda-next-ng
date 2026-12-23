@@ -12,6 +12,7 @@ import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.parser.common.DiscuzCommonParser
 import okhttp3.HttpUrl
 import okhttp3.Request
+import org.jsoup.Jsoup
 
 /**
  * Unified forum HTTP executor shared across D-line repositories (`D4`–`D9`).
@@ -149,13 +150,14 @@ class ForumHttpClient(
             return withContext(Dispatchers.IO) {
                 val bytes = response.body.bytes()
                 val html = decodeBody(bytes, contentType)
-                val meta = DiscuzCommonParser.parsePageMeta(html)
+                val doc = Jsoup.parse(html)
+                val meta = DiscuzCommonParser.parsePageMeta(doc)
                 ForumHtmlResponse(
                     url = finalUrl,
                     statusCode = statusCode,
                     html = html,
                     meta = meta,
-                )
+                ).attachParsedDocument(doc)
             }
         }
     }

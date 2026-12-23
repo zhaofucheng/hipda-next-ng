@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.SettingsRepository
@@ -794,6 +795,21 @@ class NextAppHostViewModel internal constructor(
     fun persistThemeMode(mode: ThemeMode) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setThemeMode(mode) }
+    }
+
+    fun persistDarkBackground(background: DarkBackground) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setDarkBackground(background) }
+    }
+
+    fun persistThemeSeed(seed: String) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setThemeSeed(seed) }
+    }
+
+    fun persistNavBarTinted(enabled: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setNavBarTinted(enabled) }
     }
 
     fun persistFloatingRefreshDock(onRight: Boolean, yRatio: Float) {

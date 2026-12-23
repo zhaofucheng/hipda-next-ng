@@ -1,0 +1,355 @@
+package net.jejer.hipda.feature.app
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import net.jejer.hipda.R
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.DarkBackground
+import net.jejer.hipda.data.settings.ThemeMode
+import net.jejer.hipda.ui.designsystem.HiColorPresets
+import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
+import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+
+/**
+ * 侧边栏调色盘快捷弹窗（参考 NG 原版布局与交互，所有改动实时生效并持久化）：
+ * - 顶部三态主题按钮：浅色主题 / 跟随系统 / 深色主题；
+ * - 深色主题色调：深灰 / 暗黑 / 纯黑三档；
+ * - 浅色主题色调：5 列色块网格（含 Android 12+ 跟随壁纸快捷开关）；
+ * - 底部：导航栏着色开关（顶部状态栏与底部虚拟导航栏统一实色着色）+ 完成按钮。
+ */
+@Composable
+internal fun SidebarThemePaletteDialog(
+    settings: AppSettings,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectDarkBackground: (DarkBackground) -> Unit,
+    onSelectThemeSeed: (String) -> Unit,
+    onToggleNavBarTinted: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    isDynamicColorSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+) {
+    val cs = MaterialTheme.colorScheme
+    val isWallpaperSaved = settings.themeSeed.equals(AppSettings.THEME_SEED_WALLPAPER, ignoreCase = true)
+    val isWallpaperActive = isDynamicColorSupported && isWallpaperSaved
+    val effectiveSeedId = when {
+        isWallpaperActive -> null
+        isWallpaperSaved -> HiColorPresets.Brand.id
+        else -> settings.themeSeed
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = HiShapeTokens.Large,
+            color = cs.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .widthIn(min = 280.dp, max = 400.dp)
+                .fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                // 1. 顶部三态主题按钮
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ThemeModeTile(
+                        label = stringResource(R.string.settings_theme_light),
+                        selected = settings.themeMode == ThemeMode.LIGHT,
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF1F1F1F),
+                        onClick = { onSelectThemeMode(ThemeMode.LIGHT) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemeModeTile(
+                        label = stringResource(R.string.settings_theme_system),
+                        selected = settings.themeMode == ThemeMode.SYSTEM,
+                        containerColor = cs.primary,
+                        contentColor = if (cs.primary.luminance() > 0.55f) Color(0xFF1A1A1A) else Color.White,
+                        onClick = { onSelectThemeMode(ThemeMode.SYSTEM) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemeModeTile(
+                        label = stringResource(R.string.settings_theme_dark),
+                        selected = settings.themeMode == ThemeMode.DARK,
+                        containerColor = Color(0xFF101215),
+                        contentColor = Color.White,
+                        onClick = { onSelectThemeMode(ThemeMode.DARK) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // 2. 深色主题色调：灰 / 黑 / 纯黑
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_dark_background_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val darkOptions = listOf(
+                            Triple(DarkBackground.GRAY, R.string.settings_dark_background_gray, Color(0xFF282B30)),
+                            Triple(DarkBackground.DARK, R.string.settings_dark_background_dark, Color(0xFF141619)),
+                            Triple(DarkBackground.PURE_BLACK, R.string.settings_dark_background_pure_black, Color(0xFF000000)),
+                        )
+                        darkOptions.forEach { (bg, labelRes, swatchColor) ->
+                            val isSelected = settings.darkBackground == bg
+                            val label = stringResource(labelRes)
+                            val interaction = remember { MutableInteractionSource() }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(HiShapeTokens.Small)
+                                    .clickable(interaction, hiListItemPressIndication(), role = Role.RadioButton) {
+                                        onSelectDarkBackground(bg)
+                                    }
+                                    .hiPressScale(interaction)
+                                    .semantics {
+                                        contentDescription = label
+                                        selected = isSelected
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(38.dp)
+                                        .clip(HiShapeTokens.Small)
+                                        .background(swatchColor)
+                                        .border(
+                                            width = if (isSelected) 2.dp else 0.75.dp,
+                                            color = if (isSelected) cs.primary else cs.outlineVariant,
+                                            shape = HiShapeTokens.Small,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isSelected) {
+                                        Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) cs.primary else cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. 浅色/强调主题色板（5 列方圆角色块，参考 NG 原版）
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_palette_dialog_light_themes),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isDynamicColorSupported) {
+                            FilterChip(
+                                selected = isWallpaperSaved,
+                                onClick = {
+                                    onSelectThemeSeed(if (isWallpaperSaved) HiColorPresets.Brand.id else AppSettings.THEME_SEED_WALLPAPER)
+                                },
+                                label = { Text(stringResource(R.string.settings_theme_color_wallpaper), style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    val rows = remember { HiColorPresets.ALL.chunked(5) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (isWallpaperActive) 0.55f else 1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rows.forEach { rowPresets ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowPresets.forEach { preset ->
+                                    val isSelected = effectiveSeedId == preset.id
+                                    val interaction = remember { MutableInteractionSource() }
+                                    val checkTint = if (preset.color.luminance() > 0.55f) Color(0xFF1A1A1A) else Color.White
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .clip(HiShapeTokens.Small)
+                                            .background(preset.color)
+                                            .border(
+                                                width = if (isSelected) 2.dp else 0.5.dp,
+                                                color = if (isSelected) cs.onSurface else cs.outlineVariant.copy(alpha = 0.45f),
+                                                shape = HiShapeTokens.Small,
+                                            )
+                                            .clickable(interaction, hiListItemPressIndication()) {
+                                                onSelectThemeSeed(preset.id)
+                                            }
+                                            .hiPressScale(interaction)
+                                            .semantics {
+                                                contentDescription = preset.label
+                                                selected = isSelected
+                                                role = Role.RadioButton
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                                repeat(5 - rowPresets.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. 底部：导航栏着色开关 + 完成按钮
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(HiShapeTokens.Small)
+                            .clickable(role = Role.Switch) { onToggleNavBarTinted(!settings.navBarTinted) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_nav_bar_tinted_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurface,
+                        )
+                        Switch(checked = settings.navBarTinted, onCheckedChange = null)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        shape = HiShapeTokens.Small,
+                        modifier = Modifier.defaultMinSize(minWidth = 72.dp, minHeight = 40.dp),
+                    ) {
+                        Text(stringResource(R.string.settings_palette_dialog_done))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeModeTile(
+    label: String,
+    selected: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        shape = HiShapeTokens.Small,
+        color = containerColor,
+        contentColor = contentColor,
+        shadowElevation = if (selected) 3.dp else 1.dp,
+        border = if (selected) {
+            androidx.compose.foundation.BorderStroke(1.5.dp, cs.primary)
+        } else {
+            androidx.compose.foundation.BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.6f))
+        },
+        interactionSource = interaction,
+        modifier = modifier
+            .height(42.dp)
+            .hiPressScale(interaction)
+            .semantics {
+                this.selected = selected
+                role = Role.RadioButton
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        ) {
+            if (selected) {
+                Icon(Icons.Rounded.Check, null, modifier = Modifier.size(15.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}

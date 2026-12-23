@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -175,6 +176,30 @@ val LocalPinnedThreadOpener = staticCompositionLocalOf<((ThreadNavArgs) -> Unit)
 
 /** 侧边栏顶栏日/月快捷切换深浅色主题回调，由 `NextAppRoot` 注入；为空时不展示（保持单测零侵入）。 */
 val LocalSidebarThemeToggle = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** 侧边栏顶栏调色盘快捷弹窗回调，由 `NextAppRoot` 注入；为空时不展示（保持单测零侵入）。 */
+val LocalSidebarPaletteOpener = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+private val SidebarPaletteVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("HiSidebar.Palette", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 3f)
+            curveTo(7.03f, 3f, 3f, 7.03f, 3f, 12f)
+            curveTo(3f, 16.97f, 7.03f, 21f, 12f, 21f)
+            curveTo(12.83f, 21f, 13.5f, 20.33f, 13.5f, 19.5f)
+            curveTo(13.5f, 19.11f, 13.35f, 18.76f, 13.11f, 18.49f)
+            curveTo(12.88f, 18.23f, 12.73f, 17.88f, 12.73f, 17.5f)
+            curveTo(12.73f, 16.67f, 13.4f, 16f, 14.23f, 16f)
+            horizontalLineTo(16f)
+            curveTo(18.76f, 16f, 21f, 13.76f, 21f, 11f)
+            curveTo(21f, 6.58f, 16.97f, 3f, 12f, 3f); close()
+            moveTo(6.5f, 12f); arcTo(1.5f, 1.5f, 0f, true, true, 6.5f, 9f); arcTo(1.5f, 1.5f, 0f, true, true, 6.5f, 12f); close()
+            moveTo(9.5f, 8f); arcTo(1.5f, 1.5f, 0f, true, true, 9.5f, 5f); arcTo(1.5f, 1.5f, 0f, true, true, 9.5f, 8f); close()
+            moveTo(14.5f, 8f); arcTo(1.5f, 1.5f, 0f, true, true, 14.5f, 5f); arcTo(1.5f, 1.5f, 0f, true, true, 14.5f, 8f); close()
+            moveTo(17.5f, 12f); arcTo(1.5f, 1.5f, 0f, true, true, 17.5f, 9f); arcTo(1.5f, 1.5f, 0f, true, true, 17.5f, 12f); close()
+        }
+    }.build()
+}
 
 private val SidebarSunVectorIcon: ImageVector by lazy {
     ImageVector.Builder("HiSidebar.Sun", 24.dp, 24.dp, 24f, 24f).apply {
@@ -430,31 +455,42 @@ internal fun HiNavigationSidebarModalOverlay(
                     isTraversalGroup = true
                     paneTitle = sidebarPaneTitle
                 }
+            val outerPaletteOpener = LocalSidebarPaletteOpener.current
+            val modalPaletteOpener = if (outerPaletteOpener != null) {
+                {
+                    onDismiss()
+                    outerPaletteOpener()
+                }
+            } else {
+                null
+            }
             val drawerContent: @Composable () -> Unit = {
-                SidebarColumnBody(
-                    state = state,
-                    expanded = true,
-                    mineGroupExpanded = mineGroupExpanded,
-                    listState = rememberLazyListState(),
-                    onToggleSidebar = onDismiss,
-                    onToggleMineGroup = onToggleMineGroup,
-                    onCollapsedMineClick = {},
-                    onSelectEntry = { entry ->
-                        onDismiss()
-                        onSelectEntry(entry)
-                    },
-                    onAccountClick = {
-                        onDismiss()
-                        onAccountClick()
-                    },
-                    onManageForumsClick = {
-                        onDismiss()
-                        onManageForumsClick()
-                    },
-                    onPinnedOpened = onDismiss,
-                    translucentChrome = true,
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets.only(WindowInsetsSides.Start)),
-                )
+                CompositionLocalProvider(LocalSidebarPaletteOpener provides modalPaletteOpener) {
+                    SidebarColumnBody(
+                        state = state,
+                        expanded = true,
+                        mineGroupExpanded = mineGroupExpanded,
+                        listState = rememberLazyListState(),
+                        onToggleSidebar = onDismiss,
+                        onToggleMineGroup = onToggleMineGroup,
+                        onCollapsedMineClick = {},
+                        onSelectEntry = { entry ->
+                            onDismiss()
+                            onSelectEntry(entry)
+                        },
+                        onAccountClick = {
+                            onDismiss()
+                            onAccountClick()
+                        },
+                        onManageForumsClick = {
+                            onDismiss()
+                            onManageForumsClick()
+                        },
+                        onPinnedOpened = onDismiss,
+                        translucentChrome = true,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets.only(WindowInsetsSides.Start)),
+                    )
+                }
             }
             if (glassState != null) {
                 HiGlassSurface(
@@ -546,6 +582,10 @@ private fun SidebarColumnBody(
                     Icon(Icons.Rounded.Menu, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
                 }
             }
+        }
+
+        if (expanded && (LocalSidebarPaletteOpener.current != null || LocalSidebarThemeToggle.current != null)) {
+            SidebarThemeQuickRow()
         }
 
         // 中间可滚动区：上方 5 行功能入口 + 9dp 分隔线 + 关注版块列表
@@ -733,8 +773,6 @@ private fun SidebarExpandedTopBar(
     val density = LocalDensity.current
     val accountInteraction = remember { MutableInteractionSource() }
     val collapseInteraction = remember { MutableInteractionSource() }
-    val themeToggle = LocalSidebarThemeToggle.current
-    val isDarkTheme = HiTheme.state.darkTheme
     val username = account.username?.trim()?.takeIf { it.isNotEmpty() }
     val displayName = username ?: stringResource(R.string.shell_sidebar_login)
     val initial = username?.take(1)?.uppercase()
@@ -792,26 +830,6 @@ private fun SidebarExpandedTopBar(
                 modifier = Modifier.weight(1f).offset(y = 1.dp),
             )
         }
-        if (themeToggle != null) {
-            val themeInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .size(width = 44.dp, height = SidebarSlotSize)
-                    .hiPressScale(themeInteraction)
-                    .clip(HiShapeTokens.Full)
-                    .clickable(themeInteraction, LocalIndication.current, role = Role.Button, onClick = themeToggle),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (isDarkTheme) SidebarSunVectorIcon else SidebarMoonVectorIcon,
-                    contentDescription = stringResource(
-                        if (isDarkTheme) R.string.shell_sidebar_switch_to_light else R.string.shell_sidebar_switch_to_dark,
-                    ),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
         Box(
             modifier = Modifier
                 .size(SidebarSlotSize)
@@ -828,6 +846,63 @@ private fun SidebarExpandedTopBar(
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun SidebarThemeQuickRow() {
+    val cs = MaterialTheme.colorScheme
+    val paletteOpener = LocalSidebarPaletteOpener.current
+    val themeToggle = LocalSidebarThemeToggle.current
+    val isDarkTheme = HiTheme.state.darkTheme
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .padding(start = 10.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (paletteOpener != null) {
+            val paletteInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .hiPressScale(paletteInteraction)
+                    .clip(HiShapeTokens.Full)
+                    .clickable(paletteInteraction, LocalIndication.current, role = Role.Button, onClick = paletteOpener),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SidebarPaletteVectorIcon,
+                    contentDescription = stringResource(R.string.shell_sidebar_theme_palette),
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (themeToggle != null) {
+            val themeInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .hiPressScale(themeInteraction)
+                    .clip(HiShapeTokens.Full)
+                    .clickable(themeInteraction, LocalIndication.current, role = Role.Button, onClick = themeToggle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isDarkTheme) SidebarSunVectorIcon else SidebarMoonVectorIcon,
+                    contentDescription = stringResource(
+                        if (isDarkTheme) R.string.shell_sidebar_switch_to_light else R.string.shell_sidebar_switch_to_dark,
+                    ),
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
     }
 }
 

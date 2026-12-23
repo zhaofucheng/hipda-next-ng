@@ -107,17 +107,28 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
         val blacklistFactory = remember(authRepository, blacklistRepository) {
             viewModelFactory { initializer { BlacklistViewModel(authRepository, blacklistRepository) } }
         }
+        val settingsVm: SettingsViewModel = viewModel(factory = settingsFactory)
+        val settingsState by settingsVm.uiState.collectAsStateWithLifecycle()
         val opener = remember(appContext) { AndroidSystemNotificationSettingsOpener(appContext) }
         val updateState by updateController.state.collectAsStateWithLifecycle()
 
         SettingsDetailPane(
             group = group,
-            viewModel = viewModel(factory = settingsFactory),
+            viewModel = settingsVm,
             onOpenSystemNotificationSettings = opener::open,
             showBack = showBack,
             onBack = onBack,
             externalLinkOpener = externalLinkOpener,
-            blacklistContent = { onBlacklistBack, padding -> BlacklistScreen(viewModel(factory = blacklistFactory), onBlacklistBack, onOpenLogin, padding) },
+            blacklistContent = { onBlacklistBack, padding ->
+                BlacklistScreen(
+                    viewModel = viewModel(factory = blacklistFactory),
+                    onBack = onBlacklistBack,
+                    onOpenLogin = onOpenLogin,
+                    contentPadding = padding,
+                    blacklistDisplayMode = settingsState.settings.blacklistDisplayMode,
+                    onSelectBlacklistDisplayMode = settingsVm::setBlacklistDisplayMode,
+                )
+            },
             contentPadding = contentPadding,
             updateState = updateState,
             onCheckForUpdates = updateController::checkNow,

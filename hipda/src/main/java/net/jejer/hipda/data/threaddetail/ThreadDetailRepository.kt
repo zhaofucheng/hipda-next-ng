@@ -119,6 +119,9 @@ interface ThreadDetailRepository {
         forumName: String? = null,
     ): Boolean = false
 
+    /** 非阻塞判断指定帖子首页是否已在有效预取热缓存中（用于进帖时消除无谓骨架屏闪烁）。 */
+    fun hasFreshPrefetch(tid: String): Boolean = false
+
     /** 主动刷新或写操作后失效指定帖子（或全量）预取热缓存。 */
     fun invalidatePrefetchCache(tid: String? = null) {}
 }

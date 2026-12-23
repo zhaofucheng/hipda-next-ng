@@ -1,15 +1,23 @@
 package net.jejer.hipda.data.threaddetail
 
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -63,9 +71,16 @@ class DefaultThreadDetailRepository internal constructor(
         val cachedAtMs: Long,
     )
 
+    private class InFlightPrefetch(
+        val deferred: Deferred<ThreadDetailLoadResult>,
+        var claimedOrInvalidated: Boolean = false,
+    )
+
     private val readingPositionMutex = Mutex()
     private val prefetchCacheLock = Any()
-    private val prefetchCache = object : LinkedHashMap<PrefetchCacheKey, PrefetchCacheEntry>(16, 0.75f, true) {
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightPrefetches = ConcurrentHashMap<PrefetchCacheKey, InFlightPrefetch>()
+    private val prefetchCache = object : LinkedHashMap<PrefetchCacheKey, PrefetchCacheEntry>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PrefetchCacheKey, PrefetchCacheEntry>?): Boolean =
             size > MAX_PREFETCH_CACHE_ENTRIES
     }
@@ -110,18 +125,20 @@ class DefaultThreadDetailRepository internal constructor(
         }
 
         if (filter == ThreadDetailFilter.All && page == 1) {
-            consumeFreshPrefetch(normalizedTid, page)?.let { cached ->
-                val resolvedForumName = forumName?.trim().orEmpty().ifEmpty { cached.forumName.orEmpty() }
+            val cachedOrInFlight = consumeFreshPrefetch(normalizedTid, page)
+                ?: awaitInFlightPrefetch(normalizedTid, page)
+            if (cachedOrInFlight != null) {
+                val resolvedForumName = forumName?.trim().orEmpty().ifEmpty { cachedOrInFlight.forumName.orEmpty() }
                 if (recordHistory) {
                     recordBrowseHistoryIfValid(
-                        parsed = cached.page,
+                        parsed = cachedOrInFlight.page,
                         filter = ThreadDetailFilter.All,
                         forumName = resolvedForumName,
                         fallbackOpAuthor = null,
                     )
                 }
-                return cached.copy(
-                    forumName = resolvedForumName.ifEmpty { cached.forumName },
+                return cachedOrInFlight.copy(
+                    forumName = resolvedForumName.ifEmpty { cachedOrInFlight.forumName },
                 )
             }
         }
@@ -258,29 +275,73 @@ class DefaultThreadDetailRepository internal constructor(
                 return true
             }
         }
-        val result = fetchAndParseThreadPage(
-            relativePath = "viewthread.php?tid=$normalizedTid&page=1",
-            tidHint = normalizedTid,
-            filter = ThreadDetailFilter.All,
-            knownThreadAuthorId = null,
-            fallbackOpAuthor = null,
-            targetPostId = null,
-            recordHistory = false,
-            forumName = forumName,
-            requireAuth = isSignedIn(),
-            priority = AccessPriority.BackgroundSilent,
-        )
+        inFlightPrefetches[key]?.let { existing ->
+            val joined = try {
+                existing.deferred.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                return false
+            }
+            return joined is ThreadDetailLoadResult.Success
+        }
+        val requireAuthAtStart = isSignedIn()
+        val deferred = prefetchScope.async {
+            fetchAndParseThreadPage(
+                relativePath = "viewthread.php?tid=$normalizedTid&page=1",
+                tidHint = normalizedTid,
+                filter = ThreadDetailFilter.All,
+                knownThreadAuthorId = null,
+                fallbackOpAuthor = null,
+                targetPostId = null,
+                recordHistory = false,
+                forumName = forumName,
+                requireAuth = requireAuthAtStart,
+                priority = AccessPriority.BackgroundSilent,
+            )
+        }
+        val flight = InFlightPrefetch(deferred)
+        val winner = inFlightPrefetches.putIfAbsent(key, flight)
+        val activeFlight = if (winner != null) {
+            deferred.cancel()
+            winner
+        } else {
+            deferred.invokeOnCompletion {
+                inFlightPrefetches.remove(key, flight)
+            }
+            flight
+        }
+        val result = try {
+            activeFlight.deferred.await()
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            return false
+        }
         if (result !is ThreadDetailLoadResult.Success) return false
-        // 仅当账号未在请求期间切换时入缓存
+        // 仅当账号未在请求期间切换且本次请求未被前台认领或并发失效时入缓存
         if (authRepository.currentAccount.value?.uid != accountUid) return false
         synchronized(prefetchCacheLock) {
-            prefetchCache[key] = PrefetchCacheEntry(result = result, cachedAtMs = clock())
+            if (!activeFlight.claimedOrInvalidated) {
+                prefetchCache[key] = PrefetchCacheEntry(result = result, cachedAtMs = clock())
+            }
         }
         return true
     }
 
+    override fun hasFreshPrefetch(tid: String): Boolean {
+        val normalizedTid = validatePositiveId(tid) ?: return false
+        val accountUid = authRepository.currentAccount.value?.uid
+        val key = PrefetchCacheKey(accountUid = accountUid, tid = normalizedTid, page = 1)
+        val now = clock()
+        synchronized(prefetchCacheLock) {
+            val entry = prefetchCache[key]
+            if (entry != null && now - entry.cachedAtMs <= PREFETCH_CACHE_TTL_MS) return true
+        }
+        return false
+    }
+
     override fun invalidatePrefetchCache(tid: String?) {
         val normalizedTid = tid?.let(::validatePositiveId)
+        val toCancel = ArrayList<Deferred<ThreadDetailLoadResult>>()
         synchronized(prefetchCacheLock) {
             if (normalizedTid == null) {
                 prefetchCache.clear()
@@ -290,7 +351,38 @@ class DefaultThreadDetailRepository internal constructor(
                     if (it.next().key.tid == normalizedTid) it.remove()
                 }
             }
+            val flightIt = inFlightPrefetches.entries.iterator()
+            while (flightIt.hasNext()) {
+                val entry = flightIt.next()
+                if (normalizedTid == null || entry.key.tid == normalizedTid) {
+                    entry.value.claimedOrInvalidated = true
+                    if (inFlightPrefetches.remove(entry.key, entry.value)) {
+                        toCancel.add(entry.value.deferred)
+                    }
+                }
+            }
         }
+        toCancel.forEach { it.cancel() }
+    }
+
+    private suspend fun awaitInFlightPrefetch(tid: String, page: Int): ThreadDetailLoadResult.Success? {
+        val accountUid = authRepository.currentAccount.value?.uid
+        val key = PrefetchCacheKey(accountUid = accountUid, tid = tid, page = page)
+        val flight = inFlightPrefetches[key] ?: return null
+        val result = try {
+            flight.deferred.await()
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            return null
+        }
+        if (result !is ThreadDetailLoadResult.Success) return null
+        if (authRepository.currentAccount.value?.uid != accountUid) return null
+        // 原子标记已被前台认领，并一并移除缓存，防止后台 prefetchPage 恢复后回写旧快照
+        synchronized(prefetchCacheLock) {
+            flight.claimedOrInvalidated = true
+            prefetchCache.remove(key)
+        }
+        return result
     }
 
     private fun consumeFreshPrefetch(tid: String, page: Int): ThreadDetailLoadResult.Success? {
@@ -502,7 +594,7 @@ class DefaultThreadDetailRepository internal constructor(
         }
 
         return withContext(Dispatchers.Default) {
-            val doc = Jsoup.parse(response.html)
+            val doc = response.parsedDocumentOrParse()
             val failure = inspectPageFailure(
                 doc = doc,
                 meta = response.meta,
@@ -545,7 +637,7 @@ class DefaultThreadDetailRepository internal constructor(
         }
 
         val (parsed, failure, resolvedForumName) = withContext(Dispatchers.Default) {
-            val doc = Jsoup.parse(response.html)
+            val doc = response.parsedDocumentOrParse()
             val forumBaseUrl = deriveForumBaseUrl(forumServer)
             val avatarBaseUrl = deriveAvatarBaseUrl(forumBaseUrl)
             val effectiveTidHint = tidHint
@@ -619,9 +711,7 @@ class DefaultThreadDetailRepository internal constructor(
             }
 
         val existing = if (verifiedOpAuthor == null || forumName.isEmpty()) {
-            browseHistoryDao.observeRecent(Int.MAX_VALUE)
-                .first()
-                .firstOrNull { it.tid == validTid }
+            browseHistoryDao.get(validTid)
         } else {
             null
         }
@@ -710,7 +800,7 @@ class DefaultThreadDetailRepository internal constructor(
             }
         }
 
-        val doc = Jsoup.parse(rawBody)
+        val doc = response.parsedDocumentOrParse()
         val checkLoginForm = !response.meta.session.isLoggedIn
         val alertError = DiscuzCommonParser.parseErrorMessage(doc)?.trim()?.takeIf { it.isNotEmpty() }
         if (alertError != null) {
@@ -850,7 +940,7 @@ class DefaultThreadDetailRepository internal constructor(
 
     companion object {
         const val DEFAULT_MAX_BROWSE_HISTORY: Int = 500
-        private const val MAX_PREFETCH_CACHE_ENTRIES: Int = 12
+        private const val MAX_PREFETCH_CACHE_ENTRIES: Int = 32
         private const val PREFETCH_CACHE_TTL_MS: Long = 90_000L
 
         private const val POST_LIST_SELECTOR = "div#wrap div#postlist"

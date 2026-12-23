@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.user.*
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -147,7 +148,15 @@ class BlacklistViewModel(
 
 /** 黑名单管理页（纯色顶栏零毛玻璃；未登录原地提示登录；移除原地 0ms 进度圈 + 收起 + 令牌化可撤销 Snackbar）。 */
 @Composable
-fun BlacklistScreen(viewModel: BlacklistViewModel, onBack: () -> Unit, onOpenLogin: () -> Unit, contentPadding: PaddingValues, modifier: Modifier = Modifier) {
+fun BlacklistScreen(
+    viewModel: BlacklistViewModel,
+    onBack: () -> Unit,
+    onOpenLogin: () -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+    blacklistDisplayMode: BlacklistDisplayMode? = null,
+    onSelectBlacklistDisplayMode: ((BlacklistDisplayMode) -> Unit)? = null,
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
@@ -167,6 +176,8 @@ fun BlacklistScreen(viewModel: BlacklistViewModel, onBack: () -> Unit, onOpenLog
             }, onFailed = ::showErr)
         },
         contentPadding, modifier,
+        blacklistDisplayMode = blacklistDisplayMode,
+        onSelectBlacklistDisplayMode = onSelectBlacklistDisplayMode,
     )
 }
 
@@ -179,6 +190,8 @@ fun BlacklistScreenContent(
     onRemoveUser: (String) -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    blacklistDisplayMode: BlacklistDisplayMode? = null,
+    onSelectBlacklistDisplayMode: ((BlacklistDisplayMode) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
@@ -187,6 +200,18 @@ fun BlacklistScreenContent(
 
     Column(modifier.fillMaxSize().background(cs.surface)) {
         SettingsSolidTopBar(stringResource(R.string.settings_blacklist_title), scrolled, showBack = true, onBack = onBack)
+        if (blacklistDisplayMode != null && onSelectBlacklistDisplayMode != null) {
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_blacklist_mode_title),
+                listOf(
+                    BlacklistDisplayMode.HIDE to stringResource(R.string.settings_blacklist_mode_hide),
+                    BlacklistDisplayMode.MARK to stringResource(R.string.settings_blacklist_mode_mark),
+                ),
+                blacklistDisplayMode,
+                onSelectBlacklistDisplayMode,
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
+        }
         if (!uiState.isLoggedIn) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(contentPadding), Alignment.Center) {
                 HiEmptyState(stringResource(R.string.common_error_login_required), action = HiStateAction(stringResource(R.string.common_action_login), onOpenLogin))

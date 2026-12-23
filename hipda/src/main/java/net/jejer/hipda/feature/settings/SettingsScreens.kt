@@ -412,7 +412,7 @@ private fun LazyListScope.appearanceItems(
         val currentFontSummary = remember(context, settings.readingFontId, systemDefaultFontLabel, systemSerifFontLabel) {
             HiLocalFontStore.resolveDisplayName(context, settings.readingFontId, systemDefaultFontLabel, systemSerifFontLabel)
         }
-        val isEffectivePureBlack = settings.pureBlack && when (settings.themeMode) {
+        val isEffectivePureBlack = settings.darkBackground == DarkBackground.PURE_BLACK && when (settings.themeMode) {
             ThemeMode.DARK -> true
             ThemeMode.LIGHT -> false
             ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -424,7 +424,15 @@ private fun LazyListScope.appearanceItems(
                 listOf(ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system), ThemeMode.LIGHT to stringResource(R.string.settings_theme_light), ThemeMode.DARK to stringResource(R.string.settings_theme_dark)),
                 settings.themeMode, vm::setThemeMode,
             )
-            SwitchSettingRow(stringResource(R.string.settings_pure_black_title), stringResource(R.string.settings_pure_black_summary), settings.pureBlack, vm::setPureBlack)
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_dark_background_title),
+                listOf(
+                    DarkBackground.GRAY to stringResource(R.string.settings_dark_background_gray),
+                    DarkBackground.DARK to stringResource(R.string.settings_dark_background_dark),
+                    DarkBackground.PURE_BLACK to stringResource(R.string.settings_dark_background_pure_black),
+                ),
+                settings.darkBackground, vm::setDarkBackground,
+            )
             SegmentedSettingBlock(
                 stringResource(R.string.settings_light_background_title),
                 listOf(
@@ -437,6 +445,12 @@ private fun LazyListScope.appearanceItems(
                 settings.lightBackground, vm::setLightBackground,
             )
             ThemeSeedSelectorBlock(settings.themeSeed, isDynamicColorSupported, vm::setThemeSeed)
+            SwitchSettingRow(
+                stringResource(R.string.settings_nav_bar_tinted_title),
+                stringResource(R.string.settings_nav_bar_tinted_summary),
+                settings.navBarTinted,
+                vm::setNavBarTinted,
+            )
 
             SettingsSectionHeader(stringResource(R.string.settings_section_reading_typography), showTopDivider = true)
             FontSizeSettingBlock(settings.fontStep, settings.lineSpacing, vm::setFontStep)
@@ -453,6 +467,14 @@ private fun LazyListScope.appearanceItems(
             )
 
             SettingsSectionHeader(stringResource(R.string.settings_section_list_interaction), showTopDivider = true)
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_thread_list_order_title),
+                listOf(
+                    ThreadListOrder.AUTHOR_TOP to stringResource(R.string.settings_thread_list_order_author_top),
+                    ThreadListOrder.TITLE_TOP to stringResource(R.string.settings_thread_list_order_title_top),
+                ),
+                settings.threadListOrder, vm::setThreadListOrder,
+            )
             SegmentedSettingBlock(
                 stringResource(R.string.settings_thread_list_layout_title),
                 listOf(
@@ -519,7 +541,27 @@ private fun LazyListScope.forumAndPostItems(
             }
         }
     }
-    item("blacklist") { ClickableSettingRow(stringResource(R.string.settings_blacklist_title), null, showChevron = true, onClick = onOpenBlacklist) }
+    item("blacklist") {
+        val modeSummary = stringResource(
+            if (settings.blacklistDisplayMode == BlacklistDisplayMode.HIDE) {
+                R.string.settings_blacklist_mode_hide_summary
+            } else {
+                R.string.settings_blacklist_mode_mark_summary
+            },
+        )
+        Column(Modifier.fillMaxWidth()) {
+            ClickableSettingRow(stringResource(R.string.settings_blacklist_title), modeSummary, showChevron = true, onClick = onOpenBlacklist)
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_blacklist_mode_title),
+                listOf(
+                    BlacklistDisplayMode.HIDE to stringResource(R.string.settings_blacklist_mode_hide),
+                    BlacklistDisplayMode.MARK to stringResource(R.string.settings_blacklist_mode_mark),
+                ),
+                settings.blacklistDisplayMode,
+                vm::setBlacklistDisplayMode,
+            )
+        }
+    }
 }
 
 private fun LazyListScope.notificationItems(
@@ -707,7 +749,7 @@ private fun LazyListScope.aboutItems(
 }
 
 @Composable
-private fun <T> SegmentedSettingBlock(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> SegmentedSettingBlock(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         HiSegmentedControl(options.map { it.second }, options.indexOfFirst { it.first == selected }) { onSelect(options[it].first) }

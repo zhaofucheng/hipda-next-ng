@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
@@ -38,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -117,6 +121,7 @@ import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.SyncHiEdgeToEdge
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
+import net.jejer.hipda.ui.designsystem.resolveSystemBarTintColor
 import net.jejer.hipda.ui.designsystem.glass.LocalHiGlassSuspended
 import net.jejer.hipda.ui.designsystem.state.HiEmptyState
 import net.jejer.hipda.ui.designsystem.state.HiStateAction
@@ -124,6 +129,7 @@ import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
 import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
+import net.jejer.hipda.ui.shell.LocalSidebarPaletteOpener
 import net.jejer.hipda.ui.shell.LocalSidebarThemeToggle
 import net.jejer.hipda.ui.shell.ShellDestination
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
@@ -361,6 +367,7 @@ fun NextAppRoot(
     var latestBottomPaddingDp by remember { mutableStateOf(0.dp) }
     var isModalDrawerVisible by remember { mutableStateOf(false) }
     var showUnreadQuickSheet by remember { mutableStateOf(false) }
+    var showThemePaletteDialog by remember { mutableStateOf(false) }
     LaunchedEffect(account?.uid, smsUnread, notifyUnread, appState.selectedDestination) {
         if (account == null || (smsUnread <= 0 && notifyUnread <= 0) || appState.selectedDestination == ShellDestination.Messages) {
             showUnreadQuickSheet = false
@@ -457,11 +464,20 @@ fun NextAppRoot(
         themeConfig.fontSizeStep,
         themeConfig.lineHeightPreset,
         lightBackground = themeConfig.lightBackground,
+        darkBackground = themeConfig.darkBackground,
+        navBarTinted = themeConfig.navBarTinted,
         threadListLayout = themeConfig.threadListLayout,
+        threadListOrder = themeConfig.threadListOrder,
         threadListZebra = themeConfig.threadListZebra,
         fontFamily = readingFontFamily,
     ) {
-        SyncHiEdgeToEdge(darkTheme = HiTheme.state.darkTheme || isImageViewerOpen)
+        val systemBarTintColor = resolveSystemBarTintColor(MaterialTheme.colorScheme, HiTheme.state)
+        val useLightSystemBarIcons = isImageViewerOpen || if (systemBarTintColor != null) {
+            systemBarTintColor.luminance() < 0.55f
+        } else {
+            HiTheme.state.darkTheme
+        }
+        SyncHiEdgeToEdge(darkTheme = useLightSystemBarIcons)
         val appContext = LocalContext.current
         LaunchedEffect(settings.autoDirectConnectEnabled) {
             DirectConnectConfig.enabled = settings.autoDirectConnectEnabled
@@ -488,13 +504,14 @@ fun NextAppRoot(
             LocalThreadPrefetchConfig provides threadPrefetchConfig,
             LocalReadingTypographyController provides readingTypographyController,
             LocalSidebarThemeToggle provides onToggleSidebarTheme,
+            LocalSidebarPaletteOpener provides { showThemePaletteDialog = true },
             LocalPinnedThreadOpener provides { pinnedArgs ->
                 hostViewModel.openThread(pinnedArgs)
             },
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 val hasShellOtherOverlay = isImageViewerOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-                    showReleaseNotesPrompt || showUnreadQuickSheet ||
+                    showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog ||
                     (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
                 // 全屏看图或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）
                 CompositionLocalProvider(LocalHiGlassSuspended provides (isImageViewerOpen || editorHost.isFullScreen)) {
@@ -588,6 +605,9 @@ fun NextAppRoot(
                                         group = SettingsGroup.ForumAndPost,
                                         openDetailInSinglePane = !paneLayout.hasDetailPane,
                                     )
+                                },
+                                onSearchClick = {
+                                    hostViewModel.selectDestination(ShellDestination.Search, paneLayout.layoutMode)
                                 },
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,
@@ -807,6 +827,35 @@ fun NextAppRoot(
                         },
                     )
                 }
+                if (showThemePaletteDialog) {
+                    SidebarThemePaletteDialog(
+                        settings = settings,
+                        onSelectThemeMode = hostViewModel::persistThemeMode,
+                        onSelectDarkBackground = hostViewModel::persistDarkBackground,
+                        onSelectThemeSeed = hostViewModel::persistThemeSeed,
+                        onToggleNavBarTinted = hostViewModel::persistNavBarTinted,
+                        onDismiss = { showThemePaletteDialog = false },
+                    )
+                }
+
+                if (systemBarTintColor != null && !isImageViewerOpen) {
+                    // 导航栏着色：顶部状态栏与底部虚拟导航栏统一直接着所选主题色（实色，风格一致）
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .windowInsetsTopHeight(WindowInsets.hiTopSafeBar)
+                            .background(systemBarTintColor),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                            .background(systemBarTintColor),
+                    )
+                }
+
                 val snackbarFullScreen = appState.isFullScreenReading || (isImageViewerOpen && currentPaneLayout.layoutMode != ShellPaneLayoutMode.HingeTwoPane)
                 val detailTopHasBottomBar = when (appState.detailDrilldownStack.lastOrNull()) {
                     is DetailDrilldownEntry.UserProfile -> false

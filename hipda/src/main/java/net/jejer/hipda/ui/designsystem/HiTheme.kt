@@ -51,6 +51,12 @@ enum class HiThreadListLayout {
     AVATAR,
 }
 
+/** 帖子列表标题与作者排布顺序（NG 经典作者在上 / 标题在上）。 */
+enum class HiThreadListOrder {
+    AUTHOR_TOP,
+    TITLE_TOP,
+}
+
 /** 当前生效的主题解析状态，供组件与降级分支读取。 */
 @Immutable
 data class HiThemeState(
@@ -59,7 +65,10 @@ data class HiThemeState(
     val pureBlack: Boolean,
     val seed: HiThemeSeed,
     val lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
+    val darkBackground: HiDarkBackground = if (pureBlack) HiDarkBackground.PURE_BLACK else HiDarkBackground.DARK,
+    val navBarTinted: Boolean = false,
     val threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
+    val threadListOrder: HiThreadListOrder = HiThreadListOrder.TITLE_TOP,
     val threadListZebra: Boolean = false,
 ) {
     val isNgClassic: Boolean
@@ -129,7 +138,10 @@ fun HiTheme(
     glassStyle: HiGlassStyle = HiGlassStyle.Navigation,
     motionDurationScale: MotionDurationScale? = null,
     lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
+    darkBackground: HiDarkBackground = if (pureBlack) HiDarkBackground.PURE_BLACK else HiDarkBackground.DARK,
+    navBarTinted: Boolean = false,
     threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
+    threadListOrder: HiThreadListOrder = HiThreadListOrder.TITLE_TOP,
     threadListZebra: Boolean = false,
     fontFamily: FontFamily = FontFamily.Default,
     content: @Composable () -> Unit,
@@ -139,20 +151,22 @@ fun HiTheme(
         HiThemeMode.LIGHT -> false
         HiThemeMode.DARK -> true
     }
+    val effectivePureBlackFlag = darkBackground == HiDarkBackground.PURE_BLACK
     val colorScheme: ColorScheme = if (seed is HiThemeSeed.Wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         val configuration = LocalConfiguration.current
-        remember(darkTheme, pureBlack, lightBackground, context, configuration) {
+        remember(darkTheme, darkBackground, lightBackground, context, configuration) {
             val base = (if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
                 .toSubduedDynamic(darkTheme = darkTheme)
             when {
-                darkTheme && pureBlack -> base.toPureBlack()
+                darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
+                darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
                 !darkTheme && lightBackground != HiLightBackground.STANDARD -> base.toLightBackground(lightBackground)
                 else -> base
             }
         }
     } else {
-        remember(seed, darkTheme, pureBlack, lightBackground) {
+        remember(seed, darkTheme, darkBackground, lightBackground) {
             val resolvedSeed = when (seed) {
                 HiThemeSeed.Wallpaper -> HiColorPresets.Brand.color
                 is HiThemeSeed.ColorSeed -> seed.color
@@ -160,8 +174,9 @@ fun HiTheme(
             hiColorSchemeFromSeed(
                 seedColor = resolvedSeed,
                 darkTheme = darkTheme,
-                pureBlack = pureBlack,
+                pureBlack = effectivePureBlackFlag,
                 lightBackground = lightBackground,
+                darkBackground = darkBackground,
             )
         }
     }
@@ -173,15 +188,18 @@ fun HiTheme(
         )
     }
     val effectiveLightBackground = if (darkTheme) HiLightBackground.STANDARD else lightBackground
-    val themeState = remember(themeMode, darkTheme, pureBlack, seed, effectiveLightBackground, threadListLayout, threadListZebra) {
-        val effectivePureBlack = darkTheme && pureBlack
+    val themeState = remember(themeMode, darkTheme, darkBackground, seed, effectiveLightBackground, navBarTinted, threadListLayout, threadListOrder, threadListZebra) {
+        val effectivePureBlack = darkTheme && effectivePureBlackFlag
         HiThemeState(
             themeMode = themeMode,
             darkTheme = darkTheme,
             pureBlack = effectivePureBlack,
             seed = seed,
             lightBackground = effectiveLightBackground,
+            darkBackground = darkBackground,
+            navBarTinted = navBarTinted,
             threadListLayout = threadListLayout,
+            threadListOrder = threadListOrder,
             threadListZebra = !effectivePureBlack && threadListZebra,
         )
     }

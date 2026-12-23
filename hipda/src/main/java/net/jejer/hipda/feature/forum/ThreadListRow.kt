@@ -9,10 +9,12 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -45,6 +47,7 @@ import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThreadListLayout
+import net.jejer.hipda.ui.designsystem.HiThreadListOrder
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.shell.ForumVectorIcons
 
@@ -78,6 +81,21 @@ private val StickyPinVectorIcon: ImageVector by lazy {
             lineTo(14.5f, 13.5f); lineTo(16.5f, 15.5f); lineTo(15f, 17f); lineTo(11.8f, 13.8f)
             lineTo(4.5f, 19.5f); lineTo(10.2f, 12.2f); lineTo(7f, 9f); lineTo(8.5f, 7.5f)
             lineTo(10.5f, 9.5f); lineTo(14f, 6f); lineTo(13f, 5f); close()
+        }
+    }.build()
+}
+
+private val ThreadPicVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("ThreadList.WithPic", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(19f, 5f); verticalLineTo(19f); horizontalLineTo(5f); verticalLineTo(5f); horizontalLineTo(19f); close()
+            moveTo(19f, 3f); horizontalLineTo(5f)
+            curveTo(3.9f, 3f, 3f, 3.9f, 3f, 5f); verticalLineTo(19f)
+            curveTo(3f, 20.1f, 3.9f, 21f, 5f, 21f); horizontalLineTo(19f)
+            curveTo(20.1f, 21f, 21f, 20.1f, 21f, 19f); verticalLineTo(5f)
+            curveTo(21f, 3.9f, 20.1f, 3f, 19f, 3f); close()
+            moveTo(14.14f, 11.86f); lineTo(11.14f, 15.73f); lineTo(9f, 13.14f)
+            lineTo(6f, 17f); horizontalLineTo(18f); lineTo(14.14f, 11.86f); close()
         }
     }.build()
 }
@@ -147,8 +165,10 @@ fun resolveThreadRowDividerStartIndent(
     layout: HiThreadListLayout,
     availableWidth: Dp,
     allowAvatarLayout: Boolean,
+    order: HiThreadListOrder = HiThreadListOrder.TITLE_TOP,
 ): Dp = when {
     availableWidth < THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD -> 12.dp
+    order == HiThreadListOrder.AUTHOR_TOP -> 16.dp
     allowAvatarLayout &&
         layout == HiThreadListLayout.AVATAR &&
         availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH -> 64.dp
@@ -214,7 +234,8 @@ private fun ThreadListRowContent(
         resolveThreadRowZebraBackground(cs, rowIndex, pureBlack = false, zebraEnabled = themeState.threadListZebra)
     }
     val isNgClassic = themeState.isNgClassic
-    val titleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic) {
+    val isBlockedAuthor = item.isAuthorBlocked
+    val baseTitleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic) {
         if (summary.titleColor.isNullOrBlank() && item.isVisited) {
             when {
                 darkTheme -> cs.onSurfaceVariant.copy(alpha = 0.68f)
@@ -225,6 +246,8 @@ private fun ThreadListRowContent(
             resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
         }
     }
+    val titleColor = if (isBlockedAuthor) baseTitleColor.copy(alpha = 0.56f) else baseTitleColor
+    val blockedContentAlpha = if (isBlockedAuthor) 0.58f else 1f
     val baseTitleStyle = if (item.isVisited) HiTheme.typography.threadTitleRead else HiTheme.typography.threadTitle
     val titleWeight = resolveThreadTitleFontWeight(item.isVisited, summary.isTitleBold)
     val titleStyle = remember(baseTitleStyle, titleWeight) {
@@ -303,7 +326,12 @@ private fun ThreadListRowContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (showInlineAvatar && trimmedAuthor.isNotEmpty()) {
-                    ThreadAuthorAvatar(summary.avatarUrl, trimmedAuthor, THREAD_ROW_AVATAR_SIZE, rowBg)
+                    Box(Modifier.alpha(blockedContentAlpha)) {
+                        ThreadAuthorAvatar(summary.avatarUrl, trimmedAuthor, THREAD_ROW_AVATAR_SIZE, rowBg)
+                    }
+                }
+                if (isBlockedAuthor) {
+                    ThreadBlacklistBadge()
                 }
                 if (isNgClassic && trimmedAuthor.isNotEmpty()) {
                     val ngAuthorAnnotated = remember(authorMetaText, trimmedAuthor, cs.primary, cs.onSurfaceVariant) {
@@ -315,9 +343,9 @@ private fun ThreadListRowContent(
                             }
                         }
                     }
-                    Text(ngAuthorAnnotated, style = bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(ngAuthorAnnotated, style = bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
                 } else {
-                    Text(authorMetaText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(authorMetaText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
                 }
             }
             if (countText.isNotEmpty() || timeText.isNotEmpty()) {
@@ -326,7 +354,7 @@ private fun ThreadListRowContent(
                     (avatarAndGap + 8.dp + (bodySmall.fontSize * 3.5f).toDp().coerceAtLeast(48.dp)).roundToPx()
                 }
                 Row(
-                    modifier = Modifier.layout { measurable, constraints ->
+                    modifier = Modifier.alpha(blockedContentAlpha).layout { measurable, constraints ->
                         val maxW = if (constraints.hasBoundedWidth && reservedLeftPx > 0) (constraints.maxWidth - reservedLeftPx).coerceAtLeast(0) else constraints.maxWidth
                         val placeable = measurable.measure(constraints.copy(maxWidth = maxW))
                         layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
@@ -346,13 +374,92 @@ private fun ThreadListRowContent(
         }
     }
 
-    if (useAvatarLayout) {
+    val isAuthorTop = themeState.threadListOrder == HiThreadListOrder.AUTHOR_TOP
+    if (isAuthorTop) {
+        val topAvatarSize = when {
+            isUltraNarrow -> 0.dp
+            useAvatarLayout -> 28.dp
+            else -> 20.dp
+        }
+        val authorRowStyle = MaterialTheme.typography.bodyMedium
+        Column(
+            modifier = rowModifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (topAvatarSize > 0.dp && trimmedAuthor.isNotEmpty()) {
+                        Box(Modifier.alpha(blockedContentAlpha)) {
+                            ThreadAuthorAvatar(summary.avatarUrl, trimmedAuthor, topAvatarSize, rowBg)
+                        }
+                    }
+                    if (isBlockedAuthor) {
+                        ThreadBlacklistBadge()
+                    }
+                    if (trimmedAuthor.isNotEmpty()) {
+                        val authorAnnotated = remember(authorMetaText, trimmedAuthor, cs.primary, cs.onSurfaceVariant) {
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(color = cs.primary, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
+                                val suffix = authorMetaText.removePrefix(trimmedAuthor)
+                                if (suffix.isNotEmpty()) {
+                                    withStyle(SpanStyle(color = cs.onSurfaceVariant)) { append(suffix) }
+                                }
+                            }
+                        }
+                        Text(authorAnnotated, style = authorRowStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
+                    } else if (authorMetaText.isNotEmpty()) {
+                        Text(authorMetaText, style = authorRowStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
+                    }
+                }
+                if (summary.withPic || countText.isNotEmpty() || timeText.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.alpha(blockedContentAlpha),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (summary.withPic && !isUltraNarrow) {
+                            Icon(
+                                imageVector = ThreadPicVectorIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = cs.primary,
+                            )
+                        }
+                        if (countText.isNotEmpty()) {
+                            Text(countText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (timeText.isNotEmpty()) {
+                            Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            // NG 经典排布：帖子标题顶格左对齐（与头像左边缘对齐，完整占用整行宽度）
+            Text(
+                text = titleAnnotated,
+                inlineContent = inlineContent,
+                style = titleStyle,
+                color = titleColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else if (useAvatarLayout) {
         Row(
             modifier = rowModifier,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Box(Modifier.padding(top = resolveLargeAvatarTopOffset(with(LocalDensity.current) { titleStyle.lineHeight.toDp() }))) {
+            Box(Modifier.padding(top = resolveLargeAvatarTopOffset(with(LocalDensity.current) { titleStyle.lineHeight.toDp() })).alpha(blockedContentAlpha)) {
                 ThreadAuthorAvatar(summary.avatarUrl, trimmedAuthor, THREAD_ROW_LARGE_AVATAR_SIZE, rowBg)
             }
             Column(
@@ -366,6 +473,25 @@ private fun ThreadListRowContent(
             modifier = rowModifier,
             verticalArrangement = Arrangement.spacedBy(6.dp),
             content = textContent,
+        )
+    }
+}
+
+/** 帖子列表黑名单用户醒目警示徽标（仅在黑名单「明显标注」模式下展示）。 */
+@Composable
+private fun ThreadBlacklistBadge() {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = HiShapeTokens.Small,
+        color = cs.errorContainer,
+        contentColor = cs.onErrorContainer,
+    ) {
+        Text(
+            text = stringResource(R.string.common_blacklist_badge),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
         )
     }
 }

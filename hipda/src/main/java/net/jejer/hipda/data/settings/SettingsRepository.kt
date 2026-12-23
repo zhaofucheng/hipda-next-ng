@@ -16,10 +16,16 @@ interface SettingsRepository {
     // 外观与阅读
     suspend fun setThemeMode(themeMode: ThemeMode)
     suspend fun setPureBlack(enabled: Boolean)
+    suspend fun setDarkBackground(background: DarkBackground) {
+        setPureBlack(background == DarkBackground.PURE_BLACK)
+    }
     suspend fun setLightBackground(background: LightBackground)
     suspend fun setThemeSeed(themeSeed: String)
+    suspend fun setNavBarTinted(enabled: Boolean) {}
     suspend fun setThreadListLayout(layout: ThreadListLayout)
+    suspend fun setThreadListOrder(order: ThreadListOrder) {}
     suspend fun setThreadListZebra(enabled: Boolean)
+    suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) {}
     suspend fun setFontStep(step: Int)
     suspend fun setLineSpacing(lineSpacing: LineSpacing)
     suspend fun setReadingFontId(fontId: String) {}

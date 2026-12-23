@@ -1,8 +1,11 @@
 package net.jejer.hipda.data.auth
 
 import java.io.IOException
+import java.lang.ref.SoftReference
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.parser.common.DiscuzPageMeta
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -84,7 +87,19 @@ data class ForumHtmlResponse(
     val statusCode: Int,
     val html: String,
     val meta: DiscuzPageMeta,
-)
+) {
+    @Transient
+    private var cachedDocumentRef: SoftReference<Document>? = null
+
+    internal fun attachParsedDocument(doc: Document): ForumHtmlResponse {
+        cachedDocumentRef = SoftReference(doc)
+        return this
+    }
+
+    /** 复用 `ForumHttpClient` 阶段已构建的只读 [Document]，避免业务仓库二次整页 `Jsoup.parse`。 */
+    internal fun parsedDocumentOrParse(): Document =
+        cachedDocumentRef?.get() ?: Jsoup.parse(html)
+}
 
 /** Reason why an authenticated [ForumHttpClient] request could not proceed. */
 enum class AuthRequiredReason {

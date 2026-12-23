@@ -22,7 +22,20 @@ open class FakeSettingsRepository(
         state.update { it.copy(themeMode = themeMode) }
 
     override suspend fun setPureBlack(enabled: Boolean) =
-        state.update { it.copy(pureBlack = enabled) }
+        state.update {
+            it.copy(
+                pureBlack = enabled,
+                darkBackground = if (enabled) DarkBackground.PURE_BLACK else DarkBackground.DARK,
+            )
+        }
+
+    override suspend fun setDarkBackground(background: DarkBackground) =
+        state.update {
+            it.copy(
+                darkBackground = background,
+                pureBlack = background == DarkBackground.PURE_BLACK,
+            )
+        }
 
     override suspend fun setLightBackground(background: LightBackground) =
         state.update { it.copy(lightBackground = background) }
@@ -30,11 +43,20 @@ open class FakeSettingsRepository(
     override suspend fun setThemeSeed(themeSeed: String) =
         state.update { it.copy(themeSeed = themeSeed) }
 
+    override suspend fun setNavBarTinted(enabled: Boolean) =
+        state.update { it.copy(navBarTinted = enabled) }
+
     override suspend fun setThreadListLayout(layout: ThreadListLayout) =
         state.update { it.copy(threadListLayout = layout) }
 
+    override suspend fun setThreadListOrder(order: ThreadListOrder) =
+        state.update { it.copy(threadListOrder = order) }
+
     override suspend fun setThreadListZebra(enabled: Boolean) =
         state.update { it.copy(threadListZebra = enabled) }
+
+    override suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) =
+        state.update { it.copy(blacklistDisplayMode = mode) }
 
     override suspend fun setFontStep(step: Int) =
         state.update { it.copy(fontStep = step) }

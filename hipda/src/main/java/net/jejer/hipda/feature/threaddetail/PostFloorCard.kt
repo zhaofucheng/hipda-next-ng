@@ -15,8 +15,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,10 +81,27 @@ internal fun PostFloorCard(
     val cs = MaterialTheme.colorScheme
     val isNgClassic = HiTheme.state.isNgClassic
     val floor = item.floor
+    var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked) { mutableStateOf(false) }
+    val showBlockedCollapsed = item.isAuthorBlocked && !temporarilyExpanded
+
+    if (showBlockedCollapsed) {
+        BlockedFloorCompactBanner(
+            author = floor.author,
+            floorNumber = floor.floor,
+            onExpand = { temporarilyExpanded = true },
+            modifier = modifier
+                .widthIn(max = PostMaxContentWidth)
+                .fillMaxWidth()
+                .floorHighlight(highlightToken = highlightToken, onHighlightFinished = onHighlightFinished)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+        return
+    }
+
     val haptic = LocalHapticFeedback.current
     val latestFloor by rememberUpdatedState(floor)
     val latestOnLongPress by rememberUpdatedState(onLongPress)
-    val longClickModifier = if (onLongPress != null && !item.isAuthorBlocked) {
+    val longClickModifier = if (onLongPress != null) {
         val longClickLabel = stringResource(R.string.thread_detail_floor_menu_action)
         Modifier
             .pointerInput(floor.postId) {
@@ -139,13 +158,30 @@ internal fun PostFloorCard(
             ) {
                 FloorAvatar(
                     author = floor.author,
-                    avatarUrl = if (item.isAuthorBlocked) null else floor.avatarUrl,
+                    avatarUrl = floor.avatarUrl,
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(floor.author, style = MaterialTheme.typography.labelLarge, color = if (isNgClassic) cs.primary else cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (isOp) {
                             Text(opBadge, style = MaterialTheme.typography.labelSmall, color = cs.primary, maxLines = 1)
+                        }
+                        if (item.isAuthorBlocked) {
+                            Surface(
+                                shape = HiShapeTokens.Small,
+                                color = cs.errorContainer,
+                                contentColor = cs.onErrorContainer,
+                                modifier = Modifier
+                                    .clip(HiShapeTokens.Small)
+                                    .clickable(role = Role.Button) { temporarilyExpanded = false },
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.common_blacklist_badge)} · ${stringResource(R.string.common_floor_blocked_collapse)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                     Text(floor.timePost, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -155,10 +191,10 @@ internal fun PostFloorCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (onReplyClick != null && !item.isAuthorBlocked) {
+                if (onReplyClick != null) {
                     FloorQuickReplyButton(onClick = { onReplyClick(floor) })
                 }
-                if (floor.isWarned && !item.isAuthorBlocked) {
+                if (floor.isWarned) {
                     WarnedFloorBadge(
                         floorNumber = floor.floor,
                         clickable = onWarningClick != null && floor.uid.isNotBlank(),
@@ -188,26 +224,68 @@ internal fun PostFloorCard(
         Spacer(Modifier.height(4.dp))
 
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (item.isAuthorBlocked) {
-                Surface(modifier = Modifier.fillMaxWidth(), shape = HiShapeTokens.Small, color = cs.surfaceContainerLow) {
-                    Text(stringResource(R.string.common_floor_blocked, floor.author), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
-                }
-            } else {
-                PostBodyRenderer(
-                    blocks = floor.blocks,
-                    floorPostId = floor.postId,
-                    listState = listState,
-                    onOpenImageViewer = onOpenImageViewer,
-                    onLinkClick = onLinkClick,
-                    onJumpToFloor = onJumpToFloor,
-                )
-                if (floor.floor == 1 && floor.poll != null && pollSlot != null) {
-                    pollSlot(floor.poll!!)
-                }
-                floor.postStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { status ->
-                    Text(status, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = cs.onSurfaceVariant)
-                }
+            PostBodyRenderer(
+                blocks = floor.blocks,
+                floorPostId = floor.postId,
+                listState = listState,
+                onOpenImageViewer = onOpenImageViewer,
+                onLinkClick = onLinkClick,
+                onJumpToFloor = onJumpToFloor,
+            )
+            if (floor.floor == 1 && floor.poll != null && pollSlot != null) {
+                pollSlot(floor.poll!!)
             }
+            floor.postStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { status ->
+                Text(status, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = cs.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockedFloorCompactBanner(
+    author: String,
+    floorNumber: Int,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        modifier = modifier
+            .clip(HiShapeTokens.Small)
+            .clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onExpand),
+        shape = HiShapeTokens.Small,
+        color = cs.errorContainer.copy(alpha = 0.42f),
+        contentColor = cs.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = null,
+                tint = cs.error,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.common_floor_blocked_compact, author, floorNumber),
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.common_floor_blocked_expand),
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.primary,
+                maxLines = 1,
+            )
         }
     }
 }

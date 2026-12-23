@@ -123,7 +123,7 @@ class DefaultNotifyRepository internal constructor(
             return mapExceptionToMessageResult(e)
         }
 
-        val page = NotifyParser.parseNotifyList(response.html, avatarBaseUrl = avatarBaseUrl)
+        val page = NotifyParser.parseNotifyList(response.parsedDocumentOrParse(), avatarBaseUrl = avatarBaseUrl)
         if (!page.hasFeedContainer && !page.meta.errorMessage.isNullOrBlank()) {
             return MessageResult.Error(page.meta.errorMessage!!)
         }
@@ -341,7 +341,7 @@ class DefaultNotifyRepository internal constructor(
             return NotificationPollResult.Failed(message = e.message ?: "网络请求失败", cause = e)
         }
 
-        val smsPage = SmsParser.parseSmsList(response.html)
+        val smsPage = SmsParser.parseSmsList(response.parsedDocumentOrParse())
         if (!smsPage.hasContainer && !smsPage.meta.errorMessage.isNullOrBlank()) {
             return NotificationPollResult.Failed(message = smsPage.meta.errorMessage!!)
         }

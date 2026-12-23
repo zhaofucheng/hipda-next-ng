@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 
@@ -28,6 +29,10 @@ object HttpClientModule {
     private const val CONNECT_TIMEOUT_SECONDS = 15L
     private const val READ_TIMEOUT_SECONDS = 30L
     private const val WRITE_TIMEOUT_SECONDS = 30L
+    private const val MAX_CONCURRENT_REQUESTS = 64
+    private const val MAX_REQUESTS_PER_HOST = 12
+    private const val CONNECTION_POOL_MAX_IDLE = 12
+    private const val CONNECTION_POOL_KEEP_ALIVE_MINUTES = 5L
 
     @Provides
     @Singleton
@@ -43,6 +48,19 @@ object HttpClientModule {
         transportInterceptor: TransportInterceptor,
     ): OkHttpClient =
         OkHttpClient.Builder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = MAX_CONCURRENT_REQUESTS
+                    maxRequestsPerHost = MAX_REQUESTS_PER_HOST
+                },
+            )
+            .connectionPool(
+                ConnectionPool(
+                    CONNECTION_POOL_MAX_IDLE,
+                    CONNECTION_POOL_KEEP_ALIVE_MINUTES,
+                    TimeUnit.MINUTES,
+                ),
+            )
             .dns(transportInterceptor.smartDohDns)
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)

@@ -18,6 +18,7 @@ import net.jejer.hipda.parser.threadlist.ThreadSummary
 data class ThreadListItem(
     val summary: ThreadSummary,
     val isVisited: Boolean,
+    val isAuthorBlocked: Boolean = false,
 ) {
     val tid: String get() = summary.tid
 }

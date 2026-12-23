@@ -25,7 +25,10 @@
     <string name="common_empty_notify">暂无提醒</string>
     <string name="common_search_hint">搜索标题、正文或作者</string>
     <string name="common_floor_badge">%1$d楼</string>
-    <string name="common_floor_blocked">已将 %1$s 加入黑名单</string>
+    <string name="common_blacklist_badge">黑名单</string>
+    <string name="common_floor_blocked_compact">已屏蔽黑名单 · %1$s · %2$d楼</string>
+    <string name="common_floor_blocked_expand">查看</string>
+    <string name="common_floor_blocked_collapse">收起</string>
     <string name="common_page_indicator">第 %1$d / %2$d 页</string>
     <string name="common_page_prev">上一页</string>
     <string name="common_page_next">下一页</string>

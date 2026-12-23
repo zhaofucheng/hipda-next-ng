@@ -33,7 +33,6 @@ import net.jejer.hipda.parser.message.SmsDetailPage
 import net.jejer.hipda.parser.message.SmsListPage
 import net.jejer.hipda.parser.message.SmsParser
 import net.jejer.hipda.parser.message.SmsSendResult
-import org.jsoup.Jsoup
 
 @Singleton
 class DefaultSmsRepository internal constructor(
@@ -107,7 +106,7 @@ class DefaultSmsRepository internal constructor(
             return mapExceptionToMessageResult(e)
         }
 
-        val page = SmsParser.parseSmsList(response.html)
+        val page = SmsParser.parseSmsList(response.parsedDocumentOrParse())
         if (!page.hasContainer && !page.meta.errorMessage.isNullOrBlank()) {
             return MessageResult.Error(page.meta.errorMessage!!)
         }
@@ -145,7 +144,7 @@ class DefaultSmsRepository internal constructor(
             return mapExceptionToMessageResult(e)
         }
 
-        val page = SmsParser.parseSmsDetail(response.html, avatarBaseUrl = avatarBaseUrl)
+        val page = SmsParser.parseSmsDetail(response.parsedDocumentOrParse(), avatarBaseUrl = avatarBaseUrl)
         if (!page.hasContainer && !page.meta.errorMessage.isNullOrBlank()) {
             return MessageResult.Error(page.meta.errorMessage!!)
         }
@@ -199,7 +198,8 @@ class DefaultSmsRepository internal constructor(
                 return@withLock mapExceptionToSendOutcome(e)
             }
 
-            val formhash = DiscuzCommonParser.parseFormhash(Jsoup.parse(prefetchResponse.html))
+            val formhash = prefetchResponse.meta.formhash
+                ?: DiscuzCommonParser.parseFormhash(prefetchResponse.parsedDocumentOrParse())
             if (formhash.isNullOrBlank()) {
                 return@withLock SmsSendOutcome.FormhashMissing
             }

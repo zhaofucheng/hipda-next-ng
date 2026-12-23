@@ -36,6 +36,9 @@ interface BrowseHistoryDao {
     )
     fun observeRecent(limit: Int): Flow<List<BrowseHistoryEntity>>
 
+    @Query("SELECT * FROM browse_history WHERE tid = :tid LIMIT 1")
+    suspend fun get(tid: String): BrowseHistoryEntity?
+
     @Query("SELECT tid FROM browse_history")
     fun observeVisitedTids(): Flow<List<String>>
 

@@ -22,6 +22,13 @@ enum class HiThemeMode {
     DARK,
 }
 
+/** 深色模式背景深度三档：柔和深灰 / 经典暗黑 / OLED 纯黑。 */
+enum class HiDarkBackground {
+    GRAY,
+    DARK,
+    PURE_BLACK,
+}
+
 /** 浅色模式护眼背景档位，仅重映射浅色中性表面色阶；`NG_CLASSIC` 为经典 HiPDA·NG 白蓝高层次风格。 */
 enum class HiLightBackground {
     NG_CLASSIC,
@@ -65,6 +72,19 @@ fun hiFloatingBorderColor(colorScheme: ColorScheme, themeState: HiThemeState): C
     themeState.pureBlack -> colorScheme.outlineVariant.copy(alpha = 0.80f)
     themeState.darkTheme -> colorScheme.outlineVariant.copy(alpha = 0.65f)
     else -> colorScheme.outlineVariant.copy(alpha = 0.58f)
+}
+
+/**
+ * 导航栏着色开启时，顶部状态栏与底部虚拟导航栏统一的实色着色值；
+ * 浅色下直接取所选主题色，深色下压暗调和避免夜间刺眼。关闭时返回 `null`。
+ */
+fun resolveSystemBarTintColor(colorScheme: ColorScheme, themeState: HiThemeState): Color? {
+    if (!themeState.navBarTinted) return null
+    return if (themeState.darkTheme) {
+        colorScheme.primary.copy(alpha = 0.24f).compositeOver(colorScheme.surfaceContainer)
+    } else {
+        colorScheme.primary
+    }
 }
 
 /** 主题配色种子：Android 12+ 默认跟随壁纸，或使用预设/自定义种子色。 */
@@ -188,6 +208,7 @@ fun hiColorSchemeFromSeed(
     darkTheme: Boolean,
     pureBlack: Boolean = false,
     lightBackground: HiLightBackground = HiLightBackground.STANDARD,
+    darkBackground: HiDarkBackground = if (pureBlack) HiDarkBackground.PURE_BLACK else HiDarkBackground.DARK,
 ): ColorScheme {
     val (_, seedChroma, seedHue) = seedColor.toOklch()
     val isAchromatic = seedChroma < ACHROMATIC_SEED_CHROMA_THRESHOLD
@@ -299,7 +320,8 @@ fun hiColorSchemeFromSeed(
     }
 
     return when {
-        darkTheme && pureBlack -> base.toPureBlack()
+        darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
+        darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
         !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
             val ngPrimary = seedColor
             val ngOnPrimary = if (ngPrimary.cieLightness() > 74f) Color(0xFF1A1A1A) else Color.White
@@ -347,6 +369,26 @@ internal fun harmonizeHueDegrees(
     val rotation = (diff * ratio).coerceIn(-maxDegrees, maxDegrees)
     return ((hueDegrees + rotation) % 360f + 360f) % 360f
 }
+
+/** 将任意深色 [ColorScheme]（含动态壁纸取色）映射为柔和炭灰（NG 经典深灰，夜间久读更温和）。 */
+fun ColorScheme.toDarkGray(): ColorScheme = copy(
+    background = Color(0xFF222428),
+    onBackground = Color(0xFFE6E8EC),
+    surface = Color(0xFF222428),
+    onSurface = Color(0xFFE6E8EC),
+    onSurfaceVariant = Color(0xFFADB3BE),
+    surfaceDim = Color(0xFF1D1F23),
+    surfaceBright = Color(0xFF34373D),
+    surfaceContainerLowest = Color(0xFF1B1D20),
+    surfaceContainerLow = Color(0xFF272A2F),
+    surfaceContainer = Color(0xFF2C2F35),
+    surfaceContainerHigh = Color(0xFF33373E),
+    surfaceContainerHighest = Color(0xFF3B4048),
+    surfaceVariant = Color(0xFF353940),
+    outline = Color(0xFF6B7280),
+    outlineVariant = Color(0xFF4B505A),
+    scrim = Color.Black,
+)
 
 /** 将任意深色 [ColorScheme]（含动态壁纸取色）映射为 OLED 纯黑表面层次。 */
 fun ColorScheme.toPureBlack(): ColorScheme = copy(

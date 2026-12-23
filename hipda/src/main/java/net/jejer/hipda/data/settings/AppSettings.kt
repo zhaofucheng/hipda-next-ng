@@ -21,6 +21,31 @@ enum class LightBackground {
 }
 
 /**
+ * Dark-mode background surface depth preset (Gray / Dark / Pure Black OLED).
+ */
+enum class DarkBackground {
+    GRAY,
+    DARK,
+    PURE_BLACK,
+}
+
+/**
+ * Thread list row element order (NG classic author-first vs title-first).
+ */
+enum class ThreadListOrder {
+    AUTHOR_TOP,
+    TITLE_TOP,
+}
+
+/**
+ * Blacklist display behavior for threads and post floors.
+ */
+enum class BlacklistDisplayMode {
+    HIDE,
+    MARK,
+}
+
+/**
  * Thread list row layout mode.
  */
 enum class ThreadListLayout {
@@ -70,10 +95,14 @@ data class AppSettings(
     // 外观与阅读
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val pureBlack: Boolean = true,
+    val darkBackground: DarkBackground = if (pureBlack) DarkBackground.PURE_BLACK else DarkBackground.DARK,
     val lightBackground: LightBackground = LightBackground.NG_CLASSIC,
     val themeSeed: String = THEME_SEED_HIPDA,
+    val navBarTinted: Boolean = false,
     val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,
+    val threadListOrder: ThreadListOrder = ThreadListOrder.AUTHOR_TOP,
     val threadListZebra: Boolean = false,
+    val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.HIDE,
     val fontStep: Int = DEFAULT_FONT_STEP,
     val lineSpacing: LineSpacing = LineSpacing.STANDARD,
     val readingFontId: String = READING_FONT_SYSTEM_DEFAULT,

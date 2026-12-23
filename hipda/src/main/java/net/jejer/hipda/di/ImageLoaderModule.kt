@@ -16,6 +16,7 @@ import dagger.hilt.components.SingletonComponent
 import java.io.File
 import javax.inject.Singleton
 import net.jejer.hipda.data.settings.AppSettings
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 
 /** 极薄 Coil 3 DI：绑既有 `@Singleton OkHttpClient`、GIF 解码与静态默认 500MB 缓存（零 `runBlocking`）。 */
@@ -25,16 +26,30 @@ object ImageLoaderModule {
     const val IMAGE_CACHE_DIR_NAME: String = "image_cache"
     const val DEFAULT_DISK_CACHE_MAX_BYTES: Long = AppSettings.DEFAULT_IMAGE_CACHE_LIMIT_MB.toLong() * 1024L * 1024L
 
+    private const val IMAGE_MAX_CONCURRENT_REQUESTS = 64
+    private const val IMAGE_MAX_REQUESTS_PER_HOST = 8
+
     @Provides
     @Singleton
-    fun provideImageLoader(@ApplicationContext context: Context, okHttpClient: OkHttpClient): ImageLoader =
-        ImageLoader.Builder(context)
+    fun provideImageLoader(@ApplicationContext context: Context, okHttpClient: OkHttpClient): ImageLoader {
+        // 与论坛 HTML 主客户端共享连接池、DNS（含 IPv4 智能直连）与 Cookie，但隔离独立调度队列，
+        // 避免头像与帖内大图占满同主机并发槽位而阻塞用户点开帖子的 HTML 请求。
+        val imageClient = okHttpClient.newBuilder()
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = IMAGE_MAX_CONCURRENT_REQUESTS
+                    maxRequestsPerHost = IMAGE_MAX_REQUESTS_PER_HOST
+                },
+            )
+            .build()
+        return ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
                 add(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) AnimatedImageDecoder.Factory() else GifDecoder.Factory())
             }
             .diskCache {
                 DiskCache.Builder().directory(File(context.cacheDir, IMAGE_CACHE_DIR_NAME)).maxSizeBytes(DEFAULT_DISK_CACHE_MAX_BYTES).build()
             }
             .build()
+    }
 }

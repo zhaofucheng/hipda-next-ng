@@ -27,13 +27,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import net.jejer.hipda.R
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeState
@@ -55,9 +59,10 @@ import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.ui.shell.ShellContentScope
 
 private const val FORUM_PREFETCH_THRESHOLD: Int = 4
-private const val THREAD_PREFETCH_IDLE_DELAY_MS: Long = 450L
-private const val THREAD_PREFETCH_INTERVAL_MS: Long = 350L
-private const val THREAD_PREFETCH_MAX_ITEMS: Int = 2
+private const val THREAD_PREFETCH_IDLE_DELAY_MS: Long = 200L
+private const val THREAD_PREFETCH_INTERVAL_MS: Long = 60L
+private const val THREAD_PREFETCH_MAX_ITEMS: Int = 5
+private const val THREAD_PREFETCH_CONCURRENCY: Int = 2
 
 private data class ForumPrefetchTick(
     val state: ForumUiState,
@@ -85,6 +90,7 @@ fun ForumPane(
     shellContentScope: ShellContentScope? = null,
     onNewThreadClick: () -> Unit = {},
     onManageForumsClick: () -> Unit = {},
+    onSearchClick: (() -> Unit)? = null,
     viewModel: ForumViewModel = viewModel(),
     topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(collapsible = chromeSpec.showForumTabs),
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
@@ -129,17 +135,30 @@ fun ForumPane(
             val s = latestUiStateForPrefetch
             if (s.source != source || s.isLoading || s.isRefreshing || s.error != null || s.items.isEmpty()) return@collectLatest
             val currentSelected = latestSelectedTid
-            val candidates = listState.layoutInfo.visibleItemsInfo
+            val visibleNonSticky = listState.layoutInfo.visibleItemsInfo
                 .mapNotNull { info -> s.items.getOrNull(info.index) }
-                .filter { item -> !item.summary.isSticky && !item.isVisited && item.tid != currentSelected }
+                .filter { item -> !item.summary.isSticky && !item.isAuthorBlocked && item.tid != currentSelected }
                 .distinctBy { it.tid }
-                .take(THREAD_PREFETCH_MAX_ITEMS)
-            for (index in candidates.indices) {
-                if (index > 0) delay(THREAD_PREFETCH_INTERVAL_MS)
-                val item = candidates[index]
-                val forumName = if (source is ForumListSource.Forum) latestHeaderTitle else item.summary.typeName
-                val ok = threadPrefetchConfig.onPrefetchThread(item.tid, forumName)
-                if (!ok) break
+            // 优先预取当前屏未读帖，再补足可见已读热帖，覆盖首屏绝大部分点击目标
+            val (unvisited, visited) = visibleNonSticky.partition { !it.isVisited }
+            val candidates = (unvisited + visited).take(THREAD_PREFETCH_MAX_ITEMS)
+            if (candidates.isEmpty()) return@collectLatest
+            val semaphore = Semaphore(THREAD_PREFETCH_CONCURRENCY)
+            val aborted = AtomicBoolean(false)
+            coroutineScope {
+                for (index in candidates.indices) {
+                    if (aborted.get()) break
+                    if (index > 0) delay(THREAD_PREFETCH_INTERVAL_MS)
+                    val item = candidates[index]
+                    val forumName = if (source is ForumListSource.Forum) latestHeaderTitle else item.summary.typeName
+                    launch {
+                        semaphore.withPermit {
+                            if (aborted.get()) return@withPermit
+                            val ok = threadPrefetchConfig.onPrefetchThread(item.tid, forumName)
+                            if (!ok) aborted.set(true)
+                        }
+                    }
+                }
             }
         }
     }
@@ -322,7 +341,7 @@ fun ForumPane(
                     ) {
                         val themeState = HiTheme.state
                         val showDividers = !themeState.threadListZebra
-                        val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowAvailableWidth, allowAvatarLayout = true)
+                        val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowAvailableWidth, allowAvatarLayout = true, order = themeState.threadListOrder)
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
@@ -454,6 +473,7 @@ fun ForumPane(
             sidebarUnreadCount = chromeSpec.sidebarUnreadCount,
             isRefreshing = uiState.isRefreshing,
             onRefresh = onRefreshForum,
+            onSearchClick = onSearchClick,
         )
     }
 }

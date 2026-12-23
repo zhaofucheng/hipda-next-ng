@@ -11,6 +11,7 @@
     <string name="shell_sidebar_expand">展开侧栏</string>
     <string name="shell_sidebar_switch_to_light">切换浅色模式</string>
     <string name="shell_sidebar_switch_to_dark">切换深色模式</string>
+    <string name="shell_sidebar_theme_palette">主题调色盘</string>
     <string name="shell_sidebar_today_new">今日新帖</string>
     <string name="shell_sidebar_search">搜索</string>
     <string name="shell_sidebar_sms">短消息</string>

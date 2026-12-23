@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -85,7 +87,7 @@ import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
 import net.jejer.hipda.ui.shell.rememberScrollHideBarController
 
-private enum class DetailBodySlot { CHALLENGE, SKELETON, ERROR, EMPTY, CONTENT }
+private enum class DetailBodySlot { CHALLENGE, PENDING, SKELETON, ERROR, EMPTY, CONTENT }
 
 private const val FLOOR_KEY_PREFIX = "floor:"
 private const val KEY_PREPEND_HEADER = "thread_prepend_header"
@@ -749,6 +751,7 @@ fun ThreadDetailPane(
     val showChallenge = uiState.floors.isEmpty() && (uiState.challengeState !is ChallengeState.Idle || uiState.challengeFailure != null)
     val bodySlot = when {
         showChallenge -> DetailBodySlot.CHALLENGE
+        uiState.isLoading && uiState.floors.isEmpty() && uiState.isPrefetchResolving -> DetailBodySlot.PENDING
         uiState.isLoading && uiState.floors.isEmpty() -> DetailBodySlot.SKELETON
         uiState.error != null && uiState.floors.isEmpty() -> DetailBodySlot.ERROR
         !uiState.isLoading && uiState.floors.isEmpty() -> DetailBodySlot.EMPTY
@@ -766,7 +769,6 @@ fun ThreadDetailPane(
     val draftSavedMsg = stringResource(R.string.compose_snackbar_draft_saved)
     val discardDraftLabel = stringResource(R.string.compose_action_discard_draft)
     val replySentMsg = stringResource(R.string.compose_snackbar_reply_sent)
-    val viewReplyLabel = stringResource(R.string.compose_action_view)
     val bottomInset = contentPadding.calculateBottomPadding()
     val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance
     val effectiveListBottomClearance = if (isQuickReplyOpen && shouldLiftListForQuickReply) {
@@ -824,16 +826,13 @@ fun ThreadDetailPane(
         if (isNearLastPageTail(snap, latestResolvedTitle, listState)) {
             viewModel.onReplySuccessAtTail(redirectedPage)
         } else {
+            val anchor = resolveViewportAnchor(snap, latestResolvedTitle, listState, fallbackToFirst = true)
             val targetPid = redirectedPage?.floors?.lastOrNull()?.postId
+            viewModel.jumpToNewReply(targetPid = targetPid, fromAnchor = anchor, redirectedPage = redirectedPage)
             coroutineScope.launch {
                 snackbarController.show(
                     message = replySentMsg,
                     target = PaneSnackbarTarget.DetailPane,
-                    actionLabel = viewReplyLabel,
-                    onAction = {
-                        val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
-                        viewModel.jumpToNewReply(targetPid = targetPid, fromAnchor = anchor, redirectedPage = redirectedPage)
-                    },
                 )
             }
         }
@@ -925,7 +924,13 @@ fun ThreadDetailPane(
             AnimatedContent(
                 targetState = bodySlot,
                 modifier = Modifier.fillMaxSize(),
-                transitionSpec = { (hiFadeIn() togetherWith hiFadeOut()).using(null) },
+                transitionSpec = {
+                    if (initialState == DetailBodySlot.PENDING) {
+                        (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                    } else {
+                        (hiFadeIn() togetherWith hiFadeOut()).using(null)
+                    }
+                },
                 contentAlignment = Alignment.TopCenter,
                 label = "ThreadDetailBodySlot",
             ) { slot ->
@@ -933,6 +938,7 @@ fun ThreadDetailPane(
                     DetailBodySlot.CHALLENGE -> Box(Modifier.fillMaxSize().padding(top = topClearance), Alignment.Center) {
                         ChallengeStatusView(uiState.challengeState, viewModel::retry, failure = uiState.challengeFailure, errorDetails = uiState.error?.details)
                     }
+                    DetailBodySlot.PENDING -> Box(Modifier.fillMaxSize())
                     DetailBodySlot.SKELETON -> ThreadDetailSkeleton(topClearance)
                     DetailBodySlot.ERROR -> Box(Modifier.fillMaxSize().padding(top = topClearance), Alignment.Center) {
                         uiState.error?.let { err ->

@@ -67,8 +67,11 @@ class DataStoreSettingsRepositoryTest {
             assertTrue(settings.pureBlack)
             assertEquals(LightBackground.NG_CLASSIC, settings.lightBackground)
             assertEquals(AppSettings.THEME_SEED_HIPDA, settings.themeSeed)
+            assertFalse(settings.navBarTinted)
             assertEquals(ThreadListLayout.AVATAR, settings.threadListLayout)
+            assertEquals(ThreadListOrder.AUTHOR_TOP, settings.threadListOrder)
             assertFalse(settings.threadListZebra)
+            assertEquals(BlacklistDisplayMode.HIDE, settings.blacklistDisplayMode)
             assertEquals(2, settings.fontStep)
             assertEquals(LineSpacing.STANDARD, settings.lineSpacing)
             assertTrue(settings.swipeBackEnabled)
@@ -138,6 +141,12 @@ class DataStoreSettingsRepositoryTest {
 
             repository.setThemeSeed("ocean_blue")
             assertEquals("ocean_blue", awaitItem().themeSeed)
+
+            repository.setNavBarTinted(true)
+            assertTrue(awaitItem().navBarTinted)
+
+            repository.setBlacklistDisplayMode(BlacklistDisplayMode.MARK)
+            assertEquals(BlacklistDisplayMode.MARK, awaitItem().blacklistDisplayMode)
 
             repository.setFontStep(4)
             assertEquals(4, awaitItem().fontStep)
@@ -248,9 +257,11 @@ class DataStoreSettingsRepositoryTest {
             val repo1: SettingsRepository = DataStoreSettingsRepository(createDataStore(file, scope1))
 
             repo1.setThemeMode(ThemeMode.DARK)
-            repo1.setPureBlack(false)
+            repo1.setDarkBackground(DarkBackground.GRAY)
             repo1.setLightBackground(LightBackground.WARM_PAPER)
             repo1.setThemeSeed("emerald")
+            repo1.setNavBarTinted(false)
+            repo1.setThreadListOrder(ThreadListOrder.TITLE_TOP)
             repo1.setFontStep(3)
             repo1.setLineSpacing(LineSpacing.LOOSE)
             repo1.setSwipeBackEnabled(false)
@@ -286,6 +297,10 @@ class DataStoreSettingsRepositoryTest {
             val repo2: SettingsRepository = DataStoreSettingsRepository(createDataStore(file, scope2))
             val restored = repo2.settings.first()
             assertEquals(expected, restored)
+            assertEquals(DarkBackground.GRAY, restored.darkBackground)
+            assertFalse(restored.pureBlack)
+            assertFalse(restored.navBarTinted)
+            assertEquals(ThreadListOrder.TITLE_TOP, restored.threadListOrder)
             assertFalse(restored.swipeBackEnabled)
             assertEquals(LightBackground.WARM_PAPER, restored.lightBackground)
             assertEquals(listOf(60, 7, 59, 2), restored.followedForums)

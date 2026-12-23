@@ -582,6 +582,7 @@ private object EmptyFavoriteRepository : FavoriteRepository {
 
 private object EmptyBrowseHistoryDao : BrowseHistoryDao {
     override fun observeRecent(limit: Int) = MutableStateFlow<List<BrowseHistoryEntity>>(emptyList())
+    override suspend fun get(tid: String): BrowseHistoryEntity? = null
     override fun observeVisitedTids() = emptyFlow<List<String>>()
     override suspend fun upsert(entity: BrowseHistoryEntity) = Unit
     override suspend fun delete(tid: String) = Unit

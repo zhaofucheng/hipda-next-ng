@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -180,6 +181,7 @@ fun ForumTopBar(
     sidebarUnreadCount: Int = 0,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    onSearchClick: (() -> Unit)? = null,
 ) {
     val showCategoryFilter = source == ForumListSource.Forum(BUY_AND_SELL_FID)
     val latestIsScrolled by rememberUpdatedState(isScrolled)
@@ -212,6 +214,7 @@ fun ForumTopBar(
                             onScrollToTop = onScrollToTop,
                             isRefreshing = isRefreshing,
                             onRefresh = onRefresh,
+                            onSearchClick = onSearchClick,
                         )
                         if (showForumTabs) BalancedForumTabRow(source, followedForums, onSelectSource, onManageForumsClick)
                     }
@@ -276,6 +279,7 @@ private fun ForumTopBarUpperRow(
     onScrollToTop: (() -> Unit)?,
     isRefreshing: Boolean,
     onRefresh: (() -> Unit)?,
+    onSearchClick: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
@@ -291,6 +295,7 @@ private fun ForumTopBarUpperRow(
     val filterTypeLabel = stringResource(R.string.forum_action_filter_type)
     val categoryMenuItemLabel = if (isFiltered) "$filterTypeLabel · $activeCategoryLabel" else filterTypeLabel
     val refreshLabel = stringResource(R.string.common_action_refresh)
+    val searchLabel = stringResource(R.string.shell_sidebar_search)
     val hideUpperRowSemantics by remember(showForumTabs, scrollState) { derivedStateOf { !showForumTabs && scrollState.collapseFraction >= 0.99f } }
     LaunchedEffect(showCategoryFilter) { if (!showCategoryFilter) categoryMenuExpanded = false }
     LaunchedEffect(scrollState) {
@@ -306,11 +311,15 @@ private fun ForumTopBarUpperRow(
                 FORUM_TOP_BAR_ACTION_SIZE * count + startPadding + 4.dp + FORUM_TOP_BAR_MIN_TITLE_WIDTH
             }
             val hasRefreshAction = onRefresh != null
+            val hasSearchAction = onSearchClick != null
             val collapseRefreshIntoMore = hasRefreshAction && showSortMenu &&
                 maxWidth < widthForButtons(baseButtons + 1)
             val visibleRefreshButtons = if (hasRefreshAction && !collapseRefreshIntoMore) 1 else 0
-            val collapseCategoryIntoMore = showCategoryFilter && showSortMenu &&
+            val collapseSearchIntoMore = hasSearchAction && showSortMenu &&
                 maxWidth < widthForButtons(baseButtons + visibleRefreshButtons + 1)
+            val visibleSearchButtons = if (hasSearchAction && !collapseSearchIntoMore) 1 else 0
+            val collapseCategoryIntoMore = showCategoryFilter && showSortMenu &&
+                maxWidth < widthForButtons(baseButtons + visibleRefreshButtons + visibleSearchButtons + 1)
             Row(
                 modifier = Modifier.fillMaxWidth().height(FORUM_TOP_BAR_TITLE_ROW_HEIGHT)
                     .onFocusChanged { upperRowHasFocus = it.hasFocus }
@@ -344,6 +353,21 @@ private fun ForumTopBarUpperRow(
                             Icon(FilterListVectorIcon, contentDescription = filterTypeLabel, tint = if (isFiltered) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
                         }
                         BuyAndSellCategoryDropdownMenu(categoryMenuExpanded, activeCategory.typeId, { categoryMenuExpanded = false }, onSelectTypeId)
+                    }
+                }
+                if (hasSearchAction && !collapseSearchIntoMore) {
+                    val searchInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = onSearchClick,
+                        interactionSource = searchInteraction,
+                        modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(searchInteraction),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = searchLabel,
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
                 }
                 if (hasRefreshAction && !collapseRefreshIntoMore) {
@@ -383,6 +407,12 @@ private fun ForumTopBarUpperRow(
                                 DropdownMenuItem(
                                     text = { Text(categoryMenuItemLabel) },
                                     onClick = { menuExpanded = false; categoryMenuExpanded = true },
+                                )
+                            }
+                            if (collapseSearchIntoMore) {
+                                DropdownMenuItem(
+                                    text = { Text(searchLabel) },
+                                    onClick = { menuExpanded = false; onSearchClick.invoke() },
                                 )
                             }
                             if (collapseRefreshIntoMore) {
