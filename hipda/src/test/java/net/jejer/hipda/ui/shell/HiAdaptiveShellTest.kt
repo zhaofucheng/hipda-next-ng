@@ -821,7 +821,7 @@ class HiAdaptiveShellTest {
                     onSelect = {},
                     sidebarState = HiSidebarState(
                         selectedEntry = ShellSidebarEntry.Forum(2),
-                        followedForumIds = ForumMetadataRegistry.DefaultFollowedForumIds,
+                        followedForumIds = listOf(2, 6, 7),
                         unreadSmsCount = 3,
                         unreadNotifyCount = 120,
                     ),

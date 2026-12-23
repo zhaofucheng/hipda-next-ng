@@ -360,6 +360,8 @@ fun HiAdaptiveShell(
     var shellRootOffsetXPx by remember { mutableFloatStateOf(0f) }
     val modalSheetWidthPx by rememberUpdatedState(with(density) { SHELL_SIDEBAR_MODAL_WIDTH_DP.dp.toPx() })
     val systemGestureLeftPx by rememberUpdatedState(WindowInsets.systemGestures.getLeft(density, LocalLayoutDirection.current).toFloat())
+    val drawerGlassState = rememberHiGlassState()
+    val drawerGlassActive = canShowModalSidebar && (modalDrawerVisible || modalDragController.isMounted)
 
     Box(
         modifier = modifier
@@ -369,6 +371,7 @@ fun HiAdaptiveShell(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (drawerGlassActive) Modifier.hiGlassSource(drawerGlassState) else Modifier)
                 .then(horizontalSafeInsets)
                 .onGloballyPositioned { shellRootOffsetXPx = it.positionInRoot().x }
                 .interiorRightSwipe(
@@ -550,6 +553,7 @@ fun HiAdaptiveShell(
                 onAccountClick = onAccountClick,
                 onManageForumsClick = onManageForumsClick,
                 controller = modalDragController,
+                glassState = drawerGlassState,
             )
         }
     }

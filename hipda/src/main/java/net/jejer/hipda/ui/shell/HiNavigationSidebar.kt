@@ -134,6 +134,9 @@ import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.HiCountBadge
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.glass.HiGlassState
+import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
+import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiExpandVertically
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
@@ -301,6 +304,7 @@ internal fun HiNavigationSidebarModalOverlay(
     onManageForumsClick: () -> Unit,
     modifier: Modifier = Modifier,
     controller: SidebarModalDragController = rememberSidebarModalDragController(initialOpen = visible),
+    glassState: HiGlassState? = null,
 ) {
     // 仅在抽屉打开时挂载并以 visible 为 key 重新注册，确保每次展开均位于 OnBackPressedDispatcher LIFO 栈顶（浮层 > 位置栈 > 宿主返回）
     if (visible) {
@@ -368,40 +372,31 @@ internal fun HiNavigationSidebarModalOverlay(
 
         HiCappedFontScale {
             val darkTheme = HiTheme.state.darkTheme
-            val drawerTranslucentBg = if (darkTheme) {
-                cs.surfaceContainerLow.copy(alpha = 0.80f)
-            } else {
-                Color.White.copy(alpha = 0.82f)
-            }
             val drawerEdgeBorder = cs.outlineVariant.copy(alpha = if (darkTheme) 0.42f else 0.55f)
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .graphicsLayer { translationX = -(1f - controller.progress) * sheetWidthPx }
-                    .testTag(HiShellTestTags.SidebarModalDrawer)
-                    .width(SHELL_SIDEBAR_MODAL_WIDTH_DP.dp)
-                    .fillMaxHeight()
-                    .drawBehind {
-                        drawLine(
-                            color = drawerEdgeBorder,
-                            start = androidx.compose.ui.geometry.Offset(size.width - 0.5.dp.toPx(), 0f),
-                            end = androidx.compose.ui.geometry.Offset(size.width - 0.5.dp.toPx(), size.height),
-                            strokeWidth = 0.75.dp.toPx(),
-                        )
-                    }
-                    .focusRequester(drawerFocusRequester)
-                    .focusProperties { onExit = { cancelFocusChange() } }
-                    .focusGroup()
-                    .focusable()
-                    .then(dismissModifier)
-                    .semantics {
-                        isTraversalGroup = true
-                        paneTitle = sidebarPaneTitle
-                    },
-                shape = SidebarModalShape,
-                color = drawerTranslucentBg,
-                shadowElevation = 6.dp,
-            ) {
+            val drawerModifier = Modifier
+                .align(Alignment.CenterStart)
+                .graphicsLayer { translationX = -(1f - controller.progress) * sheetWidthPx }
+                .testTag(HiShellTestTags.SidebarModalDrawer)
+                .width(SHELL_SIDEBAR_MODAL_WIDTH_DP.dp)
+                .fillMaxHeight()
+                .drawBehind {
+                    drawLine(
+                        color = drawerEdgeBorder,
+                        start = androidx.compose.ui.geometry.Offset(size.width - 0.5.dp.toPx(), 0f),
+                        end = androidx.compose.ui.geometry.Offset(size.width - 0.5.dp.toPx(), size.height),
+                        strokeWidth = 0.75.dp.toPx(),
+                    )
+                }
+                .focusRequester(drawerFocusRequester)
+                .focusProperties { onExit = { cancelFocusChange() } }
+                .focusGroup()
+                .focusable()
+                .then(dismissModifier)
+                .semantics {
+                    isTraversalGroup = true
+                    paneTitle = sidebarPaneTitle
+                }
+            val drawerContent: @Composable () -> Unit = {
                 SidebarColumnBody(
                     state = state,
                     expanded = true,
@@ -426,6 +421,31 @@ internal fun HiNavigationSidebarModalOverlay(
                     translucentChrome = true,
                     modifier = Modifier.windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets.only(WindowInsetsSides.Start)),
                 )
+            }
+            if (glassState != null) {
+                HiGlassSurface(
+                    state = glassState,
+                    style = HiGlassStyle.Sheet,
+                    shape = SidebarModalShape,
+                    floating = true,
+                    modifier = drawerModifier,
+                ) {
+                    drawerContent()
+                }
+            } else {
+                val drawerFallbackBg = if (darkTheme) {
+                    cs.surfaceContainerLow.copy(alpha = 0.92f)
+                } else {
+                    Color.White.copy(alpha = 0.94f)
+                }
+                Surface(
+                    modifier = drawerModifier,
+                    shape = SidebarModalShape,
+                    color = drawerFallbackBg,
+                    shadowElevation = 6.dp,
+                ) {
+                    drawerContent()
+                }
             }
         }
     }
