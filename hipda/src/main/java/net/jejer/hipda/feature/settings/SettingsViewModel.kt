@@ -13,9 +13,11 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.LineSpacing
+import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.settings.ThreadListLayout
+import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
 
 @Immutable
@@ -34,6 +36,7 @@ class SettingsViewModel(
     private val notificationScheduler: NotificationScheduler,
     private val cacheManager: SettingsCacheManager,
     private val errorLogStore: SettingsErrorLogStore,
+    private val notificationPoster: NotificationPoster? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -52,10 +55,14 @@ class SettingsViewModel(
     fun setThreadListZebra(enabled: Boolean) = persist { settingsRepository.setThreadListZebra(enabled) }
     fun setFontStep(step: Int) = persist { settingsRepository.setFontStep(step) }
     fun setLineSpacing(spacing: LineSpacing) = persist { settingsRepository.setLineSpacing(spacing) }
+    fun setReadingFontId(fontId: String) = persist { settingsRepository.setReadingFontId(fontId) }
     fun setSwipeBackEnabled(enabled: Boolean) = persist { settingsRepository.setSwipeBackEnabled(enabled) }
     fun setForumSwitchStyle(style: ForumSwitchStyle) = persist { settingsRepository.setForumSwitchStyle(style) }
     fun setRefreshOnForumSwitch(enabled: Boolean) = persist { settingsRepository.setRefreshOnForumSwitch(enabled) }
+    fun setFloatingRefreshEnabled(enabled: Boolean) = persist { settingsRepository.setFloatingRefreshEnabled(enabled) }
     fun setAutoDirectConnectEnabled(enabled: Boolean) = persist { settingsRepository.setAutoDirectConnectEnabled(enabled) }
+    fun setPostImageQuality(quality: PostImageQuality) = persist { settingsRepository.setPostImageQuality(quality) }
+    fun setThreadPrefetchEnabled(enabled: Boolean) = persist { settingsRepository.setThreadPrefetchEnabled(enabled) }
     fun setShowStickyThreads(show: Boolean) = persist { settingsRepository.setShowStickyThreads(show) }
     fun setTailEnabled(enabled: Boolean) = persist { settingsRepository.setTailEnabled(enabled) }
     fun setTailText(text: String) = persist { settingsRepository.setTailText(text.trim()) }
@@ -81,8 +88,25 @@ class SettingsViewModel(
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
-        notificationScheduler.syncSchedule(enabled)
+        val interval = _uiState.value.settings.notificationPollIntervalMinutes
+        notificationScheduler.syncSchedule(enabled, interval, replaceExisting = false)
+        if (!enabled) {
+            notificationPoster?.cancel()
+        }
         persist { settingsRepository.setNotificationsEnabled(enabled) }
+    }
+
+    fun setNotificationPollIntervalMinutes(intervalMinutes: Int) {
+        val safe = intervalMinutes.takeIf { it in AppSettings.ALLOWED_NOTIFICATION_POLL_INTERVALS }
+            ?: AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES
+        if (_uiState.value.settings.notificationsEnabled) {
+            notificationScheduler.syncSchedule(
+                notificationsEnabled = true,
+                pollIntervalMinutes = safe,
+                replaceExisting = true,
+            )
+        }
+        persist { settingsRepository.setNotificationPollIntervalMinutes(safe) }
     }
 
     fun setSilentModeEnabled(enabled: Boolean) = persist { settingsRepository.setSilentModeEnabled(enabled) }

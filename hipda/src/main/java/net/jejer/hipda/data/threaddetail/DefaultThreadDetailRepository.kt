@@ -3,6 +3,7 @@ package net.jejer.hipda.data.threaddetail
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -51,7 +52,23 @@ class DefaultThreadDetailRepository internal constructor(
     private val maxBrowseHistory: Int,
 ) : ThreadDetailRepository {
 
+    private data class PrefetchCacheKey(
+        val accountUid: String?,
+        val tid: String,
+        val page: Int,
+    )
+
+    private data class PrefetchCacheEntry(
+        val result: ThreadDetailLoadResult.Success,
+        val cachedAtMs: Long,
+    )
+
     private val readingPositionMutex = Mutex()
+    private val prefetchCacheLock = Any()
+    private val prefetchCache = object : LinkedHashMap<PrefetchCacheKey, PrefetchCacheEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PrefetchCacheKey, PrefetchCacheEntry>?): Boolean =
+            size > MAX_PREFETCH_CACHE_ENTRIES
+    }
 
     init {
         require(maxBrowseHistory >= 1) { "maxBrowseHistory must be >= 1" }
@@ -90,6 +107,23 @@ class DefaultThreadDetailRepository internal constructor(
             ?: return ThreadDetailError.InvalidInput("主题 ID 无效")
         if (page < 1) {
             return ThreadDetailError.InvalidInput("页码必须大于等于 1")
+        }
+
+        if (filter == ThreadDetailFilter.All && page == 1) {
+            consumeFreshPrefetch(normalizedTid, page)?.let { cached ->
+                val resolvedForumName = forumName?.trim().orEmpty().ifEmpty { cached.forumName.orEmpty() }
+                if (recordHistory) {
+                    recordBrowseHistoryIfValid(
+                        parsed = cached.page,
+                        filter = ThreadDetailFilter.All,
+                        forumName = resolvedForumName,
+                        fallbackOpAuthor = null,
+                    )
+                }
+                return cached.copy(
+                    forumName = resolvedForumName.ifEmpty { cached.forumName },
+                )
+            }
         }
 
         val requireAuth = isSignedIn()
@@ -157,6 +191,7 @@ class DefaultThreadDetailRepository internal constructor(
     ): ThreadDetailLoadResult {
         val normalizedTid = validatePositiveId(tid)
             ?: return ThreadDetailError.InvalidInput("主题 ID 无效")
+        invalidatePrefetchCache(normalizedTid)
 
         return fetchAndParseThreadPage(
             relativePath = "$LAST_POST_PATH_PREFIX$normalizedTid",
@@ -187,6 +222,7 @@ class DefaultThreadDetailRepository internal constructor(
             validatePositiveId(tid)
                 ?: return ThreadDetailError.InvalidInput("主题 ID 无效")
         }
+        if (normalizedTid != null) invalidatePrefetchCache(normalizedTid)
 
         val relativePath = if (normalizedTid != null) {
             "redirect.php?goto=findpost&pid=$normalizedPid&ptid=$normalizedTid"
@@ -206,6 +242,65 @@ class DefaultThreadDetailRepository internal constructor(
             requireAuth = isSignedIn(),
             priority = priority,
         )
+    }
+
+    override suspend fun prefetchPage(
+        tid: String,
+        forumName: String?,
+    ): Boolean {
+        val normalizedTid = validatePositiveId(tid) ?: return false
+        val accountUid = authRepository.currentAccount.value?.uid
+        val key = PrefetchCacheKey(accountUid = accountUid, tid = normalizedTid, page = 1)
+        val now = clock()
+        synchronized(prefetchCacheLock) {
+            val existing = prefetchCache[key]
+            if (existing != null && now - existing.cachedAtMs <= PREFETCH_CACHE_TTL_MS) {
+                return true
+            }
+        }
+        val result = fetchAndParseThreadPage(
+            relativePath = "viewthread.php?tid=$normalizedTid&page=1",
+            tidHint = normalizedTid,
+            filter = ThreadDetailFilter.All,
+            knownThreadAuthorId = null,
+            fallbackOpAuthor = null,
+            targetPostId = null,
+            recordHistory = false,
+            forumName = forumName,
+            requireAuth = isSignedIn(),
+            priority = AccessPriority.BackgroundSilent,
+        )
+        if (result !is ThreadDetailLoadResult.Success) return false
+        // 仅当账号未在请求期间切换时入缓存
+        if (authRepository.currentAccount.value?.uid != accountUid) return false
+        synchronized(prefetchCacheLock) {
+            prefetchCache[key] = PrefetchCacheEntry(result = result, cachedAtMs = clock())
+        }
+        return true
+    }
+
+    override fun invalidatePrefetchCache(tid: String?) {
+        val normalizedTid = tid?.let(::validatePositiveId)
+        synchronized(prefetchCacheLock) {
+            if (normalizedTid == null) {
+                prefetchCache.clear()
+            } else {
+                val it = prefetchCache.entries.iterator()
+                while (it.hasNext()) {
+                    if (it.next().key.tid == normalizedTid) it.remove()
+                }
+            }
+        }
+    }
+
+    private fun consumeFreshPrefetch(tid: String, page: Int): ThreadDetailLoadResult.Success? {
+        val accountUid = authRepository.currentAccount.value?.uid
+        val key = PrefetchCacheKey(accountUid = accountUid, tid = tid, page = page)
+        val now = clock()
+        synchronized(prefetchCacheLock) {
+            val entry = prefetchCache.remove(key) ?: return null
+            return entry.result.takeIf { now - entry.cachedAtMs <= PREFETCH_CACHE_TTL_MS }
+        }
     }
 
     override suspend fun getReadingPosition(tid: String): ReadingPositionEntity? {
@@ -406,21 +501,23 @@ class DefaultThreadDetailRepository internal constructor(
             return AuthorDiscoveryResult.Failed(mapThreadDetailIoException(e))
         }
 
-        val doc = Jsoup.parse(response.html)
-        val failure = inspectPageFailure(
-            doc = doc,
-            meta = response.meta,
-            hasPostList = doc.select(POST_LIST_SELECTOR).size == 1,
-            requireAuth = requireAuth,
-        )
-        if (failure != null) {
-            return AuthorDiscoveryResult.Failed(failure)
-        }
+        return withContext(Dispatchers.Default) {
+            val doc = Jsoup.parse(response.html)
+            val failure = inspectPageFailure(
+                doc = doc,
+                meta = response.meta,
+                hasPostList = doc.select(POST_LIST_SELECTOR).size == 1,
+                requireAuth = requireAuth,
+            )
+            if (failure != null) {
+                return@withContext AuthorDiscoveryResult.Failed(failure)
+            }
 
-        val authorId = ThreadDetailParser.parseThreadAuthorId(doc)?.let(::validatePositiveId)
-            ?: return AuthorDiscoveryResult.Failed(ThreadDetailError.InvalidPage("无法识别楼主用户 ID"))
-        val authorName = extractFirstAuthorName(doc)
-        return AuthorDiscoveryResult.Found(uid = authorId, authorName = authorName)
+            val authorId = ThreadDetailParser.parseThreadAuthorId(doc)?.let(::validatePositiveId)
+                ?: return@withContext AuthorDiscoveryResult.Failed(ThreadDetailError.InvalidPage("无法识别楼主用户 ID"))
+            val authorName = extractFirstAuthorName(doc)
+            AuthorDiscoveryResult.Found(uid = authorId, authorName = authorName)
+        }
     }
 
     private suspend fun fetchAndParseThreadPage(
@@ -447,32 +544,37 @@ class DefaultThreadDetailRepository internal constructor(
             return mapThreadDetailIoException(e)
         }
 
-        val doc = Jsoup.parse(response.html)
-        val forumBaseUrl = deriveForumBaseUrl(forumServer)
-        val avatarBaseUrl = deriveAvatarBaseUrl(forumBaseUrl)
-        val effectiveTidHint = tidHint
-            ?: extractTidFromUrl(response.url)
-            ?: extractTidFromHeadScript(doc)
-        val parsed = ThreadDetailParser.parse(
-            doc = doc,
-            tid = effectiveTidHint,
-            avatarBaseUrl = avatarBaseUrl,
-            forumBaseUrl = forumBaseUrl,
-        )
-
-        val failure = inspectPageFailure(
-            doc = doc,
-            meta = parsed.meta,
-            hasPostList = parsed.hasPostList,
-            requireAuth = requireAuth,
-        )
+        val (parsed, failure, resolvedForumName) = withContext(Dispatchers.Default) {
+            val doc = Jsoup.parse(response.html)
+            val forumBaseUrl = deriveForumBaseUrl(forumServer)
+            val avatarBaseUrl = deriveAvatarBaseUrl(forumBaseUrl)
+            val effectiveTidHint = tidHint
+                ?: extractTidFromUrl(response.url)
+                ?: extractTidFromHeadScript(doc)
+            val parsedPage = ThreadDetailParser.parse(
+                doc = doc,
+                tid = effectiveTidHint,
+                avatarBaseUrl = avatarBaseUrl,
+                forumBaseUrl = forumBaseUrl,
+            )
+            val pageFailure = inspectPageFailure(
+                doc = doc,
+                meta = parsedPage.meta,
+                hasPostList = parsedPage.hasPostList,
+                requireAuth = requireAuth,
+            )
+            val navForumName = if (pageFailure == null) {
+                forumName?.trim()?.takeIf { it.isNotEmpty() } ?: extractForumNameFromNav(doc)
+            } else {
+                null
+            }
+            Triple(parsedPage, pageFailure, navForumName)
+        }
         if (failure != null) {
             return failure
         }
         syncUnreadFromPageMeta(accountUidAtStart, parsed.meta)
 
-        val resolvedForumName = forumName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: extractForumNameFromNav(doc)
         val resolvedThreadAuthorId = knownThreadAuthorId
             ?: parsed.floors.firstOrNull { it.floor == 1 }?.uid?.let(::validatePositiveId)
 
@@ -748,6 +850,8 @@ class DefaultThreadDetailRepository internal constructor(
 
     companion object {
         const val DEFAULT_MAX_BROWSE_HISTORY: Int = 500
+        private const val MAX_PREFETCH_CACHE_ENTRIES: Int = 12
+        private const val PREFETCH_CACHE_TTL_MS: Long = 90_000L
 
         private const val POST_LIST_SELECTOR = "div#wrap div#postlist"
         private const val LAST_POST_PATH_PREFIX = "redirect.php?goto=lastpost&from=fastpost&tid="

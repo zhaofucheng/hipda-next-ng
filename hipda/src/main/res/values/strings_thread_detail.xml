@@ -47,11 +47,12 @@
     <string name="thread_detail_toolbar_favorite">收藏</string>
     <string name="thread_detail_toolbar_unfavorite">取消收藏</string>
     <string name="thread_detail_toolbar_more">更多</string>
-    <string name="thread_detail_floor_capsule_description_jumpable">第 %1$d 楼，点按展开楼层跳转</string>
+    <string name="thread_detail_page_capsule_description_jumpable">第 %1$d / %2$d 页，点按展开跳页</string>
     <string name="thread_detail_more_attention">关注</string>
     <string name="thread_detail_more_unattention">取消关注</string>
     <string name="thread_detail_more_pin">本地固定帖子</string>
     <string name="thread_detail_more_unpin">取消本地固定</string>
+    <string name="thread_detail_more_typography">字号与排版</string>
     <string name="thread_detail_more_copy_link">复制链接</string>
     <string name="thread_detail_more_open_in_browser">在浏览器中打开</string>
     <string name="thread_detail_more_share">分享</string>

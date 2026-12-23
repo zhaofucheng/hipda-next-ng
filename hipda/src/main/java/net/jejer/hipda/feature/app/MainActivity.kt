@@ -1,10 +1,13 @@
 package net.jejer.hipda.feature.app
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -32,6 +35,9 @@ import net.jejer.hipda.feature.common.SettingsProfilePaneRenderer
 import net.jejer.hipda.feature.forum.ForumViewModel
 import net.jejer.hipda.feature.routing.AttachmentDownloader
 import net.jejer.hipda.feature.routing.EXTRA_DEEP_LINK_URL
+import net.jejer.hipda.service.NotificationPoster
+import net.jejer.hipda.service.NotificationScheduler
+import net.jejer.hipda.service.hasNotificationPermission
 import net.jejer.hipda.ui.designsystem.applyHiEdgeToEdge
 import net.jejer.hipda.ui.designsystem.isSystemNightModeActive
 
@@ -55,6 +61,12 @@ class MainActivity : ComponentActivity() {
     lateinit var foregroundUnreadPoller: ForegroundUnreadPoller
 
     @Inject
+    lateinit var notificationPoster: NotificationPoster
+
+    @Inject
+    lateinit var notificationScheduler: NotificationScheduler
+
+    @Inject
     lateinit var imageLoader: ImageLoader
 
     @Inject
@@ -70,6 +82,16 @@ class MainActivity : ComponentActivity() {
         ViewModelProvider(this)[NextAppHostViewModel::class.java]
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            lifecycleScope.launch {
+                runCatching { notificationScheduler.syncFromSettings() }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyHiEdgeToEdge(darkTheme = isSystemNightModeActive())
@@ -77,6 +99,7 @@ class MainActivity : ComponentActivity() {
             sanitizeIncomingIntent(intent)?.let(hostViewModel::submitIncomingIntent)
         }
         bindForegroundUnreadPolling(authRepository, hostViewModel, foregroundUnreadPoller)
+        bindSystemNotificationLifecycle()
         setContent {
             NextAppRoot(
                 settingsFlow = settingsRepository.settings,
@@ -100,6 +123,66 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         sanitizeIncomingIntent(intent)?.let(hostViewModel::submitIncomingIntent)
+    }
+
+    private fun bindSystemNotificationLifecycle() {
+        // 1. 仅在明确退出登录/切号、或未读数由 >0 降为 0 时清理状态栏残留通知（避免冷启动尚未水合的 (null, 0, 0) 误清）
+        lifecycleScope.launch {
+            var signedInUid: String? = null
+            var hadUnread = false
+            combine(
+                authRepository.currentAccount.map { it?.uid }.distinctUntilChanged(),
+                notifyRepository.smsUnreadCount,
+                notifyRepository.notifyUnreadCount,
+            ) { uid, sms, notify -> Triple(uid, sms, notify) }
+                .distinctUntilChanged()
+                .collect { (uid, sms, notify) ->
+                    val switchedOrLoggedOut = signedInUid != null && uid != signedInUid
+                    if (uid != null) {
+                        signedInUid = uid
+                    } else {
+                        signedInUid = null
+                    }
+                    val totalUnread = sms.coerceAtLeast(0) + notify.coerceAtLeast(0)
+                    when {
+                        switchedOrLoggedOut -> {
+                            hadUnread = totalUnread > 0
+                            notificationPoster.cancel()
+                        }
+                        totalUnread > 0 -> {
+                            hadUnread = true
+                        }
+                        hadUnread -> {
+                            hadUnread = false
+                            notificationPoster.cancel()
+                        }
+                    }
+                }
+        }
+        // 2. Android 13+ 登录后温和请求一次通知权限（仅首引一次，拒绝后不再重复打扰）
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    combine(
+                        authRepository.currentAccount.map { it?.uid }.distinctUntilChanged(),
+                        settingsRepository.settings
+                            .map { it.notificationsEnabled to it.notificationPermissionPrompted }
+                            .distinctUntilChanged(),
+                    ) { uid, (enabled, prompted) -> Triple(uid, enabled, prompted) }
+                        .distinctUntilChanged()
+                        .collect { (uid, enabled, prompted) ->
+                            if (uid != null && enabled && !prompted) {
+                                settingsRepository.setNotificationPermissionPrompted(true)
+                                if (!hasNotificationPermission(this@MainActivity)) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notificationScheduler.syncFromSettings()
+                                }
+                            }
+                        }
+                }
+            }
+        }
     }
 
     companion object {

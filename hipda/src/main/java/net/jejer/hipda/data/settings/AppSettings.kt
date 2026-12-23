@@ -46,6 +46,15 @@ enum class ForumSwitchStyle {
 }
 
 /**
+ * Post inline image quality preference.
+ */
+enum class PostImageQuality {
+    HIGH_PROGRESSIVE,
+    WIFI_ONLY_HIGH,
+    THUMB_ONLY,
+}
+
+/**
  * Remembered list/detail split snap position per orientation.
  */
 enum class PaneSplit {
@@ -67,11 +76,15 @@ data class AppSettings(
     val threadListZebra: Boolean = false,
     val fontStep: Int = DEFAULT_FONT_STEP,
     val lineSpacing: LineSpacing = LineSpacing.STANDARD,
+    val readingFontId: String = READING_FONT_SYSTEM_DEFAULT,
     val swipeBackEnabled: Boolean = true,
     // 论坛与发帖
     val followedForums: List<Int> = DEFAULT_FOLLOWED_FORUMS,
     val forumSwitchStyle: ForumSwitchStyle = ForumSwitchStyle.SIDEBAR,
     val refreshOnForumSwitch: Boolean = true,
+    val floatingRefreshEnabled: Boolean = false,
+    val floatingRefreshOnRight: Boolean = true,
+    val floatingRefreshYRatio: Float = DEFAULT_FLOATING_REFRESH_Y_RATIO,
     val showStickyThreads: Boolean = true,
     val sortByPostTime: Map<Int, Boolean> = emptyMap(),
     val tailEnabled: Boolean = false,
@@ -79,12 +92,16 @@ data class AppSettings(
     val tailUrl: String = "",
     // 通知与免打扰
     val notificationsEnabled: Boolean = true,
+    val notificationPollIntervalMinutes: Int = DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES,
+    val notificationPermissionPrompted: Boolean = false,
     val silentModeEnabled: Boolean = false,
     val silentBeginMinutes: Int = DEFAULT_SILENT_BEGIN_MINUTES,
     val silentEndMinutes: Int = DEFAULT_SILENT_END_MINUTES,
     // 网络与缓存
     val forumServer: String = DEFAULT_FORUM_SERVER,
     val autoDirectConnectEnabled: Boolean = true,
+    val postImageQuality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
+    val threadPrefetchEnabled: Boolean = true,
     val imageCacheLimitMb: Int = DEFAULT_IMAGE_CACHE_LIMIT_MB,
     // 界面状态
     val paneSplitPortrait: PaneSplit = PaneSplit.DEFAULT,
@@ -103,6 +120,11 @@ data class AppSettings(
         const val MIN_FONT_STEP: Int = 0
         const val MAX_FONT_STEP: Int = 9
         const val DEFAULT_FONT_STEP: Int = 2
+        const val READING_FONT_SYSTEM_DEFAULT: String = "system_default"
+        const val READING_FONT_SYSTEM_SERIF: String = "system_serif"
+        const val DEFAULT_FLOATING_REFRESH_Y_RATIO: Float = 0.88f
+        const val DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES: Int = 15
+        val ALLOWED_NOTIFICATION_POLL_INTERVALS: List<Int> = listOf(15, 30, 60)
 
         /**
          * Default followed forums: Discovery (2), Buy & Sell (6).

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,6 +51,7 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.RootSidebarMenuButton
+import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -176,6 +178,8 @@ fun ForumTopBar(
     onSelectTypeId: (String?) -> Unit = {},
     onScrollToTop: (() -> Unit)? = null,
     sidebarUnreadCount: Int = 0,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
 ) {
     val showCategoryFilter = source == ForumListSource.Forum(BUY_AND_SELL_FID)
     val latestIsScrolled by rememberUpdatedState(isScrolled)
@@ -206,6 +210,8 @@ fun ForumTopBar(
                             onNewThreadClick = onNewThreadClick,
                             onSelectSortByPostTime = onSelectSortByPostTime,
                             onScrollToTop = onScrollToTop,
+                            isRefreshing = isRefreshing,
+                            onRefresh = onRefresh,
                         )
                         if (showForumTabs) BalancedForumTabRow(source, followedForums, onSelectSource, onManageForumsClick)
                     }
@@ -268,6 +274,8 @@ private fun ForumTopBarUpperRow(
     onNewThreadClick: () -> Unit,
     onSelectSortByPostTime: (Boolean) -> Unit,
     onScrollToTop: (() -> Unit)?,
+    isRefreshing: Boolean,
+    onRefresh: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
@@ -282,18 +290,27 @@ private fun ForumTopBarUpperRow(
     val isFiltered = activeCategory.typeId.isNotEmpty()
     val filterTypeLabel = stringResource(R.string.forum_action_filter_type)
     val categoryMenuItemLabel = if (isFiltered) "$filterTypeLabel · $activeCategoryLabel" else filterTypeLabel
+    val refreshLabel = stringResource(R.string.common_action_refresh)
     val hideUpperRowSemantics by remember(showForumTabs, scrollState) { derivedStateOf { !showForumTabs && scrollState.collapseFraction >= 0.99f } }
     LaunchedEffect(showCategoryFilter) { if (!showCategoryFilter) categoryMenuExpanded = false }
     LaunchedEffect(scrollState) {
         snapshotFlow { scrollState.collapseFraction >= 0.99f }.distinctUntilChanged().collect { if (it && upperRowHasFocus) focusManager.clearFocus() }
     }
+    val refreshSpinAngleState = rememberRefreshSpinAngleState(isRefreshing && onRefresh != null)
 
     HiCappedFontScale {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val startPadding = if (onOpenSidebar != null) 4.dp else 16.dp
-            val totalButtons = (if (onOpenSidebar != null) 1 else 0) + 3
+            val baseButtons = (if (onOpenSidebar != null) 1 else 0) + 1 + (if (showSortMenu) 1 else 0)
+            val widthForButtons: (Int) -> Dp = { count ->
+                FORUM_TOP_BAR_ACTION_SIZE * count + startPadding + 4.dp + FORUM_TOP_BAR_MIN_TITLE_WIDTH
+            }
+            val hasRefreshAction = onRefresh != null
+            val collapseRefreshIntoMore = hasRefreshAction && showSortMenu &&
+                maxWidth < widthForButtons(baseButtons + 1)
+            val visibleRefreshButtons = if (hasRefreshAction && !collapseRefreshIntoMore) 1 else 0
             val collapseCategoryIntoMore = showCategoryFilter && showSortMenu &&
-                maxWidth < FORUM_TOP_BAR_ACTION_SIZE * totalButtons + startPadding + 4.dp + FORUM_TOP_BAR_MIN_TITLE_WIDTH
+                maxWidth < widthForButtons(baseButtons + visibleRefreshButtons + 1)
             Row(
                 modifier = Modifier.fillMaxWidth().height(FORUM_TOP_BAR_TITLE_ROW_HEIGHT)
                     .onFocusChanged { upperRowHasFocus = it.hasFocus }
@@ -329,6 +346,21 @@ private fun ForumTopBarUpperRow(
                         BuyAndSellCategoryDropdownMenu(categoryMenuExpanded, activeCategory.typeId, { categoryMenuExpanded = false }, onSelectTypeId)
                     }
                 }
+                if (hasRefreshAction && !collapseRefreshIntoMore) {
+                    val refreshInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = { if (!isRefreshing) onRefresh.invoke() },
+                        interactionSource = refreshInteraction,
+                        modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(refreshInteraction),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = refreshLabel,
+                            tint = if (isRefreshing) cs.primary else cs.onSurface,
+                            modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = refreshSpinAngleState.value },
+                        )
+                    }
+                }
                 val newThreadInteraction = remember { MutableInteractionSource() }
                 IconButton(onClick = onNewThreadClick, interactionSource = newThreadInteraction, modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(newThreadInteraction)) {
                     Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.forum_action_new_thread), tint = cs.onSurface, modifier = Modifier.size(22.dp))
@@ -351,6 +383,12 @@ private fun ForumTopBarUpperRow(
                                 DropdownMenuItem(
                                     text = { Text(categoryMenuItemLabel) },
                                     onClick = { menuExpanded = false; categoryMenuExpanded = true },
+                                )
+                            }
+                            if (collapseRefreshIntoMore) {
+                                DropdownMenuItem(
+                                    text = { Text(refreshLabel) },
+                                    onClick = { menuExpanded = false; if (!isRefreshing) onRefresh.invoke() },
                                 )
                             }
                             DropdownMenuItem(

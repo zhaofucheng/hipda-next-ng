@@ -58,6 +58,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -113,7 +114,8 @@ class StartupNotificationAndReleaseNotesTest {
 
     @Test
     fun coldStart_withRealWorkManagerNotificationScheduler_enqueuesWhenEnabledAndCancelsWhenDisabled() {
-        val app = ApplicationProvider.getApplicationContext<Context>()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         WorkManagerTestInitHelper.initializeTestWorkManager(
             app,
             Configuration.Builder().setExecutor(SynchronousExecutor()).build(),

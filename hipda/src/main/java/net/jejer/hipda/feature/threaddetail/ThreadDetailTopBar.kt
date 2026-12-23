@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.DetailChromeSpec
+import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -67,6 +69,8 @@ internal data class ThreadDetailTopBarMenu(
     val onToggleAuthorOnly: () -> Unit,
     val onToggleFavorite: () -> Unit,
     val onTogglePin: (() -> Unit)? = null,
+    val onOpenReadingTypography: (() -> Unit)? = null,
+    val isRefreshing: Boolean = false,
     val onRefresh: () -> Unit,
     val onToggleAttention: () -> Unit,
     val onCopyLink: () -> Unit,
@@ -166,6 +170,14 @@ internal fun ThreadDetailTopBar(
                         )
                     }
                     if (moreMenu != null) {
+                        val refreshSpinAngleState = rememberRefreshSpinAngleState(moreMenu.isRefreshing)
+                        TopBarActionButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.common_action_refresh),
+                            active = moreMenu.isRefreshing,
+                            iconRotationZState = refreshSpinAngleState,
+                            onClick = { if (!moreMenu.isRefreshing) moreMenu.onRefresh() },
+                        )
                         Box {
                             TopBarActionButton(
                                 icon = Icons.Rounded.MoreVert,
@@ -194,6 +206,7 @@ private fun TopBarActionButton(
     active: Boolean,
     onClick: () -> Unit,
     showStatusDot: Boolean = false,
+    iconRotationZState: State<Float>? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
@@ -205,7 +218,14 @@ private fun TopBarActionButton(
             .clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = if (active) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            tint = if (active) cs.primary else cs.onSurface,
+            modifier = Modifier
+                .size(22.dp)
+                .then(if (iconRotationZState != null) Modifier.graphicsLayer { rotationZ = iconRotationZState.value } else Modifier),
+        )
         if (showStatusDot) {
             Box(
                 modifier = Modifier
@@ -252,8 +272,13 @@ private fun ThreadTopBarMoreDropdownMenu(
                 menu.onTogglePin.invoke()
             }
         }
+        if (menu.onOpenReadingTypography != null) {
+            ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_typography)) {
+                onDismiss()
+                menu.onOpenReadingTypography.invoke()
+            }
+        }
         HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        ThreadTopBarMoreMenuItem(stringResource(R.string.common_action_refresh)) { onDismiss(); menu.onRefresh() }
         ThreadTopBarMoreMenuItem(stringResource(if (menu.isAttention) R.string.thread_detail_more_unattention else R.string.thread_detail_more_attention)) { onDismiss(); menu.onToggleAttention() }
         ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_copy_link)) { onDismiss(); menu.onCopyLink() }
         ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_open_in_browser)) { onDismiss(); menu.onOpenInBrowser() }

@@ -22,12 +22,15 @@ interface SettingsRepository {
     suspend fun setThreadListZebra(enabled: Boolean)
     suspend fun setFontStep(step: Int)
     suspend fun setLineSpacing(lineSpacing: LineSpacing)
+    suspend fun setReadingFontId(fontId: String) {}
     suspend fun setSwipeBackEnabled(enabled: Boolean)
 
     // 论坛与发帖
     suspend fun setFollowedForums(forumIds: List<Int>)
     suspend fun setForumSwitchStyle(style: ForumSwitchStyle)
     suspend fun setRefreshOnForumSwitch(enabled: Boolean)
+    suspend fun setFloatingRefreshEnabled(enabled: Boolean) {}
+    suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) {}
     suspend fun setShowStickyThreads(show: Boolean)
     suspend fun setSortByPostTime(fid: Int, sortByPostTime: Boolean)
     suspend fun setTailEnabled(enabled: Boolean)
@@ -36,6 +39,8 @@ interface SettingsRepository {
 
     // 通知与免打扰
     suspend fun setNotificationsEnabled(enabled: Boolean)
+    suspend fun setNotificationPollIntervalMinutes(intervalMinutes: Int) {}
+    suspend fun setNotificationPermissionPrompted(prompted: Boolean) {}
     suspend fun setSilentModeEnabled(enabled: Boolean)
     suspend fun setSilentBeginMinutes(minutes: Int)
     suspend fun setSilentEndMinutes(minutes: Int)
@@ -43,6 +48,8 @@ interface SettingsRepository {
     // 网络与缓存
     suspend fun setForumServer(server: String)
     suspend fun setAutoDirectConnectEnabled(enabled: Boolean)
+    suspend fun setPostImageQuality(quality: PostImageQuality) {}
+    suspend fun setThreadPrefetchEnabled(enabled: Boolean) {}
     suspend fun setImageCacheLimitMb(limitMb: Int)
 
     // 界面状态

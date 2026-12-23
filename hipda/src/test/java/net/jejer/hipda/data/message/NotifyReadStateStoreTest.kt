@@ -21,8 +21,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import net.jejer.hipda.parser.message.NotifyItem
+import net.jejer.hipda.parser.message.NotifyKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -194,5 +197,64 @@ class NotifyReadStateStoreTest {
         val store = NotifyReadStateStore(failingDataStore)
         assertEquals(AccountNotifyReadState(), store.getState("10001"))
         assertEquals(AccountNotifyReadState(), store.observeState("10001").first())
+    }
+
+    @Test
+    fun notifyEntryComputeKey_ignoresRelativeTimeDriftAcrossRefreshes() {
+        val fiveMinsAgo = NotifyItem(
+            kind = NotifyKind.REPLY,
+            title = "测试帖子",
+            info = "回复了你的帖子",
+            time = "5 分钟前",
+            author = "alice",
+            authorUid = "2001",
+            tid = "300001",
+            pid = "900001",
+            avatarUrl = null,
+            isNew = true,
+        )
+        val tenMinsAgo = fiveMinsAgo.copy(time = "10 分钟前", isNew = false)
+        val yesterday = fiveMinsAgo.copy(time = "昨天 23:55", isNew = false)
+        val differentPid = fiveMinsAgo.copy(pid = "900002")
+
+        assertEquals(NotifyEntry.computeKey(fiveMinsAgo), NotifyEntry.computeKey(tenMinsAgo))
+        assertEquals(NotifyEntry.computeKey(fiveMinsAgo), NotifyEntry.computeKey(yesterday))
+        assertNotEquals(NotifyEntry.computeKey(fiveMinsAgo), NotifyEntry.computeKey(differentPid))
+
+        val systemNoticeEarly = NotifyItem(
+            kind = NotifyKind.SYSTEM,
+            title = "系统通知",
+            info = "您的主题已加精",
+            time = "1 分钟前",
+            author = "系统",
+            authorUid = null,
+            tid = null,
+            pid = null,
+            avatarUrl = null,
+            isNew = true,
+        )
+        val systemNoticeLater = systemNoticeEarly.copy(time = "3 小时前", isNew = false)
+        assertEquals(NotifyEntry.computeKey(systemNoticeEarly), NotifyEntry.computeKey(systemNoticeLater))
+    }
+
+    @Test
+    fun syncLoadedFeedWithNewFlags_usesExpectedServerNewCountFallbackWhenNoExplicitNewFlags() = runTest {
+        val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
+        store.markRead("10001", "old_read")
+
+        val synced = store.syncLoadedFeedWithNewFlags(
+            ownerUid = "10001",
+            feedItems = listOf(
+                "fresh_1" to false,
+                "old_read" to false,
+                "fresh_2" to false,
+                "historical_3" to false,
+            ),
+            expectedServerNewCount = 2,
+        )
+
+        assertEquals(listOf("fresh_1", "fresh_2"), synced.unreadKeys)
+        assertTrue("historical_3" in synced.readKeys)
+        assertTrue("old_read" in synced.readKeys)
     }
 }

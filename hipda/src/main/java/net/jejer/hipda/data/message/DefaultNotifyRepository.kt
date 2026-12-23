@@ -6,7 +6,9 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -140,24 +142,34 @@ class DefaultNotifyRepository internal constructor(
                 return@withLock MessageResult.AuthRequired(null)
             }
 
+            val expectedServerNewCount = synchronized(stateLock) { state.effectiveServerNotifyCount }
             val persisted = if (!effectiveOwnerUid.isNullOrBlank()) {
                 try {
-                    readStateStore.syncLoadedFeed(effectiveOwnerUid, keyedItems.map { it.first })
+                    readStateStore.syncLoadedFeedWithNewFlags(
+                        effectiveOwnerUid,
+                        keyedItems.map { (key, item) -> key to item.isNew },
+                        expectedServerNewCount = expectedServerNewCount,
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: IOException) {
-                    val currentRead = synchronized(stateLock) { state.readKeys }
+                    val (currentRead, currentUnread) = synchronized(stateLock) { state.readKeys to state.localUnreadKeys }
+                    val archived = keyedItems.filter { (key, item) -> key !in currentRead && key !in currentUnread && !item.isNew }.map { it.first }
+                    val mergedRead = (currentRead + archived).distinct()
+                    val mergedReadSet = mergedRead.toSet()
                     AccountNotifyReadState(
-                        readKeys = currentRead.toList(),
+                        readKeys = mergedRead,
                         unreadKeys = keyedItems.map { it.first }
                             .distinct()
-                            .filterNot { it in currentRead },
+                            .filterNot { it in mergedReadSet },
                     )
                 }
             } else {
+                val readKeys = keyedItems.filter { !it.second.isNew }.map { it.first }.distinct()
+                val readSetFallback = readKeys.toSet()
                 AccountNotifyReadState(
-                    readKeys = emptyList(),
-                    unreadKeys = keyedItems.map { it.first }.distinct(),
+                    readKeys = readKeys,
+                    unreadKeys = keyedItems.map { it.first }.distinct().filterNot { it in readSetFallback },
                 )
             }
             val readSet = persisted.readKeys.toSet()
@@ -205,92 +217,96 @@ class DefaultNotifyRepository internal constructor(
         val trimmedKey = key.trim()
         if (trimmedKey.isEmpty()) return
 
-        val (ownerUid, gen) = ensureAccountSynchronized()
-        storeMutex.withLock {
-            syncAccountChangeIfNeeded()
-            if (!isGenerationCurrent(gen)) return@withLock
+        withContext(NonCancellable) {
+            val (ownerUid, gen) = ensureAccountSynchronized()
+            storeMutex.withLock {
+                syncAccountChangeIfNeeded()
+                if (!isGenerationCurrent(gen)) return@withLock
 
-            val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
-            val persisted = if (!effectiveUid.isNullOrBlank()) {
-                try {
-                    readStateStore.markRead(effectiveUid, trimmedKey)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: IOException) {
+                val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
+                val persisted = if (!effectiveUid.isNullOrBlank()) {
+                    try {
+                        readStateStore.markRead(effectiveUid, trimmedKey)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: IOException) {
+                        null
+                    }
+                } else {
                     null
                 }
-            } else {
-                null
-            }
 
-            synchronized(stateLock) {
-                if (state.accountGeneration != gen) return@synchronized
-                val wasUnread = trimmedKey in state.localUnreadKeys ||
-                    (trimmedKey !in state.readKeys && state.loadedEntries.any { it.key == trimmedKey && !it.isRead })
-                val newReadKeys = persisted?.readKeys?.toSet() ?: (state.readKeys + trimmedKey)
-                val newUnreadKeys = persisted?.unreadKeys?.toSet() ?: (state.localUnreadKeys - trimmedKey)
-                val newEntries = state.loadedEntries.map { entry ->
-                    if (entry.key == trimmedKey && !entry.isRead) entry.copy(isRead = true) else entry
+                synchronized(stateLock) {
+                    if (state.accountGeneration != gen) return@synchronized
+                    val wasUnread = trimmedKey in state.localUnreadKeys ||
+                        (trimmedKey !in state.readKeys && state.loadedEntries.any { it.key == trimmedKey && !it.isRead })
+                    val newReadKeys = persisted?.readKeys?.toSet() ?: (state.readKeys + trimmedKey)
+                    val newUnreadKeys = persisted?.unreadKeys?.toSet() ?: (state.localUnreadKeys - trimmedKey)
+                    val newEntries = state.loadedEntries.map { entry ->
+                        if (entry.key == trimmedKey && !entry.isRead) entry.copy(isRead = true) else entry
+                    }
+                    val newServerCount = if (wasUnread && state.lastServerNotifyCount > 0) {
+                        (state.lastServerNotifyCount - 1).coerceAtLeast(0)
+                    } else {
+                        state.lastServerNotifyCount
+                    }
+                    updateStateLocked(
+                        state.copy(
+                            readKeys = newReadKeys,
+                            localUnreadKeys = newUnreadKeys,
+                            loadedEntries = newEntries,
+                            lastServerNotifyCount = newServerCount,
+                        ),
+                    )
                 }
-                val newServerCount = if (wasUnread && state.lastServerNotifyCount > 0) {
-                    (state.lastServerNotifyCount - 1).coerceAtLeast(0)
-                } else {
-                    state.lastServerNotifyCount
-                }
-                updateStateLocked(
-                    state.copy(
-                        readKeys = newReadKeys,
-                        localUnreadKeys = newUnreadKeys,
-                        loadedEntries = newEntries,
-                        lastServerNotifyCount = newServerCount,
-                    ),
-                )
             }
         }
     }
 
     override suspend fun markAllNotificationsRead() {
-        val (ownerUid, gen) = ensureAccountSynchronized()
-        storeMutex.withLock {
-            syncAccountChangeIfNeeded()
-            val snapshot = synchronized(stateLock) {
-                if (state.accountGeneration != gen) return@withLock
-                state
-            }
-            val knownKeys = (snapshot.loadedEntries.map { it.key } + snapshot.localUnreadKeys).distinct()
-            val serverCountToSuppress = snapshot.lastServerNotifyCount
-            val effectiveUid = ownerUid ?: snapshot.activeOwnerUid
-            val persisted = if (!effectiveUid.isNullOrBlank()) {
-                try {
-                    readStateStore.markAllRead(
-                        ownerUid = effectiveUid,
-                        knownKeys = knownKeys,
-                        suppressedServerCount = serverCountToSuppress,
-                        timestampMs = nowMs(),
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: IOException) {
+        withContext(NonCancellable) {
+            val (ownerUid, gen) = ensureAccountSynchronized()
+            storeMutex.withLock {
+                syncAccountChangeIfNeeded()
+                val snapshot = synchronized(stateLock) {
+                    if (state.accountGeneration != gen) return@withLock
+                    state
+                }
+                val knownKeys = (snapshot.loadedEntries.map { it.key } + snapshot.localUnreadKeys).distinct()
+                val serverCountToSuppress = snapshot.lastServerNotifyCount
+                val effectiveUid = ownerUid ?: snapshot.activeOwnerUid
+                val persisted = if (!effectiveUid.isNullOrBlank()) {
+                    try {
+                        readStateStore.markAllRead(
+                            ownerUid = effectiveUid,
+                            knownKeys = knownKeys,
+                            suppressedServerCount = serverCountToSuppress,
+                            timestampMs = nowMs(),
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: IOException) {
+                        null
+                    }
+                } else {
                     null
                 }
-            } else {
-                null
-            }
 
-            synchronized(stateLock) {
-                if (state.accountGeneration != gen) return@synchronized
-                val newReadKeys = persisted?.readKeys?.toSet() ?: (state.readKeys + knownKeys)
-                val newEntries = state.loadedEntries.map { entry ->
-                    if (entry.isRead) entry else entry.copy(isRead = true)
+                synchronized(stateLock) {
+                    if (state.accountGeneration != gen) return@synchronized
+                    val newReadKeys = persisted?.readKeys?.toSet() ?: (state.readKeys + knownKeys)
+                    val newEntries = state.loadedEntries.map { entry ->
+                        if (entry.isRead) entry else entry.copy(isRead = true)
+                    }
+                    updateStateLocked(
+                        state.copy(
+                            readKeys = newReadKeys,
+                            localUnreadKeys = emptySet(),
+                            loadedEntries = newEntries,
+                            suppressedServerNotifyCount = serverCountToSuppress,
+                        ),
+                    )
                 }
-                updateStateLocked(
-                    state.copy(
-                        readKeys = newReadKeys,
-                        localUnreadKeys = emptySet(),
-                        loadedEntries = newEntries,
-                        suppressedServerNotifyCount = serverCountToSuppress,
-                    ),
-                )
             }
         }
     }
@@ -456,6 +472,7 @@ class DefaultNotifyRepository internal constructor(
         val trimmedUid = uid.trim()
         if (trimmedUid.isEmpty()) return
         syncAccountChangeIfNeeded()
+        var clearWatermarkTarget: Pair<String, Long>? = null
         synchronized(stateLock) {
             val currentUids = state.unreadSmsUids
             when {
@@ -479,6 +496,81 @@ class DefaultNotifyRepository internal constructor(
                         state.copy(smsUnreadCount = (state.smsUnreadCount - 1).coerceAtLeast(0)),
                     )
                 }
+            }
+            val ownerUid = state.activeOwnerUid
+            if (state.smsUnreadCount == 0 && state.notifyUnreadCount == 0 && !ownerUid.isNullOrBlank()) {
+                clearWatermarkTarget = ownerUid to state.accountGeneration
+            }
+        }
+        clearWatermarkTarget?.let { (ownerUid, expectedGen) ->
+            scope.launch {
+                storeMutex.withLock {
+                    if (isGenerationCurrent(expectedGen)) {
+                        try {
+                            readStateStore.updateLastNotifiedFingerprint(ownerUid, "")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: IOException) {
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun consumeNotificationAlertIfChanged(snapshot: UnreadSnapshot): Boolean {
+        val (ownerUid, gen) = ensureAccountSynchronized()
+        val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
+        if (effectiveUid.isNullOrBlank()) return true
+        val smsUidsKey = synchronized(stateLock) {
+            state.unreadSmsUids.sorted().joinToString(",")
+        }
+        val latestSms = snapshot.latestUnreadSms
+        val fingerprint = buildString {
+            append(snapshot.smsUnreadCount.coerceAtLeast(0))
+            append('|')
+            append(smsUidsKey)
+            append('|')
+            append(latestSms?.uid?.trim().orEmpty())
+            append('|')
+            append(latestSms?.time?.trim().orEmpty())
+            append('|')
+            append(snapshot.notifyUnreadCount.coerceAtLeast(0))
+        }
+        return storeMutex.withLock {
+            if (!isGenerationCurrent(gen)) return@withLock false
+            val current = try {
+                readStateStore.getState(effectiveUid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                return@withLock true
+            }
+            if (current.lastNotifiedFingerprint == fingerprint) {
+                false
+            } else {
+                try {
+                    readStateStore.updateLastNotifiedFingerprint(effectiveUid, fingerprint)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: IOException) {
+                }
+                true
+            }
+        }
+    }
+
+    override suspend fun clearNotificationAlertWatermark() {
+        val (ownerUid, gen) = ensureAccountSynchronized()
+        val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
+        if (effectiveUid.isNullOrBlank()) return
+        storeMutex.withLock {
+            if (!isGenerationCurrent(gen)) return@withLock
+            try {
+                readStateStore.updateLastNotifiedFingerprint(effectiveUid, "")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
             }
         }
     }

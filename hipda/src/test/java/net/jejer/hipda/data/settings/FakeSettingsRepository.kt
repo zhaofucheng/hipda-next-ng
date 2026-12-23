@@ -42,6 +42,9 @@ open class FakeSettingsRepository(
     override suspend fun setLineSpacing(lineSpacing: LineSpacing) =
         state.update { it.copy(lineSpacing = lineSpacing) }
 
+    override suspend fun setReadingFontId(fontId: String) =
+        state.update { it.copy(readingFontId = fontId.trim().ifEmpty { AppSettings.READING_FONT_SYSTEM_DEFAULT }) }
+
     override suspend fun setSwipeBackEnabled(enabled: Boolean) =
         state.update { it.copy(swipeBackEnabled = enabled) }
 
@@ -53,6 +56,17 @@ open class FakeSettingsRepository(
 
     override suspend fun setRefreshOnForumSwitch(enabled: Boolean) =
         state.update { it.copy(refreshOnForumSwitch = enabled) }
+
+    override suspend fun setFloatingRefreshEnabled(enabled: Boolean) =
+        state.update { it.copy(floatingRefreshEnabled = enabled) }
+
+    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) =
+        state.update {
+            it.copy(
+                floatingRefreshOnRight = onRight,
+                floatingRefreshYRatio = yRatio.coerceIn(0.05f, 1f),
+            )
+        }
 
     override suspend fun setShowStickyThreads(show: Boolean) =
         state.update { it.copy(showStickyThreads = show) }
@@ -72,6 +86,17 @@ open class FakeSettingsRepository(
     override suspend fun setNotificationsEnabled(enabled: Boolean) =
         state.update { it.copy(notificationsEnabled = enabled) }
 
+    override suspend fun setNotificationPollIntervalMinutes(intervalMinutes: Int) =
+        state.update {
+            it.copy(
+                notificationPollIntervalMinutes = intervalMinutes.takeIf { v -> v in AppSettings.ALLOWED_NOTIFICATION_POLL_INTERVALS }
+                    ?: AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES,
+            )
+        }
+
+    override suspend fun setNotificationPermissionPrompted(prompted: Boolean) =
+        state.update { it.copy(notificationPermissionPrompted = prompted) }
+
     override suspend fun setSilentModeEnabled(enabled: Boolean) =
         state.update { it.copy(silentModeEnabled = enabled) }
 
@@ -86,6 +111,12 @@ open class FakeSettingsRepository(
 
     override suspend fun setAutoDirectConnectEnabled(enabled: Boolean) =
         state.update { it.copy(autoDirectConnectEnabled = enabled) }
+
+    override suspend fun setPostImageQuality(quality: PostImageQuality) =
+        state.update { it.copy(postImageQuality = quality) }
+
+    override suspend fun setThreadPrefetchEnabled(enabled: Boolean) =
+        state.update { it.copy(threadPrefetchEnabled = enabled) }
 
     override suspend fun setImageCacheLimitMb(limitMb: Int) =
         state.update { it.copy(imageCacheLimitMb = limitMb) }

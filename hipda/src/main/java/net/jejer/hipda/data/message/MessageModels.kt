@@ -89,19 +89,29 @@ data class NotifyEntry(
         private val HEX_CHARS: CharArray = "0123456789abcdef".toCharArray()
 
         /**
-         * Computes a deterministic key invariant to server-side `isNew` flips and `avatarBaseUrl`
-         * changes, using length-prefixed canonical fields to prevent delimiter collisions.
+         * Computes a deterministic key invariant to server-side `isNew` flips, `avatarBaseUrl`
+         * changes, and Discuz! relative timestamp drift (`5 分钟前` -> `10 分钟前` -> `昨天`):
+         * - When both `tid` and `pid` are present (THREAD / QUOTE / REPLY), anchors strictly on
+         *   `kind + tid + pid` since `pid` is globally unique and immutable.
+         * - Otherwise (SYSTEM / FRIEND), anchors on `kind + tid + authorUid + author + title + info`
+         *   without volatile relative time text.
          */
         fun computeKey(item: NotifyItem): String {
+            val tid = item.tid.orEmpty().trim()
+            val pid = item.pid.orEmpty().trim()
             val canonical = buildString {
                 appendField(item.kind.name)
-                appendField(item.tid.orEmpty().trim())
-                appendField(item.pid.orEmpty().trim())
-                appendField(item.authorUid.orEmpty().trim())
-                appendField(item.author.orEmpty().trim())
-                appendField(item.time.orEmpty().trim())
-                appendField(item.title.trim())
-                appendField(item.info.trim())
+                if (tid.isNotEmpty() && pid.isNotEmpty()) {
+                    appendField(tid)
+                    appendField(pid)
+                } else {
+                    appendField(tid)
+                    appendField(pid)
+                    appendField(item.authorUid.orEmpty().trim())
+                    appendField(item.author.orEmpty().trim())
+                    appendField(item.title.trim())
+                    appendField(item.info.trim())
+                }
             }
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(canonical.toByteArray(Charsets.UTF_8))

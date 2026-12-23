@@ -59,7 +59,12 @@ class AndroidNotificationPoster @Inject constructor(
             return
         }
         val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
-        ensureChannel(notificationManager)
+        val channelId = if (snapshot.smsUnreadCount <= 0 && snapshot.notifyUnreadCount > 0) {
+            CHANNEL_ID_REPLY
+        } else {
+            CHANNEL_ID
+        }
+        ensureChannels(notificationManager)
 
         val content = formatNotificationContent(context, snapshot)
         val singleSms = snapshot.latestUnreadSms
@@ -84,14 +89,14 @@ class AndroidNotificationPoster @Inject constructor(
         } else {
             content.text
         }
-        val publicNotification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val publicNotification = NotificationCompat.Builder(context, channelId)
             .setContentTitle(context.getString(R.string.notification_summary_title))
             .setContentText(publicText)
             .setSmallIcon(R.drawable.ic_stat_hi)
             .setColor(accentColor)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, channelId)
             .setContentTitle(content.title)
             .setContentText(content.text)
             .setContentIntent(pendingIntent)
@@ -120,24 +125,39 @@ class AndroidNotificationPoster @Inject constructor(
         }
     }
 
-    private fun ensureChannel(notificationManager: NotificationManager) {
-        if (notificationManager.getNotificationChannel(CHANNEL_ID) != null) return
+    private fun ensureChannels(notificationManager: NotificationManager) {
         val accentColor = ContextCompat.getColor(context, R.color.icon_blue)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            context.getString(R.string.notification_channel_name),
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            enableLights(true)
-            lightColor = accentColor
-            enableVibration(false)
-            setBypassDnd(false)
+        if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+            val primaryChannel = NotificationChannel(
+                CHANNEL_ID,
+                context.getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                enableLights(true)
+                lightColor = accentColor
+                enableVibration(true)
+                setBypassDnd(false)
+            }
+            notificationManager.createNotificationChannel(primaryChannel)
         }
-        notificationManager.createNotificationChannel(channel)
+        if (notificationManager.getNotificationChannel(CHANNEL_ID_REPLY) == null) {
+            val replyChannel = NotificationChannel(
+                CHANNEL_ID_REPLY,
+                context.getString(R.string.notification_channel_reply_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                enableLights(true)
+                lightColor = accentColor
+                enableVibration(true)
+                setBypassDnd(false)
+            }
+            notificationManager.createNotificationChannel(replyChannel)
+        }
     }
 
     companion object {
         const val CHANNEL_ID: String = "HIPDA_NOTI"
+        const val CHANNEL_ID_REPLY: String = "HIPDA_NOTI_REPLY"
         const val NOTIFICATION_ID: Int = 0
         internal const val MAX_SUMMARY_PREVIEW_CHARS: Int = 80
         private val WHITESPACE_REGEX = Regex("\\s+")

@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
@@ -27,7 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -35,6 +38,8 @@ import net.jejer.hipda.R
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.feature.common.*
+import net.jejer.hipda.feature.threaddetail.media.ImageLoadMode
+import net.jejer.hipda.feature.threaddetail.media.ImageLoadingPolicy
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -50,6 +55,9 @@ import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.ui.shell.ShellContentScope
 
 private const val FORUM_PREFETCH_THRESHOLD: Int = 4
+private const val THREAD_PREFETCH_IDLE_DELAY_MS: Long = 450L
+private const val THREAD_PREFETCH_INTERVAL_MS: Long = 350L
+private const val THREAD_PREFETCH_MAX_ITEMS: Int = 2
 
 private data class ForumPrefetchTick(
     val state: ForumUiState,
@@ -103,6 +111,38 @@ fun ForumPane(
 
     val snackbarController = LocalPaneSnackbarController.current
     val resources = LocalResources.current
+    val context = LocalContext.current
+    val threadPrefetchConfig = LocalThreadPrefetchConfig.current
+    val latestUiStateForPrefetch by rememberUpdatedState(uiState)
+    val latestSelectedTid by rememberUpdatedState(selectedTid)
+    val latestHeaderTitle by rememberUpdatedState(headerTitle)
+    LaunchedEffect(source, listState, threadPrefetchConfig.enabled, threadPrefetchConfig.onPrefetchThread) {
+        if (!threadPrefetchConfig.enabled) return@LaunchedEffect
+        snapshotFlow {
+            val s = latestUiStateForPrefetch
+            val ready = s.source == source && !s.isLoading && !s.isRefreshing && s.error == null && s.items.isNotEmpty()
+            Triple(listState.isScrollInProgress, ready, listState.firstVisibleItemIndex)
+        }.distinctUntilChanged().collectLatest { (scrolling, ready, _) ->
+            if (scrolling || !ready) return@collectLatest
+            delay(THREAD_PREFETCH_IDLE_DELAY_MS)
+            if (ImageLoadingPolicy.resolveForContext(context) == ImageLoadMode.ClickToLoad) return@collectLatest
+            val s = latestUiStateForPrefetch
+            if (s.source != source || s.isLoading || s.isRefreshing || s.error != null || s.items.isEmpty()) return@collectLatest
+            val currentSelected = latestSelectedTid
+            val candidates = listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { info -> s.items.getOrNull(info.index) }
+                .filter { item -> !item.summary.isSticky && !item.isVisited && item.tid != currentSelected }
+                .distinctBy { it.tid }
+                .take(THREAD_PREFETCH_MAX_ITEMS)
+            for (index in candidates.indices) {
+                if (index > 0) delay(THREAD_PREFETCH_INTERVAL_MS)
+                val item = candidates[index]
+                val forumName = if (source is ForumListSource.Forum) latestHeaderTitle else item.summary.typeName
+                val ok = threadPrefetchConfig.onPrefetchThread(item.tid, forumName)
+                if (!ok) break
+            }
+        }
+    }
     LaunchedEffect(viewModel, snackbarController, resources) {
         viewModel.refreshErrors.collect { err ->
             val onAction = err.action?.let { act ->
@@ -360,15 +400,37 @@ fun ForumPane(
                 .graphicsLayer { translationY = -topBarScrollState.collapseOffsetPx },
         )
 
-        HiFloatingRefreshButton(
-            isRefreshing = uiState.isRefreshing,
-            onRefresh = {
+        var floatingRefreshScrollHidden by remember(source) { mutableStateOf(false) }
+        LaunchedEffect(listState, source) {
+            var prevIndex = listState.firstVisibleItemIndex
+            var prevOffset = listState.firstVisibleItemScrollOffset
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .distinctUntilChanged()
+                .collect { (index, offset) ->
+                    when {
+                        index == 0 && offset == 0 -> floatingRefreshScrollHidden = false
+                        index > prevIndex || (index == prevIndex && offset > prevOffset + 12) ->
+                            floatingRefreshScrollHidden = true
+                        index < prevIndex || (index == prevIndex && offset < prevOffset - 12) ->
+                            floatingRefreshScrollHidden = false
+                    }
+                    prevIndex = index
+                    prevOffset = offset
+                }
+        }
+        val onRefreshForum = remember(viewModel, scrollToTop) {
+            {
                 scrollToTop()
                 viewModel.refresh()
-            },
+            }
+        }
+
+        HiFloatingRefreshButton(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefreshForum,
             topInset = topBarExpandedHeight + 12.dp,
             bottomInset = contentPadding.calculateBottomPadding() + 16.dp,
-            visible = sourceMatched && uiState.items.isNotEmpty(),
+            visible = sourceMatched && uiState.items.isNotEmpty() && !floatingRefreshScrollHidden,
         )
 
         ForumTopBar(
@@ -390,6 +452,8 @@ fun ForumPane(
             onSelectTypeId = onSelectTypeId,
             onScrollToTop = scrollToTop,
             sidebarUnreadCount = chromeSpec.sidebarUnreadCount,
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefreshForum,
         )
     }
 }

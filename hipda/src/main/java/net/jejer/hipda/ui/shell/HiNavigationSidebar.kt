@@ -152,7 +152,7 @@ private val SidebarBottomFixedBarHeight: Dp = 48.dp
 private val SidebarSlotSize: Dp = 48.dp
 private val SidebarPillSize: Dp = 44.dp
 private val SidebarDividerSectionHeight: Dp = 9.dp
-private val SidebarAccountAvatarSize: Dp = 24.dp
+private val SidebarAccountAvatarSize: Dp = 28.dp
 private const val SidebarAccountAvatarFontRatio: Float = 0.55f
 private val SidebarModalShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
 internal const val SidebarModalScrimAlpha: Float = 0.20f
@@ -172,6 +172,36 @@ private val SidebarCollapseVectorIcon: ImageVector by lazy {
 
 /** 侧边栏点击「本地固定」帖子时的打开回调，由 `NextAppRoot` 注入；为空时不展示固定区（保持单测零侵入）。 */
 val LocalPinnedThreadOpener = staticCompositionLocalOf<((ThreadNavArgs) -> Unit)?> { null }
+
+/** 侧边栏顶栏日/月快捷切换深浅色主题回调，由 `NextAppRoot` 注入；为空时不展示（保持单测零侵入）。 */
+val LocalSidebarThemeToggle = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+private val SidebarSunVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("HiSidebar.Sun", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(12f, 8f); arcTo(4f, 4f, 0f, true, true, 11.99f, 8f); close()
+            moveTo(12f, 2.5f); verticalLineTo(4.7f)
+            moveTo(12f, 19.3f); verticalLineTo(21.5f)
+            moveTo(4.7f, 12f); horizontalLineTo(2.5f)
+            moveTo(21.5f, 12f); horizontalLineTo(19.3f)
+            moveTo(5.64f, 5.64f); lineTo(7.19f, 7.19f)
+            moveTo(16.81f, 16.81f); lineTo(18.36f, 18.36f)
+            moveTo(18.36f, 5.64f); lineTo(16.81f, 7.19f)
+            moveTo(7.19f, 16.81f); lineTo(5.64f, 18.36f)
+        }
+    }.build()
+}
+
+private val SidebarMoonVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("HiSidebar.Moon", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(20.2f, 14.4f)
+            arcTo(8.2f, 8.2f, 0f, true, true, 9.6f, 3.8f)
+            arcTo(6.6f, 6.6f, 0f, false, false, 20.2f, 14.4f)
+            close()
+        }
+    }.build()
+}
 
 /** 左侧栏账号展示信息。 */
 @Immutable
@@ -622,7 +652,7 @@ private fun SidebarColumnBody(
                     item(key = "pinned_header") {
                         Text(
                             text = stringResource(R.string.shell_sidebar_pinned_title),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
@@ -703,6 +733,8 @@ private fun SidebarExpandedTopBar(
     val density = LocalDensity.current
     val accountInteraction = remember { MutableInteractionSource() }
     val collapseInteraction = remember { MutableInteractionSource() }
+    val themeToggle = LocalSidebarThemeToggle.current
+    val isDarkTheme = HiTheme.state.darkTheme
     val username = account.username?.trim()?.takeIf { it.isNotEmpty() }
     val displayName = username ?: stringResource(R.string.shell_sidebar_login)
     val initial = username?.take(1)?.uppercase()
@@ -752,13 +784,33 @@ private fun SidebarExpandedTopBar(
             }
             Text(
                 text = displayName,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).offset(y = 1.dp),
             )
+        }
+        if (themeToggle != null) {
+            val themeInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(width = 44.dp, height = SidebarSlotSize)
+                    .hiPressScale(themeInteraction)
+                    .clip(HiShapeTokens.Full)
+                    .clickable(themeInteraction, LocalIndication.current, role = Role.Button, onClick = themeToggle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isDarkTheme) SidebarSunVectorIcon else SidebarMoonVectorIcon,
+                    contentDescription = stringResource(
+                        if (isDarkTheme) R.string.shell_sidebar_switch_to_light else R.string.shell_sidebar_switch_to_dark,
+                    ),
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -805,10 +857,10 @@ private fun SidebarNavigationRow(
             semanticsExtra = { if (unreadCount > 0) contentDescription = accessibleDesc },
             onClick = onClick,
         ) {
-            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(20.dp))
+            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(22.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (indented) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium,
                 color = textColor,
                 maxLines = 1,
                 softWrap = false,
@@ -886,11 +938,11 @@ private fun SidebarMineGroupItem(
                 imageVector = if (headerSelected) Icons.Rounded.Person else Icons.Outlined.Person,
                 contentDescription = null,
                 tint = if (headerSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
             Text(
                 text = mineLabel,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = if (headerSelected) cs.onSecondaryContainer else cs.onSurface,
                 maxLines = 1,
                 softWrap = false,
@@ -952,7 +1004,7 @@ private fun SidebarForumsHeader(onManageForumsClick: () -> Unit) {
     ) {
         Text(
             text = stringResource(R.string.shell_sidebar_forums_title),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelLarge,
             color = cs.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
@@ -1010,18 +1062,18 @@ private fun SidebarExpandedForumRow(
     ) {
         val icon = forum.icon
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(22.dp))
         } else {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(22.dp)
                     .clip(HiShapeTokens.Small)
                     .background(if (selected) cs.primary else cs.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = forum.badgeMonogram,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
                     maxLines = 1,
@@ -1032,7 +1084,7 @@ private fun SidebarExpandedForumRow(
         }
         Text(
             text = forum.fullName,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.titleMedium,
             color = if (selected) cs.onSecondaryContainer else cs.onSurface,
             maxLines = 1,
             softWrap = false,
@@ -1250,7 +1302,7 @@ private fun SidebarPinnedThreadRow(
     ) {
         Text(
             text = entry.title,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = cs.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

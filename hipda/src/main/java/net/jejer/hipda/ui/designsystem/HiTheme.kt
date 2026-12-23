@@ -19,6 +19,7 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.LocalHiGlassStyle
@@ -130,6 +131,7 @@ fun HiTheme(
     lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
     threadListZebra: Boolean = false,
+    fontFamily: FontFamily = FontFamily.Default,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -163,8 +165,12 @@ fun HiTheme(
             )
         }
     }
-    val typographyTokens = remember(fontSizeStep, lineHeightPreset) {
-        hiTypographyTokens(fontSizeStep = fontSizeStep, lineHeightPreset = lineHeightPreset)
+    val typographyTokens = remember(fontSizeStep, lineHeightPreset, fontFamily) {
+        hiTypographyTokens(
+            fontSizeStep = fontSizeStep,
+            lineHeightPreset = lineHeightPreset,
+            fontFamily = fontFamily,
+        )
     }
     val effectiveLightBackground = if (darkTheme) HiLightBackground.STANDARD else lightBackground
     val themeState = remember(themeMode, darkTheme, pureBlack, seed, effectiveLightBackground, threadListLayout, threadListZebra) {

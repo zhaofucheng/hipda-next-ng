@@ -538,8 +538,10 @@ fun ThreadDetailPane(
     var boundQuickReplyVm by remember(args.tid, quickReplyViewModel) { mutableStateOf(quickReplyViewModel) }
     var quickReplyOccupiedBottomDp by remember(args.tid) { mutableStateOf(0.dp) }
     var shouldLiftListForQuickReply by remember(args.tid) { mutableStateOf(false) }
+    var showTypographySheet by remember(args.tid) { mutableStateOf(false) }
+    val readingTypographyController = LocalReadingTypographyController.current
     val isQuickReplyOpen = activeReplyTarget != null
-    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || activeMenuFloor != null || activeSelectionFloor != null || activeWarningFloor != null || uiState.deleteDialog != null
+    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || activeMenuFloor != null || activeSelectionFloor != null || activeWarningFloor != null || uiState.deleteDialog != null
     DisposableEffect(onInlineOverlayStateChanged, args.tid, hasInlineOverlay) {
         onInlineOverlayStateChanged?.invoke(args.tid, hasInlineOverlay)
         onDispose { onInlineOverlayStateChanged?.invoke(args.tid, false) }
@@ -574,15 +576,6 @@ fun ThreadDetailPane(
             val s = latestUiState
             val floorIdx = resolveFloorIndex(firstVisibleFloor(listState), s.floors, leadingItemCount(s, latestResolvedTitle))
             (s.floors.getOrNull(floorIdx)?.floor?.page?.takeIf { it > 0 } ?: s.page).coerceIn(1, s.lastPage.coerceAtLeast(1))
-        }
-    }
-    val visibleFloor by remember(listState) {
-        derivedStateOf {
-            val s = latestUiState
-            val floorIdx = resolveFloorIndex(firstVisibleFloor(listState), s.floors, leadingItemCount(s, latestResolvedTitle))
-            s.floors.getOrNull(floorIdx)?.floor?.floor?.takeIf { it > 0 }
-                ?: s.floors.firstOrNull()?.floor?.floor?.takeIf { it > 0 }
-                ?: 1
         }
     }
     LaunchedEffect(visiblePage) { viewModel.onVisiblePageChanged(visiblePage) }
@@ -1059,9 +1052,6 @@ fun ThreadDetailPane(
                     s.lastLoadedPage >= s.lastPage && !listState.canScrollForward
                 }
             }
-            val totalLoadedFloors = (uiState.floors.lastOrNull()?.floor?.floor ?: uiState.floors.size)
-                .coerceAtLeast(uiState.floors.size)
-                .coerceAtLeast(1)
             val currentTid = uiState.tid.ifBlank { args.tid }
             LaunchedEffect(context) {
                 PinnedThreadsStore.ensureStorageInitialized(context)
@@ -1079,7 +1069,9 @@ fun ThreadDetailPane(
                 showAuthorOnlyAction,
                 uiState.isFavorited,
                 uiState.isAttention,
+                uiState.isLoading,
                 isThreadPinned,
+                readingTypographyController,
                 currentTid,
                 resolvedTitle,
                 args.fid,
@@ -1098,6 +1090,7 @@ fun ThreadDetailPane(
                     isFavorited = uiState.isFavorited,
                     isAttention = uiState.isAttention,
                     isPinned = isThreadPinned,
+                    isRefreshing = uiState.isLoading,
                     onToggleAuthorOnly = {
                         val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
                         viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
@@ -1119,6 +1112,12 @@ fun ThreadDetailPane(
                                 if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
                                 target = PaneSnackbarTarget.DetailPane,
                             )
+                        }
+                    },
+                    onOpenReadingTypography = readingTypographyController?.let {
+                        {
+                            isJumpBarExpanded = false
+                            showTypographySheet = true
                         }
                     },
                     onRefresh = refreshCurrentPageAnchored,
@@ -1190,8 +1189,6 @@ fun ThreadDetailPane(
                     },
                     onJumpToPage = { targetPage -> viewModel.jumpToPage(targetPage, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)) },
                     bottomInset = bottomInset,
-                    currentFloor = visibleFloor,
-                    totalFloors = totalLoadedFloors,
                     isAtTop = isAtTop,
                     isAtBottom = isAtBottom,
                     onJumpToFirstFloor = {
@@ -1210,9 +1207,10 @@ fun ThreadDetailPane(
             HiFloatingRefreshButton(
                 isRefreshing = uiState.isLoading,
                 onRefresh = refreshCurrentPageAnchored,
-                topInset = topClearance + 12.dp,
-                bottomInset = effectiveListBottomClearance + 12.dp,
-                visible = bodySlot == DetailBodySlot.CONTENT && activeReplyTarget == null && !isJumpBarExpanded,
+                visible = bodySlot == DetailBodySlot.CONTENT &&
+                    activeReplyTarget == null &&
+                    !isJumpBarExpanded &&
+                    toolbarScrollController.hiddenFraction < 0.5f,
             )
 
             // 严格兄弟节点 4：楼层长按菜单（纯色表面，零玻璃标记开销）
@@ -1333,6 +1331,12 @@ fun ThreadDetailPane(
                     onOpenLogin()
                 },
             )
+            if (showTypographySheet && readingTypographyController != null) {
+                ReadingTypographySheet(
+                    controller = readingTypographyController,
+                    onDismiss = { showTypographySheet = false },
+                )
+            }
         }
     }
 }

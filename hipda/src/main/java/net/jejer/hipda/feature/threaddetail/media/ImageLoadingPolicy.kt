@@ -3,6 +3,8 @@ package net.jejer.hipda.feature.threaddetail.media
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -33,13 +35,27 @@ data class ResolvedImageUrls(
     val fallbackUrl: String? = null,
 )
 
-/** 解析并校验 [ContentBlock.Image] 的显示地址、看图原图地址与兜底缩略图地址；均不合法时返回 `null`。 */
-fun resolveImageUrls(image: ContentBlock.Image): ResolvedImageUrls? {
+/** 全局帖内图片清晰度策略（默认全网渐进高清，由 `NextAppRoot` 下发，保持 `PostImageBlock` 5 参签名不变）。 */
+val LocalPostImageQuality = staticCompositionLocalOf { PostImageQuality.HIGH_PROGRESSIVE }
+
+/** 解析并校验 [ContentBlock.Image] 的显示地址、看图原图地址与兜底/预览地址；均不合法时返回 `null`。 */
+fun resolveImageUrls(
+    image: ContentBlock.Image,
+    preferHighRes: Boolean = true,
+): ResolvedImageUrls? {
     val safeThumb = sanitizeImageUrl(image.thumbUrl)
     val safeFull = sanitizeImageUrl(image.fullUrl)
-    val display = safeFull ?: safeThumb ?: return null
+    val display = if (preferHighRes) {
+        safeFull ?: safeThumb ?: return null
+    } else {
+        safeThumb ?: safeFull ?: return null
+    }
     val viewer = safeFull ?: safeThumb ?: return null
-    val fallback = safeThumb?.takeIf { it != display }
+    val fallback = if (preferHighRes) {
+        safeThumb?.takeIf { it != display }
+    } else {
+        safeFull?.takeIf { it != display }
+    }
     return ResolvedImageUrls(displayUrl = display, viewerUrl = viewer, fallbackUrl = fallback)
 }
 
@@ -53,6 +69,17 @@ enum class ImageLoadMode {
 object ImageLoadingPolicy {
     fun resolveLoadMode(isMetered: Boolean, isDataSaverEnabled: Boolean): ImageLoadMode =
         if (isMetered && isDataSaverEnabled) ImageLoadMode.ClickToLoad else ImageLoadMode.AutoLoad
+
+    fun isMeteredNetwork(context: Context): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        return runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
+    }
+
+    fun shouldLoadHighRes(context: Context, quality: PostImageQuality): Boolean = when (quality) {
+        PostImageQuality.HIGH_PROGRESSIVE -> true
+        PostImageQuality.WIFI_ONLY_HIGH -> !isMeteredNetwork(context)
+        PostImageQuality.THUMB_ONLY -> false
+    }
 
     fun resolveForContext(context: Context): ImageLoadMode {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return ImageLoadMode.AutoLoad

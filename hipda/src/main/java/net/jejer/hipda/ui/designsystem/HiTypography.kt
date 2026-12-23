@@ -66,91 +66,92 @@ data class HiTypographyTokens(
     val materialTypography: Typography,
 )
 
-/** 按字号档位和正文行距生成系统字体排版体系与 Material 3 [Typography]。 */
+/** 按字号档位、正文行距与阅读字体生成排版体系与 Material 3 [Typography]。 */
 fun hiTypographyTokens(
     fontSizeStep: HiFontSizeStep = HiFontSizeStep.DEFAULT,
     lineHeightPreset: HiLineHeightPreset = HiLineHeightPreset.DEFAULT,
+    fontFamily: FontFamily = FontFamily.Default,
 ): HiTypographyTokens {
     val base = fontSizeStep.baseSp
     val delta = fontSizeStep.deltaSp
     val chromeDelta = delta.coerceIn(-2f, 2f)
     val cappedBase = HiFontSizeStep.DEFAULT.baseSp + chromeDelta
     val threadTitleStyle = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = base.sp,
         lineHeight = (base * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER).sp,
     )
     val threadTitleReadStyle = threadTitleStyle.copy(fontWeight = FontWeight.Normal)
     val postBodyStyle = TextStyle(
-        fontFamily = FontFamily.Default,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = base.sp,
         lineHeight = (base * lineHeightPreset.multiplier).sp,
     )
     val typography = Typography(
         headlineMedium = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (24f + chromeDelta).sp,
             lineHeight = ((24f + chromeDelta) * 1.3f).sp,
         ),
         headlineSmall = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (20f + chromeDelta).sp,
             lineHeight = ((20f + chromeDelta) * 1.35f).sp,
         ),
         titleLarge = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = (18f + chromeDelta).sp,
             lineHeight = ((18f + chromeDelta) * 1.35f).sp,
         ),
         titleMedium = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = cappedBase.sp,
             lineHeight = (cappedBase * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER).sp,
         ),
         titleSmall = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = (14f + chromeDelta).sp,
             lineHeight = ((14f + chromeDelta) * 1.4f).sp,
         ),
         bodyLarge = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Normal,
             fontSize = cappedBase.sp,
             lineHeight = (cappedBase * lineHeightPreset.multiplier).sp,
         ),
         bodyMedium = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Normal,
             fontSize = (14f + chromeDelta).sp,
             lineHeight = ((14f + chromeDelta) * 1.5f).sp,
         ),
         bodySmall = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Normal,
             fontSize = (12f + chromeDelta * 0.5f).sp,
             lineHeight = ((12f + chromeDelta * 0.5f) * 1.4f).sp,
         ),
         labelLarge = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
             lineHeight = 20.sp,
         ),
         labelMedium = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
             lineHeight = 16.sp,
         ),
         labelSmall = TextStyle(
-            fontFamily = FontFamily.Default,
+            fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             lineHeight = 16.sp,

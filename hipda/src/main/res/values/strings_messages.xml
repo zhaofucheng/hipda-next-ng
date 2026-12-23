@@ -2,7 +2,17 @@
 <resources>
     <!-- 消息页（短消息与提醒）文案 -->
     <string name="messages_action_mark_all_read">全部已读</string>
+    <string name="messages_action_mark_read">标记已读</string>
     <string name="messages_snackbar_all_read">已全部标为已读</string>
+    <string name="messages_unread_pill_label">%1$d 条新消息</string>
+    <string name="messages_unread_pill_notify_only">%1$d 条新提醒</string>
+    <string name="messages_unread_pill_sms_only">%1$d 条新短消息</string>
+    <string name="messages_unread_sheet_title">未读消息与提醒</string>
+    <string name="messages_unread_sheet_view_all">查看全部</string>
+    <string name="messages_unread_sheet_section_sms">未读短消息</string>
+    <string name="messages_unread_sheet_section_notify">未读提醒</string>
+    <string name="messages_unread_sheet_empty">暂无未读内容</string>
+    <string name="messages_unread_long_press_hint">已将全部提醒标为已读</string>
     <string name="messages_action_more">更多</string>
     <string name="messages_action_cancel">取消</string>
     <string name="messages_action_clear">清空</string>

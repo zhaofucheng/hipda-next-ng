@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -34,7 +33,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -45,7 +43,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.routing.AndroidExternalLinkOpener
@@ -134,10 +131,9 @@ fun shareExternalHttpUrl(
 }
 
 /**
- * 参照 `lucaslus/LinDo` 设计的帖子详情右下角高透悬浮控制栏：
- * - 收起态靠右下角紧凑排布，左侧完全留白不遮挡楼层正文与作者信息：
- *   - 胶囊一（三段式实时液态玻璃楼层/页码导航）：`[ ⤒ | 5 / 26 楼 (或 5 楼 · 1/5 页) | ⤓ ]`，左翼顶楼、右翼末楼、中段点按原地展开精确跳楼/跳页条、上下拖拽快刷楼层或页码；
- *   - 按钮二（独立圆形快捷回复）：`[ ✎ ]`，一键唤起快速回复（「更多」菜单已收拢至标题栏右上角 `⋮`）。
+ * 精简版帖子详情底部高透悬浮控制栏：
+ * - 不显示易有偏差的楼层号，统一紧凑呈现 `[ ⤒ | 1/5 | ⤓ ]` + `[ ✎ ]`；
+ * - 左翼直达顶楼、右翼直达最新回复；中段显示服务端精确页码（单页柔和显示 `1/1`，多页点按立即展开 [InlinePageJumpBar] 滑块/输入选页）；
  * - 展开态切换为单块 `HiGlassRegion` + `HiGlassSurface` 承载 [InlinePageJumpBar]。
  */
 @Composable
@@ -181,7 +177,6 @@ fun ThreadBottomToolbar(
     val safeFloor = currentFloor.coerceAtLeast(1)
     val safeTotalFloors = totalFloors.coerceAtLeast(1)
     val isMultiPage = safeLastPage > 1
-    val hasJumpSlider = isMultiPage || safeTotalFloors > 1
     var toolbarHasFocus by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val isFullyHidden by remember(scrollController) { derivedStateOf { scrollController?.isFullyHidden == true } }
@@ -194,24 +189,11 @@ fun ThreadBottomToolbar(
     val replyLabel = stringResource(R.string.thread_detail_toolbar_reply)
     val firstFloorDesc = stringResource(R.string.thread_detail_jump_first_floor)
     val latestReplyDesc = stringResource(R.string.thread_detail_jump_latest_reply)
-    val floorLabel = when {
-        isMultiPage -> "$safeFloor 楼 · $safePage/$safeLastPage 页"
-        safeTotalFloors > 1 -> "$safeFloor / $safeTotalFloors 楼"
-        else -> stringResource(R.string.common_floor_badge, safeFloor)
-    }
-    val capsuleDesc = stringResource(R.string.thread_detail_floor_capsule_description_jumpable, safeFloor)
+    val pageLabel = "$safePage/$safeLastPage"
+    val pageCapsuleDesc = stringResource(R.string.thread_detail_page_capsule_description_jumpable, safePage, safeLastPage)
     val tabularLabelStyle = MaterialTheme.typography.labelLarge.let { style ->
         remember(style) { style.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium) }
     }
-
-    var dragScrubValue by remember { mutableStateOf<Int?>(null) }
-    val latestIsMultiPage by rememberUpdatedState(isMultiPage)
-    val latestSafePage by rememberUpdatedState(safePage)
-    val latestSafeLastPage by rememberUpdatedState(safeLastPage)
-    val latestSafeFloor by rememberUpdatedState(safeFloor)
-    val latestSafeTotalFloors by rememberUpdatedState(safeTotalFloors)
-    val latestOnJumpToPage by rememberUpdatedState(onJumpToPage)
-    val latestOnJumpToFloorNumber by rememberUpdatedState(onJumpToFloorNumber)
 
     val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.90f else 0.84f) else Color.White.copy(alpha = 0.86f)
     val pillBorder = hiFloatingBorderColor(cs, themeState)
@@ -240,7 +222,7 @@ fun ThreadBottomToolbar(
                 BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                     val availableWidth = maxWidth
                     val containerWidth = availableWidth + ToolbarHorizontalMargin * 2
-                    val isTwoRowJumpBar = hasJumpSlider && containerWidth < InlinePageJumpCompactBreakpoint
+                    val isTwoRowJumpBar = isMultiPage && containerWidth < InlinePageJumpCompactBreakpoint
                     val expandedJumpHeight = if (isTwoRowJumpBar) InlinePageJumpTwoRowHeight else InlinePageJumpSingleRowHeight
 
                     AnimatedContent(
@@ -304,7 +286,7 @@ fun ThreadBottomToolbar(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    // 胶囊一：三段式实时液态玻璃楼层导航 [ ⤒ | 5 / 26 楼 | ⤓ ]
+                                    // 胶囊一：实时液态玻璃快速导航 [ ⤒ | 1/5 | ⤓ ]（无楼层号；多页点按中段展开选页条，单页柔和显示 1/1）
                                     HiGlassSurface(
                                         state = glassState,
                                         style = HiGlassStyle.Toolbar,
@@ -321,7 +303,7 @@ fun ThreadBottomToolbar(
                                             val topInteraction = remember { MutableInteractionSource() }
                                             Box(
                                                 modifier = Modifier
-                                                    .size(width = 36.dp, height = ThreadBottomToolbarHeight)
+                                                    .size(width = 40.dp, height = ThreadBottomToolbarHeight)
                                                     .hiPressScale(topInteraction)
                                                     .clip(CircleShape)
                                                     .clickable(topInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtTop, role = Role.Button, onClick = onJumpToFirstFloor),
@@ -331,65 +313,40 @@ fun ThreadBottomToolbar(
                                                     imageVector = ToolbarVectorIcons.QuickJumpToTop,
                                                     contentDescription = firstFloorDesc,
                                                     tint = cs.onSurface.copy(alpha = if (isAtTop) 0.30f else 0.85f),
-                                                    modifier = Modifier.size(17.dp),
+                                                    modifier = Modifier.size(18.dp),
                                                 )
                                             }
 
                                             Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
 
-                                            val floorInteraction = remember { MutableInteractionSource() }
-                                            val displayFloorLabel = dragScrubValue?.let { target ->
-                                                if (isMultiPage) "第 $target / $safeLastPage 页" else "$target / $safeTotalFloors 楼"
-                                            } ?: floorLabel
+                                            val pageInteraction = remember { MutableInteractionSource() }
                                             Box(
                                                 modifier = Modifier
+                                                    .defaultMinSize(minWidth = 52.dp)
                                                     .height(ThreadBottomToolbarHeight)
-                                                    .hiPressScale(floorInteraction)
+                                                    .then(if (isMultiPage) Modifier.hiPressScale(pageInteraction) else Modifier)
                                                     .clip(CircleShape)
-                                                    .pointerInput(hasJumpSlider, isFullyHidden) {
-                                                        if (!hasJumpSlider || isFullyHidden) return@pointerInput
-                                                        var accDy = 0f
-                                                        var startValue = 1
-                                                        detectVerticalDragGestures(
-                                                            onDragStart = {
-                                                                accDy = 0f
-                                                                startValue = if (latestIsMultiPage) latestSafePage else latestSafeFloor
-                                                                dragScrubValue = startValue
-                                                            },
-                                                            onDragCancel = { dragScrubValue = null },
-                                                            onDragEnd = {
-                                                                val target = dragScrubValue
-                                                                dragScrubValue = null
-                                                                if (target != null) {
-                                                                    if (latestIsMultiPage && target != latestSafePage) {
-                                                                        latestOnJumpToPage(target)
-                                                                    } else if (!latestIsMultiPage && target != latestSafeFloor) {
-                                                                        latestOnJumpToFloorNumber(target)
-                                                                    }
+                                                    .then(
+                                                        if (isMultiPage) {
+                                                            Modifier
+                                                                .clickable(pageInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) {
+                                                                    onExpandedChange(true)
                                                                 }
-                                                            },
-                                                            onVerticalDrag = { change, dragAmount ->
-                                                                change.consume()
-                                                                accDy += dragAmount
-                                                                val maxValue = if (latestIsMultiPage) latestSafeLastPage else latestSafeTotalFloors.coerceAtLeast(1)
-                                                                val stepPx = (if (latestIsMultiPage) 22.dp else 14.dp).toPx().coerceAtLeast(12f)
-                                                                val delta = (-accDy / stepPx).roundToInt()
-                                                                dragScrubValue = (startValue + delta).coerceIn(1, maxValue)
-                                                            },
-                                                        )
-                                                    }
-                                                    .clickable(floorInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) { onExpandedChange(true) }
-                                                    .semantics(mergeDescendants = true) { contentDescription = capsuleDesc }
-                                                    .padding(horizontal = 12.dp),
+                                                                .semantics(mergeDescendants = true) { contentDescription = pageCapsuleDesc }
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    )
+                                                    .padding(horizontal = 10.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
-                                                    text = displayFloorLabel,
-                                                    style = if (dragScrubValue != null) tabularLabelStyle.copy(fontWeight = FontWeight.SemiBold) else tabularLabelStyle,
-                                                    color = if (dragScrubValue != null) cs.primary else cs.onSurface,
+                                                    text = pageLabel,
+                                                    style = tabularLabelStyle,
+                                                    color = if (isMultiPage) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.72f),
                                                     maxLines = 1,
                                                     softWrap = false,
-                                                    modifier = Modifier.clearAndSetSemantics {},
+                                                    modifier = if (isMultiPage) Modifier.clearAndSetSemantics {} else Modifier,
                                                 )
                                             }
 
@@ -398,7 +355,7 @@ fun ThreadBottomToolbar(
                                             val bottomInteraction = remember { MutableInteractionSource() }
                                             Box(
                                                 modifier = Modifier
-                                                    .size(width = 36.dp, height = ThreadBottomToolbarHeight)
+                                                    .size(width = 40.dp, height = ThreadBottomToolbarHeight)
                                                     .hiPressScale(bottomInteraction)
                                                     .clip(CircleShape)
                                                     .clickable(bottomInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtBottom, role = Role.Button, onClick = onJumpToLatestReply),
@@ -408,7 +365,7 @@ fun ThreadBottomToolbar(
                                                     imageVector = ToolbarVectorIcons.QuickJumpToBottom,
                                                     contentDescription = latestReplyDesc,
                                                     tint = cs.onSurface.copy(alpha = if (isAtBottom) 0.30f else 0.85f),
-                                                    modifier = Modifier.size(17.dp),
+                                                    modifier = Modifier.size(18.dp),
                                                 )
                                             }
                                         }

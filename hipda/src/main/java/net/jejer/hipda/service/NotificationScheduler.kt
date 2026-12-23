@@ -12,10 +12,11 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
 
 /**
- * Schedules and cancels the 15-minute periodic background notification polling worker.
+ * Schedules and cancels the periodic background notification polling worker.
  */
 interface NotificationScheduler {
 
@@ -25,13 +26,26 @@ interface NotificationScheduler {
     fun syncSchedule(notificationsEnabled: Boolean)
 
     /**
-     * Reads [net.jejer.hipda.data.settings.AppSettings.notificationsEnabled] and reconciles the
-     * periodic WorkManager schedule accordingly (for app startup or settings sync).
+     * Enqueues or cancels periodic background polling with a custom [pollIntervalMinutes]
+     * (`15 / 30 / 60`), updating the existing WorkManager schedule when [replaceExisting] is true.
+     */
+    fun syncSchedule(
+        notificationsEnabled: Boolean,
+        pollIntervalMinutes: Int,
+        replaceExisting: Boolean = false,
+    ) {
+        syncSchedule(notificationsEnabled)
+    }
+
+    /**
+     * Reads [net.jejer.hipda.data.settings.AppSettings.notificationsEnabled] and
+     * [net.jejer.hipda.data.settings.AppSettings.notificationPollIntervalMinutes] and reconciles
+     * the periodic WorkManager schedule accordingly (for app startup or settings sync).
      */
     suspend fun syncFromSettings()
 
     /**
-     * Enqueues the 15-minute unique periodic polling work with [ExistingPeriodicWorkPolicy.KEEP]
+     * Enqueues the unique periodic polling work with [ExistingPeriodicWorkPolicy.KEEP]
      * and [NetworkType.CONNECTED].
      */
     fun schedule()
@@ -46,6 +60,7 @@ interface NotificationScheduler {
 class WorkManagerNotificationScheduler internal constructor(
     private val settingsRepository: SettingsRepository,
     private val workManagerProvider: () -> WorkManager,
+    private val hasNotificationPermissionProvider: () -> Boolean = { true },
 ) : NotificationScheduler {
 
     @Inject
@@ -55,28 +70,54 @@ class WorkManagerNotificationScheduler internal constructor(
     ) : this(
         settingsRepository = settingsRepository,
         workManagerProvider = { WorkManager.getInstance(context) },
+        hasNotificationPermissionProvider = { hasNotificationPermission(context) },
     )
 
     override fun syncSchedule(notificationsEnabled: Boolean) {
+        syncSchedule(
+            notificationsEnabled = notificationsEnabled,
+            pollIntervalMinutes = AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES,
+            replaceExisting = false,
+        )
+    }
+
+    override fun syncSchedule(
+        notificationsEnabled: Boolean,
+        pollIntervalMinutes: Int,
+        replaceExisting: Boolean,
+    ) {
         cancelLegacyWork()
-        if (notificationsEnabled) {
-            schedule()
+        if (notificationsEnabled && hasNotificationPermissionProvider()) {
+            scheduleWithInterval(pollIntervalMinutes, replaceExisting)
         } else {
             cancel()
         }
     }
 
     override suspend fun syncFromSettings() {
-        val enabled = settingsRepository.settings.first().notificationsEnabled
-        syncSchedule(enabled)
+        val current = settingsRepository.settings.first()
+        syncSchedule(
+            notificationsEnabled = current.notificationsEnabled,
+            pollIntervalMinutes = current.notificationPollIntervalMinutes,
+            replaceExisting = false,
+        )
     }
 
     override fun schedule() {
+        scheduleWithInterval(AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES, replaceExisting = false)
+    }
+
+    private fun scheduleWithInterval(pollIntervalMinutes: Int, replaceExisting: Boolean) {
         cancelLegacyWork()
-        val request = buildPeriodicWorkRequest()
+        val request = buildPeriodicWorkRequest(pollIntervalMinutes)
+        val policy = if (replaceExisting) {
+            ExistingPeriodicWorkPolicy.UPDATE
+        } else {
+            ExistingPeriodicWorkPolicy.KEEP
+        }
         workManagerProvider().enqueueUniquePeriodicWork(
             WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            policy,
             request,
         )
     }
@@ -100,12 +141,18 @@ class WorkManagerNotificationScheduler internal constructor(
         const val WORK_TAG: String = "hipda_next_notification_polling_tag"
         const val POLL_INTERVAL_MINUTES: Long = 15L
 
-        internal fun buildPeriodicWorkRequest(): PeriodicWorkRequest {
+        internal fun buildPeriodicWorkRequest(
+            pollIntervalMinutes: Int = POLL_INTERVAL_MINUTES.toInt(),
+        ): PeriodicWorkRequest {
+            val safeMinutes = pollIntervalMinutes
+                .takeIf { it in AppSettings.ALLOWED_NOTIFICATION_POLL_INTERVALS }
+                ?.toLong()
+                ?: POLL_INTERVAL_MINUTES
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
             return PeriodicWorkRequestBuilder<NotificationPollingWorker>(
-                repeatInterval = POLL_INTERVAL_MINUTES,
+                repeatInterval = safeMinutes,
                 repeatIntervalTimeUnit = TimeUnit.MINUTES,
             )
                 .setConstraints(constraints)

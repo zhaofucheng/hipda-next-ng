@@ -1,6 +1,8 @@
 package net.jejer.hipda.data.auth
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.AuthCookieWriteGuard
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.SiteAccessGateway
@@ -141,16 +143,20 @@ class ForumHttpClient(
             if (!response.isSuccessful) {
                 throw ForumHttpException(response.code, response.request.url.toString())
             }
-            val bytes = response.body.bytes()
+            val finalUrl = response.request.url.toString()
+            val statusCode = response.code
             val contentType = response.header("Content-Type") ?: response.body.contentType()?.toString()
-            val html = decodeBody(bytes, contentType)
-            val meta = DiscuzCommonParser.parsePageMeta(html)
-            return ForumHtmlResponse(
-                url = response.request.url.toString(),
-                statusCode = response.code,
-                html = html,
-                meta = meta,
-            )
+            return withContext(Dispatchers.IO) {
+                val bytes = response.body.bytes()
+                val html = decodeBody(bytes, contentType)
+                val meta = DiscuzCommonParser.parsePageMeta(html)
+                ForumHtmlResponse(
+                    url = finalUrl,
+                    statusCode = statusCode,
+                    html = html,
+                    meta = meta,
+                )
+            }
         }
     }
 

@@ -12,7 +12,9 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +28,10 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.data.update.UpdateController
@@ -768,6 +772,34 @@ class NextAppHostViewModel internal constructor(
         val repo = settingsRepository ?: return
         viewModelScope.launch {
             if (isLandscape) repo.setSidebarCollapsedLandscape(collapsed) else repo.setSidebarCollapsedPortrait(collapsed)
+        }
+    }
+
+    /** 轻量后台预取单帖首页纯 HTML（在 IO 线程执行、不记历史、遇验证/失败静默放弃）。 */
+    suspend fun prefetchThread(tid: String, forumName: String?): Boolean {
+        val repo = threadDetailRepository ?: return false
+        return withContext(Dispatchers.IO) { repo.prefetchPage(tid, forumName) }
+    }
+
+    fun persistFontStep(step: Int) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setFontStep(step) }
+    }
+
+    fun persistLineSpacing(spacing: LineSpacing) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setLineSpacing(spacing) }
+    }
+
+    fun persistThemeMode(mode: ThemeMode) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setThemeMode(mode) }
+    }
+
+    fun persistFloatingRefreshDock(onRight: Boolean, yRatio: Float) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch {
+            repo.setFloatingRefreshDock(onRight, yRatio)
         }
     }
 

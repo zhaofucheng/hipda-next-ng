@@ -112,4 +112,13 @@ interface ThreadDetailRepository {
         maxChoices: Int? = null,
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): PollVoteResult
+
+    /** 轻量后台预取首页纯 HTML（不记历史、遇验证/失败静默放弃），结果进入短时内存热缓存供首点秒开。 */
+    suspend fun prefetchPage(
+        tid: String,
+        forumName: String? = null,
+    ): Boolean = false
+
+    /** 主动刷新或写操作后失效指定帖子（或全量）预取热缓存。 */
+    fun invalidatePrefetchCache(tid: String? = null) {}
 }

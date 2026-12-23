@@ -24,6 +24,7 @@ import net.jejer.hipda.feature.profile.UserProfileScreen
 import net.jejer.hipda.feature.profile.UserProfileTab
 import net.jejer.hipda.feature.profile.UserProfileViewModel
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
+import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
 
 /** [SettingsProfilePaneRenderer] 生产实现：由 `SettingsProfileUiModule` `@Binds @Singleton` 零耦合接入外壳。 */
@@ -32,12 +33,39 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
     @param:ApplicationContext private val appContext: Context,
     private val settingsRepository: SettingsRepository,
     private val notificationScheduler: NotificationScheduler,
+    private val notificationPoster: NotificationPoster,
     private val imageLoader: ImageLoader,
     private val authRepository: AuthRepository,
     private val blacklistRepository: BlacklistRepository,
     private val userRepository: UserRepository,
     private val updateController: UpdateController,
 ) : SettingsProfilePaneRenderer {
+
+    constructor(
+        appContext: Context,
+        settingsRepository: SettingsRepository,
+        notificationScheduler: NotificationScheduler,
+        imageLoader: ImageLoader,
+        authRepository: AuthRepository,
+        blacklistRepository: BlacklistRepository,
+        userRepository: UserRepository,
+        updateController: UpdateController,
+    ) : this(
+        appContext = appContext,
+        settingsRepository = settingsRepository,
+        notificationScheduler = notificationScheduler,
+        notificationPoster = NoOpNotificationPoster,
+        imageLoader = imageLoader,
+        authRepository = authRepository,
+        blacklistRepository = blacklistRepository,
+        userRepository = userRepository,
+        updateController = updateController,
+    )
+
+    private object NoOpNotificationPoster : NotificationPoster {
+        override fun postUnread(snapshot: net.jejer.hipda.data.message.UnreadSnapshot) = Unit
+        override fun cancel() = Unit
+    }
 
     @Composable
     override fun SettingsGroupsContent(
@@ -73,8 +101,8 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
         onOpenLogin: () -> Unit,
         contentPadding: PaddingValues,
     ) {
-        val settingsFactory = remember(appContext, settingsRepository, notificationScheduler, imageLoader) {
-            viewModelFactory { initializer { SettingsViewModel(settingsRepository, notificationScheduler, AndroidSettingsCacheManager(appContext, imageLoader), AndroidSettingsErrorLogStore(appContext)) } }
+        val settingsFactory = remember(appContext, settingsRepository, notificationScheduler, notificationPoster, imageLoader) {
+            viewModelFactory { initializer { SettingsViewModel(settingsRepository, notificationScheduler, AndroidSettingsCacheManager(appContext, imageLoader), AndroidSettingsErrorLogStore(appContext), notificationPoster) } }
         }
         val blacklistFactory = remember(authRepository, blacklistRepository) {
             viewModelFactory { initializer { BlacklistViewModel(authRepository, blacklistRepository) } }

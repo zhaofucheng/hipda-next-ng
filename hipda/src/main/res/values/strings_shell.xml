@@ -9,6 +9,8 @@
     <!-- 宽屏左侧栏操作与功能入口 -->
     <string name="shell_sidebar_collapse">收起侧栏</string>
     <string name="shell_sidebar_expand">展开侧栏</string>
+    <string name="shell_sidebar_switch_to_light">切换浅色模式</string>
+    <string name="shell_sidebar_switch_to_dark">切换深色模式</string>
     <string name="shell_sidebar_today_new">今日新帖</string>
     <string name="shell_sidebar_search">搜索</string>
     <string name="shell_sidebar_sms">短消息</string>

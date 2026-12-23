@@ -12,6 +12,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.positionInWindow
 import net.jejer.hipda.data.account.SavedAccount
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 
@@ -43,6 +45,18 @@ interface MessagesPaneRenderer {
         onOpenLogin: () -> Unit,
         contentPadding: PaddingValues,
     )
+
+    @Composable
+    fun UnreadQuickSheetContent(
+        onDismiss: () -> Unit,
+        onOpenConversation: (SmsConversationArgs) -> Unit,
+        onOpenThread: (ThreadNavArgs) -> Unit,
+        onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit,
+        onOpenAllMessages: () -> Unit,
+        onAllNotificationsMarkedRead: () -> Unit = {},
+    ) {}
+
+    suspend fun markAllNotificationsReadQuick() {}
 }
 
 /** 零耦合搜索与「我的」面板插槽：由 `AppShellBindingModule` `@BindsOptionalOf` 暴露，供 `E10` 绑定搜索页、我的菜单与我的子页。 */
@@ -237,3 +251,23 @@ interface ImageViewerRenderer {
         Overlay(args = args, onDismiss = onDismiss)
     }
 }
+
+/** 列表停滚后后台轻量预取帖子首页配置（由 `NextAppRoot` 下发，受设置开关与系统省流量约束）。 */
+@Immutable
+data class ThreadPrefetchConfig(
+    val enabled: Boolean = false,
+    val onPrefetchThread: suspend (tid: String, forumName: String?) -> Boolean = { _, _ -> false },
+)
+
+val LocalThreadPrefetchConfig = staticCompositionLocalOf { ThreadPrefetchConfig() }
+
+/** 帖内实时调节字号与行距控制器（由 `NextAppRoot` 下发，直接持久化至设置并实时生效）。 */
+@Immutable
+data class ReadingTypographyController(
+    val fontStep: Int = AppSettings.DEFAULT_FONT_STEP,
+    val lineSpacing: LineSpacing = LineSpacing.STANDARD,
+    val onSelectFontStep: (Int) -> Unit = {},
+    val onSelectLineSpacing: (LineSpacing) -> Unit = {},
+)
+
+val LocalReadingTypographyController = staticCompositionLocalOf<ReadingTypographyController?> { null }

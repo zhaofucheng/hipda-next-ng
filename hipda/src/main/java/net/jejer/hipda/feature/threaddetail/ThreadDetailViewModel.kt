@@ -512,6 +512,7 @@ class ThreadDetailViewModel(
     fun refreshCurrentPage(restoreAnchor: ReadingPositionAnchor? = null) {
         val cur = metaState.value
         if (cur.tid.isBlank()) return
+        threadDetailRepository.invalidatePrefetchCache(cur.tid)
         val anchor = restoreAnchor ?: latestObservedAnchor
         val filterAnchor = anchor?.takeIf { !it.postId.isNullOrBlank() }?.let {
             FilterReturnAnchor(

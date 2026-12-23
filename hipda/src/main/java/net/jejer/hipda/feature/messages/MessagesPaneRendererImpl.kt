@@ -86,4 +86,29 @@ class MessagesPaneRendererImpl @Inject constructor(
         }
         SmsConversationScreen(args, showBack, onBack, onOpenUserProfile, onOpenLogin, contentPadding, vm, emojiPanelSlot = slot)
     }
+
+    @Composable
+    override fun UnreadQuickSheetContent(
+        onDismiss: () -> Unit,
+        onOpenConversation: (SmsConversationArgs) -> Unit,
+        onOpenThread: (ThreadNavArgs) -> Unit,
+        onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit,
+        onOpenAllMessages: () -> Unit,
+        onAllNotificationsMarkedRead: () -> Unit,
+    ) {
+        UnreadQuickSheetOverlay(
+            smsRepository = smsRepository,
+            notifyRepository = notifyRepository,
+            onDismiss = onDismiss,
+            onOpenConversation = onOpenConversation,
+            onOpenThread = onOpenThread,
+            onOpenUserProfile = onOpenUserProfile,
+            onOpenAllMessages = onOpenAllMessages,
+            onAllNotificationsMarkedRead = onAllNotificationsMarkedRead,
+        )
+    }
+
+    override suspend fun markAllNotificationsReadQuick() {
+        notifyRepository.markAllNotificationsRead()
+    }
 }

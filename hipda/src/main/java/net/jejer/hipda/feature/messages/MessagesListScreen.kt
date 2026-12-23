@@ -128,7 +128,14 @@ fun MessagesListScreen(
                         if (isNotify) {
                             items(uiState.notify.entries, key = { it.key }) { item ->
                                 Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
-                                    NotifyEntryRow(item, compact, referenceDate) { viewModel.onNotificationOpened(item); dispatchNotificationTarget(item, onOpenThread, onOpenUserProfile) }
+                                    NotifyEntryRow(
+                                        entry = item,
+                                        compact = compact,
+                                        referenceDate = referenceDate,
+                                        onClick = { viewModel.onNotificationOpened(item); dispatchNotificationTarget(item, onOpenThread, onOpenUserProfile) },
+                                        onMarkRead = { viewModel.onNotificationOpened(item) },
+                                        onOpenAuthorProfile = { uid, username -> onOpenUserProfile(uid, username, true) },
+                                    )
                                     HorizontalDivider(Modifier.padding(start = dividerStartIndent), color = dividerColor, thickness = dividerThickness)
                                 }
                             }
@@ -304,13 +311,19 @@ private fun SmsConversationRow(
     val summaryText = remember(item.summary) { item.summary.trim() }
     val avatarClick: (() -> Unit)? = item.uid.trim().takeIf(String::isNotEmpty)?.let { uid -> { onOpenPeerThreads(uid, item.author) } }
 
+    val themeState = HiTheme.state
+    val rowBg = when {
+        selected -> resolveThreadRowBackground(cs, true)
+        item.isNew -> cs.primaryContainer.copy(alpha = if (themeState.pureBlack) 0.22f else if (themeState.darkTheme) 0.28f else 0.36f)
+        else -> Color.Transparent
+    }
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(HiShapeTokens.Medium)
-                .background(if (selected) resolveThreadRowBackground(cs, true) else Color.Transparent)
+                .background(rowBg)
                 .semantics { stateDescription = stateLabel }
                 .combinedClickable(
                     interactionSource = interaction, indication = hiListItemPressIndication(),
@@ -329,7 +342,7 @@ private fun SmsConversationRow(
                     if (isClearing) {
                         HiLoadingSpinner(Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
-                        if (item.isNew) Box(Modifier.size(8.dp).clip(HiShapeTokens.Full).background(cs.primary))
+                        if (item.isNew) Box(Modifier.size(8.dp).clip(HiShapeTokens.Full).background(cs.error))
                         if (timeText.isNotEmpty()) Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
                     }
                 }
@@ -346,11 +359,19 @@ private fun SmsConversationRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NotifyEntryRow(entry: NotifyEntry, compact: Boolean, referenceDate: LocalDate, onClick: () -> Unit) {
+private fun NotifyEntryRow(
+    entry: NotifyEntry,
+    compact: Boolean,
+    referenceDate: LocalDate,
+    onClick: () -> Unit,
+    onMarkRead: () -> Unit = {},
+    onOpenAuthorProfile: ((uid: String, username: String) -> Unit)? = null,
+) {
     val cs = MaterialTheme.colorScheme
     val item = entry.item
     val unread = !entry.isRead
     val interaction = remember { MutableInteractionSource() }
+    var menuExpanded by remember { mutableStateOf(false) }
     val stateLabel = stringResource(if (unread) R.string.messages_state_unread else R.string.messages_state_read)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
@@ -358,20 +379,70 @@ private fun NotifyEntryRow(entry: NotifyEntry, compact: Boolean, referenceDate: 
     val titleStyle = if (unread) HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.SemiBold) else HiTheme.typography.threadTitleRead
     val bodySmall = MaterialTheme.typography.bodySmall
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
+    val avatarClick: (() -> Unit)? = item.authorUid?.trim()?.takeIf { it.isNotEmpty() }?.let { uid ->
+        onOpenAuthorProfile?.let { open -> { open(uid, item.author.orEmpty()) } }
+    }
+
+    val themeState = HiTheme.state
+    val rowBg = if (unread) {
+        cs.primaryContainer.copy(alpha = if (themeState.pureBlack) 0.22f else if (themeState.darkTheme) 0.28f else 0.36f)
+    } else {
+        Color.Transparent
+    }
 
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(HiShapeTokens.Medium)
+                .background(rowBg)
                 .semantics { stateDescription = stateLabel }
-                .combinedClickable(interaction, hiListItemPressIndication(), onClick = onClick)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = hiListItemPressIndication(),
+                    hapticFeedbackEnabled = unread,
+                    onClick = onClick,
+                    onLongClickLabel = if (unread) stringResource(R.string.messages_action_mark_read) else null,
+                    onLongClick = if (unread) ({ menuExpanded = true }) else null,
+                )
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top,
         ) {
-            if (!compact) NotifyAvatar(item, 40.dp)
+            if (!compact) NotifyAvatar(item, 40.dp, onClick = avatarClick)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(item.title.ifBlank { item.author.orEmpty() }, style = titleStyle, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(
+                        item.title.ifBlank { item.author.orEmpty() },
+                        style = titleStyle,
+                        color = titleColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (unread) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .clip(HiShapeTokens.Full)
+                                .background(cs.error)
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stateLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onError,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                        }
+                    }
+                }
                 if (!item.quoteOriginal.isNullOrBlank() || !item.quoteReply.isNullOrBlank()) {
                     item.quoteOriginal?.trim()?.takeIf { it.isNotEmpty() }?.let { orig ->
                         Box(Modifier.fillMaxWidth().clip(HiShapeTokens.Small).background(cs.surfaceContainerLow).padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -384,28 +455,30 @@ private fun NotifyEntryRow(entry: NotifyEntry, compact: Boolean, referenceDate: 
                 }
                 val authorText = item.author?.trim().orEmpty()
                 val timeText = remember(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) { formatThreadTime(item.time.orEmpty(), referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) }
-                if (compact || authorText.isNotEmpty() || timeText.isNotEmpty() || unread) {
+                if (compact || authorText.isNotEmpty() || timeText.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (compact) NotifyAvatar(item, 20.dp)
+                        if (compact) NotifyAvatar(item, 20.dp, onClick = avatarClick)
                         if (authorText.isNotEmpty()) Text(authorText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         else Spacer(Modifier.weight(1f))
-                        if (unread || timeText.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (unread) Box(Modifier.size(8.dp).clip(HiShapeTokens.Full).background(cs.primary))
-                                if (timeText.isNotEmpty()) Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
-                            }
+                        if (timeText.isNotEmpty()) {
+                            Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
                         }
                     }
                 }
+            }
+        }
+        if (unread) {
+            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, modifier = Modifier.background(cs.surfaceContainerHigh)) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.messages_action_mark_read)) }, onClick = { menuExpanded = false; onMarkRead() })
             }
         }
     }
 }
 
 @Composable
-private fun NotifyAvatar(item: NotifyItem, size: Dp) {
+private fun NotifyAvatar(item: NotifyItem, size: Dp, onClick: (() -> Unit)? = null) {
     if (item.author != null || item.avatarUrl != null) {
-        MessageAvatar(item.avatarUrl, item.author.orEmpty(), size)
+        MessageAvatar(item.avatarUrl, item.author.orEmpty(), size, onClick = onClick)
     } else {
         val cs = MaterialTheme.colorScheme
         Box(Modifier.size(size).clip(HiShapeTokens.Full).background(cs.secondaryContainer), Alignment.Center) {
@@ -465,7 +538,7 @@ internal fun MessagesListSkeleton(compact: Boolean, contentPadding: PaddingValue
     }
 }
 
-private fun dispatchNotificationTarget(entry: NotifyEntry, onOpenThread: (ThreadNavArgs) -> Unit, onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit) {
+internal fun dispatchNotificationTarget(entry: NotifyEntry, onOpenThread: (ThreadNavArgs) -> Unit, onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit) {
     val item = entry.item
     val tid = item.tid?.trim()?.takeIf { it.isNotEmpty() }
     if (tid != null) onOpenThread(ThreadNavArgs(tid = tid, title = item.title, author = item.author, targetPid = item.pid?.trim()?.takeIf { it.isNotEmpty() }))

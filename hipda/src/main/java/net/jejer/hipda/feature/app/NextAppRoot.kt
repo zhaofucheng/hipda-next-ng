@@ -59,10 +59,16 @@ import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
+import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.common.AttachmentDownloadHandler
+import net.jejer.hipda.feature.common.FloatingRefreshConfig
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.HiThemeSettingsAdapter
+import net.jejer.hipda.feature.common.HiUnreadPulsePill
 import net.jejer.hipda.feature.common.ImageViewerBoundsRegistry
+import net.jejer.hipda.feature.common.LocalFloatingRefreshConfig
+import net.jejer.hipda.feature.common.LocalReadingTypographyController
+import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.ImageViewerRenderer
 import net.jejer.hipda.feature.common.LocalAttachmentDownloadHandler
@@ -74,10 +80,12 @@ import net.jejer.hipda.feature.common.LoginOverlayMode
 import net.jejer.hipda.feature.common.LoginOverlayRenderer
 import net.jejer.hipda.feature.common.MessagesPaneRenderer
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
+import net.jejer.hipda.feature.common.ReadingTypographyController
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.SearchMinePaneRenderer
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.feature.common.SettingsProfilePaneRenderer
+import net.jejer.hipda.feature.common.ThreadPrefetchConfig
 import net.jejer.hipda.feature.common.accountAvatarUrl
 import net.jejer.hipda.feature.compose.FullEditorPlacement
 import net.jejer.hipda.feature.compose.FullEditorRequest
@@ -101,9 +109,11 @@ import net.jejer.hipda.feature.routing.requiresLegacyDownloadPermission
 import net.jejer.hipda.feature.settings.AboutAssetDocument
 import net.jejer.hipda.feature.settings.AboutAssetDocumentDialog
 import net.jejer.hipda.feature.threaddetail.ThreadDetailPane
+import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.feature.update.UpdateDialogHost
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarBottomGap
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarHeight
+import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.SyncHiEdgeToEdge
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
@@ -114,6 +124,7 @@ import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
 import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
+import net.jejer.hipda.ui.shell.LocalSidebarThemeToggle
 import net.jejer.hipda.ui.shell.ShellDestination
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
@@ -348,6 +359,13 @@ fun NextAppRoot(
         )
     }
     var latestBottomPaddingDp by remember { mutableStateOf(0.dp) }
+    var isModalDrawerVisible by remember { mutableStateOf(false) }
+    var showUnreadQuickSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(account?.uid, smsUnread, notifyUnread, appState.selectedDestination) {
+        if (account == null || (smsUnread <= 0 && notifyUnread <= 0) || appState.selectedDestination == ShellDestination.Messages) {
+            showUnreadQuickSheet = false
+        }
+    }
     var activeImageViewerArgs by remember { mutableStateOf<ImageViewerLaunchArgs?>(null) }
     val imageViewerBoundsRegistry = remember { ImageViewerBoundsRegistry() }
     val navBarsBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -401,6 +419,37 @@ fun NextAppRoot(
         persistedMiddleWidthDp = persistedMiddleWidthDp,
     )
 
+    val readingFontFamily = remember(context, settings.readingFontId) {
+        HiLocalFontStore.resolveFontFamily(context, settings.readingFontId)
+    }
+    val floatingRefreshConfig = remember(
+        settings.floatingRefreshEnabled,
+        settings.floatingRefreshOnRight,
+        settings.floatingRefreshYRatio,
+        hostViewModel,
+    ) {
+        FloatingRefreshConfig(
+            enabled = settings.floatingRefreshEnabled,
+            onRight = settings.floatingRefreshOnRight,
+            yRatio = settings.floatingRefreshYRatio,
+            onDockChanged = hostViewModel::persistFloatingRefreshDock,
+        )
+    }
+    val threadPrefetchConfig = remember(settings.threadPrefetchEnabled, hostViewModel) {
+        ThreadPrefetchConfig(
+            enabled = settings.threadPrefetchEnabled,
+            onPrefetchThread = hostViewModel::prefetchThread,
+        )
+    }
+    val readingTypographyController = remember(settings.fontStep, settings.lineSpacing, hostViewModel) {
+        ReadingTypographyController(
+            fontStep = settings.fontStep,
+            lineSpacing = settings.lineSpacing,
+            onSelectFontStep = hostViewModel::persistFontStep,
+            onSelectLineSpacing = hostViewModel::persistLineSpacing,
+        )
+    }
+
     HiTheme(
         themeConfig.themeMode,
         themeConfig.pureBlack,
@@ -410,6 +459,7 @@ fun NextAppRoot(
         lightBackground = themeConfig.lightBackground,
         threadListLayout = themeConfig.threadListLayout,
         threadListZebra = themeConfig.threadListZebra,
+        fontFamily = readingFontFamily,
     ) {
         SyncHiEdgeToEdge(darkTheme = HiTheme.state.darkTheme || isImageViewerOpen)
         val appContext = LocalContext.current
@@ -420,6 +470,12 @@ fun NextAppRoot(
             PinnedThreadsStore.ensureInitialized(appContext, account?.uid)
         }
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = !currentPaneLayout.isSidebar && settings.forumSwitchStyle == ForumSwitchStyle.TABS)
+        val isDarkThemeNow = HiTheme.state.darkTheme
+        val onToggleSidebarTheme = remember(isDarkThemeNow, hostViewModel) {
+            {
+                hostViewModel.persistThemeMode(if (isDarkThemeNow) ThemeMode.LIGHT else ThemeMode.DARK)
+            }
+        }
         CompositionLocalProvider(
             LocalHiImageLoader provides (imageLoader ?: LocalHiImageLoader.current),
             LocalPaneSnackbarController provides snackbarController,
@@ -427,15 +483,21 @@ fun NextAppRoot(
             LocalPostLinkDispatcher provides postLinkDispatcher,
             LocalAttachmentDownloadHandler provides attachmentDownloadHandler,
             LocalFullEditorReplyResults provides editorHost.replyResults,
+            LocalFloatingRefreshConfig provides floatingRefreshConfig,
+            LocalPostImageQuality provides settings.postImageQuality,
+            LocalThreadPrefetchConfig provides threadPrefetchConfig,
+            LocalReadingTypographyController provides readingTypographyController,
+            LocalSidebarThemeToggle provides onToggleSidebarTheme,
             LocalPinnedThreadOpener provides { pinnedArgs ->
                 hostViewModel.openThread(pinnedArgs)
             },
         ) {
             Box(modifier = modifier.fillMaxSize()) {
+                val hasShellOtherOverlay = isImageViewerOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
+                    showReleaseNotesPrompt || showUnreadQuickSheet ||
+                    (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
                 // 全屏看图或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）
                 CompositionLocalProvider(LocalHiGlassSuspended provides (isImageViewerOpen || editorHost.isFullScreen)) {
-                val hasShellOtherOverlay = isImageViewerOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-                    showReleaseNotesPrompt || (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
                 val isShellSecondaryPage = currentPaneLayout.layoutMode.isSinglePaneMode() &&
                     resolveMultiPaneBackAction(appState, currentPaneLayout.layoutMode).supportsSinglePanePredictiveBack()
                 HiAdaptiveShell(
@@ -477,6 +539,7 @@ fun NextAppRoot(
                     if (destination == appState.selectedDestination) {
                         SideEffect {
                             latestBottomPaddingDp = contentPadding.calculateBottomPadding()
+                            isModalDrawerVisible = isModalSidebarOpen
                         }
                     }
                     MultiPaneReadingContainer(
@@ -681,6 +744,69 @@ fun NextAppRoot(
                 val bottomPillVisible = !currentPaneLayout.isSidebar && !appState.isFullScreenReading &&
                     (!appState.isSinglePaneSecondary || currentPaneLayout.hasDetailPane) &&
                     (settings.forumSwitchStyle != ForumSwitchStyle.SIDEBAR || currentPaneLayout.hasDetailPane)
+                val showBottomUnreadPill = account != null &&
+                    (smsUnread > 0 || notifyUnread > 0) &&
+                    !currentPaneLayout.isSidebar &&
+                    appState.selectedDestination != ShellDestination.Messages &&
+                    !appState.hasDetailContent &&
+                    !appState.isSinglePaneSecondary &&
+                    !isModalDrawerVisible &&
+                    !hasShellOtherOverlay
+                val unreadPillBottomPadding = if (bottomPillVisible) {
+                    latestBottomPaddingDp + 12.dp
+                } else {
+                    navBarsBottomDp + 16.dp
+                }
+                HiUnreadPulsePill(
+                    smsUnreadCount = smsUnread,
+                    notifyUnreadCount = notifyUnread,
+                    visible = showBottomUnreadPill,
+                    onClick = {
+                        if (messagesPaneRenderer != null) {
+                            showUnreadQuickSheet = true
+                        } else {
+                            hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
+                        }
+                    },
+                    onLongClick = {
+                        if (notifyUnread > 0 && messagesPaneRenderer != null) {
+                            coroutineScope.launch {
+                                messagesPaneRenderer.markAllNotificationsReadQuick()
+                                snackbarController.show(
+                                    resources.getString(R.string.messages_unread_long_press_hint),
+                                    PaneSnackbarTarget.ContentArea,
+                                )
+                            }
+                        } else {
+                            hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = unreadPillBottomPadding),
+                )
+
+                if (showUnreadQuickSheet && messagesPaneRenderer != null) {
+                    messagesPaneRenderer.UnreadQuickSheetContent(
+                        onDismiss = { showUnreadQuickSheet = false },
+                        onOpenConversation = { smsArgs ->
+                            hostViewModel.openSmsConversation(smsArgs)
+                        },
+                        onOpenThread = hostViewModel::openThread,
+                        onOpenUserProfile = hostViewModel::pushUserProfile,
+                        onOpenAllMessages = {
+                            hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
+                        },
+                        onAllNotificationsMarkedRead = {
+                            coroutineScope.launch {
+                                snackbarController.show(
+                                    resources.getString(R.string.messages_snackbar_all_read),
+                                    PaneSnackbarTarget.ContentArea,
+                                )
+                            }
+                        },
+                    )
+                }
                 val snackbarFullScreen = appState.isFullScreenReading || (isImageViewerOpen && currentPaneLayout.layoutMode != ShellPaneLayoutMode.HingeTwoPane)
                 val detailTopHasBottomBar = when (appState.detailDrilldownStack.lastOrNull()) {
                     is DetailDrilldownEntry.UserProfile -> false

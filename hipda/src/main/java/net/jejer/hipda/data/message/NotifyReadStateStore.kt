@@ -33,6 +33,8 @@ data class AccountNotifyReadState(
     val suppressedServerNotifyCount: Int = 0,
     /** Epoch timestamp (ms) when `markAllNotificationsRead()` was last invoked. */
     val markAllReadAtMs: Long = 0L,
+    /** Fingerprint of the last unread snapshot that already triggered a system notification alert. */
+    val lastNotifiedFingerprint: String = "",
 )
 
 /**
@@ -71,23 +73,64 @@ class NotifyReadStateStore @Inject constructor(
         return decodeState(prefs, trimmedUid)
     }
 
-    suspend fun syncLoadedFeed(ownerUid: String, feedKeys: List<String>): AccountNotifyReadState {
+    suspend fun syncLoadedFeed(ownerUid: String, feedKeys: List<String>): AccountNotifyReadState =
+        syncLoadedFeedWithNewFlags(ownerUid, feedKeys.map { it to true })
+
+    /**
+     * 同步已加载的 `notice.php` 列表，结合 Discuz 返回的 `isNew`（`notice_newpm.gif`）与本地已读/未读记录：
+     * - 已在 `readKeys` 中的条目保持已读；
+     * - 已在 `unreadKeys` 中的条目保持未读（防止二次刷新去除 `notice_newpm.gif` 后误消未读）；
+     * - 首次见到的新条目仅在 `isNew == true` 时记为未读，`isNew == false` 的历史旧条目直接归档为已读。
+     */
+    suspend fun syncLoadedFeedWithNewFlags(
+        ownerUid: String,
+        feedItems: List<Pair<String, Boolean>>,
+        expectedServerNewCount: Int = 0,
+    ): AccountNotifyReadState {
         val trimmedUid = ownerUid.trim()
         if (trimmedUid.isEmpty()) return AccountNotifyReadState()
         var result = AccountNotifyReadState()
         dataStore.edit { prefs ->
             val current = decodeState(prefs, trimmedUid)
-            val readSet = current.readKeys.toSet()
-            val unread = feedKeys.asSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .filterNot { it in readSet }
-                .take(MAX_UNREAD_KEYS)
-                .toList()
+            val existingReadSet = current.readKeys.toSet()
+            val existingUnreadSet = current.unreadKeys.toSet()
+            val anyExplicitNew = feedItems.any { (rawKey, isNew) ->
+                val key = rawKey.trim()
+                key.isNotEmpty() && isNew && key !in existingReadSet
+            }
+            var fallbackNewBudget = if (!anyExplicitNew && expectedServerNewCount > 0) {
+                expectedServerNewCount
+            } else {
+                0
+            }
+            val newlyArchivedRead = ArrayList<String>()
+            val unread = LinkedHashSet<String>()
+            for ((rawKey, isNew) in feedItems) {
+                val key = rawKey.trim()
+                if (key.isEmpty()) continue
+                when {
+                    key in existingReadSet -> Unit
+                    key in existingUnreadSet || isNew -> {
+                        if (unread.size < MAX_UNREAD_KEYS) unread.add(key)
+                    }
+                    fallbackNewBudget > 0 -> {
+                        if (unread.size < MAX_UNREAD_KEYS) unread.add(key)
+                        fallbackNewBudget--
+                    }
+                    else -> newlyArchivedRead.add(key)
+                }
+            }
+            val updatedRead = if (newlyArchivedRead.isEmpty()) {
+                current.readKeys
+            } else {
+                deduplicateTail(current.readKeys + newlyArchivedRead, MAX_READ_KEYS)
+            }
+            val updatedUnread = unread.toList()
             result = current.copy(
-                unreadKeys = unread,
+                readKeys = updatedRead,
+                unreadKeys = updatedUnread,
                 suppressedServerNotifyCount = 0,
+                lastNotifiedFingerprint = if (updatedUnread.isEmpty()) "" else current.lastNotifiedFingerprint,
             )
             prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
         }
@@ -108,6 +151,7 @@ class NotifyReadStateStore @Inject constructor(
             result = current.copy(
                 readKeys = updatedRead,
                 unreadKeys = updatedUnread,
+                lastNotifiedFingerprint = if (updatedUnread.isEmpty()) "" else current.lastNotifiedFingerprint,
             )
             prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
         }
@@ -139,6 +183,7 @@ class NotifyReadStateStore @Inject constructor(
                 unreadKeys = emptyList(),
                 suppressedServerNotifyCount = suppressedServerCount.coerceAtLeast(0),
                 markAllReadAtMs = timestampMs.coerceAtLeast(0L),
+                lastNotifiedFingerprint = "",
             )
             prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
         }
@@ -156,6 +201,23 @@ class NotifyReadStateStore @Inject constructor(
                 result = current
             } else {
                 result = current.copy(suppressedServerNotifyCount = 0)
+                prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
+            }
+        }
+        return result
+    }
+
+    suspend fun updateLastNotifiedFingerprint(ownerUid: String, fingerprint: String): AccountNotifyReadState {
+        val trimmedUid = ownerUid.trim()
+        if (trimmedUid.isEmpty()) return AccountNotifyReadState()
+        val normalized = fingerprint.trim()
+        var result = AccountNotifyReadState()
+        dataStore.edit { prefs ->
+            val current = decodeState(prefs, trimmedUid)
+            if (current.lastNotifiedFingerprint == normalized) {
+                result = current
+            } else {
+                result = current.copy(lastNotifiedFingerprint = normalized)
                 prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
             }
         }
@@ -193,6 +255,7 @@ class NotifyReadStateStore @Inject constructor(
             unreadKeys = normalizedUnread,
             suppressedServerNotifyCount = state.suppressedServerNotifyCount.coerceAtLeast(0),
             markAllReadAtMs = state.markAllReadAtMs.coerceAtLeast(0L),
+            lastNotifiedFingerprint = state.lastNotifiedFingerprint.trim(),
         )
     }
 

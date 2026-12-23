@@ -28,8 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -215,6 +217,42 @@ class ImageLoadingPolicyTest {
                 ),
             ),
         )
+
+        val thumbOnly = resolveImageUrls(
+            ContentBlock.Image(
+                fullUrl = "https://img.example.invalid/full.jpg",
+                thumbUrl = "https://img.example.invalid/thumb.jpg",
+                fileSizeBytes = 1024L,
+            ),
+            preferHighRes = false,
+        )
+        assertEquals(
+            ResolvedImageUrls(
+                displayUrl = "https://img.example.invalid/thumb.jpg",
+                viewerUrl = "https://img.example.invalid/full.jpg",
+                fallbackUrl = "https://img.example.invalid/full.jpg",
+            ),
+            thumbOnly,
+        )
+    }
+
+    @Test
+    fun shouldLoadHighRes_respectsAllThreeQualityModesAcrossNetworks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val original = captureTestNetworkState(context)
+        try {
+            configureTestNetworkState(context, metered = true, restrictStatus = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED)
+            assertTrue(ImageLoadingPolicy.shouldLoadHighRes(context, PostImageQuality.HIGH_PROGRESSIVE))
+            assertFalse(ImageLoadingPolicy.shouldLoadHighRes(context, PostImageQuality.WIFI_ONLY_HIGH))
+            assertFalse(ImageLoadingPolicy.shouldLoadHighRes(context, PostImageQuality.THUMB_ONLY))
+
+            configureTestNetworkState(context, metered = false, restrictStatus = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED)
+            assertTrue(ImageLoadingPolicy.shouldLoadHighRes(context, PostImageQuality.HIGH_PROGRESSIVE))
+            assertTrue(ImageLoadingPolicy.shouldLoadHighRes(context, PostImageQuality.WIFI_ONLY_HIGH))
+            assertFalse(ImageLoadingPolicy.shouldLoadHighRes(context, PostImageQuality.THUMB_ONLY))
+        } finally {
+            restoreTestNetworkState(context, original)
+        }
     }
 
     @Test

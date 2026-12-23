@@ -50,6 +50,9 @@ import coil3.size.Scale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.LocalImageViewerBoundsRegistry
@@ -64,6 +67,7 @@ import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.designsystem.state.hiSkeleton
 
 private const val MAX_POST_IMAGE_DECODE_HEIGHT_PX: Int = 4096
+private const val PROGRESSIVE_THUMB_FALLBACK_DELAY_MS: Long = 220L
 
 private sealed interface PostImageLoadState {
     data object TapToLoad : PostImageLoadState
@@ -162,13 +166,19 @@ fun PostImageBlock(
     onOpenImageViewer: (ImageViewerLaunchArgs) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val resolvedUrls = remember(image.thumbUrl, image.fullUrl) { resolveImageUrls(image) }
+    val context = LocalContext.current
+    val imageQuality = LocalPostImageQuality.current
+    val preferHighRes = remember(context, imageQuality) {
+        ImageLoadingPolicy.shouldLoadHighRes(context, imageQuality)
+    }
+    val resolvedUrls = remember(image.thumbUrl, image.fullUrl, preferHighRes) {
+        resolveImageUrls(image, preferHighRes = preferHighRes)
+    }
     val displayUrl = resolvedUrls?.displayUrl
     val viewerUrl = resolvedUrls?.viewerUrl
     val fallbackUrl = resolvedUrls?.fallbackUrl
     val verifiedViewerUrl = remember(viewerUrl) { sanitizeImageUrl(viewerUrl) }
 
-    val context = LocalContext.current
     val imageLoader = if (displayUrl != null) currentHiImageLoader() else null
     val boundsRegistry = LocalImageViewerBoundsRegistry.current
     val scrollAuthority by rememberUpdatedState(LocalAboveViewportHeightCompensationAuthority.current)
@@ -200,7 +210,7 @@ fun PostImageBlock(
     }
 
     val hasMeasuredWidth = containerWidthPx > 0
-    LaunchedEffect(displayUrl, fallbackUrl, loadToken, imageLoader, hasMeasuredWidth) {
+    LaunchedEffect(displayUrl, fallbackUrl, preferHighRes, loadToken, imageLoader, hasMeasuredWidth) {
         if (displayUrl == null || imageLoader == null || loadToken <= 0 || !hasMeasuredWidth) return@LaunchedEffect
         val widthPx = containerWidthPx
         if (widthPx <= 0) return@LaunchedEffect
@@ -225,6 +235,81 @@ fun PostImageBlock(
             }
         }
 
+        suspend fun commitLoaded(result: SuccessResult, isProgressiveUpgrade: Boolean) {
+            val decoded = result.image
+            val cachedRatio = ImageAspectRatioCache.Default.put(displayUrl, decoded.width, decoded.height)
+            val loadedState = PostImageLoadState.Loaded(
+                image = decoded,
+                instant = isProgressiveUpgrade || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
+            )
+            val deltaPx = cachedRatio?.let { (widthPx / it) - (widthPx / aspectRatioAnim.value) } ?: 0f
+            if (cachedRatio == null || abs(deltaPx) < (if (isProgressiveUpgrade) 2f else 1f)) {
+                loadState = loadedState
+                return
+            }
+            val bottomInViewport = layoutTracker.coords?.let { computeImageBottomInViewport(it, listState, floorPostId) }
+            when (classifyHeightChangeBranch(floorPostId, listState, bottomInViewport)) {
+                ImageHeightChangeBranch.ABOVE_VIEWPORT_COMPENSATE -> {
+                    aspectRatioAnim.snapTo(cachedRatio)
+                    val deltaInt = deltaPx.roundToInt()
+                    val authority = scrollAuthority
+                    if (authority != null) {
+                        authority.onAboveViewportImageHeightDelta(floorPostId, deltaInt)
+                    } else {
+                        val targetOffset = (listState.firstVisibleItemScrollOffset + deltaInt).coerceAtLeast(0)
+                        listState.requestScrollToItem(listState.firstVisibleItemIndex, targetOffset)
+                    }
+                    loadState = loadedState
+                }
+                ImageHeightChangeBranch.ABOVE_FIRST_VISIBLE_FLOOR_SNAP -> {
+                    aspectRatioAnim.snapTo(cachedRatio)
+                    loadState = loadedState
+                }
+                ImageHeightChangeBranch.IN_OR_BELOW_VIEWPORT_ANIMATE -> {
+                    loadState = loadedState
+                    if (reducedMotion || isProgressiveUpgrade) {
+                        aspectRatioAnim.snapTo(cachedRatio)
+                    } else {
+                        aspectRatioAnim.animateTo(targetValue = cachedRatio, animationSpec = HiMotion.spatialFast())
+                    }
+                }
+            }
+        }
+
+        // 高清模式下优先拉取原图；仅当原图 220ms 内未返回（慢网/大图）时才补发缩略图快速占位，
+        // 避免缓存命中或快网下双发请求抢占连接、二次解码与二次重组；原图到位后无感替换。
+        if (preferHighRes && fallbackUrl != null && fallbackUrl != displayUrl) {
+            coroutineScope {
+                var fullSucceeded = false
+                var thumbShown = false
+                val thumbJob = launch {
+                    delay(PROGRESSIVE_THUMB_FALLBACK_DELAY_MS)
+                    if (fullSucceeded) return@launch
+                    val thumbResult = executeLoad(fallbackUrl)
+                    if (thumbResult != null && !fullSucceeded) {
+                        commitLoaded(thumbResult, isProgressiveUpgrade = false)
+                        thumbShown = true
+                    }
+                }
+                val fullResult = executeLoad(displayUrl)
+                if (fullResult != null) {
+                    fullSucceeded = true
+                    thumbJob.cancel()
+                    commitLoaded(fullResult, isProgressiveUpgrade = thumbShown)
+                } else {
+                    thumbJob.cancel()
+                    val fallbackResult = if (thumbShown) null else executeLoad(fallbackUrl)
+                    if (fallbackResult != null) {
+                        commitLoaded(fallbackResult, isProgressiveUpgrade = false)
+                    } else if (!thumbShown) {
+                        loadToken = -abs(loadToken)
+                        loadState = PostImageLoadState.Failed(canRetry = true)
+                    }
+                }
+            }
+            return@LaunchedEffect
+        }
+
         val result = executeLoad(displayUrl)
             ?: fallbackUrl?.let { executeLoad(it) }
 
@@ -233,46 +318,7 @@ fun PostImageBlock(
             loadState = PostImageLoadState.Failed(canRetry = true)
             return@LaunchedEffect
         }
-
-        val decoded = result.image
-        val cachedRatio = ImageAspectRatioCache.Default.put(displayUrl, decoded.width, decoded.height)
-        val loadedState = PostImageLoadState.Loaded(
-            image = decoded,
-            instant = result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
-        )
-        val deltaPx = cachedRatio?.let { (widthPx / it) - (widthPx / aspectRatioAnim.value) } ?: 0f
-        if (cachedRatio == null || abs(deltaPx) < 1f) {
-            loadState = loadedState
-            return@LaunchedEffect
-        }
-
-        val bottomInViewport = layoutTracker.coords?.let { computeImageBottomInViewport(it, listState, floorPostId) }
-        when (classifyHeightChangeBranch(floorPostId, listState, bottomInViewport)) {
-            ImageHeightChangeBranch.ABOVE_VIEWPORT_COMPENSATE -> {
-                aspectRatioAnim.snapTo(cachedRatio)
-                val deltaInt = deltaPx.roundToInt()
-                val authority = scrollAuthority
-                if (authority != null) {
-                    authority.onAboveViewportImageHeightDelta(floorPostId, deltaInt)
-                } else {
-                    val targetOffset = (listState.firstVisibleItemScrollOffset + deltaInt).coerceAtLeast(0)
-                    listState.requestScrollToItem(listState.firstVisibleItemIndex, targetOffset)
-                }
-                loadState = loadedState
-            }
-            ImageHeightChangeBranch.ABOVE_FIRST_VISIBLE_FLOOR_SNAP -> {
-                aspectRatioAnim.snapTo(cachedRatio)
-                loadState = loadedState
-            }
-            ImageHeightChangeBranch.IN_OR_BELOW_VIEWPORT_ANIMATE -> {
-                loadState = loadedState
-                if (reducedMotion) {
-                    aspectRatioAnim.snapTo(cachedRatio)
-                } else {
-                    aspectRatioAnim.animateTo(targetValue = cachedRatio, animationSpec = HiMotion.spatialFast())
-                }
-            }
-        }
+        commitLoaded(result, isProgressiveUpgrade = false)
     }
 
     val explicitFloorImageIndex = LocalFloorImageIndex.current

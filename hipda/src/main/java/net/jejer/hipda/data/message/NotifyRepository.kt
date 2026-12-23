@@ -57,4 +57,13 @@ interface NotifyRepository {
         uid: String,
         hadUnreadMessages: Boolean = false,
     )
+
+    /**
+     * 校验本次后台轮询未读快照是否与上次已弹出系统通知不同；若变化则持久化新指纹并返回 `true`，
+     * 若完全一致则返回 `false` 避免用户划掉通知后每 15 分钟重复轰炸。
+     */
+    suspend fun consumeNotificationAlertIfChanged(snapshot: UnreadSnapshot): Boolean = true
+
+    /** 未读归零时清除已通知指纹，确保后续新消息/新提醒到来时立即触发通知。 */
+    suspend fun clearNotificationAlertWatermark() {}
 }

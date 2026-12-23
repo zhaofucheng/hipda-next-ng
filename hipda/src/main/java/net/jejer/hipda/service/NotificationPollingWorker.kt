@@ -106,9 +106,12 @@ class NotificationPollingWorker @AssistedInject constructor(
                 try {
                     if (snapshot.smsUnreadCount > 0 || snapshot.notifyUnreadCount > 0) {
                         if (!appVisibilityProvider.isAppVisible() && authRepository.currentAccount.value != null) {
-                            notificationPoster.postUnread(snapshot)
+                            if (notifyRepository.consumeNotificationAlertIfChanged(snapshot)) {
+                                notificationPoster.postUnread(snapshot)
+                            }
                         }
                     } else {
+                        notifyRepository.clearNotificationAlertWatermark()
                         notificationPoster.cancel()
                     }
                 } catch (_: SecurityException) {

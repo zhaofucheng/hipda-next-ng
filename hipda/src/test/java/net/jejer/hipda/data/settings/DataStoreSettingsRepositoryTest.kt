@@ -266,6 +266,8 @@ class DataStoreSettingsRepositoryTest {
             repo1.setSilentBeginMinutes(21 * 60)
             repo1.setSilentEndMinutes(6 * 60 + 30)
             repo1.setForumServer("https://alt.4d4y.com")
+            repo1.setPostImageQuality(PostImageQuality.WIFI_ONLY_HIGH)
+            repo1.setThreadPrefetchEnabled(false)
             repo1.setImageCacheLimitMb(300)
             repo1.setPaneSplitPortrait(PaneSplit.COLLAPSED)
             repo1.setPaneSplitLandscape(PaneSplit.BALANCED)
@@ -290,6 +292,8 @@ class DataStoreSettingsRepositoryTest {
             assertEquals(mapOf(2 to true, 7 to false), restored.sortByPostTime)
             assertEquals(PaneSplit.COLLAPSED, restored.paneSplitPortrait)
             assertEquals(PaneSplit.BALANCED, restored.paneSplitLandscape)
+            assertEquals(PostImageQuality.WIFI_ONLY_HIGH, restored.postImageQuality)
+            assertFalse(restored.threadPrefetchEnabled)
             assertTrue(restored.sidebarCollapsedPortrait)
             assertTrue(restored.sidebarCollapsedLandscape)
         } finally {

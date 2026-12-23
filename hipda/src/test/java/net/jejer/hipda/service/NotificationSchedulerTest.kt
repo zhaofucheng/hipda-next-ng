@@ -35,6 +35,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -58,6 +59,7 @@ class NotificationSchedulerTest {
         val rawApp: Application = ApplicationProvider.getApplicationContext()
         assertTrue("Robolectric must instantiate HiNextApplication", rawApp is HiNextApplication)
         app = rawApp as HiNextApplication
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
 
         val configBuilder = Configuration.Builder()
             .setExecutor(SynchronousExecutor())

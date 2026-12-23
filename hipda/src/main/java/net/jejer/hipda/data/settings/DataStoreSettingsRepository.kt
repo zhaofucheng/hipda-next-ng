@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.IOException
@@ -35,12 +36,16 @@ internal object SettingsPreferenceKeys {
     val THREAD_LIST_ZEBRA = booleanPreferencesKey("thread_list_zebra")
     val FONT_STEP = intPreferencesKey("font_step")
     val LINE_SPACING = stringPreferencesKey("line_spacing")
+    val READING_FONT_ID = stringPreferencesKey("reading_font_id")
     val SWIPE_BACK_ENABLED = booleanPreferencesKey("swipe_back_enabled")
 
     // 论坛与发帖
     val FOLLOWED_FORUMS = stringPreferencesKey("followed_forums")
     val FORUM_SWITCH_STYLE = stringPreferencesKey("forum_switch_style")
     val REFRESH_ON_FORUM_SWITCH = booleanPreferencesKey("refresh_on_forum_switch")
+    val FLOATING_REFRESH_ENABLED = booleanPreferencesKey("floating_refresh_enabled")
+    val FLOATING_REFRESH_ON_RIGHT = booleanPreferencesKey("floating_refresh_on_right")
+    val FLOATING_REFRESH_Y_RATIO = floatPreferencesKey("floating_refresh_y_ratio")
     val SHOW_STICKY_THREADS = booleanPreferencesKey("show_sticky_threads")
     val SORT_BY_POST_TIME = stringPreferencesKey("sort_by_post_time")
     val TAIL_ENABLED = booleanPreferencesKey("tail_enabled")
@@ -49,6 +54,8 @@ internal object SettingsPreferenceKeys {
 
     // 通知与免打扰
     val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+    val NOTIFICATION_POLL_INTERVAL_MINUTES = intPreferencesKey("notification_poll_interval_minutes")
+    val NOTIFICATION_PERMISSION_PROMPTED = booleanPreferencesKey("notification_permission_prompted")
     val SILENT_MODE_ENABLED = booleanPreferencesKey("silent_mode_enabled")
     val SILENT_BEGIN_MINUTES = intPreferencesKey("silent_begin_minutes")
     val SILENT_END_MINUTES = intPreferencesKey("silent_end_minutes")
@@ -56,6 +63,8 @@ internal object SettingsPreferenceKeys {
     // 网络与缓存
     val FORUM_SERVER = stringPreferencesKey("forum_server")
     val AUTO_DIRECT_CONNECT_ENABLED = booleanPreferencesKey("auto_direct_connect_enabled")
+    val POST_IMAGE_QUALITY = stringPreferencesKey("post_image_quality")
+    val THREAD_PREFETCH_ENABLED = booleanPreferencesKey("thread_prefetch_enabled")
     val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
 
     // 界面状态
@@ -106,6 +115,9 @@ class DataStoreSettingsRepository(
     override suspend fun setLineSpacing(lineSpacing: LineSpacing) =
         setPreference(SettingsPreferenceKeys.LINE_SPACING, lineSpacing.name)
 
+    override suspend fun setReadingFontId(fontId: String) =
+        setPreference(SettingsPreferenceKeys.READING_FONT_ID, sanitizeReadingFontId(fontId))
+
     override suspend fun setSwipeBackEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.SWIPE_BACK_ENABLED, enabled)
 
@@ -117,6 +129,18 @@ class DataStoreSettingsRepository(
 
     override suspend fun setRefreshOnForumSwitch(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.REFRESH_ON_FORUM_SWITCH, enabled)
+
+    override suspend fun setFloatingRefreshEnabled(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.FLOATING_REFRESH_ENABLED, enabled)
+
+    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) {
+        val clampedY = yRatio.takeIf { it.isFinite() }?.coerceIn(0.05f, 1f)
+            ?: AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT] = onRight
+            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_Y_RATIO] = clampedY
+        }
+    }
 
     override suspend fun setShowStickyThreads(show: Boolean) =
         setPreference(SettingsPreferenceKeys.SHOW_STICKY_THREADS, show)
@@ -143,6 +167,15 @@ class DataStoreSettingsRepository(
     override suspend fun setNotificationsEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.NOTIFICATIONS_ENABLED, enabled)
 
+    override suspend fun setNotificationPollIntervalMinutes(intervalMinutes: Int) =
+        setPreference(
+            SettingsPreferenceKeys.NOTIFICATION_POLL_INTERVAL_MINUTES,
+            sanitizeNotificationPollIntervalMinutes(intervalMinutes),
+        )
+
+    override suspend fun setNotificationPermissionPrompted(prompted: Boolean) =
+        setPreference(SettingsPreferenceKeys.NOTIFICATION_PERMISSION_PROMPTED, prompted)
+
     override suspend fun setSilentModeEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.SILENT_MODE_ENABLED, enabled)
 
@@ -159,6 +192,12 @@ class DataStoreSettingsRepository(
         DirectConnectConfig.enabled = enabled
         setPreference(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED, enabled)
     }
+
+    override suspend fun setPostImageQuality(quality: PostImageQuality) =
+        setPreference(SettingsPreferenceKeys.POST_IMAGE_QUALITY, quality.name)
+
+    override suspend fun setThreadPrefetchEnabled(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.THREAD_PREFETCH_ENABLED, enabled)
 
     override suspend fun setImageCacheLimitMb(limitMb: Int) =
         setPreference(SettingsPreferenceKeys.IMAGE_CACHE_LIMIT_MB, sanitizeImageCacheLimitMb(limitMb))
@@ -231,6 +270,7 @@ class DataStoreSettingsRepository(
             entries = LineSpacing.entries,
             default = LineSpacing.STANDARD,
         ),
+        readingFontId = sanitizeReadingFontId(prefs.safeString(SettingsPreferenceKeys.READING_FONT_ID)),
         swipeBackEnabled = prefs.safeBoolean(SettingsPreferenceKeys.SWIPE_BACK_ENABLED) ?: true,
         followedForums = decodeFollowedForums(
             prefs.safeString(SettingsPreferenceKeys.FOLLOWED_FORUMS),
@@ -241,6 +281,12 @@ class DataStoreSettingsRepository(
             default = ForumSwitchStyle.SIDEBAR,
         ),
         refreshOnForumSwitch = prefs.safeBoolean(SettingsPreferenceKeys.REFRESH_ON_FORUM_SWITCH) ?: true,
+        floatingRefreshEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ENABLED) ?: false,
+        floatingRefreshOnRight = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT) ?: true,
+        floatingRefreshYRatio = prefs.safeFloat(SettingsPreferenceKeys.FLOATING_REFRESH_Y_RATIO)
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(0.05f, 1f)
+            ?: AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
         showStickyThreads = prefs.safeBoolean(SettingsPreferenceKeys.SHOW_STICKY_THREADS) ?: true,
         sortByPostTime = decodeSortByPostTime(
             prefs.safeString(SettingsPreferenceKeys.SORT_BY_POST_TIME),
@@ -250,6 +296,11 @@ class DataStoreSettingsRepository(
         tailUrl = prefs.safeString(SettingsPreferenceKeys.TAIL_URL) ?: "",
         notificationsEnabled =
             prefs.safeBoolean(SettingsPreferenceKeys.NOTIFICATIONS_ENABLED) ?: true,
+        notificationPollIntervalMinutes = sanitizeNotificationPollIntervalMinutes(
+            prefs.safeInt(SettingsPreferenceKeys.NOTIFICATION_POLL_INTERVAL_MINUTES),
+        ),
+        notificationPermissionPrompted =
+            prefs.safeBoolean(SettingsPreferenceKeys.NOTIFICATION_PERMISSION_PROMPTED) ?: false,
         silentModeEnabled = prefs.safeBoolean(SettingsPreferenceKeys.SILENT_MODE_ENABLED) ?: false,
         silentBeginMinutes = readMinutesOrDefault(
             value = prefs.safeInt(SettingsPreferenceKeys.SILENT_BEGIN_MINUTES),
@@ -263,6 +314,12 @@ class DataStoreSettingsRepository(
         autoDirectConnectEnabled = (prefs.safeBoolean(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED) ?: true).also {
             DirectConnectConfig.enabled = it
         },
+        postImageQuality = parseEnumOrDefault(
+            raw = prefs.safeString(SettingsPreferenceKeys.POST_IMAGE_QUALITY),
+            entries = PostImageQuality.entries,
+            default = PostImageQuality.HIGH_PROGRESSIVE,
+        ),
+        threadPrefetchEnabled = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_PREFETCH_ENABLED) ?: true,
         imageCacheLimitMb = sanitizeImageCacheLimitMb(
             prefs.safeInt(SettingsPreferenceKeys.IMAGE_CACHE_LIMIT_MB),
         ),
@@ -285,6 +342,8 @@ class DataStoreSettingsRepository(
     )
 
     private fun Preferences.safeInt(key: Preferences.Key<Int>): Int? = asMap()[key] as? Int
+
+    private fun Preferences.safeFloat(key: Preferences.Key<Float>): Float? = asMap()[key] as? Float
 
     private fun Preferences.safeBoolean(key: Preferences.Key<Boolean>): Boolean? =
         asMap()[key] as? Boolean
@@ -313,6 +372,14 @@ class DataStoreSettingsRepository(
 
     private fun sanitizeThemeSeed(raw: String?): String =
         raw?.trim()?.takeIf { it.isNotEmpty() } ?: AppSettings.THEME_SEED_HIPDA
+
+    private fun sanitizeReadingFontId(raw: String?): String =
+        raw?.trim()?.takeIf { it.isNotEmpty() && !it.contains('/') && !it.contains('\\') && !it.contains("..") }
+            ?: AppSettings.READING_FONT_SYSTEM_DEFAULT
+
+    private fun sanitizeNotificationPollIntervalMinutes(minutes: Int?): Int =
+        minutes?.takeIf { it in AppSettings.ALLOWED_NOTIFICATION_POLL_INTERVALS }
+            ?: AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES
 
     private fun sanitizeForumServer(raw: String?): String =
         raw?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: AppSettings.DEFAULT_FORUM_SERVER

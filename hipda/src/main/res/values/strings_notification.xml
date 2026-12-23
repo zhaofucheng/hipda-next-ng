@@ -2,6 +2,7 @@
 <resources>
     <!-- 系统通知渠道名与标题/正文文案 -->
     <string name="notification_channel_name">论坛通知</string>
+    <string name="notification_channel_reply_name">提醒</string>
     <string name="notification_summary_title">HiPDA 论坛通知</string>
     <string name="notification_single_sms_title">%1$s 的短消息</string>
     <string name="notification_single_sms_title_fallback">新短消息</string>
