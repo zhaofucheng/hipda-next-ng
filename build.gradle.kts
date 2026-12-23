@@ -15,8 +15,10 @@ plugins {
 
 subprojects {
     tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-        // Keep MockWebServer local and let Robolectric fetch its runtime jars from Maven Central.
-        systemProperty("http.nonProxyHosts", "localhost|127.*|[::1]|repo1.maven.org|repo.maven.apache.org")
+        // Keep MockWebServer local and let Robolectric fetch its runtime jars from Maven Central / GCS mirror.
+        val nonProxyHosts = "localhost|127.*|[::1]|repo1.maven.org|repo.maven.apache.org|maven-central.storage-download.googleapis.com"
+        systemProperty("http.nonProxyHosts", nonProxyHosts)
+        systemProperty("https.nonProxyHosts", nonProxyHosts)
         for (scheme in listOf("http", "https")) {
             systemProperty("$scheme.proxyHost", "127.0.0.1")
             systemProperty("$scheme.proxyPort", "1")
