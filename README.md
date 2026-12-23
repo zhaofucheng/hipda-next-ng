@@ -5,8 +5,8 @@
 <h1>hipda-NG-next</h1>
 
 <p>
-  面向现代 Android 设备的 <strong>HiPDA（4d4y.com）</strong> 非官方客户端<br>
-  <strong>实时液态毛玻璃视觉</strong> · <strong>折叠屏与宽屏自适应三栏阅读</strong> · <strong>纯 Kotlin &amp; Jetpack Compose</strong>
+  基于 <a href="https://github.com/mailwmj/hipda-next"><strong>hipda-next</strong></a> 的 <strong>HiPDA（4d4y.com）</strong> 非官方融合改版<br>
+  <strong>NG 经典主题与交互习惯</strong> · <strong>高透悬浮阅读体验</strong> · <strong>折叠屏自适应三栏</strong> · <strong>内置自动直连</strong>
 </p>
 
 <p>
@@ -23,13 +23,13 @@
 <p>
   <a href="https://github.com/zhaofucheng/hipda-next-ng/releases"><strong>下载最新版 APK</strong></a>
   &nbsp;·&nbsp;
-  <a href="#核心特性">核心特性</a>
+  <a href="#ng-融合版核心改动">NG 融合版改动</a>
+  &nbsp;·&nbsp;
+  <a href="#核心特性">底层特性</a>
   &nbsp;·&nbsp;
   <a href="#界面预览">界面预览</a>
   &nbsp;·&nbsp;
-  <a href="#下载与安装">安装与权限</a>
-  &nbsp;·&nbsp;
-  <a href="scripts/check">构建与测试</a>
+  <a href="#下载与安装">安装与更新</a>
   &nbsp;·&nbsp;
   <a href="#致谢">致谢</a>
 </p>
@@ -54,6 +54,21 @@
 <sub>宽屏完整三栏阅读界面（预览图随 GitHub 浅色 / 深色主题自动切换）</sub>
 
 </div>
+
+---
+
+## NG 融合版核心改动
+
+本项目基于优秀的开源项目 **[hipda-next](https://github.com/mailwmj/hipda-next)** 进行定制与融合，保留其纯 Kotlin / Jetpack Compose、液态毛玻璃与折叠屏三栏底座，重点面向老 **HiPDA·NG** 用户优化日常读帖习惯：
+
+- **预置「NG 经典」浅色主题（默认开启）**：纯白通透正文底色、浅灰顶栏、清晰分割线、高亮作者名与明显的未读 / 已读标题区分；列表斑马格默认关闭，同时完整保留 20 套主题色、系统动态取色、深色与 OLED 纯黑切换。
+- **回归顺手的侧边栏导航**：窄屏默认启用侧边栏模式（支持实时毛玻璃半透明抽屉）；默认关注版块精简为 Discovery 与 Buy & Sell（其他版块可在「管理版块」按需添加）；切换版块默认自动回顶并刷新（可在设置中关闭）。
+- **高透悬浮读帖交互（吸收 LinDo 交互）**：
+  - 帖子详情底部收拢为右下角高透紧凑双胶囊：三段式楼层导航（一键顶楼 / 末楼、点击跳页、上下拖拽快刷楼层）+ 快捷菜单与贴底快速回复。
+  - 帖子列表与帖子内部均提供可拖拽高透悬浮刷新球，并在顶部以不打扰的自动淡出状态胶囊提示新帖 / 新回复数量。
+  - 新增本地固定帖子（按账号隔离、侧边栏直达）与搜索栏帖子 ID / 伪静态链接直达。
+- **内置自动直连（零配置）**：新增「智能直连（IPv4 优先）」开关（默认开启），结合 IPv4 优先、加密 DNS 兜底、VPN / 旁路由自动透传与只读请求安全重试，无需额外配置即可改善部分网络环境下的直连稳定性。
+- **细节与上游问题修复**：修复关闭「显示置顶帖」后 D 版（Discovery）仍显示置顶公告的问题；优化时间显示，新增「前天」档位（今天 / 昨天 / 前天 / 当年月日 / 跨年年月日）。
 
 ---
 
@@ -211,9 +226,10 @@
 
 前往 **[GitHub Releases](https://github.com/zhaofucheng/hipda-next-ng/releases)** 下载最新正式签名安装包（`hipda-NG-next-v*.apk`）。
 
+- **应用内自动检查更新**：正式版内置检查更新功能（自动拉取本仓库 `releases/latest/download/update.json`），支持 SHA-256 与签名校验后直接安装；也可在「设置 → 关于 → 检查更新」手动触发。
 - **系统要求**：Android 8.0（API 26）及以上；实时模糊需要 Android 12+，液态边缘折射需要 Android 13+。
-- **独立包名**：使用 `net.jejer.hipda.next`，可与其他客户端并存安装，互不覆盖数据。
-- **账号说明**：本应用为只读/发帖客户端，不提供论坛注册功能，使用前需拥有 HiPDA 账号。
+- **独立包名**：使用 `net.jejer.hipda.next`，可与 HiPDA·NG 等旧版客户端并存安装，互不覆盖数据（如曾安装过同包名其他签名版本，首次切换需先卸载旧包）。
+- **账号说明**：本应用为论坛客户端，不提供论坛注册功能，使用前需拥有 HiPDA 账号。
 
 ### 权限说明
 
@@ -228,8 +244,10 @@
 
 ## 致谢
 
-- 特别感谢 **[HiPDA·NG](https://github.com/GreenSkinMonster/hipda)**（以及原作者 **jejer** 的 HiPDA 简洁版）多年来的开源积累，本项目在功能设计与论坛协议理解上受益良多。
-- 感谢以下优秀开源项目为本项目提供核心能力与交互灵感：
+- 特别感谢 **[hipda-next](https://github.com/mailwmj/hipda-next)** 作者的现代 Compose 底层架构、液态毛玻璃与折叠屏三栏开源实现，本项目直接基于其代码演进。
+- 特别感谢 **[HiPDA·NG](https://github.com/GreenSkinMonster/hipda)**（以及原作者 **jejer** 的 HiPDA 简洁版）多年来的开源积累与经典图标/视觉基因。
+- 感谢 **[LinDo](https://github.com/lucaslus/LinDo)** 在底部高透悬浮交互、悬浮刷新与自动直连思路上的参考启发。
+- 感谢以下优秀开源项目：
   - [AndroidLiquidGlass (Backdrop)](https://github.com/Kyant0/AndroidLiquidGlass) &amp; [Shapes](https://github.com/Kyant0/Shapes) — 液态毛玻璃渲染引擎
   - [kudo-android](https://github.com/woliubang256/kudo-android) — 部分悬浮栏形态与交互灵感
   - [OkHttp](https://github.com/square/okhttp) · [Jsoup](https://jsoup.org/) · [Coil](https://github.com/coil-kt/coil) · [Telephoto](https://github.com/saket/telephoto) · [Android Jetpack &amp; Material 3](https://developer.android.com/jetpack)
