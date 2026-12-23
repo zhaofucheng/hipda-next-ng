@@ -28,6 +28,9 @@ internal const val BUY_AND_SELL_FID: Int = 6
 internal data class ForumSwipeHandoff(val targetSource: ForumListSource, val enterFromSign: Float)
 
 @Immutable
+data class ForumRefreshFeedback(val id: Long, val newCount: Int)
+
+@Immutable
 data class ForumUiState(
     val source: ForumListSource = ForumListSource.Forum(AppSettings.DEFAULT_FOLLOWED_FORUMS.first()),
     val followedForums: List<Int> = AppSettings.DEFAULT_FOLLOWED_FORUMS,
@@ -38,6 +41,7 @@ data class ForumUiState(
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = false,
     val newThreadsCount: Int = 0,
+    val refreshFeedback: ForumRefreshFeedback? = null,
     val error: UiError? = null,
     val challengeFailure: ChallengeFailureKind? = null,
     val challengeState: ChallengeState = ChallengeState.Idle,
@@ -64,6 +68,7 @@ private data class AuthSessionKey(val uid: String?, val lastLoginAt: Long?, val 
 
 private data class ForumAuxState(
     val newThreadsBySource: Map<ForumListSource, Int> = emptyMap(),
+    val refreshFeedbackBySource: Map<ForumListSource, ForumRefreshFeedback> = emptyMap(),
     val authGeneration: Int = 0,
     val uidGeneration: Int = 0,
     val queryUidGenerations: Map<ThreadListQuery, Int> = emptyMap(),
@@ -101,6 +106,7 @@ class ForumViewModel internal constructor(
     private val _refreshErrors = MutableSharedFlow<UiError>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var activeRefreshJob: Job? = null
     private var pendingSwipeHandoff: ForumSwipeHandoff? = null
+    private var refreshFeedbackSeq: Long = 0L
     private val _authGeneration = MutableStateFlow(0)
 
     val refreshErrors: SharedFlow<UiError> = _refreshErrors.asSharedFlow()
@@ -116,7 +122,7 @@ class ForumViewModel internal constructor(
                     val loading = tn.isLoading || (!tn.hasLoadedOnce && items.isEmpty() && tn.error == null)
                     val isRefreshing = tn.isLoading && items.isNotEmpty()
                     val paused = tn.autoLoadMorePaused && tn.hasMore && !loading && !isRefreshing && !tn.isLoadingMore && tn.error == null
-                    ForumUiState(src, s.followedForums, false, items, loading && items.isEmpty(), isRefreshing, tn.isLoadingMore, tn.hasMore, aux.newThreadsBySource[src] ?: 0, tn.error, tn.challengeFailure, ch, null, aux.referenceDate, paused, s.refreshOnForumSwitch)
+                    ForumUiState(src, s.followedForums, false, items, loading && items.isEmpty(), isRefreshing, tn.isLoadingMore, tn.hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], tn.error, tn.challengeFailure, ch, null, aux.referenceDate, paused, s.refreshOnForumSwitch)
                 }
                 is ForumListSource.Forum -> {
                     val q = ThreadListQuery(fid = src.fid, sortByPostTime = s.isSortByPostTime(src.fid), typeId = typeId)
@@ -131,7 +137,7 @@ class ForumViewModel internal constructor(
                         val isLoadingMore = load.isLoadingMore || q in aux.activeLoadMoreQueries
                         val hasMore = !staleUidCache && load.hasMore
                         val paused = hasMore && !loading && !isRefreshing && !isLoadingMore && err == null && load.stopReason == ThreadListBackfillStopReason.SAFETY_LIMIT_REACHED
-                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, err?.let(UiErrorMapper::map), cf, ch, typeId, aux.referenceDate, paused, s.refreshOnForumSwitch)
+                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], err?.let(UiErrorMapper::map), cf, ch, typeId, aux.referenceDate, paused, s.refreshOnForumSwitch)
                     }
                 }
             }
@@ -257,6 +263,11 @@ class ForumViewModel internal constructor(
 
     fun dismissNewThreadsPill() = clearNewThreadsCount(activeSource.value)
 
+    fun dismissRefreshFeedback() {
+        val src = activeSource.value
+        auxState.update { it.copy(refreshFeedbackBySource = it.refreshFeedbackBySource - src) }
+    }
+
     private fun refreshInternal(priority: AccessPriority, computeDiff: Boolean) {
         syncReferenceDate()
         val src = activeSource.value
@@ -283,7 +294,14 @@ class ForumViewModel internal constructor(
         when (result) {
             is ThreadListBatchResult -> {
                 val newCount = computeTopNewThreadsCount(diffPrevious, result.items)
-                auxState.update { it.copy(queryUidGenerations = it.queryUidGenerations + (query to snap.uidGeneration), newThreadsBySource = it.newThreadsBySource + (src to newCount)) }
+                val feedback = if (diffPrevious.isNotEmpty()) ForumRefreshFeedback(++refreshFeedbackSeq, newCount) else null
+                auxState.update {
+                    it.copy(
+                        queryUidGenerations = it.queryUidGenerations + (query to snap.uidGeneration),
+                        newThreadsBySource = it.newThreadsBySource + (src to newCount),
+                        refreshFeedbackBySource = if (feedback != null) it.refreshFeedbackBySource + (src to feedback) else it.refreshFeedbackBySource - src,
+                    )
+                }
             }
             is ThreadListError -> {
                 if (diffPrevious.isNotEmpty() && result !is ThreadListError.AuthRequired) _refreshErrors.tryEmit(UiErrorMapper.map(result))
@@ -309,7 +327,13 @@ class ForumViewModel internal constructor(
                 }
                 if (!append) {
                     val newCount = if (diffPrevious.isEmpty()) 0 else computeTopNewThreadsCount(diffPrevious, todayNewItems.first())
-                    auxState.update { it.copy(newThreadsBySource = it.newThreadsBySource + (ForumListSource.TodayNew to newCount)) }
+                    val feedback = if (diffPrevious.isNotEmpty()) ForumRefreshFeedback(++refreshFeedbackSeq, newCount) else null
+                    auxState.update {
+                        it.copy(
+                            newThreadsBySource = it.newThreadsBySource + (ForumListSource.TodayNew to newCount),
+                            refreshFeedbackBySource = if (feedback != null) it.refreshFeedbackBySource + (ForumListSource.TodayNew to feedback) else it.refreshFeedbackBySource - ForumListSource.TodayNew,
+                        )
+                    }
                 }
             }
             is SearchError -> {

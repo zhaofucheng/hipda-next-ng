@@ -149,7 +149,7 @@ private val SidebarDividerSectionHeight: Dp = 9.dp
 private val SidebarAccountAvatarSize: Dp = 24.dp
 private const val SidebarAccountAvatarFontRatio: Float = 0.55f
 private val SidebarModalShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
-internal const val SidebarModalScrimAlpha: Float = 0.32f
+internal const val SidebarModalScrimAlpha: Float = 0.20f
 private const val SidebarModalDismissDragFraction: Float = 0.35f
 private const val SidebarModalDismissVelocityPxPerSec: Float = -600f
 
@@ -367,6 +367,13 @@ internal fun HiNavigationSidebarModalOverlay(
         )
 
         HiCappedFontScale {
+            val darkTheme = HiTheme.state.darkTheme
+            val drawerTranslucentBg = if (darkTheme) {
+                cs.surfaceContainerLow.copy(alpha = 0.80f)
+            } else {
+                Color.White.copy(alpha = 0.82f)
+            }
+            val drawerEdgeBorder = cs.outlineVariant.copy(alpha = if (darkTheme) 0.42f else 0.55f)
             Surface(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -374,6 +381,14 @@ internal fun HiNavigationSidebarModalOverlay(
                     .testTag(HiShellTestTags.SidebarModalDrawer)
                     .width(SHELL_SIDEBAR_MODAL_WIDTH_DP.dp)
                     .fillMaxHeight()
+                    .drawBehind {
+                        drawLine(
+                            color = drawerEdgeBorder,
+                            start = androidx.compose.ui.geometry.Offset(size.width - 0.5.dp.toPx(), 0f),
+                            end = androidx.compose.ui.geometry.Offset(size.width - 0.5.dp.toPx(), size.height),
+                            strokeWidth = 0.75.dp.toPx(),
+                        )
+                    }
                     .focusRequester(drawerFocusRequester)
                     .focusProperties { onExit = { cancelFocusChange() } }
                     .focusGroup()
@@ -384,8 +399,8 @@ internal fun HiNavigationSidebarModalOverlay(
                         paneTitle = sidebarPaneTitle
                     },
                 shape = SidebarModalShape,
-                color = cs.surfaceContainerLow,
-                shadowElevation = 4.dp,
+                color = drawerTranslucentBg,
+                shadowElevation = 6.dp,
             ) {
                 SidebarColumnBody(
                     state = state,
@@ -407,6 +422,8 @@ internal fun HiNavigationSidebarModalOverlay(
                         onDismiss()
                         onManageForumsClick()
                     },
+                    onPinnedOpened = onDismiss,
+                    translucentChrome = true,
                     modifier = Modifier.windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets.only(WindowInsetsSides.Start)),
                 )
             }
@@ -427,13 +444,20 @@ private fun SidebarColumnBody(
     onAccountClick: () -> Unit,
     onManageForumsClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onPinnedOpened: (() -> Unit)? = null,
+    translucentChrome: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val isScrolled by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
     }
     val topBarBg by animateColorAsState(
-        targetValue = if (isScrolled) cs.surfaceContainer else cs.surfaceContainerLow,
+        targetValue = when {
+            translucentChrome && isScrolled -> cs.surfaceContainer.copy(alpha = 0.45f)
+            translucentChrome -> Color.Transparent
+            isScrolled -> cs.surfaceContainer
+            else -> cs.surfaceContainerLow
+        },
         animationSpec = HiMotion.effectsDefault(),
         label = "SidebarTopBarBg",
     )
@@ -581,6 +605,7 @@ private fun SidebarColumnBody(
                         SidebarPinnedThreadRow(
                             entry = pinned,
                             onOpen = {
+                                onPinnedOpened?.invoke()
                                 pinnedOpener(
                                     ThreadNavArgs(
                                         tid = pinned.tid,

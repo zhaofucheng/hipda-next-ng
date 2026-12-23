@@ -102,6 +102,19 @@ private data class FavoriteUndoToken(
 @Immutable data class FloorDeleteDialogState(val floor: PostFloor, val isDeleting: Boolean = false, val error: FloorDeleteError? = null)
 
 @Immutable
+data class ThreadRefreshFeedback(
+    val id: Long,
+    val newRepliesCount: Int,
+    val hasLaterPages: Boolean = false,
+)
+
+private data class ThreadRefreshSnapshot(
+    val floorIds: Set<String>,
+    val maxFloor: Int,
+    val lastPage: Int,
+)
+
+@Immutable
 data class ThreadDetailUiState(
     val tid: String = "",
     val title: String = "",
@@ -138,6 +151,7 @@ data class ThreadDetailUiState(
     val snackbarResetSeq: Long = 0L,
     val deleteDialog: FloorDeleteDialogState? = null,
     val isThreadDeleted: Boolean = false,
+    val refreshFeedback: ThreadRefreshFeedback? = null,
 ) {
     val hasPreviousPage: Boolean get() = floors.isNotEmpty() && firstLoadedPage > 1
     val hasNextPage: Boolean get() = floors.isNotEmpty() && lastLoadedPage < lastPage
@@ -185,6 +199,7 @@ private data class DetailMetaState(
     val snackbarResetSeq: Long = 0L,
     val deleteDialog: FloorDeleteDialogState? = null,
     val isThreadDeleted: Boolean = false,
+    val refreshFeedback: ThreadRefreshFeedback? = null,
 )
 
 /**
@@ -289,6 +304,7 @@ class ThreadDetailViewModel(
             canPopPositionStack = m.canPopPositionStack, forumServer = m.forumServer,
             snackbarEvent = m.snackbarEvent, snackbarResetSeq = m.snackbarResetSeq,
             deleteDialog = m.deleteDialog, isThreadDeleted = m.isThreadDeleted,
+            refreshFeedback = m.refreshFeedback,
         )
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ThreadDetailUiState())
 
@@ -496,7 +512,20 @@ class ThreadDetailViewModel(
     fun refreshCurrentPage() {
         val cur = metaState.value
         if (cur.tid.isBlank()) return
-        loadInternal(cur.page, cur.filter, AccessPriority.UserExplicit, scrollToTop = false)
+        val snapshot = if (cur.rawFloors.isNotEmpty()) {
+            ThreadRefreshSnapshot(
+                floorIds = cur.rawFloors.mapTo(HashSet(cur.rawFloors.size)) { it.postId },
+                maxFloor = cur.rawFloors.maxOfOrNull { it.floor } ?: 0,
+                lastPage = cur.lastPage,
+            )
+        } else {
+            null
+        }
+        loadInternal(cur.page, cur.filter, AccessPriority.UserExplicit, scrollToTop = false, refreshSnapshot = snapshot)
+    }
+
+    fun dismissRefreshFeedback() {
+        metaState.update { if (it.refreshFeedback != null) it.copy(refreshFeedback = null) else it }
     }
 
     /** 经内联跳页条/页码输入跳至目标页，跳前压入 [PositionStack]。 */
@@ -1237,6 +1266,7 @@ class ThreadDetailViewModel(
         scrollToLast: Boolean = false,
         restoreAnchor: FilterReturnAnchor? = null,
         authRetryAttempted: Boolean = false,
+        refreshSnapshot: ThreadRefreshSnapshot? = null,
     ) {
         val targetPage = page.coerceAtLeast(1)
         val startedAuthVersion = authVersion
@@ -1257,10 +1287,20 @@ class ThreadDetailViewModel(
                     else -> null
                 }
                 commitSinglePageSuccess(cur.tid, res, resolvedFilter, scrollTarget)
+                if (refreshSnapshot != null) {
+                    val newReplies = floors.count { it.postId !in refreshSnapshot.floorIds && it.floor > refreshSnapshot.maxFloor }
+                    val hasLaterPages = res.page.lastPage > refreshSnapshot.lastPage
+                    val feedback = ThreadRefreshFeedback(
+                        id = ++scrollTokenSeq,
+                        newRepliesCount = newReplies,
+                        hasLaterPages = hasLaterPages,
+                    )
+                    metaState.update { it.copy(refreshFeedback = feedback) }
+                }
             },
             onAuthRetry = {
                 if (!authRetryAttempted && authVersion != startedAuthVersion) {
-                    loadInternal(targetPage, filter, priority, scrollToTop, scrollToLast, restoreAnchor, authRetryAttempted = true)
+                    loadInternal(targetPage, filter, priority, scrollToTop, scrollToLast, restoreAnchor, authRetryAttempted = true, refreshSnapshot = refreshSnapshot)
                     true
                 } else {
                     false

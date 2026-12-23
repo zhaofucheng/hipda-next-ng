@@ -3,7 +3,9 @@ package net.jejer.hipda.feature.threaddetail
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -22,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -38,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.abs
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
@@ -72,6 +76,8 @@ import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
+import net.jejer.hipda.ui.designsystem.motion.hiSlideInVertically
+import net.jejer.hipda.ui.designsystem.motion.hiSlideOutVertically
 import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
 import net.jejer.hipda.ui.shell.rememberScrollHideBarController
@@ -1042,8 +1048,8 @@ fun ThreadDetailPane(
             val pinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_pinned)
             val unpinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_unpinned)
 
-            // 严格兄弟节点 2：透明液态玻璃顶栏（HiGlassMarker == 1）+ 过滤胶囊
-            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+            // 严格兄弟节点 2：透明液态玻璃顶栏（HiGlassMarker == 1）+ 过滤胶囊 + 刷新反馈胶囊
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 ThreadDetailTopBar(
                     title = resolvedTitle,
                     chromeSpec = chromeSpec,
@@ -1054,6 +1060,15 @@ fun ThreadDetailPane(
                     titleVisible = { topBarTitleVisibleState.value },
                 )
                 FilterCapsuleBar(uiState.filter, viewModel::clearFilter)
+                ThreadRefreshFeedbackPill(
+                    feedback = uiState.refreshFeedback,
+                    onJumpToLatest = {
+                        viewModel.dismissRefreshFeedback()
+                        viewModel.jumpToLastPage(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
+                    },
+                    onDismiss = viewModel::dismissRefreshFeedback,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
 
             // 严格兄弟节点 3：底部一整条液态玻璃工具条与内联楼层/跳页条（快速回复面板展开或 suppressBottomGlass == true 时整块卸载 HiGlassRegion）
@@ -1327,6 +1342,71 @@ private fun ThreadDetailSkeleton(topPadding: Dp) {
                     HiSkeletonBlock(Dp.Unspecified, 16.dp, modifier = Modifier.fillMaxWidth(0.82f))
                     HiSkeletonBlock(Dp.Unspecified, 16.dp, modifier = Modifier.fillMaxWidth(0.55f))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadRefreshFeedbackPill(
+    feedback: ThreadRefreshFeedback?,
+    onJumpToLatest: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hasNew = feedback != null && (feedback.newRepliesCount > 0 || feedback.hasLaterPages)
+    LaunchedEffect(feedback?.id) {
+        if (feedback != null) {
+            delay(if (hasNew) 3_500L else 1_800L)
+            onDismiss()
+        }
+    }
+    AnimatedVisibility(
+        visible = feedback != null,
+        modifier = modifier,
+        enter = hiFadeIn(HiMotion.effectsDefault()) + hiSlideInVertically(HiMotion.spatialDefault()) { -it },
+        exit = hiFadeOut(HiMotion.exit(HiMotion.effectsDefault())) + hiSlideOutVertically(HiMotion.exit(HiMotion.spatialDefault())) { -it },
+        label = "ThreadRefreshFeedbackPill",
+    ) {
+        val current = feedback ?: return@AnimatedVisibility
+        val cs = MaterialTheme.colorScheme
+        val darkTheme = HiTheme.state.darkTheme
+        val label = when {
+            current.newRepliesCount > 0 -> stringResource(R.string.thread_detail_refresh_new_replies, current.newRepliesCount)
+            current.hasLaterPages -> stringResource(R.string.thread_detail_refresh_has_later_pages)
+            else -> stringResource(R.string.thread_detail_refresh_no_new_replies)
+        }
+        if (hasNew) {
+            Surface(
+                onClick = onJumpToLatest,
+                shape = HiShapeTokens.Full,
+                color = cs.primary,
+                contentColor = cs.onPrimary,
+                shadowElevation = 3.dp,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+        } else {
+            val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = 0.84f) else Color.White.copy(alpha = 0.90f)
+            val pillBorder = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (darkTheme) 0.40f else 0.55f))
+            Surface(
+                shape = HiShapeTokens.Full,
+                color = pillBg,
+                contentColor = cs.onSurfaceVariant,
+                border = pillBorder,
+                shadowElevation = 2.dp,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                )
             }
         }
     }

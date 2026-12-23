@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.forum
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
@@ -276,7 +277,11 @@ fun ForumPane(
                         val themeState = HiTheme.state
                         val showDividers = !themeState.threadListZebra
                         val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowAvailableWidth, allowAvatarLayout = true)
-                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().then(glassSourceModifier), contentPadding = listContentPadding) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
+                            contentPadding = listContentPadding,
+                        ) {
                             itemsIndexed(items = uiState.items, key = { _, item -> item.tid }) { index, item ->
                                 Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
                                     val fid = (uiState.source as? ForumListSource.Forum)?.fid ?: 0
@@ -329,12 +334,18 @@ fun ForumPane(
             }
         }
 
+        val upToDateLabel = stringResource(R.string.forum_refresh_up_to_date)
+        val refreshFeedback = if (sourceMatched) uiState.refreshFeedback else null
         NewThreadsPill(
             count = if (sourceMatched) uiState.newThreadsCount else 0,
             onClick = {
                 viewModel.dismissNewThreadsPill()
+                viewModel.dismissRefreshFeedback()
                 scrollToTop()
             },
+            statusMessage = if (refreshFeedback != null && refreshFeedback.newCount == 0) upToDateLabel else null,
+            statusToken = refreshFeedback?.id ?: 0L,
+            onDismissStatus = viewModel::dismissRefreshFeedback,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topBarExpandedHeight + 8.dp)

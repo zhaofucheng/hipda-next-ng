@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
@@ -165,8 +166,13 @@ fun HiSolidTopBar(
     bottomSlot: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isNgClassic = HiTheme.state.isNgClassic
     val barColor by animateColorAsState(
-        targetValue = if (isScrolled) cs.surfaceContainer else cs.surface,
+        targetValue = when {
+            isNgClassic -> HiNgClassicTokens.TopBarBackground
+            isScrolled -> cs.surfaceContainer
+            else -> cs.surface
+        },
         animationSpec = HiMotion.effectsDefault(),
         label = "HiSolidTopBarColor",
     )
@@ -176,7 +182,11 @@ fun HiSolidTopBar(
         modifier
             .fillMaxWidth()
             .background(barColor)
-            .hiTopBarScrolledDivider(isScrolled),
+            .hiTopBarScrolledDivider(
+                isScrolled = isNgClassic || isScrolled,
+                color = if (isNgClassic) HiNgClassicTokens.TopBarDivider else cs.outlineVariant.copy(alpha = 0.5f),
+                thickness = if (isNgClassic) 1.dp else 0.5.dp,
+            ),
     ) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
         HiCappedFontScale {

@@ -79,6 +79,9 @@
     <string name="thread_detail_snackbar_pinned">已固定到本地列表</string>
     <string name="thread_detail_snackbar_unpinned">已取消本地固定</string>
     <string name="thread_detail_snackbar_link_copied">链接已复制</string>
+    <string name="thread_detail_refresh_new_replies">新增 %1$d 条回复</string>
+    <string name="thread_detail_refresh_has_later_pages">后面有新回复</string>
+    <string name="thread_detail_refresh_no_new_replies">暂无新回复</string>
 
     <!-- 删除楼层确认框与进行中文案 -->
     <string name="thread_detail_delete_confirm_title">删除这条回复？</string>
