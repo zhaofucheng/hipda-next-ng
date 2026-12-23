@@ -18,6 +18,9 @@ import org.jsoup.nodes.Element
 object ThreadListParser {
 
     private const val STICKY_SRC_MARKER = "/pin_"
+    private const val STICKY_ID_PREFIX = "stickthread_"
+    private const val STICKY_TEXT_MARKER = "置顶"
+    private const val FORUM_THREADS_SEPARATOR_TEXT = "版块主题"
     private const val NEW_SRC_MARKER = "new"
     private const val POLL_SRC_MARKER = "/poll"
     private const val ATTACH_IMAGE_SUFFIX = "image_s.gif"
@@ -29,12 +32,19 @@ object ThreadListParser {
     fun parse(doc: Document, avatarBaseUrl: String? = null): ThreadListPage {
         val meta = DiscuzCommonParser.parsePageMeta(doc)
         val (page, lastPage) = parsePagination(doc)
+        val allTbodies = doc.select("tbody")
+        val separatorIndex = allTbodies.indexOfFirst { tbody ->
+            tbody.firstMatch("th.subject")?.text()?.trim() == FORUM_THREADS_SEPARATOR_TEXT
+        }
         val tbodies = doc.select("tbody[id]")
         val hasThreadRows = tbodies.isNotEmpty()
 
         val threads = buildList {
-            for (tbody in tbodies) {
-                parseThreadRow(tbody, avatarBaseUrl)?.let(::add)
+            for (tbody in allTbodies) {
+                val tbodyIndex = allTbodies.indexOf(tbody)
+                if (tbody.id().isBlank()) continue
+                val beforeSeparator = separatorIndex >= 0 && tbodyIndex < separatorIndex
+                parseThreadRow(tbody, avatarBaseUrl, beforeSeparator)?.let(::add)
             }
         }
 
@@ -47,9 +57,16 @@ object ThreadListParser {
         )
     }
 
-    private fun parseThreadRow(tbody: Element, avatarBaseUrl: String?): ThreadSummary? {
-        val folderImgSrc = tbody.firstMatch("td.folder")?.firstMatch("img")?.attr("src").orEmpty()
-        val isSticky = folderImgSrc.contains(STICKY_SRC_MARKER)
+    private fun parseThreadRow(tbody: Element, avatarBaseUrl: String?, beforeSeparator: Boolean = false): ThreadSummary? {
+        val folderImg = tbody.firstMatch("td.folder")?.firstMatch("img")
+        val folderImgSrc = folderImg?.attr("src").orEmpty()
+        val folderImgAlt = folderImg?.attr("alt").orEmpty()
+        val folderImgTitle = folderImg?.attr("title").orEmpty()
+        val isSticky = beforeSeparator ||
+            tbody.id().startsWith(STICKY_ID_PREFIX, ignoreCase = true) ||
+            folderImgSrc.contains(STICKY_SRC_MARKER, ignoreCase = true) ||
+            folderImgAlt.contains(STICKY_TEXT_MARKER) ||
+            folderImgTitle.contains(STICKY_TEXT_MARKER)
         val isNew = folderImgSrc.contains(NEW_SRC_MARKER)
 
         val isPoll = tbody.firstMatch("td.icon")

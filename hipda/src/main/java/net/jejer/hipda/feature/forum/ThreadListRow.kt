@@ -205,6 +205,7 @@ private fun ThreadListRowContent(
     val stickyLabel = stringResource(R.string.forum_badge_sticky)
     val pollLabel = stringResource(R.string.forum_badge_poll)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
+    val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
     val summary = item.summary
     val rowBg = if (selected) {
         resolveThreadRowSelectedBackground(cs, darkTheme)
@@ -252,10 +253,10 @@ private fun ThreadListRowContent(
         formatThreadCountText(summary.replyCountText, summary.viewCountText, effectiveCompactCount)
     }
     val rawTimeText = summary.timeUpdate?.takeIf(String::isNotBlank) ?: summary.timeCreate
-    val timeText = remember(rawTimeText, referenceDate, yesterdayLabel, isUltraNarrow) {
+    val timeText = remember(rawTimeText, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel, isUltraNarrow) {
         when {
             isUltraNarrow -> ""
-            referenceDate != null -> formatThreadTime(rawTimeText, referenceDate, yesterdayLabel)
+            referenceDate != null -> formatThreadTime(rawTimeText, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel)
             else -> rawTimeText.trim()
         }
     }

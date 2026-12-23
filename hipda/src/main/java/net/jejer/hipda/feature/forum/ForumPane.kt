@@ -77,8 +77,16 @@ fun ForumPane(
     topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(collapsible = chromeSpec.showForumTabs),
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
 ) {
-    LaunchedEffect(source) { viewModel.bindSource(source) }
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
+    var lastBoundSource by remember { mutableStateOf<ForumListSource?>(null) }
+    LaunchedEffect(source) {
+        val isSwitch = lastBoundSource != null && lastBoundSource != source
+        lastBoundSource = source
+        viewModel.bindSource(source)
+        if (isSwitch && uiState.refreshOnForumSwitch) {
+            listState.scrollToItem(0)
+        }
+    }
     val sourceMatched = uiState.source == source
     val headerTitle = when (source) {
         ForumListSource.TodayNew -> stringResource(R.string.shell_sidebar_today_new)

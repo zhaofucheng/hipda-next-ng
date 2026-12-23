@@ -51,6 +51,9 @@ open class FakeSettingsRepository(
     override suspend fun setForumSwitchStyle(style: ForumSwitchStyle) =
         state.update { it.copy(forumSwitchStyle = style) }
 
+    override suspend fun setRefreshOnForumSwitch(enabled: Boolean) =
+        state.update { it.copy(refreshOnForumSwitch = enabled) }
+
     override suspend fun setShowStickyThreads(show: Boolean) =
         state.update { it.copy(showStickyThreads = show) }
 

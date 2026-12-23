@@ -29,6 +29,13 @@ class ThreadTimeFormatterTest {
     }
 
     @Test
+    fun formatThreadTime_dayBeforeYesterday_outputsLabelIncludingCrossYear() {
+        assertEquals("前天", formatThreadTime("2026-11-26 22:15", refDate, "昨天", "前天"))
+        assertEquals("前天", formatThreadTime("2026-11-26", refDate, "昨天", "前天"))
+        assertEquals("前天", formatThreadTime("2025-12-30 23:58", LocalDate.of(2026, 1, 1), "昨天", "前天"))
+    }
+
+    @Test
     fun formatThreadTime_sameYear_outputsZeroPaddedMonthDay() {
         assertEquals("06-03", formatThreadTime("2026-6-3 14:20", refDate, "昨天"))
         assertEquals("11-01", formatThreadTime("2026-11-01", refDate, "昨天"))

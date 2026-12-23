@@ -25,4 +25,5 @@
     <string name="forum_badge_sticky">置顶</string>
     <string name="forum_badge_poll">投票</string>
     <string name="forum_time_yesterday">昨天</string>
+    <string name="forum_time_day_before_yesterday">前天</string>
 </resources>

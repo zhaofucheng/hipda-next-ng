@@ -378,6 +378,7 @@ private fun MineThreadRowContent(
     val rowInt = remember { MutableInteractionSource() }
     val hasDismiss = dismissDesc != null && onDismiss != null
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
+    val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
     val trimmedAuthor = remember(author) { author?.trim().orEmpty() }
     val trimmedForumName = remember(forumName) { forumName?.trim().orEmpty() }
     val meta = remember(trimmedForumName, trimmedAuthor, isAvatarMode, isUltraNarrow) {
@@ -387,8 +388,8 @@ private fun MineThreadRowContent(
             else -> listOf(trimmedForumName, trimmedAuthor).filter(String::isNotEmpty).joinToString(" · ")
         }
     }
-    val timeText = remember(time, referenceDate, yesterdayLabel, isUltraNarrow) {
-        if (isUltraNarrow) "" else formatThreadTime(time.orEmpty(), referenceDate, yesterdayLabel)
+    val timeText = remember(time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel, isUltraNarrow) {
+        if (isUltraNarrow) "" else formatThreadTime(time.orEmpty(), referenceDate, yesterdayLabel, dayBeforeYesterdayLabel)
     }
     val bodySmall = MaterialTheme.typography.bodySmall
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }

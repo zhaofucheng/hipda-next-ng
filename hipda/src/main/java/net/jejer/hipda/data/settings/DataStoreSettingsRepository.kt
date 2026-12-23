@@ -39,6 +39,7 @@ internal object SettingsPreferenceKeys {
     // 论坛与发帖
     val FOLLOWED_FORUMS = stringPreferencesKey("followed_forums")
     val FORUM_SWITCH_STYLE = stringPreferencesKey("forum_switch_style")
+    val REFRESH_ON_FORUM_SWITCH = booleanPreferencesKey("refresh_on_forum_switch")
     val SHOW_STICKY_THREADS = booleanPreferencesKey("show_sticky_threads")
     val SORT_BY_POST_TIME = stringPreferencesKey("sort_by_post_time")
     val TAIL_ENABLED = booleanPreferencesKey("tail_enabled")
@@ -111,6 +112,9 @@ class DataStoreSettingsRepository(
 
     override suspend fun setForumSwitchStyle(style: ForumSwitchStyle) =
         setPreference(SettingsPreferenceKeys.FORUM_SWITCH_STYLE, style.name)
+
+    override suspend fun setRefreshOnForumSwitch(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.REFRESH_ON_FORUM_SWITCH, enabled)
 
     override suspend fun setShowStickyThreads(show: Boolean) =
         setPreference(SettingsPreferenceKeys.SHOW_STICKY_THREADS, show)
@@ -227,8 +231,9 @@ class DataStoreSettingsRepository(
         forumSwitchStyle = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.FORUM_SWITCH_STYLE),
             entries = ForumSwitchStyle.entries,
-            default = ForumSwitchStyle.TABS,
+            default = ForumSwitchStyle.SIDEBAR,
         ),
+        refreshOnForumSwitch = prefs.safeBoolean(SettingsPreferenceKeys.REFRESH_ON_FORUM_SWITCH) ?: true,
         showStickyThreads = prefs.safeBoolean(SettingsPreferenceKeys.SHOW_STICKY_THREADS) ?: true,
         sortByPostTime = decodeSortByPostTime(
             prefs.safeString(SettingsPreferenceKeys.SORT_BY_POST_TIME),

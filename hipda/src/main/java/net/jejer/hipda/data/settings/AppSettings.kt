@@ -69,7 +69,8 @@ data class AppSettings(
     val swipeBackEnabled: Boolean = true,
     // 论坛与发帖
     val followedForums: List<Int> = DEFAULT_FOLLOWED_FORUMS,
-    val forumSwitchStyle: ForumSwitchStyle = ForumSwitchStyle.TABS,
+    val forumSwitchStyle: ForumSwitchStyle = ForumSwitchStyle.SIDEBAR,
+    val refreshOnForumSwitch: Boolean = true,
     val showStickyThreads: Boolean = true,
     val sortByPostTime: Map<Int, Boolean> = emptyMap(),
     val tailEnabled: Boolean = false,

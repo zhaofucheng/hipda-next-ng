@@ -293,10 +293,11 @@ private fun SmsConversationRow(
     var menuExpanded by remember { mutableStateOf(false) }
     val stateLabel = stringResource(if (item.isNew) R.string.messages_state_unread else R.string.messages_state_read)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
+    val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
     val bodySmall = MaterialTheme.typography.bodySmall
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
     val authorStyle = if (item.isNew) HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.SemiBold) else HiTheme.typography.threadTitleRead
-    val timeText = remember(item.time, referenceDate, yesterdayLabel) { formatThreadTime(item.time, referenceDate, yesterdayLabel) }
+    val timeText = remember(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) { formatThreadTime(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) }
     val summaryText = remember(item.summary) { item.summary.trim() }
     val avatarClick: (() -> Unit)? = item.uid.trim().takeIf(String::isNotEmpty)?.let { uid -> { onOpenPeerThreads(uid, item.author) } }
 
@@ -349,6 +350,7 @@ private fun NotifyEntryRow(entry: NotifyEntry, compact: Boolean, referenceDate: 
     val interaction = remember { MutableInteractionSource() }
     val stateLabel = stringResource(if (unread) R.string.messages_state_unread else R.string.messages_state_read)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
+    val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
     val titleColor = resolveThreadTitleColor(cs, isVisited = !unread, darkTheme = HiTheme.state.darkTheme)
     val titleStyle = if (unread) HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.SemiBold) else HiTheme.typography.threadTitleRead
     val bodySmall = MaterialTheme.typography.bodySmall
@@ -378,7 +380,7 @@ private fun NotifyEntryRow(entry: NotifyEntry, compact: Boolean, referenceDate: 
                     Text(item.info.trim(), style = MaterialTheme.typography.bodyMedium, color = if (unread) cs.onSurface else cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 val authorText = item.author?.trim().orEmpty()
-                val timeText = remember(item.time, referenceDate, yesterdayLabel) { formatThreadTime(item.time.orEmpty(), referenceDate, yesterdayLabel) }
+                val timeText = remember(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) { formatThreadTime(item.time.orEmpty(), referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) }
                 if (compact || authorText.isNotEmpty() || timeText.isNotEmpty() || unread) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (compact) NotifyAvatar(item, 20.dp)

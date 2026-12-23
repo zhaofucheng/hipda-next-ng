@@ -454,6 +454,14 @@ private fun LazyListScope.forumAndPostItems(
             settings.forumSwitchStyle, vm::setForumSwitchStyle,
         )
     }
+    item("refresh_on_switch") {
+        SwitchSettingRow(
+            stringResource(R.string.settings_refresh_on_forum_switch_title),
+            null,
+            settings.refreshOnForumSwitch,
+            vm::setRefreshOnForumSwitch,
+        )
+    }
     item("show_sticky") { SwitchSettingRow(stringResource(R.string.settings_show_sticky_title), null, settings.showStickyThreads, vm::setShowStickyThreads) }
     item("tail") {
         Column(Modifier.fillMaxWidth()) {

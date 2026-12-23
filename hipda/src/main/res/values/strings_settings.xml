@@ -49,6 +49,7 @@
     <string name="settings_forum_switch_tabs">标签行</string>
     <string name="settings_forum_switch_sidebar">侧边栏</string>
     <string name="settings_show_sticky_title">显示置顶帖</string>
+    <string name="settings_refresh_on_forum_switch_title">切换版块自动回顶刷新</string>
     <string name="settings_tail_title">小尾巴</string>
     <string name="settings_tail_text_title">尾巴文字</string>
     <string name="settings_tail_url_title">尾巴链接</string>

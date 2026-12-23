@@ -44,6 +44,7 @@ data class ForumUiState(
     val selectedTypeId: String? = null,
     val referenceDate: LocalDate = LocalDate.EPOCH,
     val autoLoadMorePaused: Boolean = false,
+    val refreshOnForumSwitch: Boolean = true,
 )
 
 private data class TodayNewState(
@@ -115,7 +116,7 @@ class ForumViewModel internal constructor(
                     val loading = tn.isLoading || (!tn.hasLoadedOnce && items.isEmpty() && tn.error == null)
                     val isRefreshing = tn.isLoading && items.isNotEmpty()
                     val paused = tn.autoLoadMorePaused && tn.hasMore && !loading && !isRefreshing && !tn.isLoadingMore && tn.error == null
-                    ForumUiState(src, s.followedForums, false, items, loading && items.isEmpty(), isRefreshing, tn.isLoadingMore, tn.hasMore, aux.newThreadsBySource[src] ?: 0, tn.error, tn.challengeFailure, ch, null, aux.referenceDate, paused)
+                    ForumUiState(src, s.followedForums, false, items, loading && items.isEmpty(), isRefreshing, tn.isLoadingMore, tn.hasMore, aux.newThreadsBySource[src] ?: 0, tn.error, tn.challengeFailure, ch, null, aux.referenceDate, paused, s.refreshOnForumSwitch)
                 }
                 is ForumListSource.Forum -> {
                     val q = ThreadListQuery(fid = src.fid, sortByPostTime = s.isSortByPostTime(src.fid), typeId = typeId)
@@ -130,7 +131,7 @@ class ForumViewModel internal constructor(
                         val isLoadingMore = load.isLoadingMore || q in aux.activeLoadMoreQueries
                         val hasMore = !staleUidCache && load.hasMore
                         val paused = hasMore && !loading && !isRefreshing && !isLoadingMore && err == null && load.stopReason == ThreadListBackfillStopReason.SAFETY_LIMIT_REACHED
-                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, err?.let(UiErrorMapper::map), cf, ch, typeId, aux.referenceDate, paused)
+                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, err?.let(UiErrorMapper::map), cf, ch, typeId, aux.referenceDate, paused, s.refreshOnForumSwitch)
                     }
                 }
             }
@@ -139,22 +140,29 @@ class ForumViewModel internal constructor(
 
     init {
         viewModelScope.launch {
+            var previousSource: ForumListSource? = null
             combine(activeSource, latestSettings, buyAndSellTypeId) { src, s, bsType ->
                 Triple(src, (src as? ForumListSource.Forum)?.let { s.isSortByPostTime(it.fid) }, effectiveTypeId(src, bsType))
             }
                 .distinctUntilChanged()
                 .collectLatest { (src, sort, typeId) ->
+                    val isSourceSwitch = previousSource != null && previousSource != src
+                    previousSource = src
                     when (src) {
-                        ForumListSource.TodayNew -> if (!todayNewInitialized) {
+                        ForumListSource.TodayNew -> if (!todayNewInitialized || (isSourceSwitch && latestSettings.value.refreshOnForumSwitch)) {
                             todayNewInitialized = true
                             try { loadTodayNew(1, false, AccessPriority.UserBlocking, emptyList()) }
                             catch (e: CancellationException) { todayNewInitialized = false; throw e }
                         }
                         is ForumListSource.Forum -> {
                             val q = ThreadListQuery(src.fid, sort ?: latestSettings.value.isSortByPostTime(src.fid), typeId)
-                            if (initializedQueries.add(q)) {
+                            val newlyAdded = initializedQueries.add(q)
+                            if (newlyAdded || (isSourceSwitch && latestSettings.value.refreshOnForumSwitch)) {
                                 try { executeForumRefresh(src, q, AccessPriority.UserBlocking, emptyList()) }
-                                catch (e: CancellationException) { initializedQueries.remove(q); throw e }
+                                catch (e: CancellationException) {
+                                    if (newlyAdded) initializedQueries.remove(q)
+                                    throw e
+                                }
                             }
                         }
                     }
