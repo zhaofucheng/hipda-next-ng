@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.threaddetail
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.*
 
@@ -66,10 +68,12 @@ internal fun FilterCapsuleBar(
                         .clickable(closeInteraction, indication = null, role = Role.Button, onClick = onClearFilter),
                     contentAlignment = Alignment.CenterStart,
                 ) {
+                    val eInkMode = HiTheme.state.eInkMode
                     Surface(
                         shape = HiShapeTokens.Full,
-                        color = cs.secondaryContainer,
-                        contentColor = cs.onSecondaryContainer,
+                        color = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else cs.secondaryContainer,
+                        contentColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.InkBlack else cs.onSecondaryContainer,
+                        border = if (eInkMode) BorderStroke(1.dp, net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder) else null,
                         modifier = Modifier
                             .heightIn(min = 32.dp)
                             .clip(HiShapeTokens.Full)

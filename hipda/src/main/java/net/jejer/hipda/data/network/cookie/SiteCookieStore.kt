@@ -25,6 +25,9 @@ interface SiteCookieStore {
     /** Clears host-only and domain cookies matching [host] and flushes to disk. */
     suspend fun clearForHost(host: String)
 
+    /** Flushes any pending asynchronous persistence writes to disk. */
+    suspend fun flush() {}
+
     /** Returns a point-in-time list of all non-expired cookies for debugging and tests. */
     fun snapshot(): List<Cookie>
 }

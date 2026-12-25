@@ -5,15 +5,22 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.positionInWindow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.LineSpacing
+import net.jejer.hipda.data.settings.ThreadLongPressAction
+import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
+import net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome
+import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 
@@ -252,22 +259,43 @@ interface ImageViewerRenderer {
     }
 }
 
+private val EMPTY_PREVIEW_DIGESTS_FLOW: StateFlow<Map<String, ThreadPreviewDigest>> = MutableStateFlow(emptyMap())
+
 /** 列表停滚后后台轻量预取帖子首页配置（由 `NextAppRoot` 下发，受设置开关与系统省流量约束）。 */
 @Immutable
 data class ThreadPrefetchConfig(
     val enabled: Boolean = false,
-    val onPrefetchThread: suspend (tid: String, forumName: String?) -> Boolean = { _, _ -> false },
+    val prefetchedTids: Set<String> = emptySet(),
+    val longPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
+    val previewExpanded: Boolean = false,
+    val previewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>> = EMPTY_PREVIEW_DIGESTS_FLOW,
+    val onTogglePreviewExpanded: (() -> Unit)? = null,
+    val onPrefetchThread: suspend (tid: String, forumName: String?, listFingerprint: String?) -> ThreadPrefetchOutcome = { _, _, _ -> ThreadPrefetchOutcome.SkipSingle },
+    val onSyncPrefetchTargets: (Set<String>) -> Unit = {},
+    val onPeekCachedPage1: ((tid: String, expectedFingerprint: String?) -> ThreadDetailLoadResult.Success?)? = null,
+    val onLoadPreview: (suspend (tid: String, forumName: String?, listFingerprint: String?) -> ThreadDetailLoadResult?)? = null,
 )
 
-val LocalThreadPrefetchConfig = staticCompositionLocalOf { ThreadPrefetchConfig() }
+val LocalThreadPrefetchConfig = compositionLocalOf { ThreadPrefetchConfig() }
 
-/** 帖内实时调节字号与行距控制器（由 `NextAppRoot` 下发，直接持久化至设置并实时生效）。 */
+/** 帖内与列表页实时调节字号、行距与阅读字体控制器（由 `NextAppRoot` 下发，直接持久化至设置并实时生效）。 */
 @Immutable
 data class ReadingTypographyController(
     val fontStep: Int = AppSettings.DEFAULT_FONT_STEP,
+    val titleFontSizeSp: Int = AppSettings.DEFAULT_TITLE_FONT_SIZE_SP,
+    val bodyFontSizeSp: Int = AppSettings.DEFAULT_BODY_FONT_SIZE_SP,
+    val linkTitleBodyFontSize: Boolean = true,
     val lineSpacing: LineSpacing = LineSpacing.STANDARD,
+    val lineHeightMultiplier: Float = AppSettings.DEFAULT_LINE_HEIGHT_MULTIPLIER,
+    val readingFontId: String = AppSettings.READING_FONT_SYSTEM_DEFAULT,
     val onSelectFontStep: (Int) -> Unit = {},
+    val onSetTitleFontSizeSp: (Int) -> Unit = {},
+    val onSetBodyFontSizeSp: (Int) -> Unit = {},
+    val onSetLinkTitleBodyFontSize: (Boolean) -> Unit = {},
     val onSelectLineSpacing: (LineSpacing) -> Unit = {},
+    val onSetLineHeightMultiplier: (Float) -> Unit = {},
+    val onSelectReadingFont: (String) -> Unit = {},
+    val onResetDefaults: () -> Unit = {},
 )
 
 val LocalReadingTypographyController = staticCompositionLocalOf<ReadingTypographyController?> { null }

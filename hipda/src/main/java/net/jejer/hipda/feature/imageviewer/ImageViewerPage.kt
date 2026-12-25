@@ -50,9 +50,16 @@ import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.rememberHiMotionCoroutineScope
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
-/** 活跃页的共享边界进退 / 下拉关闭几何快照，经 `graphicsLayer` 零重排渲染。 */
+/** 活跃页的共享边界进退 / 下拉回弹 / 上滑 3D 扑克牌甩飞几何快照，经 `graphicsLayer` 零重排渲染。 */
 @Stable
-internal data class ActiveTransitionFrame(val active: Boolean, val center: Offset, val size: Size, val contentAlpha: Float)
+internal data class ActiveTransitionFrame(
+    val active: Boolean,
+    val center: Offset,
+    val size: Size,
+    val contentAlpha: Float,
+    val rotationX: Float = 0f,
+    val rotationZ: Float = 0f,
+)
 
 private enum class PageGestureMode { Undecided, Pinch, ZoomPan, LongScroll, DismissDrag, PassToPager }
 private enum class PageLoadStatus { InvalidUrl, Loading, Ready, Failed }
@@ -130,9 +137,16 @@ internal fun ImageViewerPage(
 
     var retryToken by remember(safeUrl) { mutableIntStateOf(0) }
     var thumbImage by remember(safeUrl, safeThumbUrl) {
+        val memCache = imageLoader.memoryCache
+        fun findCached(url: String?): CoilImage? {
+            if (url == null || memCache == null) return null
+            return memCache[MemoryCache.Key(url)]?.image
+                ?: memCache.keys.firstOrNull { it.key == url }?.let { memCache[it]?.image }
+        }
         mutableStateOf(
-            safeThumbUrl?.let { imageLoader.memoryCache?.get(MemoryCache.Key(it))?.image }
-                ?: safeUrl?.let { imageLoader.memoryCache?.get(MemoryCache.Key(it))?.image },
+            findCached(safeThumbUrl)
+                ?: findCached(safeThumbUrl?.let { "preview_thumb:$it" })
+                ?: findCached(safeUrl),
         )
     }
     var hdImage by remember(safeUrl) { mutableStateOf<CoilImage?>(null) }
@@ -153,10 +167,11 @@ internal fun ImageViewerPage(
     }
     val longDisplayHeightPx = if (isLong && decodedW > 0) viewportSize.width * (decodedH.toFloat() / decodedW.toFloat()) else restRect.height
     val maxLongScrollY = (longDisplayHeightPx - viewportSize.height).coerceAtLeast(0f)
-    val baseContentSize = if (isLong) Size(viewportSize.width, longDisplayHeightPx) else restRect.size
+    // 缩放平移上限始终对齐实际裁切盒 `restRect.size`（长图纵向浏览走 `longScrollY`），防止放大后长图平移出界留黑。
+    val zoomClampSize = restRect.size
 
     refs.apply {
-        this.restRect = restRect; baseSize = baseContentSize; this.viewportSize = viewportSize; this.isLong = isLong
+        this.restRect = restRect; baseSize = zoomClampSize; this.viewportSize = viewportSize; this.isLong = isLong
         this.maxLongScrollY = maxLongScrollY; this.reducedMotion = reducedMotion; this.safeUrl = safeUrl
         transitionActive = transitionFrame.active; onDecoded = onImageDecoded; this.onOriginalDecodeResult = onOriginalDecodeResult
         onZoomChanged = onZoomStateChanged; this.onToggleChrome = onToggleChrome; this.onLongPress = onLongPress
@@ -164,7 +179,7 @@ internal fun ImageViewerPage(
     }
 
     LaunchedEffect(safeThumbUrl, safeUrl, imageLoader) {
-        if (safeUrl == null || safeThumbUrl == null || safeThumbUrl == safeUrl || thumbImage != null) return@LaunchedEffect
+        if (safeUrl == null || safeThumbUrl == null || safeThumbUrl == safeUrl || thumbImage != null || hdImage != null || originalImage != null) return@LaunchedEffect
         val thumbBounds = computeOriginalDecodeBounds(viewportW, viewportH, widthMultiplier = 1, heightMultiplier = 1)
         val res = executeBoundedImage(context, imageLoader, safeThumbUrl, thumbBounds.width, thumbBounds.height) ?: return@LaunchedEffect
         thumbImage = res.image
@@ -209,6 +224,10 @@ internal fun ImageViewerPage(
         val anim = (activeImage as? DrawableImage)?.drawable as? Animatable ?: return@LaunchedEffect
         if (isCurrentPage && isGifPlaying) anim.start() else anim.stop()
     }
+    DisposableEffect(activeImage) {
+        val anim = (activeImage as? DrawableImage)?.drawable as? Animatable
+        onDispose { anim?.stop() }
+    }
 
     // 单一缩放/平移状态源（R-E14 S4）：手势期 UNDISPATCHED snapTo，双击期 spatialDefault() animateTo
     val zoomScaleAnim = remember(safeUrl, pageIndex) { ComposeAnimatable(1f) }
@@ -218,8 +237,8 @@ internal fun ImageViewerPage(
 
     // 旋转/尺寸变化时同步钳制长图滚动与放大平移，消除越界留黑（R-E14 S3）
     LaunchedEffect(maxLongScrollY) { longScrollY = longScrollY.coerceIn(0f, maxLongScrollY) }
-    LaunchedEffect(viewportSize, baseContentSize) {
-        val clamped = clampPanOffset(panAnim.value, zoomScaleAnim.value, baseContentSize, viewportSize)
+    LaunchedEffect(viewportSize, zoomClampSize) {
+        val clamped = clampPanOffset(panAnim.value, zoomScaleAnim.value, zoomClampSize, viewportSize)
         if (clamped != panAnim.value) panAnim.snapTo(clamped)
     }
     LaunchedEffect(isCurrentPage) {
@@ -233,6 +252,19 @@ internal fun ImageViewerPage(
 
     val hdAlpha by animateFloatAsState(if (hdImage != null) 1f else 0f, HiMotion.effectsFast(), label = "viewerHdFadeIn")
     val originalAlpha by animateFloatAsState(if (originalImage != null) 1f else 0f, HiMotion.effectsFast(), label = "viewerOrigFadeIn")
+
+    // 上层图像淡入完成后立即释放下层引用，避免缩略图/高清/原图三份 Bitmap 同时驻留内存。
+    LaunchedEffect(hdImage, hdAlpha, hdInstant) {
+        if (hdImage != null && (hdInstant || hdAlpha >= 0.999f)) {
+            thumbImage = null
+        }
+    }
+    LaunchedEffect(originalImage, originalAlpha, reducedMotion) {
+        if (originalImage != null && (reducedMotion || originalAlpha >= 0.999f)) {
+            hdImage = null
+            thumbImage = null
+        }
+    }
 
     fun snapZoomPanSync(scale: Float, pan: Offset) {
         zoomAnimJob?.cancel()
@@ -300,14 +332,17 @@ internal fun ImageViewerPage(
 
                         if (mode == PageGestureMode.Undecided && hypot(totalDx, totalDy) > touchSlop) {
                             val curScale = zoomScaleAnim.value
+                            val canScrollLong = refs.isLong && (
+                                totalDy < 0f || (totalDy > 0f && longScrollY > 1f)
+                                )
                             mode = when {
                                 curScale > ImageViewerMotionSpec.ZOOMED_IN_THRESHOLD ->
                                     if (shouldYieldHorizontalEdgeToPager(panAnim.value.x, refs.baseSize.width, curScale, refs.viewportSize.width, totalDx, totalDy)) {
                                         PageGestureMode.PassToPager
                                     } else PageGestureMode.ZoomPan
                                 abs(totalDx) >= abs(totalDy) -> PageGestureMode.PassToPager
-                                refs.isLong && (longScrollY > 1f || totalDy < 0f) -> PageGestureMode.LongScroll
-                                totalDy > 0f -> { dismissDragStarted = true; refs.onDragStart(); PageGestureMode.DismissDrag }
+                                canScrollLong -> PageGestureMode.LongScroll
+                                totalDy != 0f -> { dismissDragStarted = true; refs.onDragStart(); PageGestureMode.DismissDrag }
                                 else -> PageGestureMode.PassToPager
                             }
                         }
@@ -369,11 +404,15 @@ internal fun ImageViewerPage(
                                     scaleX = sx; scaleY = sy
                                     translationX = transitionFrame.center.x - restRect.center.x
                                     translationY = transitionFrame.center.y - restRect.center.y
+                                    rotationX = transitionFrame.rotationX
+                                    rotationZ = transitionFrame.rotationZ
+                                    cameraDistance = 14f * density.density
                                     alpha = transitionFrame.contentAlpha; clip = true
                                 } else {
                                     val s = zoomScaleAnim.value
-                                    val clamped = clampPanOffset(panAnim.value, s, baseContentSize, viewportSize)
+                                    val clamped = clampPanOffset(panAnim.value, s, zoomClampSize, viewportSize)
                                     scaleX = s; scaleY = s; translationX = clamped.x; translationY = clamped.y
+                                    rotationX = 0f; rotationZ = 0f
                                     alpha = 1f; clip = isLong
                                 }
                             }

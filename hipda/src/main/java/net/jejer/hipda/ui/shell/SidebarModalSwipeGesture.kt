@@ -192,8 +192,8 @@ internal class SidebarModalDragController(
         }
         val spec = when {
             reboundSnap -> HiMotion.spatialSnap(SIDEBAR_ANIM_THRESHOLD)
-            open -> HiMotion.spatialDefault(SIDEBAR_ANIM_THRESHOLD)
-            else -> HiMotion.exit(HiMotion.spatialDefault(SIDEBAR_ANIM_THRESHOLD))
+            open -> HiMotion.spatialFast(SIDEBAR_ANIM_THRESHOLD)
+            else -> HiMotion.exit(HiMotion.spatialFast(SIDEBAR_ANIM_THRESHOLD))
         }
         val velocity = if (open) velocityProgress.coerceAtLeast(0f) else velocityProgress.coerceAtMost(0f)
         isMounted = true

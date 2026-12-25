@@ -173,7 +173,7 @@ class ChallengeActivityTest {
             )
 
             // WebView must have real viewport dimensions (>= 360dp x 480dp), alpha = 0f, VISIBLE, non-focusable, non-clickable
-            val webView = binding.webView
+            val webView = requireNotNull(binding.webView)
             val density = activity.resources.displayMetrics.density
             assertEquals(View.VISIBLE, webView.visibility)
             assertEquals(0f, webView.alpha, 0.0001f)
@@ -225,7 +225,7 @@ class ChallengeActivityTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val handle = awaitWithMainLooper(acquireDeferred)
-            val webView = requireNotNull(handle.activityBinding).webView
+            val webView = requireNotNull(handle.activityBinding?.webView)
             val shadowWebView = shadowOf(webView)
             val client = webView.webViewClient
 
@@ -530,7 +530,7 @@ class ChallengeActivityTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val handle = awaitWithMainLooper(acquireDeferred)
-            val webView = requireNotNull(handle.activityBinding).webView
+            val webView = requireNotNull(handle.activityBinding?.webView)
             val client = webView.webViewClient
 
             // Navigation scheme policy: allow http/https/about inside WebView, block external/file/js schemes

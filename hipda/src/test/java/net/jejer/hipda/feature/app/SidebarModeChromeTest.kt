@@ -237,21 +237,24 @@ class SidebarModeChromeTest {
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
             assertEquals(ShellDestination.Messages, harness.hostViewModel.state.value.selectedDestination)
 
-            // 2. 消息根页（短消息 & 提醒两个标签）：无胶囊、菜单按钮 ≥ 48×48dp、可开侧栏并跳搜索
+            // 2. 消息根页（短消息 & 提醒两个标签）：无胶囊、菜单按钮 ≥ 48×48dp、可切回版块后通过顶栏搜索进入搜索页
             assertNoBottomPill()
             onNodeWithText("提醒").performClick()
             waitForIdle()
             assertMenuButton48dpAndClick("展开侧栏")
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
-            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).performClick()
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).assertDoesNotExist()
+            runOnIdle { harness.hostViewModel.selectDestination(ShellDestination.Search, ShellPaneLayoutMode.CompactSinglePane) }
             waitForIdle()
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
             assertEquals(ShellDestination.Search, harness.hostViewModel.state.value.selectedDestination)
 
-            // 3. 搜索根页：无胶囊、菜单按钮 ≥ 48×48dp、可开侧栏并跳「收藏与关注」（二级页）
+            // 3. 搜索根页：无胶囊、菜单按钮 ≥ 48×48dp、可开侧栏展开「我的」并跳「收藏与关注」（二级页）
             assertNoBottomPill()
             assertMenuButton48dpAndClick("展开侧栏")
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
+            onNodeWithTag(HiShellTestTags.SidebarMineGroup).performClick()
+            waitForIdle()
             onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.FavoritesAndAttention)).performClick()
             waitForIdle()
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
@@ -320,7 +323,8 @@ class SidebarModeChromeTest {
             waitForIdle()
             assertNoBottomPill()
             assertMenuButton48dpAndClick("展开侧栏")
-            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).performClick()
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).assertDoesNotExist()
+            runOnIdle { harness.hostViewModel.selectDestination(ShellDestination.Search, ShellPaneLayoutMode.CompactSinglePane) }
             waitForIdle()
             assertNoBottomPill()
             onNodeWithContentDescription("展开侧栏").assertIsDisplayed()
@@ -363,9 +367,7 @@ class SidebarModeChromeTest {
             waitForIdle()
             assertMenuUnreadBadge(expectedDesc = "展开侧栏，5 条未读", expectedBadgeText = "5")
 
-            onNodeWithContentDescription("展开侧栏，5 条未读").performClick()
-            waitForIdle()
-            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).performClick()
+            runOnIdle { harness.hostViewModel.selectDestination(ShellDestination.Search, ShellPaneLayoutMode.SinglePane) }
             waitForIdle()
             assertMenuUnreadBadge(expectedDesc = "展开侧栏，5 条未读", expectedBadgeText = "5")
 

@@ -1275,6 +1275,86 @@ class SiteAccessGatewayTest {
         )
     }
 
+    @Test
+    fun shareChallengeStateWith_coalescesConcurrentSolvesAndSharesChallengeState() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (hasFreshClearance(request)) {
+                    MockResponse.Builder().code(200).body("ok").build()
+                } else {
+                    challenge403Response()
+                }
+        }
+        val solveCount = AtomicInteger(0)
+        val solveStarted = CompletableDeferred<Unit>()
+        val releaseSolve = CompletableDeferred<Unit>()
+        val primaryClient = createClient()
+        val secondaryClient = createClient()
+        val primaryGateway = createGateway(
+            solver = ChallengeSolver { triggerUrl ->
+                solveCount.incrementAndGet()
+                solveStarted.complete(Unit)
+                releaseSolve.await()
+                writeFreshClearanceCookie(triggerUrl)
+                SolveResult.Cleared
+            },
+            client = primaryClient,
+        )
+        val recoveryGateway = primaryGateway.shareChallengeStateWith(secondaryClient)
+
+        val recoveryJob = async {
+            recoveryGateway.execute(Request.Builder().url(server.url("/forum/recovery")).build()).use { it.code }
+        }
+        runCurrent()
+        solveStarted.await()
+        assertTrue(
+            "Primary gateway must observe Solving started by recovery gateway",
+            primaryGateway.challengeState.value is ChallengeState.Solving,
+        )
+
+        val primaryJob = async {
+            primaryGateway.execute(Request.Builder().url(server.url("/forum/primary")).build()).use { it.code }
+        }
+        runCurrent()
+        releaseSolve.complete(Unit)
+
+        assertEquals(200, recoveryJob.await())
+        assertEquals(200, primaryJob.await())
+        assertEquals("Shared coordinator must invoke solver once", 1, solveCount.get())
+        assertEquals(ChallengeState.Idle, primaryGateway.challengeState.value)
+        assertEquals(ChallengeState.Idle, recoveryGateway.challengeState.value)
+    }
+
+    @Test
+    fun p2_20_executeTagsAccessPriorityOnOutgoingRequest() = runTest {
+        val observedPriorities = mutableListOf<AccessPriority?>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.url.encodedPath == "/forum/bg") challenge403Response()
+                else MockResponse.Builder().code(200).body("ok").build()
+        }
+        val tagClient = createClient().newBuilder()
+            .addInterceptor { chain ->
+                observedPriorities += chain.request().tag(AccessPriority::class.java)
+                chain.proceed(chain.request())
+            }
+            .build()
+        clientsToClose.add(tagClient)
+
+        val gateway = createGateway(
+            solver = ChallengeSolver { SolveResult.Cancelled },
+            client = tagClient,
+        )
+
+        assertThrowsSuspend<ChallengeAbandonedException> {
+            gateway.execute(Request.Builder().url(server.url("/forum/bg")).build(), priority = AccessPriority.BackgroundSilent)
+        }
+        gateway.execute(Request.Builder().url(server.url("/forum/fg")).build(), priority = AccessPriority.UserBlocking).use {
+            assertEquals(200, it.code)
+        }
+        assertEquals(listOf(AccessPriority.BackgroundSilent, AccessPriority.UserBlocking), observedPriorities)
+    }
+
     private fun hasFreshClearance(request: RecordedRequest): Boolean =
         request.headers.values("Cookie").any { it.contains("cf_clearance=fresh") }
 

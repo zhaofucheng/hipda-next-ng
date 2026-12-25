@@ -44,27 +44,66 @@ fun computeOriginalDecodeBounds(
     )
 }
 
-/** 下拉关闭跟手阶段的瞬时缩放与背景遮罩不透明度。 */
+/** 下拉或上滑关闭跟手阶段的瞬时缩放、背景遮罩不透明度与上滑 3D 扑克牌俯仰/倾角。 */
 @Immutable
-data class DragDismissMetrics(val scale: Float, val scrimAlpha: Float)
+data class DragDismissMetrics(
+    val scale: Float,
+    val scrimAlpha: Float,
+    val rotationX: Float = 0f,
+    val rotationZ: Float = 0f,
+)
 
 /** 下拉 `0 → 240dp` 期间：缩放线性 `1.0f → 0.8f`，遮罩线性 `1.0f → 0.3f`；超过 `240dp` 钳制下限。 */
-fun computeDragDismissMetrics(dragOffsetYPx: Float, maxDragPx: Float): DragDismissMetrics {
+fun computeDragDismissMetrics(dragOffsetYPx: Float, maxDragPx: Float): DragDismissMetrics =
+    computeDragDismissMetrics(Offset(0f, dragOffsetYPx), maxDragPx, reducedMotion = true)
+
+/**
+ * 双向退场手势度量：
+ * - 下拉（`y >= 0`）：传统跟手缩放 `1.0 → 0.8`；
+ * - 上滑（`y < 0`）：3D 扑克牌透视仰角 `rotationX: 0° → 12°` + 横向偏移随动倾角 `rotationZ: -9° ~ +9°`。
+ */
+fun computeDragDismissMetrics(
+    dragOffset: Offset,
+    maxDragPx: Float,
+    reducedMotion: Boolean = false,
+): DragDismissMetrics {
     if (maxDragPx <= 0f) return DragDismissMetrics(1f, 1f)
-    val fraction = (dragOffsetYPx.coerceAtLeast(0f) / maxDragPx).coerceIn(0f, 1f)
-    return DragDismissMetrics(
-        scale = (1f - (1f - ImageViewerMotionSpec.MIN_DRAG_SCALE) * fraction).coerceIn(ImageViewerMotionSpec.MIN_DRAG_SCALE, 1f),
-        scrimAlpha = (1f - (1f - ImageViewerMotionSpec.MIN_DRAG_SCRIM_ALPHA) * fraction).coerceIn(ImageViewerMotionSpec.MIN_DRAG_SCRIM_ALPHA, 1f),
-    )
+    return if (dragOffset.y >= 0f) {
+        val fraction = (dragOffset.y / maxDragPx).coerceIn(0f, 1f)
+        DragDismissMetrics(
+            scale = (1f - (1f - ImageViewerMotionSpec.MIN_DRAG_SCALE) * fraction).coerceIn(ImageViewerMotionSpec.MIN_DRAG_SCALE, 1f),
+            scrimAlpha = (1f - (1f - ImageViewerMotionSpec.MIN_DRAG_SCRIM_ALPHA) * fraction).coerceIn(ImageViewerMotionSpec.MIN_DRAG_SCRIM_ALPHA, 1f),
+        )
+    } else {
+        val upFraction = (-dragOffset.y / maxDragPx).coerceIn(0f, 1f)
+        val horizRatio = (dragOffset.x / maxDragPx).coerceIn(-1f, 1f)
+        DragDismissMetrics(
+            scale = (1f - 0.14f * upFraction).coerceIn(0.86f, 1f),
+            scrimAlpha = (1f - (1f - ImageViewerMotionSpec.MIN_DRAG_SCRIM_ALPHA) * upFraction).coerceIn(ImageViewerMotionSpec.MIN_DRAG_SCRIM_ALPHA, 1f),
+            rotationX = if (reducedMotion) 0f else (12f * upFraction),
+            rotationZ = if (reducedMotion) 0f else (horizRatio * 9f * upFraction),
+        )
+    }
 }
 
-/** 下拉松手判定：位移严格超过 `120dp` 或向下速度严格超过 `800dp/s` 时关闭，否则弹回。 */
+/** 松手判定：下拉或上滑位移超过 `120dp` 或同向甩动速度超过 `800dp/s` 时关闭，否则弹回。 */
 fun shouldDismissOnRelease(
     dragOffsetYPx: Float,
     velocityYPxPerSec: Float,
     dismissDistancePx: Float,
     dismissVelocityPxPerSec: Float,
-): Boolean = dragOffsetYPx > dismissDistancePx || velocityYPxPerSec > dismissVelocityPxPerSec
+): Boolean = dragOffsetYPx > dismissDistancePx ||
+    velocityYPxPerSec > dismissVelocityPxPerSec ||
+    dragOffsetYPx < -dismissDistancePx ||
+    velocityYPxPerSec < -dismissVelocityPxPerSec
+
+/** 是否为向上 3D 扑克牌甩飞退场。 */
+fun isUpwardPokerFlickDismiss(
+    dragOffsetYPx: Float,
+    velocityYPxPerSec: Float,
+    dismissDistancePx: Float,
+    dismissVelocityPxPerSec: Float,
+): Boolean = dragOffsetYPx < -dismissDistancePx * 0.5f || velocityYPxPerSec < -dismissVelocityPxPerSec
 
 /** 计算静止态图片在全屏容器内的展示边界（长图贴宽满视口，常规图按比例居中 Fit）。 */
 fun computeRestImageRect(containerSize: Size, imageWidth: Int, imageHeight: Int, fallbackBounds: Rect? = null): Rect {

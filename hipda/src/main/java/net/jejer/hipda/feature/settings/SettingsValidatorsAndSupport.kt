@@ -126,7 +126,11 @@ class AndroidSettingsCacheManager(private val context: Context, private val imag
 
     override suspend fun clearWebCache(): Long = withContext(Dispatchers.IO) {
         val dirs = listOf(File(context.cacheDir, "WebView"), File(context.cacheDir, "okhttp_cache"), File(context.applicationInfo.dataDir, "app_webview/Cache"), File(context.applicationInfo.dataDir, "app_webview/Default/Cache"))
-        dirs.sumOf(::directorySizeBytes).also { dirs.forEach(::deleteDirectoryContents); runCatching { WebStorage.getInstance().deleteAllData() } }
+        val freed = dirs.sumOf(::directorySizeBytes).also { dirs.forEach(::deleteDirectoryContents) }
+        withContext(Dispatchers.Main.immediate) {
+            runCatching { WebStorage.getInstance().deleteAllData() }
+        }
+        freed
     }
 }
 

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.ChallengeSignal
 import okhttp3.Call
@@ -35,53 +36,45 @@ import okhttp3.Response
  * bounded retries, failure/rejected cooldowns, background abandonment, and per-call/solve timeouts.
  */
 @Singleton
-class SiteAccessGateway internal constructor(
+class SiteAccessGateway private constructor(
     private val client: OkHttpClient,
-    private val detector: ChallengeDetector,
-    private val solver: ChallengeSolver,
-    private val clock: () -> Long,
-    private val gatewayScope: CoroutineScope,
-    private val solveTimeout: Duration = DEFAULT_SOLVE_TIMEOUT,
+    private val coordinator: ChallengeCoordinator,
 ) {
+    internal constructor(
+        client: OkHttpClient,
+        detector: ChallengeDetector,
+        solver: ChallengeSolver,
+        clock: () -> Long,
+        gatewayScope: CoroutineScope,
+        solveTimeout: Duration = DEFAULT_SOLVE_TIMEOUT,
+    ) : this(
+        client = client,
+        coordinator = ChallengeCoordinator(detector, solver, clock, gatewayScope, solveTimeout),
+    )
+
     @Inject
     constructor(
         client: OkHttpClient,
         detector: ChallengeDetector,
         solver: ChallengeSolver,
     ) : this(
-        client,
-        detector,
-        solver,
-        System::currentTimeMillis,
-        CoroutineScope(SupervisorJob() + Dispatchers.Default),
-        DEFAULT_SOLVE_TIMEOUT,
+        client = client,
+        detector = detector,
+        solver = solver,
+        clock = System::currentTimeMillis,
+        gatewayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        solveTimeout = DEFAULT_SOLVE_TIMEOUT,
     )
 
-    init {
-        require(solveTimeout > Duration.ZERO) { "solveTimeout must be positive: $solveTimeout" }
-    }
+    /**
+     * Returns a sibling gateway backed by [otherClient] that shares this gateway's single-flight
+     * challenge solver, cooldowns, clearance epoch, and observable [challengeState].
+     */
+    fun shareChallengeStateWith(otherClient: OkHttpClient): SiteAccessGateway =
+        SiteAccessGateway(client = otherClient, coordinator = coordinator)
 
-    private class ActiveSolve {
-        val deferred = CompletableDeferred<SolveOutcome>()
-        var completed = false
-        var solverJob: Job? = null
-        var timeoutJob: Job? = null
-    }
-
-    private sealed interface SolveOutcome {
-        data class Cleared(val newEpoch: Long) : SolveOutcome
-        data class Incomplete(val cooldownUntilMs: Long?, val cause: Throwable?) : SolveOutcome
-    }
-
-    private val stateLock = Any()
-    private var clearanceEpoch = 0L
-    private var consecutiveFailures = 0
-    private var cooldownUntilMs = 0L
-    private var cooldownRejected = false
-    private var activeSolve: ActiveSolve? = null
-
-    private val _challengeState = MutableStateFlow<ChallengeState>(ChallengeState.Idle)
-    val challengeState: StateFlow<ChallengeState> = _challengeState.asStateFlow()
+    val challengeState: StateFlow<ChallengeState>
+        get() = coordinator.challengeState
 
     suspend fun execute(
         request: Request,
@@ -90,30 +83,20 @@ class SiteAccessGateway internal constructor(
     ): Response {
         require(timeout > Duration.ZERO) { "timeout must be positive: $timeout" }
 
-        var epochAtSend = 0L
-        var supersededSolve: ActiveSolve? = null
-        val pendingSolve = synchronized(stateLock) {
-            checkCooldownLocked(priority)
-            epochAtSend = clearanceEpoch
-            val running = activeSolve
-            when {
-                running == null -> null
-                priority == AccessPriority.BackgroundSilent -> throw ChallengeAbandonedException()
-                priority == AccessPriority.UserExplicit -> {
-                    supersededSolve = detachActiveSolveLocked()
-                    null
-                }
-                else -> running
-            }
+        val taggedRequest = if (request.tag(AccessPriority::class.java) == null) {
+            request.newBuilder().tag(AccessPriority::class.java, priority).build()
+        } else {
+            request
         }
-        supersededSolve?.let(::cancelDetachedSolve)
+
+        var (epochAtSend, pendingSolve) = coordinator.prepareRequest(priority)
         var alreadySolved = pendingSolve != null
-        if (pendingSolve != null) epochAtSend = awaitOutcome(pendingSolve)
+        if (pendingSolve != null) epochAtSend = coordinator.awaitOutcome(pendingSolve)
 
         while (true) {
-            val response = executeCall(request, timeout)
+            val response = executeCall(taggedRequest, timeout)
             val signal = try {
-                detector.inspect(response)
+                coordinator.inspectResponse(response)
             } catch (t: Throwable) {
                 response.close()
                 throw t
@@ -121,189 +104,249 @@ class SiteAccessGateway internal constructor(
             if (signal is ChallengeSignal.None) return response
             response.close()
 
-            if (alreadySolved) throw ChallengeRejectedException(enterRejectedCooldown(epochAtSend))
+            if (alreadySolved) throw ChallengeRejectedException(coordinator.enterRejectedCooldown(epochAtSend))
             if (priority == AccessPriority.BackgroundSilent) throw ChallengeAbandonedException()
-            if (request.body?.isOneShot() == true) throw ChallengeIncompleteException()
+            if (taggedRequest.body?.isOneShot() == true) throw ChallengeIncompleteException()
 
-            epochAtSend = resolveChallenge(epochAtSend, buildTriggerUrl(request), priority)
+            epochAtSend = coordinator.resolveChallenge(epochAtSend, buildTriggerUrl(taggedRequest), priority)
             alreadySolved = true
         }
     }
 
-    fun resetCooldownForUserRetry() = synchronized(stateLock) {
-        clearCooldownLocked()
-        consecutiveFailures = 0
-    }
+    fun resetCooldownForUserRetry() = coordinator.resetCooldownForUserRetry()
 
-    private suspend fun resolveChallenge(epochAtSend: Long, triggerUrl: HttpUrl, priority: AccessPriority): Long {
-        var shouldLaunch = false
-        var retryEpoch = epochAtSend
-        var supersededSolve: ActiveSolve? = null
-        val targetSolve = synchronized(stateLock) {
-            checkCooldownLocked(priority)
-            val running = activeSolve
-            when {
-                running != null && priority == AccessPriority.UserExplicit -> {
-                    supersededSolve = detachActiveSolveLocked()
-                    startSolveLocked().also { shouldLaunch = true }
+    private class ChallengeCoordinator(
+        private val detector: ChallengeDetector,
+        private val solver: ChallengeSolver,
+        private val clock: () -> Long,
+        private val gatewayScope: CoroutineScope,
+        private val solveTimeout: Duration,
+    ) {
+        init {
+            require(solveTimeout > Duration.ZERO) { "solveTimeout must be positive: $solveTimeout" }
+        }
+
+        class ActiveSolve {
+            val deferred = CompletableDeferred<SolveOutcome>()
+            var completed = false
+            var solverJob: Job? = null
+            var timeoutJob: Job? = null
+        }
+
+        sealed interface SolveOutcome {
+            data class Cleared(val newEpoch: Long) : SolveOutcome
+            data class Incomplete(val cooldownUntilMs: Long?, val cause: Throwable?) : SolveOutcome
+        }
+
+        private val stateLock = Any()
+        private var clearanceEpoch = 0L
+        private var consecutiveFailures = 0
+        private var cooldownUntilMs = 0L
+        private var cooldownRejected = false
+        private var activeSolve: ActiveSolve? = null
+
+        private val _challengeState = MutableStateFlow<ChallengeState>(ChallengeState.Idle)
+        val challengeState: StateFlow<ChallengeState> = _challengeState.asStateFlow()
+
+        fun prepareRequest(priority: AccessPriority): Pair<Long, ActiveSolve?> {
+            var epochAtSend = 0L
+            var supersededSolve: ActiveSolve? = null
+            val pendingSolve = synchronized(stateLock) {
+                checkCooldownLocked(priority)
+                epochAtSend = clearanceEpoch
+                val running = activeSolve
+                when {
+                    running == null -> null
+                    priority == AccessPriority.BackgroundSilent -> throw ChallengeAbandonedException()
+                    priority == AccessPriority.UserExplicit -> {
+                        supersededSolve = detachActiveSolveLocked()
+                        null
+                    }
+                    else -> running
                 }
-                running != null -> running
-                clearanceEpoch > epochAtSend -> {
-                    retryEpoch = clearanceEpoch
-                    null
+            }
+            supersededSolve?.let(::cancelDetachedSolve)
+            return epochAtSend to pendingSolve
+        }
+
+        suspend fun inspectResponse(response: Response): ChallengeSignal =
+            withContext(Dispatchers.IO) { detector.inspect(response) }
+
+        fun resetCooldownForUserRetry() = synchronized(stateLock) {
+            clearCooldownLocked()
+            consecutiveFailures = 0
+        }
+
+        suspend fun resolveChallenge(epochAtSend: Long, triggerUrl: HttpUrl, priority: AccessPriority): Long {
+            var shouldLaunch = false
+            var retryEpoch = epochAtSend
+            var supersededSolve: ActiveSolve? = null
+            val targetSolve = synchronized(stateLock) {
+                checkCooldownLocked(priority)
+                val running = activeSolve
+                when {
+                    running != null && priority == AccessPriority.UserExplicit -> {
+                        supersededSolve = detachActiveSolveLocked()
+                        startSolveLocked().also { shouldLaunch = true }
+                    }
+                    running != null -> running
+                    clearanceEpoch > epochAtSend -> {
+                        retryEpoch = clearanceEpoch
+                        null
+                    }
+                    else -> startSolveLocked().also { shouldLaunch = true }
                 }
-                else -> startSolveLocked().also { shouldLaunch = true }
+            }
+            supersededSolve?.let(::cancelDetachedSolve)
+            if (targetSolve == null) return retryEpoch
+
+            if (shouldLaunch) launchSolve(targetSolve, triggerUrl)
+            return awaitOutcome(targetSolve)
+        }
+
+        private fun startSolveLocked(): ActiveSolve = ActiveSolve().also { created ->
+            activeSolve = created
+            _challengeState.value = ChallengeState.Solving(startedAtMs = clock())
+        }
+
+        private fun detachActiveSolveLocked(): ActiveSolve? {
+            val old = activeSolve ?: return null
+            activeSolve = null
+            old.completed = true
+            _challengeState.value = ChallengeState.Idle
+            return old
+        }
+
+        private fun cancelDetachedSolve(old: ActiveSolve) {
+            old.timeoutJob?.cancel()
+            old.solverJob?.cancel(CancellationException("Superseded by UserExplicit retry"))
+            old.deferred.complete(SolveOutcome.Incomplete(cooldownUntilMs = null, cause = null))
+        }
+
+        private fun launchSolve(solve: ActiveSolve, triggerUrl: HttpUrl) {
+            val solverJob = gatewayScope.launch(start = CoroutineStart.LAZY) { runSolve(solve, triggerUrl) }
+            val timeoutJob = if (solveTimeout.isFinite()) {
+                gatewayScope.launch(start = CoroutineStart.LAZY) {
+                    delay(solveTimeout)
+                    completeSolve(
+                        solve = solve,
+                        result = SolveResult.Failed(TimeoutException("Challenge solve timed out after $solveTimeout")),
+                        cancelSolver = true,
+                    )
+                }
+            } else {
+                null
+            }
+            val alreadyCompleted = synchronized(stateLock) {
+                if (solve.completed) true else {
+                    solve.solverJob = solverJob
+                    solve.timeoutJob = timeoutJob
+                    false
+                }
+            }
+            if (alreadyCompleted) {
+                solverJob.cancel()
+                timeoutJob?.cancel()
+                return
+            }
+            if (!solverJob.start() && solverJob.isCancelled && !solve.deferred.isCompleted) {
+                completeSolve(solve, SolveResult.Failed(CancellationException("Gateway scope inactive")))
+                return
+            }
+            timeoutJob?.start()
+        }
+
+        private suspend fun runSolve(solve: ActiveSolve, triggerUrl: HttpUrl) {
+            var result: SolveResult = SolveResult.Failed(null)
+            try {
+                result = solver.solve(triggerUrl)
+            } catch (_: CancellationException) {
+                result = SolveResult.Cancelled
+            } catch (e: Exception) {
+                result = SolveResult.Failed(e)
+            } finally {
+                completeSolve(solve, result)
             }
         }
-        supersededSolve?.let(::cancelDetachedSolve)
-        if (targetSolve == null) return retryEpoch
 
-        if (shouldLaunch) launchSolve(targetSolve, triggerUrl)
-        return awaitOutcome(targetSolve)
-    }
-
-    private fun startSolveLocked(): ActiveSolve = ActiveSolve().also { created ->
-        activeSolve = created
-        _challengeState.value = ChallengeState.Solving(startedAtMs = clock())
-    }
-
-    private fun detachActiveSolveLocked(): ActiveSolve? {
-        val old = activeSolve ?: return null
-        activeSolve = null
-        old.completed = true
-        _challengeState.value = ChallengeState.Idle
-        return old
-    }
-
-    private fun cancelDetachedSolve(old: ActiveSolve) {
-        old.timeoutJob?.cancel()
-        old.solverJob?.cancel(CancellationException("Superseded by UserExplicit retry"))
-        old.deferred.complete(SolveOutcome.Incomplete(cooldownUntilMs = null, cause = null))
-    }
-
-    private fun launchSolve(solve: ActiveSolve, triggerUrl: HttpUrl) {
-        val solverJob = gatewayScope.launch(start = CoroutineStart.LAZY) { runSolve(solve, triggerUrl) }
-        val timeoutJob = if (solveTimeout.isFinite()) {
-            gatewayScope.launch(start = CoroutineStart.LAZY) {
-                delay(solveTimeout)
-                completeSolve(
-                    solve = solve,
-                    result = SolveResult.Failed(TimeoutException("Challenge solve timed out after $solveTimeout")),
-                    cancelSolver = true,
-                )
-            }
-        } else {
-            null
-        }
-        val alreadyCompleted = synchronized(stateLock) {
-            if (solve.completed) true else {
-                solve.solverJob = solverJob
-                solve.timeoutJob = timeoutJob
-                false
-            }
-        }
-        if (alreadyCompleted) {
-            solverJob.cancel()
-            timeoutJob?.cancel()
-            return
-        }
-        if (!solverJob.start() && solverJob.isCancelled && !solve.deferred.isCompleted) {
-            completeSolve(solve, SolveResult.Failed(CancellationException("Gateway scope inactive")))
-            return
-        }
-        timeoutJob?.start()
-    }
-
-    private suspend fun runSolve(solve: ActiveSolve, triggerUrl: HttpUrl) {
-        var result: SolveResult = SolveResult.Failed(null)
-        try {
-            result = solver.solve(triggerUrl)
-        } catch (_: CancellationException) {
-            result = SolveResult.Cancelled
-        } catch (e: Exception) {
-            result = SolveResult.Failed(e)
-        } finally {
-            completeSolve(solve, result)
-        }
-    }
-
-    private fun completeSolve(solve: ActiveSolve, result: SolveResult, cancelSolver: Boolean = false) {
-        var solverJob: Job? = null
-        var timeoutJob: Job? = null
-        val outcome = synchronized(stateLock) {
-            if (solve.completed) return
-            solve.completed = true
-            solverJob = solve.solverJob
-            timeoutJob = solve.timeoutJob
-            if (activeSolve === solve) activeSolve = null
-            when (result) {
-                SolveResult.Cleared -> {
-                    clearanceEpoch++
-                    consecutiveFailures = 0
-                    clearCooldownLocked()
-                    _challengeState.value = ChallengeState.Idle
-                    SolveOutcome.Cleared(clearanceEpoch)
-                }
-                SolveResult.Cancelled, is SolveResult.Failed -> {
-                    consecutiveFailures++
-                    val cause = (result as? SolveResult.Failed)?.cause
-                    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                        val untilMs = clock() + FAILURE_COOLDOWN_MS
+        private fun completeSolve(solve: ActiveSolve, result: SolveResult, cancelSolver: Boolean = false) {
+            var solverJob: Job? = null
+            var timeoutJob: Job? = null
+            val outcome = synchronized(stateLock) {
+                if (solve.completed) return
+                solve.completed = true
+                solverJob = solve.solverJob
+                timeoutJob = solve.timeoutJob
+                if (activeSolve === solve) activeSolve = null
+                when (result) {
+                    SolveResult.Cleared -> {
+                        clearanceEpoch++
                         consecutiveFailures = 0
-                        cooldownUntilMs = untilMs
-                        cooldownRejected = false
-                        _challengeState.value = ChallengeState.Cooldown(untilMs = untilMs, rejected = false)
-                        SolveOutcome.Incomplete(cooldownUntilMs = untilMs, cause = cause)
-                    } else {
+                        clearCooldownLocked()
                         _challengeState.value = ChallengeState.Idle
-                        SolveOutcome.Incomplete(cooldownUntilMs = null, cause = cause)
+                        SolveOutcome.Cleared(clearanceEpoch)
+                    }
+                    SolveResult.Cancelled, is SolveResult.Failed -> {
+                        consecutiveFailures++
+                        val cause = (result as? SolveResult.Failed)?.cause
+                        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                            val untilMs = clock() + FAILURE_COOLDOWN_MS
+                            consecutiveFailures = 0
+                            cooldownUntilMs = untilMs
+                            cooldownRejected = false
+                            _challengeState.value = ChallengeState.Cooldown(untilMs = untilMs, rejected = false)
+                            SolveOutcome.Incomplete(cooldownUntilMs = untilMs, cause = cause)
+                        } else {
+                            _challengeState.value = ChallengeState.Idle
+                            SolveOutcome.Incomplete(cooldownUntilMs = null, cause = cause)
+                        }
                     }
                 }
             }
-        }
-        if (cancelSolver) {
-            val cause = (result as? SolveResult.Failed)?.cause
-            solverJob?.cancel(CancellationException("Challenge solve timed out", cause))
-        } else {
-            timeoutJob?.cancel()
-        }
-        solve.deferred.complete(outcome)
-    }
-
-    private suspend fun awaitOutcome(solve: ActiveSolve): Long =
-        when (val outcome = solve.deferred.await()) {
-            is SolveOutcome.Cleared -> outcome.newEpoch
-            is SolveOutcome.Incomplete -> throw ChallengeIncompleteException(outcome.cooldownUntilMs, outcome.cause)
+            if (cancelSolver) {
+                val cause = (result as? SolveResult.Failed)?.cause
+                solverJob?.cancel(CancellationException("Challenge solve timed out", cause))
+            } else {
+                timeoutJob?.cancel()
+            }
+            solve.deferred.complete(outcome)
         }
 
-    private fun enterRejectedCooldown(epochAtSend: Long): Long = synchronized(stateLock) {
-        val now = clock()
-        val untilMs = if (cooldownUntilMs > now && cooldownRejected) cooldownUntilMs else now + REJECTED_COOLDOWN_MS
-        if (clearanceEpoch == epochAtSend && activeSolve == null) {
-            cooldownUntilMs = untilMs
-            cooldownRejected = true
-            _challengeState.value = ChallengeState.Cooldown(untilMs = untilMs, rejected = true)
-        }
-        untilMs
-    }
+        suspend fun awaitOutcome(solve: ActiveSolve): Long =
+            when (val outcome = solve.deferred.await()) {
+                is SolveOutcome.Cleared -> outcome.newEpoch
+                is SolveOutcome.Incomplete -> throw ChallengeIncompleteException(outcome.cooldownUntilMs, outcome.cause)
+            }
 
-    private fun checkCooldownLocked(priority: AccessPriority) {
-        val now = clock()
-        if (cooldownUntilMs > 0L && now >= cooldownUntilMs) clearCooldownLocked()
-        if (priority == AccessPriority.UserExplicit) {
-            clearCooldownLocked()
-            consecutiveFailures = 0
-        } else if (cooldownUntilMs > now) {
-            throw if (cooldownRejected) ChallengeRejectedException(cooldownUntilMs)
-            else ChallengeIncompleteException(cooldownUntilMs = cooldownUntilMs)
+        fun enterRejectedCooldown(epochAtSend: Long): Long = synchronized(stateLock) {
+            val now = clock()
+            val untilMs = if (cooldownUntilMs > now && cooldownRejected) cooldownUntilMs else now + REJECTED_COOLDOWN_MS
+            if (clearanceEpoch == epochAtSend && activeSolve == null) {
+                cooldownUntilMs = untilMs
+                cooldownRejected = true
+                _challengeState.value = ChallengeState.Cooldown(untilMs = untilMs, rejected = true)
+            }
+            untilMs
         }
-    }
 
-    private fun clearCooldownLocked() {
-        cooldownUntilMs = 0L
-        cooldownRejected = false
-        if (activeSolve == null && _challengeState.value is ChallengeState.Cooldown) {
-            _challengeState.value = ChallengeState.Idle
+        private fun checkCooldownLocked(priority: AccessPriority) {
+            val now = clock()
+            if (cooldownUntilMs > 0L && now >= cooldownUntilMs) clearCooldownLocked()
+            if (priority == AccessPriority.UserExplicit) {
+                clearCooldownLocked()
+                consecutiveFailures = 0
+            } else if (cooldownUntilMs > now) {
+                throw if (cooldownRejected) ChallengeRejectedException(cooldownUntilMs)
+                else ChallengeIncompleteException(cooldownUntilMs = cooldownUntilMs)
+            }
+        }
+
+        private fun clearCooldownLocked() {
+            cooldownUntilMs = 0L
+            cooldownRejected = false
+            if (activeSolve == null && _challengeState.value is ChallengeState.Cooldown) {
+                _challengeState.value = ChallengeState.Idle
+            }
         }
     }
 

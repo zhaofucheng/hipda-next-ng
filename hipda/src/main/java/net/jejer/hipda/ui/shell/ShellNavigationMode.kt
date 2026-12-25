@@ -22,7 +22,6 @@ internal const val SHELL_UNSELECTED_LABEL_MIN_WIDTH_DP: Float = 360f
 const val SHELL_SIDEBAR_COLLAPSED_WIDTH_BREAKPOINT_DP: Float = 600f
 const val SHELL_THREE_PANE_WIDTH_BREAKPOINT_DP: Float = 680f
 const val SHELL_SIDEBAR_EXPANDED_WIDTH_BREAKPOINT_DP: Float = 840f
-const val SHELL_MINE_GROUP_AUTO_EXPAND_HEIGHT_DP: Float = 760f
 
 const val SHELL_SIDEBAR_COLLAPSED_WIDTH_DP: Int = 64
 const val SHELL_SIDEBAR_EXPANDED_MIN_WIDTH_DP: Int = 176
@@ -271,11 +270,16 @@ fun calculateShellPaneLayout(
     hingeBoundsDp: ShellHingeBoundsDp? = null,
     leftCollapsedPref: Boolean = false,
     hasDetailContent: Boolean = false,
+    preferLandscapeCompactThreePane: Boolean = false,
 ): ShellPaneLayout {
     val w = widthDp.roundToInt().coerceAtLeast(0)
+    val useLandscapeCompactThreePane = preferLandscapeCompactThreePane &&
+        heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP &&
+        widthDp >= SHELL_THREE_PANE_WIDTH_BREAKPOINT_DP &&
+        widthDp > heightDp
 
-    // 1. 矮屏（高 < 480dp）
-    if (heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP) {
+    // 1. 矮屏（高 < 480dp；横屏启用紧凑三栏且宽 >= 680dp 时转入折叠屏紧凑三栏）
+    if (heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP && !useLandscapeCompactThreePane) {
         return ShellPaneLayout(
             layoutMode = ShellPaneLayoutMode.CompactSinglePane,
             navigationMode = ShellNavigationMode.CompactPill,
@@ -369,8 +373,8 @@ fun calculateShellPaneLayout(
         )
     }
 
-    // 5. 紧凑三栏（680–839dp）与 6. 完整三栏（≥ 840dp）
-    val isExpandedBand = widthDp >= SHELL_SIDEBAR_EXPANDED_WIDTH_BREAKPOINT_DP
+    // 5. 紧凑三栏（680–839dp 或手机横屏紧凑三栏）与 6. 完整三栏（≥ 840dp 且非矮屏横屏）
+    val isExpandedBand = !useLandscapeCompactThreePane && widthDp >= SHELL_SIDEBAR_EXPANDED_WIDTH_BREAKPOINT_DP
     val isSidebarExpanded = isExpandedBand && !leftCollapsedPref
     val left = if (isSidebarExpanded) {
         (0.20f * w).roundToInt().coerceIn(

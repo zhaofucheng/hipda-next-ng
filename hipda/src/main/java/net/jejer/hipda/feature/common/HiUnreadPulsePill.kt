@@ -28,8 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +39,7 @@ import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -75,7 +74,7 @@ fun HiUnreadPulsePill(
         val cs = MaterialTheme.colorScheme
         val themeState = HiTheme.state
         val reducedMotion = HiTheme.isReducedMotion
-        val haptic = LocalHapticFeedback.current
+        val haptics = rememberHiHaptics()
         val interaction = remember { MutableInteractionSource() }
 
         val pulseAlphaState: State<Float>? = if (!reducedMotion) {
@@ -121,12 +120,12 @@ fun HiUnreadPulsePill(
                         interactionSource = interaction,
                         indication = hiListItemPressIndication(),
                         role = Role.Button,
-                        onClick = onClick,
+                        onClick = {
+                            haptics.tap()
+                            onClick()
+                        },
                         onLongClickLabel = if (canQuickMarkAll) stringResource(R.string.messages_action_mark_all_read) else null,
-                        onLongClick = if (canQuickMarkAll) ({
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongClick()
-                        }) else null,
+                        onLongClick = if (canQuickMarkAll) onLongClick else null,
                     )
                     .padding(horizontal = 16.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,

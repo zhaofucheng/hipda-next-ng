@@ -61,6 +61,7 @@ class DefaultUpdateController internal constructor(
     private var ignoreWriteJob: Job? = null
     private var activeSessionId: Int? = null
     private var activeInstallManifest: UpdateManifest? = null
+    private var installRecoveryJob: Job? = null
     private val cleanupJob: Job = scope.launch(Dispatchers.IO) { performStartupCleanup() }
 
     private fun prefs() = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -142,13 +143,35 @@ class DefaultUpdateController internal constructor(
     override fun onInstallPermissionResult() {
         synchronized(lock) {
             val current = _state.value as? UpdateState.NeedsInstallPermission ?: return
-            if (workTask?.job?.isActive == true || activeSessionId != null || !context.packageManager.canRequestPackageInstalls()) return
+            if (workTask?.job?.isActive == true || activeSessionId != null || !canInstallUnknownApps()) return
             workTask = launchWorkTask { task -> stageAndInstall(current.manifest, task, allowDownload = false) }
         }
     }
 
+    private fun canInstallUnknownApps(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+
     override fun onConfirmIntentLaunched() {
-        synchronized(lock) { (_state.value as? UpdateState.ConfirmInstall)?.let { _state.value = UpdateState.Installing(it.manifest) } }
+        val (sid, manifest) = synchronized(lock) {
+            val current = _state.value as? UpdateState.ConfirmInstall ?: return
+            _state.value = UpdateState.Installing(current.manifest)
+            activeSessionId to current.manifest
+        }
+        if (sid != null) {
+            installRecoveryJob?.cancel()
+            installRecoveryJob = scope.launch(Dispatchers.IO) {
+                kotlinx.coroutines.delay(INSTALLING_RECOVERY_CHECK_DELAY_MS)
+                val info = runCatching { context.packageManager.packageInstaller.getSessionInfo(sid) }.getOrNull()
+                if (info == null) {
+                    synchronized(lock) {
+                        if (activeSessionId == sid && (_state.value as? UpdateState.Installing)?.manifest == manifest) {
+                            clearActiveSessionLocked()
+                            _state.value = UpdateState.Idle
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun onConfirmIntentLaunchFailed() {
@@ -225,7 +248,7 @@ class DefaultUpdateController internal constructor(
             finishWorkWithState(task, UpdateState.Failed(manifest, if (allowDownload) UpdateFailure.Download else UpdateFailure.Verification))
             return
         }
-        if (!context.packageManager.canRequestPackageInstalls()) {
+        if (!canInstallUnknownApps()) {
             finishWorkWithState(task, UpdateState.NeedsInstallPermission(manifest))
             return
         }
@@ -334,25 +357,35 @@ class DefaultUpdateController internal constructor(
     private fun abandonSessionBestEffort(sessionId: Int) =
         try { context.packageManager.packageInstaller.abandonSession(sessionId) } catch (_: SecurityException) {}
 
-    private fun clearActiveSessionLocked(): Int? = activeSessionId.also { activeSessionId = null; activeInstallManifest = null }
+    private fun clearActiveSessionLocked(): Int? = activeSessionId.also {
+        activeSessionId = null
+        activeInstallManifest = null
+        installRecoveryJob?.cancel()
+        installRecoveryJob = null
+    }
 
     private fun isNewerCompatible(manifest: UpdateManifest): Boolean =
         manifest.versionCode > BuildConfig.VERSION_CODE && Build.VERSION.SDK_INT >= manifest.minSdk
 
     private fun performStartupCleanup() {
-        updatesDir.takeIf { it.isDirectory }?.listFiles().orEmpty().forEach { file ->
-            val staleApk = file.name.endsWith(".apk") && (file.name.removeSuffix(".apk").toIntOrNull()?.let { it <= BuildConfig.VERSION_CODE } == true)
-            if (file.name.endsWith(".part") || staleApk) file.delete()
+        runCatching {
+            updatesDir.takeIf { it.isDirectory }?.listFiles().orEmpty().forEach { file ->
+                val staleApk = file.name.endsWith(".apk") && (file.name.removeSuffix(".apk").toIntOrNull()?.let { it <= BuildConfig.VERSION_CODE } == true)
+                if (file.name.endsWith(".part") || staleApk) file.delete()
+            }
         }
-        context.packageManager.packageInstaller.mySessions
-            .filter { Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !it.isSealed }
-            .forEach { abandonSessionBestEffort(it.sessionId) }
+        runCatching {
+            context.packageManager.packageInstaller.mySessions
+                .filter { Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !it.isSealed }
+                .forEach { abandonSessionBestEffort(it.sessionId) }
+        }
     }
 
     companion object {
         internal const val PREFS_NAME: String = "hipda_next_update"
         internal const val AUTO_CHECK_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L
         internal const val UPDATES_DIR_NAME: String = "updates"
+        private const val INSTALLING_RECOVERY_CHECK_DELAY_MS: Long = 90_000L
         private const val KEY_LAST_AUTO_CHECK_AT_MS: String = "last_auto_check_at_ms"
         private const val KEY_IGNORED_VERSION_CODE: String = "ignored_version_code"
         private const val INVALID_SESSION_ID: Int = -1

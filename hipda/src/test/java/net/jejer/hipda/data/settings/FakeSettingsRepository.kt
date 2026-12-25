@@ -46,6 +46,15 @@ open class FakeSettingsRepository(
     override suspend fun setNavBarTinted(enabled: Boolean) =
         state.update { it.copy(navBarTinted = enabled) }
 
+    override suspend fun setEInkModeEnabled(enabled: Boolean) =
+        state.update { it.copy(eInkModeEnabled = enabled) }
+
+    override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
+        state.update { it.copy(screenOrientation = mode) }
+
+    override suspend fun setLandscapeCompactThreePane(enabled: Boolean) =
+        state.update { it.copy(landscapeCompactThreePane = enabled) }
+
     override suspend fun setThreadListLayout(layout: ThreadListLayout) =
         state.update { it.copy(threadListLayout = layout) }
 
@@ -55,17 +64,75 @@ open class FakeSettingsRepository(
     override suspend fun setThreadListZebra(enabled: Boolean) =
         state.update { it.copy(threadListZebra = enabled) }
 
+    override suspend fun setShowAvatars(enabled: Boolean) =
+        state.update { it.copy(showAvatars = enabled) }
+
     override suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) =
         state.update { it.copy(blacklistDisplayMode = mode) }
 
     override suspend fun setFontStep(step: Int) =
-        state.update { it.copy(fontStep = step) }
+        state.update {
+            val sp = AppSettings.migrateLegacyFontStepToSp(step)
+            it.copy(fontStep = step, titleFontSizeSp = sp, bodyFontSizeSp = sp)
+        }
+
+    override suspend fun setTitleFontSizeSp(sizeSp: Int) =
+        state.update {
+            it.copy(titleFontSizeSp = sizeSp.coerceIn(AppSettings.MIN_TITLE_FONT_SIZE_SP, AppSettings.MAX_TITLE_FONT_SIZE_SP))
+        }
+
+    override suspend fun setBodyFontSizeSp(sizeSp: Int) =
+        state.update {
+            it.copy(bodyFontSizeSp = sizeSp.coerceIn(AppSettings.MIN_BODY_FONT_SIZE_SP, AppSettings.MAX_BODY_FONT_SIZE_SP))
+        }
+
+    override suspend fun setLinkTitleBodyFontSize(linked: Boolean) =
+        state.update { it.copy(linkTitleBodyFontSize = linked) }
 
     override suspend fun setLineSpacing(lineSpacing: LineSpacing) =
-        state.update { it.copy(lineSpacing = lineSpacing) }
+        state.update {
+            it.copy(
+                lineSpacing = lineSpacing,
+                lineHeightMultiplier = AppSettings.migrateLegacyLineSpacing(lineSpacing),
+            )
+        }
+
+    override suspend fun setLineHeightMultiplier(multiplier: Float) =
+        state.update { it.copy(lineHeightMultiplier = AppSettings.snapLineHeightMultiplier(multiplier)) }
+
+    override suspend fun resetTypographyDefaults() =
+        state.update {
+            it.copy(
+                fontStep = AppSettings.DEFAULT_FONT_STEP,
+                titleFontSizeSp = AppSettings.DEFAULT_TITLE_FONT_SIZE_SP,
+                bodyFontSizeSp = AppSettings.DEFAULT_BODY_FONT_SIZE_SP,
+                linkTitleBodyFontSize = true,
+                lineSpacing = LineSpacing.STANDARD,
+                lineHeightMultiplier = AppSettings.DEFAULT_LINE_HEIGHT_MULTIPLIER,
+                readingFontId = AppSettings.READING_FONT_SYSTEM_DEFAULT,
+            )
+        }
 
     override suspend fun setReadingFontId(fontId: String) =
         state.update { it.copy(readingFontId = fontId.trim().ifEmpty { AppSettings.READING_FONT_SYSTEM_DEFAULT }) }
+
+    override suspend fun setForumListPreviewExpanded(expanded: Boolean) =
+        state.update { it.copy(forumListPreviewExpanded = expanded) }
+
+    override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) =
+        state.update { it.copy(autoHideTopBarOnScroll = enabled) }
+
+    override suspend fun setFloatingPagingEnabled(enabled: Boolean) =
+        state.update { it.copy(floatingPagingEnabled = enabled) }
+
+    override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) =
+        state.update { it.copy(volumeKeyPagingEnabled = enabled) }
+
+    override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) =
+        state.update { it.copy(threadLongPressAction = action) }
+
+    override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) =
+        state.update { it.copy(hapticFeedbackLevel = level) }
 
     override suspend fun setSwipeBackEnabled(enabled: Boolean) =
         state.update { it.copy(swipeBackEnabled = enabled) }
@@ -139,6 +206,12 @@ open class FakeSettingsRepository(
 
     override suspend fun setThreadPrefetchEnabled(enabled: Boolean) =
         state.update { it.copy(threadPrefetchEnabled = enabled) }
+
+    override suspend fun setOpenLinksInApp(enabled: Boolean) =
+        state.update { it.copy(openLinksInApp = enabled) }
+
+    override suspend fun setVideoCardEnabled(enabled: Boolean) =
+        state.update { it.copy(videoCardEnabled = enabled) }
 
     override suspend fun setImageCacheLimitMb(limitMb: Int) =
         state.update { it.copy(imageCacheLimitMb = limitMb) }

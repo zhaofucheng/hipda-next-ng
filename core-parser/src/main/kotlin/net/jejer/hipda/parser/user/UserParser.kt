@@ -1,5 +1,8 @@
 package net.jejer.hipda.parser.user
 
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import net.jejer.hipda.parser.common.DiscuzCommonParser
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
@@ -76,9 +79,12 @@ object UserParser {
         for (anchor in doc.select("ul.commonlist a")) {
             val spaceUrl = anchor.attr("href")
             if (spaceUrl.contains("space.php")) {
-                val username = DiscuzUrlHelper.extractQueryParam(spaceUrl, "username")
-                if (!username.isNullOrEmpty()) {
-                    usernames.add(username)
+                val rawUsername = DiscuzUrlHelper.extractQueryParam(spaceUrl, "username")
+                val decoded = rawUsername?.let(::decodeDiscuzUsernameParam)
+                    ?.let(DiscuzTextDecoder::decodeDoubleEscapedEntities)
+                    ?.trim()
+                if (!decoded.isNullOrEmpty()) {
+                    usernames.add(decoded)
                 }
             }
         }
@@ -95,5 +101,47 @@ object UserParser {
             usernames = usernames.toList(),
             isEmptyConfirmed = false,
         )
+    }
+
+    private fun decodeDiscuzUsernameParam(raw: String): String {
+        if (!raw.contains('%') && !raw.contains('+')) return raw
+        val bytes = ByteArray(raw.length)
+        var outIdx = 0
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            when {
+                ch == '+' -> {
+                    bytes[outIdx++] = ' '.code.toByte()
+                    i++
+                }
+                ch == '%' && i + 2 < raw.length -> {
+                    val hi = raw[i + 1].digitToIntOrNull(16)
+                    val lo = raw[i + 2].digitToIntOrNull(16)
+                    if (hi != null && lo != null) {
+                        bytes[outIdx++] = ((hi shl 4) or lo).toByte()
+                        i += 3
+                    } else {
+                        bytes[outIdx++] = ch.code.toByte()
+                        i++
+                    }
+                }
+                ch.code < 0x80 -> {
+                    bytes[outIdx++] = ch.code.toByte()
+                    i++
+                }
+                else -> {
+                    return runCatching {
+                        java.net.URLDecoder.decode(raw, "GB18030")
+                    }.getOrDefault(raw)
+                }
+            }
+        }
+        val slice = bytes.copyOf(outIdx)
+        val utf8Decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return runCatching { utf8Decoder.decode(ByteBuffer.wrap(slice)).toString() }
+            .getOrElse { String(slice, Charset.forName("GB18030")) }
     }
 }

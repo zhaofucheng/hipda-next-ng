@@ -449,11 +449,12 @@ fun MultiPaneReadingContainer(
     val fullScreenToggle = remember(paneLayout.hasDetailPane, branchAppState.isFullScreenReading, hostViewModel) {
         if (paneLayout.hasDetailPane) FullScreenToggle(branchAppState.isFullScreenReading, hostViewModel::toggleFullScreenReading) else null
     }
-    val rootDetailChrome = remember(paneLayout.hasDetailPane, fullScreenToggle, suppressDetailBottomGlass) {
-        DetailChromeSpec(!paneLayout.hasDetailPane, fullScreenToggle, suppressBottomGlass = suppressDetailBottomGlass)
+    val showDetailTypography = true
+    val rootDetailChrome = remember(paneLayout.hasDetailPane, fullScreenToggle, suppressDetailBottomGlass, showDetailTypography) {
+        DetailChromeSpec(!paneLayout.hasDetailPane, fullScreenToggle, suppressBottomGlass = suppressDetailBottomGlass, showTypographyAction = showDetailTypography)
     }
-    val drilldownDetailChrome = remember(fullScreenToggle, suppressDetailBottomGlass) {
-        DetailChromeSpec(showBack = true, fullScreenState = fullScreenToggle, suppressBottomGlass = suppressDetailBottomGlass)
+    val drilldownDetailChrome = remember(fullScreenToggle, suppressDetailBottomGlass, showDetailTypography) {
+        DetailChromeSpec(showBack = true, fullScreenState = fullScreenToggle, suppressBottomGlass = suppressDetailBottomGlass, showTypographyAction = showDetailTypography)
     }
 
     val listPaneTitle = stringResource(R.string.shell_pane_list_title)

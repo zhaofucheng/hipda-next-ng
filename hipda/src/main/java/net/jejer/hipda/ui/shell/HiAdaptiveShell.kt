@@ -145,6 +145,7 @@ private data class ShellContentScopeImpl(
 fun currentShellPaneLayout(
     leftCollapsedPref: Boolean,
     hasDetailContent: Boolean,
+    preferLandscapeCompactThreePane: Boolean = false,
 ): ShellPaneLayout {
     val windowDpSize = LocalWindowInfo.current.containerDpSize
     val windowPosture = currentWindowAdaptiveInfoV2().windowPosture
@@ -158,12 +159,20 @@ fun currentShellPaneLayout(
             )
         }
     }
+    val layoutDirection = LocalLayoutDirection.current
+    val horizontalSafeInsetDp = if (hingeBoundsDp == null) {
+        val insets = WindowInsets.hiHorizontalSafeInsets
+        with(density) { (insets.getLeft(this, layoutDirection) + insets.getRight(this, layoutDirection)).toDp().value }
+    } else {
+        0f
+    }
     return calculateShellPaneLayout(
-        widthDp = windowDpSize.width.value,
+        widthDp = (windowDpSize.width.value - horizontalSafeInsetDp).coerceAtLeast(0f),
         heightDp = windowDpSize.height.value,
         hingeBoundsDp = hingeBoundsDp,
         leftCollapsedPref = leftCollapsedPref,
         hasDetailContent = hasDetailContent,
+        preferLandscapeCompactThreePane = preferLandscapeCompactThreePane,
     )
 }
 
@@ -191,6 +200,7 @@ fun HiAdaptiveShell(
     hasDetailContent: Boolean = false,
     hideBottomNavigation: Boolean = false,
     allowNarrowModalSidebar: Boolean = false,
+    preferLandscapeCompactThreePane: Boolean = false,
     isSecondaryPage: Boolean = hideBottomNavigation,
     hasOtherOverlay: Boolean = false,
     messagesUnreadCount: Int = 0,
@@ -215,6 +225,7 @@ fun HiAdaptiveShell(
     val paneLayout = currentShellPaneLayout(
         leftCollapsedPref = effectiveCollapsedPref,
         hasDetailContent = hasDetailContent,
+        preferLandscapeCompactThreePane = preferLandscapeCompactThreePane,
     )
     val mode = paneLayout.navigationMode
     val isSidebar = paneLayout.isSidebar
@@ -229,7 +240,7 @@ fun HiAdaptiveShell(
 
     var isModalDrawerOpen by rememberSaveable { mutableStateOf(false) }
     var mineGroupOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val mineGroupExpanded = mineGroupOverride ?: (heightDp >= SHELL_MINE_GROUP_AUTO_EXPAND_HEIGHT_DP)
+    val mineGroupExpanded = mineGroupOverride ?: false
     val canShowModalSidebar = canShowModalSidebar(paneLayout, selected, allowNarrowModalSidebar, isFullScreen, hideBottomNavigation)
     val modalDrawerVisible = isModalDrawerOpen && canShowModalSidebar
     val swipeOpenEnabled = isSidebarModalSwipeOpenEnabled(canShowModalSidebar, isModalDrawerOpen, isSecondaryPage, hasOtherOverlay)
@@ -319,9 +330,9 @@ fun HiAdaptiveShell(
     val animatedSidebarWidthDp by animateDpAsState(
         targetValue = targetSidebarWidthDp,
         animationSpec = if (targetSidebarWidthDp == 0.dp) {
-            HiMotion.exit(HiMotion.spatialSlow())
+            HiMotion.exit(HiMotion.spatialDefault())
         } else {
-            HiMotion.spatialSlow()
+            HiMotion.spatialDefault()
         },
         label = "HiAdaptiveShellSidebarWidth",
     )
@@ -408,8 +419,8 @@ fun HiAdaptiveShell(
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         (
-                            hiFadeIn(animationSpec = HiMotion.effectsDefault()) togetherWith
-                                hiFadeOut(animationSpec = HiMotion.exit(HiMotion.effectsDefault()))
+                            hiFadeIn(animationSpec = HiMotion.effectsFast()) togetherWith
+                                hiFadeOut(animationSpec = HiMotion.exit(HiMotion.effectsFast()))
                             ).using(null)
                     },
                     label = "HiAdaptiveShellContent",

@@ -83,6 +83,42 @@ fun MessagesListScreen(
     val effectiveNotifyListState = if (isSidebar) listState else notifyOnlyListState
     val activeListState = if (activeEntry == ShellSidebarEntry.Notify) effectiveNotifyListState else listState
     val activeHasItems = if (activeEntry == ShellSidebarEntry.Notify) uiState.notify.entries.isNotEmpty() else uiState.sms.items.isNotEmpty()
+
+    // 修复：进入提醒/短消息页存在未读（含异步加载完成）或刷新后顶部插入新未读时，自动滚回最顶 (0, 0)
+    val firstNotifyKey = uiState.notify.entries.firstOrNull()?.key
+    val hasTopUnreadNotify = uiState.notifyUnreadCount > 0 || uiState.notify.entries.firstOrNull()?.isRead == false
+    val hasTopUnreadSms = uiState.smsUnreadCount > 0 || uiState.sms.items.firstOrNull()?.isNew == true
+    var didAutoScrollNotifyForVisit by remember(activeEntry) { mutableStateOf(false) }
+    var didAutoScrollSmsForVisit by remember(activeEntry) { mutableStateOf(false) }
+    var lastTopNotifyKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeEntry, hasTopUnreadNotify, uiState.notify.isLoading, uiState.notify.entries.size) {
+        if (activeEntry == ShellSidebarEntry.Notify && !didAutoScrollNotifyForVisit && hasTopUnreadNotify && !uiState.notify.isLoading) {
+            effectiveNotifyListState.scrollToItem(0, 0)
+            didAutoScrollNotifyForVisit = true
+        }
+    }
+    LaunchedEffect(activeEntry, hasTopUnreadSms, uiState.sms.isLoading, uiState.sms.items.size) {
+        if (activeEntry == ShellSidebarEntry.Sms && !didAutoScrollSmsForVisit && hasTopUnreadSms && !uiState.sms.isLoading) {
+            listState.scrollToItem(0, 0)
+            didAutoScrollSmsForVisit = true
+        }
+    }
+    LaunchedEffect(activeEntry, firstNotifyKey) {
+        val prev = lastTopNotifyKey
+        lastTopNotifyKey = firstNotifyKey
+        if (activeEntry == ShellSidebarEntry.Notify && firstNotifyKey != null && firstNotifyKey != prev && uiState.notify.entries.firstOrNull()?.isRead == false) {
+            effectiveNotifyListState.scrollToItem(0, 0)
+        }
+    }
+    val firstSmsKey = uiState.sms.items.firstOrNull()?.let { "${it.uid}:${it.time}:${it.isNew}" }
+    var lastTopSmsKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeEntry, firstSmsKey) {
+        val prev = lastTopSmsKey
+        lastTopSmsKey = firstSmsKey
+        if (activeEntry == ShellSidebarEntry.Sms && firstSmsKey != null && firstSmsKey != prev && uiState.sms.items.firstOrNull()?.isNew == true) {
+            listState.scrollToItem(0, 0)
+        }
+    }
     val isScrolled by remember(activeListState, activeHasItems) {
         derivedStateOf { activeHasItems && (activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 0) }
     }
@@ -115,7 +151,8 @@ fun MessagesListScreen(
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val compact = maxWidth < FORUM_COMPACT_ROW_WIDTH_THRESHOLD
-            val dividerStartIndent = if (compact) 16.dp else 68.dp
+            val showAvatars = HiTheme.state.showAvatars
+            val dividerStartIndent = if (compact || !showAvatars) 16.dp else 68.dp
             MessagePaneStateBox(
                 isEmpty, isLoading, hasLoadedOnce, error, uiState.challengeState, chFailure, emptyMsg, listBottomPadding,
                 { viewModel.refresh(target, it, forceFullLoad = true) }, onOpenLogin, skeleton = { MessagesListSkeleton(compact, listBottomPadding) },
@@ -219,7 +256,7 @@ fun MessagesListScreen(
             if (isSidebar) renderTab(activeEntry)
             else AnimatedContent(
                 targetState = activeEntry, modifier = Modifier.fillMaxSize(), label = "MessagesTabContent",
-                transitionSpec = { (hiFadeIn(HiMotion.effectsDefault()) togetherWith hiFadeOut(HiMotion.exit(HiMotion.effectsDefault()))).using(null) },
+                transitionSpec = { (hiFadeIn(HiMotion.effectsFast()) togetherWith hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))).using(null) },
             ) { renderTab(it) }
         }
     }
@@ -334,10 +371,11 @@ private fun SmsConversationRow(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!compact) MessageAvatar(item.avatarUrl, item.author, 40.dp, onClick = avatarClick)
+            val showAvatars = themeState.showAvatars
+            if (!compact && showAvatars) MessageAvatar(item.avatarUrl, item.author, 40.dp, onClick = avatarClick)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (compact) MessageAvatar(item.avatarUrl, item.author, 20.dp, onClick = avatarClick)
+                    if (compact && showAvatars) MessageAvatar(item.avatarUrl, item.author, 20.dp, onClick = avatarClick)
                     Text(item.author, style = authorStyle, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (isClearing) {
                         HiLoadingSpinner(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -408,7 +446,8 @@ private fun NotifyEntryRow(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top,
         ) {
-            if (!compact) NotifyAvatar(item, 40.dp, onClick = avatarClick)
+            val showAvatars = themeState.showAvatars
+            if (!compact && showAvatars) NotifyAvatar(item, 40.dp, onClick = avatarClick)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -457,7 +496,7 @@ private fun NotifyEntryRow(
                 val timeText = remember(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) { formatThreadTime(item.time.orEmpty(), referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) }
                 if (compact || authorText.isNotEmpty() || timeText.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (compact) NotifyAvatar(item, 20.dp, onClick = avatarClick)
+                        if (compact && showAvatars) NotifyAvatar(item, 20.dp, onClick = avatarClick)
                         if (authorText.isNotEmpty()) Text(authorText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         else Spacer(Modifier.weight(1f))
                         if (timeText.isNotEmpty()) {
@@ -522,13 +561,14 @@ internal fun MessageAvatar(
 
 @Composable
 internal fun MessagesListSkeleton(compact: Boolean, contentPadding: PaddingValues) {
+    val showAvatars = HiTheme.state.showAvatars
     Column(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         repeat(6) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!compact) HiSkeletonBlock(40.dp, 40.dp, HiShapeTokens.Full)
+                if (!compact && showAvatars) HiSkeletonBlock(40.dp, 40.dp, HiShapeTokens.Full)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (compact) HiSkeletonBlock(20.dp, 20.dp, HiShapeTokens.Full)
+                        if (compact && showAvatars) HiSkeletonBlock(20.dp, 20.dp, HiShapeTokens.Full)
                         HiSkeletonBlock(120.dp, 16.dp)
                     }
                     HiSkeletonBlock(Dp.Unspecified, 14.dp, modifier = Modifier.fillMaxWidth(0.88f))

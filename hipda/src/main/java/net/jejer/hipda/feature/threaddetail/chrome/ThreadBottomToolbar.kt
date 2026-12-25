@@ -52,6 +52,7 @@ import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassRegion
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
@@ -178,6 +179,7 @@ fun ThreadBottomToolbar(
     val safeTotalFloors = totalFloors.coerceAtLeast(1)
     val isMultiPage = safeLastPage > 1
     var toolbarHasFocus by remember { mutableStateOf(false) }
+    val haptics = rememberHiHaptics()
     val focusManager = LocalFocusManager.current
     val isFullyHidden by remember(scrollController) { derivedStateOf { scrollController?.isFullyHidden == true } }
     LaunchedEffect(isFullyHidden) { if (isFullyHidden && toolbarHasFocus) focusManager.clearFocus() }
@@ -185,6 +187,7 @@ fun ThreadBottomToolbar(
 
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
+    val eInkMode = themeState.eInkMode
     val darkTheme = themeState.darkTheme
     val replyLabel = stringResource(R.string.thread_detail_toolbar_reply)
     val firstFloorDesc = stringResource(R.string.thread_detail_jump_first_floor)
@@ -195,9 +198,15 @@ fun ThreadBottomToolbar(
         remember(style) { style.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium) }
     }
 
-    val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.90f else 0.84f) else Color.White.copy(alpha = 0.86f)
-    val pillBorder = hiFloatingBorderColor(cs, themeState)
-    val pillDividerColor = cs.outlineVariant.copy(alpha = if (themeState.pureBlack) 0.70f else if (darkTheme) 0.58f else 0.50f)
+    val pillBg = when {
+        eInkMode -> net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
+        darkTheme -> cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.90f else 0.84f)
+        else -> Color.White.copy(alpha = 0.86f)
+    }
+    val pillBorder = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState)
+    val pillBorderWidth = if (eInkMode) 1.dp else 0.75.dp
+    val pillShadow = if (eInkMode) 0.dp else 4.dp
+    val pillDividerColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.SubtleDivider else cs.outlineVariant.copy(alpha = if (themeState.pureBlack) 0.70f else if (darkTheme) 0.58f else 0.50f)
 
     Box(modifier = modifier.fillMaxSize()) {
         if (isJumpBarExpanded) {
@@ -306,7 +315,10 @@ fun ThreadBottomToolbar(
                                                     .size(width = 40.dp, height = ThreadBottomToolbarHeight)
                                                     .hiPressScale(topInteraction)
                                                     .clip(CircleShape)
-                                                    .clickable(topInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtTop, role = Role.Button, onClick = onJumpToFirstFloor),
+                                                    .clickable(topInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtTop, role = Role.Button) {
+                                                        haptics.tap()
+                                                        onJumpToFirstFloor()
+                                                    },
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
@@ -330,6 +342,7 @@ fun ThreadBottomToolbar(
                                                         if (isMultiPage) {
                                                             Modifier
                                                                 .clickable(pageInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) {
+                                                                    haptics.tap()
                                                                     onExpandedChange(true)
                                                                 }
                                                                 .semantics(mergeDescendants = true) { contentDescription = pageCapsuleDesc }
@@ -358,7 +371,10 @@ fun ThreadBottomToolbar(
                                                     .size(width = 40.dp, height = ThreadBottomToolbarHeight)
                                                     .hiPressScale(bottomInteraction)
                                                     .clip(CircleShape)
-                                                    .clickable(bottomInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtBottom, role = Role.Button, onClick = onJumpToLatestReply),
+                                                    .clickable(bottomInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtBottom, role = Role.Button) {
+                                                        haptics.tap()
+                                                        onJumpToLatestReply()
+                                                    },
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
@@ -376,12 +392,15 @@ fun ThreadBottomToolbar(
                                     Box(
                                         modifier = Modifier
                                             .size(ThreadBottomToolbarHeight)
-                                            .shadow(elevation = 4.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
+                                            .then(if (pillShadow > 0.dp) Modifier.shadow(elevation = pillShadow, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f)) else Modifier)
                                             .hiPressScale(replyInteraction)
                                             .clip(CircleShape)
                                             .background(pillBg, CircleShape)
-                                            .border(0.75.dp, pillBorder, CircleShape)
-                                            .clickable(replyInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button, onClick = onReplyClick),
+                                            .border(pillBorderWidth, pillBorder, CircleShape)
+                                            .clickable(replyInteraction, LocalIndication.current, enabled = !isFullyHidden, role = Role.Button) {
+                                                haptics.tap()
+                                                onReplyClick()
+                                            },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(

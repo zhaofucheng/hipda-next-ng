@@ -204,10 +204,13 @@ fun ImageViewerOverlay(
         val sizeAnim = remember(args) { ComposeAnimatable(startRect.size, Size.VectorConverter) }
         val scrimAlphaAnim = remember(args) { ComposeAnimatable(if (reducedMotion) 1f else 0f) }
         val contentAlphaAnim = remember(args) { ComposeAnimatable(if (reducedMotion || initialWindowBounds != null) 1f else 0f) }
+        val rotXAnim = remember(args) { ComposeAnimatable(0f) }
+        val rotZAnim = remember(args) { ComposeAnimatable(0f) }
         var transitionJob by remember(args) { mutableStateOf<Job?>(null) }
 
-        suspend fun snapTransition(center: Offset, size: Size, scrim: Float, alpha: Float = 1f) {
+        suspend fun snapTransition(center: Offset, size: Size, scrim: Float, alpha: Float = 1f, rx: Float = 0f, rz: Float = 0f) {
             centerAnim.snapTo(center); sizeAnim.snapTo(size); scrimAlphaAnim.snapTo(scrim); contentAlphaAnim.snapTo(alpha)
+            rotXAnim.snapTo(rx); rotZAnim.snapTo(rz)
         }
 
         fun launchSpatialEnter(target: Rect) {
@@ -259,7 +262,9 @@ fun ImageViewerOverlay(
 
             val page = pagerState.currentPage
             val rest = restRectForPage(page)
-            val exitBoundsWindow = latestResolveBounds(page)
+            val isUpwardPokerFlick = prevPhase == ViewerTransitionPhase.Dragging &&
+                isUpwardPokerFlickDismiss(capturedOffset.y, releaseVelocity.y, dismissDistPx, dismissVelPx)
+            val exitBoundsWindow = if (isUpwardPokerFlick) null else latestResolveBounds(page)
             val localTarget = exitBoundsWindow?.let(::toLocalRect)
 
             transitionJob = motionScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -268,10 +273,34 @@ fun ImageViewerOverlay(
                         rest.center + activeZoomPan, Size(rest.width * activeZoomScale, rest.height * activeZoomScale), 1f,
                     )
                     ViewerTransitionPhase.Dragging -> {
-                        val m = computeDragDismissMetrics(capturedOffset.y, maxDragPx)
-                        snapTransition(capturedRect.center + capturedOffset, Size(capturedRect.width * m.scale, capturedRect.height * m.scale), m.scrimAlpha)
+                        val m = computeDragDismissMetrics(capturedOffset, maxDragPx, latestReducedMotion)
+                        snapTransition(
+                            capturedRect.center + capturedOffset,
+                            Size(capturedRect.width * m.scale, capturedRect.height * m.scale),
+                            m.scrimAlpha,
+                            1f,
+                            m.rotationX,
+                            m.rotationZ,
+                        )
                     }
                     else -> Unit
+                }
+                if (isUpwardPokerFlick && !latestReducedMotion) {
+                    val flyTargetCenter = Offset(
+                        x = centerAnim.value.x + (releaseVelocity.x * 0.14f).coerceIn(-viewportSize.width * 0.45f, viewportSize.width * 0.45f),
+                        y = -capturedRect.height * 0.65f,
+                    )
+                    val flyTiltZ = (rotZAnim.value + (releaseVelocity.x / 240f)).coerceIn(-18f, 18f)
+                    listOf(
+                        launch { centerAnim.animateTo(flyTargetCenter, HiMotion.exit(HiMotion.spatialDefault()), releaseVelocity) },
+                        launch { rotXAnim.animateTo(18f, HiMotion.exit(HiMotion.spatialDefault())) },
+                        launch { rotZAnim.animateTo(flyTiltZ, HiMotion.exit(HiMotion.spatialDefault())) },
+                        launch { contentAlphaAnim.animateTo(0f, HiMotion.exit(HiMotion.effectsDefault())) },
+                        launch { scrimAlphaAnim.animateTo(0f, HiMotion.exit(HiMotion.effectsDefault())) },
+                    ).joinAll()
+                    withFrameNanos { }
+                    latestOnDismiss()
+                    return@launch
                 }
                 val fallbackSize = Size(
                     minOf(sizeAnim.value.width, rest.width * ImageViewerMotionSpec.FALLBACK_EXIT_SCALE),
@@ -310,13 +339,27 @@ fun ImageViewerOverlay(
             if (longPressMenuOpen) longPressMenuOpen = false else triggerDismiss()
         }
 
-        val liveDrag = if (phase == ViewerTransitionPhase.Dragging) computeDragDismissMetrics(dragOffset.y, maxDragPx) else null
+        val liveDrag = if (phase == ViewerTransitionPhase.Dragging) computeDragDismissMetrics(dragOffset, maxDragPx, reducedMotion) else null
         Box(Modifier.fillMaxSize().background(ImageViewerPalette.ScrimColor.copy(alpha = (liveDrag?.scrimAlpha ?: scrimAlphaAnim.value).coerceIn(0f, 1f))))
 
         val transitionFrame = if (liveDrag != null) {
-            ActiveTransitionFrame(true, dragRestRect.center + dragOffset, Size(dragRestRect.width * liveDrag.scale, dragRestRect.height * liveDrag.scale), 1f)
+            ActiveTransitionFrame(
+                active = true,
+                center = dragRestRect.center + dragOffset,
+                size = Size(dragRestRect.width * liveDrag.scale, dragRestRect.height * liveDrag.scale),
+                contentAlpha = 1f,
+                rotationX = liveDrag.rotationX,
+                rotationZ = liveDrag.rotationZ,
+            )
         } else {
-            ActiveTransitionFrame(phase != ViewerTransitionPhase.Settled, centerAnim.value, sizeAnim.value, contentAlphaAnim.value)
+            ActiveTransitionFrame(
+                active = phase != ViewerTransitionPhase.Settled,
+                center = centerAnim.value,
+                size = sizeAnim.value,
+                contentAlpha = contentAlphaAnim.value,
+                rotationX = rotXAnim.value,
+                rotationZ = rotZAnim.value,
+            )
         }
 
         val currentPage = pagerState.currentPage
@@ -419,16 +462,18 @@ fun ImageViewerOverlay(
                     if (shouldDismissOnRelease(offset.y, velocity.y, dismissDistPx, dismissVelPx)) {
                         triggerDismiss(velocity)
                     } else {
-                        val rest = dragRestRect; val m = computeDragDismissMetrics(offset.y, maxDragPx)
+                        val rest = dragRestRect; val m = computeDragDismissMetrics(offset, maxDragPx, latestReducedMotion)
                         phase = ViewerTransitionPhase.BouncingBack
                         transitionJob = motionScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            snapTransition(rest.center + offset, Size(rest.width * m.scale, rest.height * m.scale), m.scrimAlpha)
+                            snapTransition(rest.center + offset, Size(rest.width * m.scale, rest.height * m.scale), m.scrimAlpha, 1f, m.rotationX, m.rotationZ)
                             if (latestReducedMotion) {
                                 snapTransition(rest.center, rest.size, 1f)
                             } else {
                                 listOf(
                                     launch { centerAnim.animateTo(rest.center, HiMotion.spatialSnap(), velocity) },
                                     launch { sizeAnim.animateTo(rest.size, HiMotion.spatialSnap()) },
+                                    launch { rotXAnim.animateTo(0f, HiMotion.spatialSnap()) },
+                                    launch { rotZAnim.animateTo(0f, HiMotion.spatialSnap()) },
                                     launch { scrimAlphaAnim.animateTo(1f, HiMotion.effectsFast()) },
                                 ).joinAll()
                             }

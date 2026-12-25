@@ -65,6 +65,8 @@ class OkHttpOriginalImageDownloader(
                 val header = ByteArray(MAGIC_HEADER_SIZE)
                 var headerRead = 0
                 var bytesRead = 0L
+                var lastEmittedBytes = 0L
+                var lastEmittedAtMs = System.nanoTime() / 1_000_000L
 
                 body.byteStream().use { input ->
                     FileOutputStream(partFile).use { output ->
@@ -81,7 +83,13 @@ class OkHttpOriginalImageDownloader(
                                 headerRead += copyLen
                             }
                             bytesRead += read
-                            emit(OriginalDownloadState.Downloading(bytesRead, totalBytes, totalBytes?.let { (bytesRead.toFloat() / it).coerceIn(0f, 1f) }))
+                            val nowMs = System.nanoTime() / 1_000_000L
+                            val reachedEnd = totalBytes != null && bytesRead >= totalBytes
+                            if (reachedEnd || bytesRead - lastEmittedBytes >= PROGRESS_EMIT_MIN_BYTES || nowMs - lastEmittedAtMs >= PROGRESS_EMIT_MIN_INTERVAL_MS) {
+                                lastEmittedBytes = bytesRead
+                                lastEmittedAtMs = nowMs
+                                emit(OriginalDownloadState.Downloading(bytesRead, totalBytes, totalBytes?.let { (bytesRead.toFloat() / it).coerceIn(0f, 1f) }))
+                            }
                         }
                     }
                 }
@@ -111,6 +119,8 @@ class OkHttpOriginalImageDownloader(
     companion object {
         private const val CACHE_DIR_NAME = "image_viewer_originals"
         private const val STREAM_BUFFER_BYTES = 4096
+        private const val PROGRESS_EMIT_MIN_BYTES = 65_536L
+        private const val PROGRESS_EMIT_MIN_INTERVAL_MS = 100L
         private const val MAGIC_HEADER_SIZE = 12
     }
 }

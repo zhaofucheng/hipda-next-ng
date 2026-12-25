@@ -65,10 +65,15 @@ fun HiHighlighterTab(
     HiCappedFontScale {
         val interaction = remember { MutableInteractionSource() }
         val cs = MaterialTheme.colorScheme
-        val darkTheme = HiTheme.state.darkTheme
+        val themeState = HiTheme.state
+        val eInkMode = themeState.eInkMode
+        val darkTheme = themeState.darkTheme
+        val reducedMotion = HiTheme.isReducedMotion
         val highlighterColors = remember(cs, darkTheme) { resolveTabHighlighterColors(cs, darkTheme) }
-        val scaleState = animateFloatAsState(if (selected) HI_HIGHLIGHTER_TAB_SELECTED_SCALE else 1f, HiMotion.spatialFast(), label = "HiHighlighterTabScale")
-        val highlightState = animateFloatAsState(if (selected) 1f else 0f, HiMotion.effectsFast(), label = "HiHighlighterTabHighlight")
+        val targetScale = if (selected) HI_HIGHLIGHTER_TAB_SELECTED_SCALE else 1f
+        val targetHighlight = if (selected) 1f else 0f
+        val animatedScale = if (reducedMotion) null else animateFloatAsState(targetScale, HiMotion.spatialFast(), label = "HiHighlighterTabScale")
+        val animatedHighlight = if (reducedMotion) null else animateFloatAsState(targetHighlight, HiMotion.effectsFast(), label = "HiHighlighterTabHighlight")
 
         val tabText: @Composable (Modifier) -> Unit = { textModifier ->
             Text(
@@ -79,14 +84,30 @@ fun HiHighlighterTab(
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = textModifier
-                    .graphicsLayer { val s = scaleState.value; scaleX = s; scaleY = s }
+                    .graphicsLayer {
+                        val s = animatedScale?.value ?: targetScale
+                        scaleX = s
+                        scaleY = s
+                    }
                     .drawWithCache {
                         val overhang = 2.dp.toPx()
                         val brush = Brush.horizontalGradient(highlighterColors, startX = -overhang, endX = size.width + overhang)
                         val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                        val eInkLineHeight = 2.dp.toPx()
                         onDrawBehind {
-                            val alpha = highlightState.value
-                            if (alpha > 0.001f) drawRoundRect(brush, Offset(-overhang, size.height * 0.52f), Size(size.width + overhang * 2f, size.height * 0.42f), radius, alpha = alpha)
+                            val alpha = animatedHighlight?.value ?: targetHighlight
+                            if (alpha > 0.001f) {
+                                if (eInkMode) {
+                                    drawRect(
+                                        color = HiEInkTokens.InkBlack,
+                                        topLeft = Offset(0f, size.height - eInkLineHeight),
+                                        size = Size(size.width, eInkLineHeight),
+                                        alpha = alpha,
+                                    )
+                                } else {
+                                    drawRoundRect(brush, Offset(-overhang, size.height * 0.52f), Size(size.width + overhang * 2f, size.height * 0.42f), radius, alpha = alpha)
+                                }
+                            }
                         }
                     },
             )

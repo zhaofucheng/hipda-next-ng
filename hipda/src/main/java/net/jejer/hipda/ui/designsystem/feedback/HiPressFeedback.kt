@@ -29,11 +29,16 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.invalidatePlacement
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.LocalHiMotionDurationScale
 
@@ -59,10 +64,11 @@ fun hiListItemPressIndication(color: Color = Color.Unspecified): IndicationNodeF
 fun Modifier.hiListItemPress(interactionSource: InteractionSource, color: Color = Color.Unspecified): Modifier =
     indication(interactionSource, hiListItemPressIndication(color))
 
-/** 确认类操作触感封装（Compose UI 1.13.0 使用 [HapticFeedbackType.Confirm]）。 */
+/** 触感反馈封装（[confirm] 用于确认操作；[tap] 用于高频点按控件，自动随全站三档设置路由）。 */
 @Stable
 class HiHaptics internal constructor(private val hapticFeedback: HapticFeedback) {
     fun confirm() = hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
+    fun tap() = hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick)
 }
 
 /** 获取绑定当前 [LocalHapticFeedback] 的 [HiHaptics]。 */
@@ -70,6 +76,51 @@ class HiHaptics internal constructor(private val hapticFeedback: HapticFeedback)
 fun rememberHiHaptics(): HiHaptics {
     val hapticFeedback = LocalHapticFeedback.current
     return remember(hapticFeedback) { HiHaptics(hapticFeedback) }
+}
+
+/**
+ * 切换触感档位时按**新档位**立即试震一次，直接作用于 [View] 以绕过尚未重组的旧 [LocalHapticFeedback] 代理：
+ * - [HapticFeedbackLevel.OFF]：静音；
+ * - [HapticFeedbackLevel.LIGHT]：`CLOCK_TICK`；
+ * - [HapticFeedbackLevel.STANDARD]：API 30+ `CONFIRM`，低版本回退 `VIRTUAL_KEY`。
+ */
+fun performHapticLevelPreview(view: View, level: HapticFeedbackLevel) {
+    when (level) {
+        HapticFeedbackLevel.OFF -> Unit
+        HapticFeedbackLevel.LIGHT -> view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        HapticFeedbackLevel.STANDARD -> {
+            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            view.performHapticFeedback(constant)
+        }
+    }
+}
+
+private object DisabledHapticFeedback : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
+
+/**
+ * 根部统一触感反馈代理：按设置将全站所有 [LocalHapticFeedback] 调用统一路由为「关闭 / 轻柔 / 标准」三档。
+ */
+@Composable
+fun rememberConfiguredHapticFeedback(level: HapticFeedbackLevel): HapticFeedback {
+    val base = LocalHapticFeedback.current
+    val view = LocalView.current
+    return remember(level, base, view) {
+        when (level) {
+            HapticFeedbackLevel.OFF -> DisabledHapticFeedback
+            HapticFeedbackLevel.LIGHT -> object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
+            HapticFeedbackLevel.STANDARD -> base
+        }
+    }
 }
 
 private abstract class HiPressFeedbackNode(

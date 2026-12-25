@@ -1,9 +1,12 @@
 package net.jejer.hipda.feature.threaddetail.body
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -11,8 +14,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -30,12 +39,21 @@ import net.jejer.hipda.feature.common.LocalAttachmentDownloadHandler
 import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.threaddetail.interact.QuoteBlock
+import net.jejer.hipda.feature.threaddetail.media.ExternalShareParser
 import net.jejer.hipda.feature.threaddetail.media.LocalFloorImageIndex
+import net.jejer.hipda.feature.threaddetail.media.LocalVideoCardEnabled
+import net.jejer.hipda.feature.threaddetail.media.ParsedExternalShare
+import net.jejer.hipda.feature.threaddetail.media.ParsedVideoLink
+import net.jejer.hipda.feature.threaddetail.media.PostExternalShareCard
 import net.jejer.hipda.feature.threaddetail.media.PostImageBlock
+import net.jejer.hipda.feature.threaddetail.media.PostVideoCard
+import net.jejer.hipda.feature.threaddetail.media.VideoLinkParser
+import net.jejer.hipda.feature.threaddetail.media.VideoPlatform
 import net.jejer.hipda.feature.threaddetail.media.hasValidGalleryViewerUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.TextFormat
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 
@@ -164,12 +182,58 @@ fun PostBodyRenderer(
             }
         }
     }
+    val videoCardEnabled = LocalVideoCardEnabled.current
+    val mediaExtractions = remember(blocks, videoCardEnabled) {
+        if (!videoCardEnabled) emptyMap()
+        else buildMap {
+            blocks.forEachIndexed { index, block ->
+                if (block is ContentBlock.Text) {
+                    val videoExtraction = extractBlockVideoCards(block.spans)
+                    val inlineVideos = videoExtraction.entries
+                    val inlineVideoUrls = inlineVideos.mapTo(HashSet()) { it.video.originalUrl }
+                    val externalShares = ExternalShareParser.extractFromSpans(block.spans, excludedUrls = inlineVideoUrls)
+                    if (inlineVideos.isNotEmpty() || externalShares.isNotEmpty()) {
+                        put(
+                            index,
+                            BlockMediaExtraction(
+                                videoEntries = inlineVideos,
+                                externalShares = externalShares,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
 
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val blockSpacing = (((HiTheme.typography.lineHeightMultiplier - 1.10f) / 0.50f) * 4f + 6f).coerceIn(6f, 12f).dp
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(blockSpacing)) {
         var validImageIndex = 0
-        for (block in blocks) {
+        blocks.forEachIndexed { blockIndex, block ->
             when (block) {
-                is ContentBlock.Text -> PostTextBlockView(block.spans, resolvedLinkHandler)
+                is ContentBlock.Text -> {
+                    val extraction = mediaExtractions[blockIndex]
+                    if (extraction == null) {
+                        PostTextBlockView(block.spans, resolvedLinkHandler)
+                    } else {
+                        // 始终保留正文原文与可点击/可复制原链接，卡片仅作下方附加快捷入口
+                        PostTextBlockView(block.spans, resolvedLinkHandler)
+                        extraction.videoEntries.forEachIndexed { videoIdx, entry ->
+                            PostVideoCard(
+                                video = entry.video,
+                                slotKey = "$floorPostId:b$blockIndex:v$videoIdx:${entry.video.originalUrl}",
+                                customLabel = entry.customLabel,
+                                onFallbackOpenUrl = resolvedLinkHandler,
+                            )
+                        }
+                        extraction.externalShares.forEach { share ->
+                            PostExternalShareCard(
+                                share = share,
+                                onFallbackOpenUrl = resolvedLinkHandler,
+                            )
+                        }
+                    }
+                }
                 is ContentBlock.Quote -> QuoteBlock(block, onJumpToFloor = onJumpToFloor, onLinkClick = resolvedLinkHandler)
                 is ContentBlock.GoToFloor -> PostGoToFloorBlockView(block, onJumpToFloor)
                 is ContentBlock.Image -> {
@@ -183,6 +247,37 @@ fun PostBodyRenderer(
             }
         }
     }
+}
+
+@Immutable
+internal data class BlockVideoEntry(
+    val video: ParsedVideoLink,
+    val customLabel: String?,
+)
+
+@Immutable
+internal data class BlockVideoExtraction(
+    val entries: List<BlockVideoEntry>,
+)
+
+@Immutable
+private data class BlockMediaExtraction(
+    val videoEntries: List<BlockVideoEntry>,
+    val externalShares: List<ParsedExternalShare>,
+)
+
+internal fun extractBlockVideoCards(spans: List<InlineSpan>): BlockVideoExtraction {
+    val seen = HashSet<String>()
+    val entries = ArrayList<BlockVideoEntry>(1)
+    for (span in spans) {
+        if (span is InlineSpan.Link) {
+            val parsed = VideoLinkParser.parse(span.url)
+            if (parsed != null && seen.add(parsed.originalUrl)) {
+                entries.add(BlockVideoEntry(parsed, span.label))
+            }
+        }
+    }
+    return BlockVideoExtraction(entries = entries)
 }
 
 @Composable
@@ -204,25 +299,69 @@ private fun PostGoToFloorBlockView(
     onJumpToFloor: ((targetPid: String, targetTid: String?) -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
+    val themeState = HiTheme.state
+    val eInkMode = themeState.eInkMode
     val targetPid = goTo.targetPid?.takeIf { it.isNotBlank() }
-    val clickModifier = if (targetPid != null && onJumpToFloor != null) {
-        Modifier.clickable(role = Role.Button) { onJumpToFloor(targetPid, goTo.targetTid) }
-    } else {
-        Modifier
-    }
+    val canJump = targetPid != null && onJumpToFloor != null
     val displayText = if (goTo.floor > 0 && goTo.author.isNotBlank()) {
         stringResource(R.string.thread_detail_floor_title, goTo.floor, goTo.author)
     } else {
         goTo.label
     }
-    Text(
-        displayText,
-        style = MaterialTheme.typography.labelMedium,
-        color = if (targetPid != null && onJumpToFloor != null) cs.primary else cs.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = clickModifier.padding(vertical = 6.dp),
-    )
+    val pillColor = when {
+        eInkMode -> HiEInkTokens.PaperWhite
+        themeState.darkTheme -> cs.primary.copy(alpha = 0.16f)
+        else -> cs.primary.copy(alpha = 0.10f)
+    }
+    val pillBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
+    val fgColor = if (canJump) cs.primary else cs.onSurfaceVariant
+    val pillContent: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = ReplyTargetFloorVectorIcon,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = displayText,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = fgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    if (canJump) {
+        Surface(
+            onClick = { onJumpToFloor(targetPid, goTo.targetTid) },
+            shape = RoundedCornerShape(6.dp),
+            color = pillColor,
+            border = pillBorder,
+            content = pillContent,
+        )
+    } else {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = pillColor,
+            border = pillBorder,
+            content = pillContent,
+        )
+    }
+}
+
+private val ReplyTargetFloorVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("PostBody.ReplyTargetFloor", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(9f, 14f); lineTo(4f, 9f); lineTo(9f, 4f)
+            moveTo(4f, 9f); horizontalLineTo(15f)
+            quadTo(20f, 9f, 20f, 14f); verticalLineTo(19f)
+        }
+    }.build()
 }
 
 @Composable

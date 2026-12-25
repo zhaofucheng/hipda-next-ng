@@ -27,6 +27,7 @@ data class ForumMetadata(
     val fullName: String,
     val shortLabel: String,
     val icon: ImageVector?,
+    val topBarTitle: String = fullName,
 ) {
     /** 圆角首字/短标徽标文本（最多 2 个拉丁字母/数字或 1 个汉字）。 */
     val badgeMonogram: String
@@ -96,8 +97,8 @@ object ForumMetadataRegistry {
     val DefaultFollowedForumIds: List<Int> = listOf(2, 6)
 
     val BuiltInForums: List<ForumMetadata> = listOf(
-        ForumMetadata(fid = 2, fullName = "Discovery", shortLabel = "D", icon = ForumVectorIcons.Compass),
-        ForumMetadata(fid = 6, fullName = "Buy & Sell", shortLabel = "BS", icon = Icons.Rounded.ShoppingCart),
+        ForumMetadata(fid = 2, fullName = "Discovery", shortLabel = "D", icon = ForumVectorIcons.Compass, topBarTitle = "D版"),
+        ForumMetadata(fid = 6, fullName = "Buy & Sell", shortLabel = "BS", icon = Icons.Rounded.ShoppingCart, topBarTitle = "BS"),
         ForumMetadata(fid = 7, fullName = "Geek Talks", shortLabel = "极", icon = ForumVectorIcons.Code),
         ForumMetadata(fid = 59, fullName = "E-INK", shortLabel = "墨", icon = ForumVectorIcons.Book),
         ForumMetadata(fid = 12, fullName = "PalmOS", shortLabel = "P", icon = ForumVectorIcons.Pda),

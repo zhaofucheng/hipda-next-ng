@@ -12,8 +12,13 @@ data class HiThemeConfig(
     val seed: HiThemeSeed,
     val fontSizeStep: HiFontSizeStep,
     val lineHeightPreset: HiLineHeightPreset,
+    val titleFontSizeSp: Int = AppSettings.DEFAULT_TITLE_FONT_SIZE_SP,
+    val bodyFontSizeSp: Int = AppSettings.DEFAULT_BODY_FONT_SIZE_SP,
+    val lineHeightMultiplier: Float = AppSettings.DEFAULT_LINE_HEIGHT_MULTIPLIER,
     val lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     val navBarTinted: Boolean = false,
+    val eInkMode: Boolean = false,
+    val showAvatars: Boolean = true,
     val threadListLayout: HiThreadListLayout,
     val threadListOrder: HiThreadListOrder = HiThreadListOrder.AUTHOR_TOP,
     val threadListZebra: Boolean,
@@ -42,6 +47,9 @@ object HiThemeSettingsAdapter {
                 LineSpacing.STANDARD -> HiLineHeightPreset.STANDARD
                 LineSpacing.LOOSE -> HiLineHeightPreset.RELAXED
             },
+            titleFontSizeSp = settings.titleFontSizeSp,
+            bodyFontSizeSp = settings.bodyFontSizeSp,
+            lineHeightMultiplier = settings.lineHeightMultiplier,
             lightBackground = when (settings.lightBackground) {
                 LightBackground.NG_CLASSIC -> HiLightBackground.NG_CLASSIC
                 LightBackground.STANDARD -> HiLightBackground.STANDARD
@@ -50,6 +58,8 @@ object HiThemeSettingsAdapter {
                 LightBackground.PALE_GREEN -> HiLightBackground.PALE_GREEN
             },
             navBarTinted = settings.navBarTinted,
+            eInkMode = settings.eInkModeEnabled,
+            showAvatars = settings.showAvatars,
             threadListLayout = when (settings.threadListLayout) {
                 ThreadListLayout.STANDARD -> HiThreadListLayout.STANDARD
                 ThreadListLayout.AVATAR -> HiThreadListLayout.AVATAR

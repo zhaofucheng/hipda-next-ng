@@ -33,6 +33,7 @@ class NotifyParserTest {
               <ul class="feed">
                 <li>
                   <div class="f_thread">
+                    <img src="images/default/notice_newpm.gif" />
                     <a href="space.php?uid=11111">Alice</a>、<a href="space.php?uid=11112">Alex</a> 回复了您的帖子
                     <a href="redirect.php?goto=findpost&amp;pid=9001&amp;ptid=8001">普通主题&amp;#128512;</a>
                     <em>2026-11-20 10:00</em>
@@ -110,6 +111,7 @@ class NotifyParserTest {
         val t1 = page.items[1]
         assertEquals(NotifyKind.THREAD, t1.kind)
         assertEquals("关注主题", t1.title)
+        assertFalse(t1.isNew)
         assertEquals("Amy 回复了您关注的主题", t1.info)
 
         // 2: f_quote 双 dd

@@ -107,7 +107,7 @@ class HiShellBoundsGuardTest(
                                         account = HiSidebarAccount(username = "HiPDA"),
                                     ),
                                     expanded = true,
-                                    mineGroupExpanded = heightDp >= SHELL_MINE_GROUP_AUTO_EXPAND_HEIGHT_DP,
+                                    mineGroupExpanded = false,
                                     onToggleSidebar = {},
                                     onToggleMineGroup = {},
                                     onCollapsedMineClick = {},

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Upper crisp soft-white backdrop -->
+    <path
+        android:fillColor="#F7FBFF"
+        android:pathData="M0,0H108V66H0Z" />
+    <!-- Subtle tech circuit traces on upper zone -->
+    <path
+        android:strokeColor="#DCECF9"
+        android:strokeWidth="0.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M14,48H24L28,44H36 M16,56H28L31,59 M22,36H29L33,40 M94,46H84L80,42H73 M92,55H81L77,59 M88,35H80L76,39" />
+    <path
+        android:fillColor="#CFE6F9"
+        android:pathData="M14,48m-1.4,0a1.4,1.4 0,1 1,2.8 0a1.4,1.4 0,1 1,-2.8 0 M22,36m-1.3,0a1.3,1.3 0,1 1,2.6 0a1.3,1.3 0,1 1,-2.6 0 M94,46m-1.4,0a1.4,1.4 0,1 1,2.8 0a1.4,1.4 0,1 1,-2.8 0 M88,35m-1.3,0a1.3,1.3 0,1 1,2.6 0a1.3,1.3 0,1 1,-2.6 0 M16,56m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0 M92,55m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0" />
+    <!-- Lower vibrant sky-to-royal blue band -->
+    <path android:pathData="M0,64H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="64"
+                android:endX="54"
+                android:endY="108">
+                <item android:offset="0" android:color="#1991EC" />
+                <item android:offset="1" android:color="#0A5EC2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Crisp horizon highlight line -->
+    <path
+        android:fillColor="#4DB2F7"
+        android:pathData="M0,63.4H108V64.6H0Z" />
+</vector>

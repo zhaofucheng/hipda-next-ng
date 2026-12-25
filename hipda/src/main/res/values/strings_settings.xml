@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 设置 5 组与子页文案 -->
+    <!-- 设置 7 组与子页文案 -->
     <string name="settings_title">设置</string>
-    <string name="settings_group_appearance">外观与阅读</string>
+    <string name="settings_group_appearance">外观</string>
+    <string name="settings_group_typography">字号与排版</string>
+    <string name="settings_group_reading_interaction">阅读与交互</string>
     <string name="settings_group_forum_post">论坛与发帖</string>
     <string name="settings_group_notification">通知与免打扰</string>
-    <string name="settings_group_network_cache">网络与缓存</string>
+    <string name="settings_group_network_cache">网络与存储</string>
     <string name="settings_group_about">关于</string>
 
     <!-- 外观与阅读 -->
@@ -19,6 +21,39 @@
     <string name="settings_dark_background_pure_black">纯黑</string>
     <string name="settings_nav_bar_tinted_title">导航栏着色</string>
     <string name="settings_nav_bar_tinted_summary">顶部状态栏与底部虚拟导航栏统一着所选主题色</string>
+    <string name="settings_eink_mode_title">墨水屏模式</string>
+    <string name="settings_eink_mode_summary">纯白高对比线框、全局零动画零毛玻璃、无拖影瞬时跳屏（适合电子书阅读器）</string>
+    <string name="settings_show_avatars_title">显示用户头像</string>
+    <string name="settings_show_avatars_summary">关闭后隐藏列表、帖子与消息中的头像且不发起头像网络请求，节省流量与内存</string>
+    <string name="settings_screen_orientation_title">屏幕方向</string>
+    <string name="settings_landscape_three_pane_title">横屏紧凑三栏</string>
+    <string name="settings_landscape_three_pane_summary">手机横屏时自动启用折叠屏紧凑三栏（图标轨 + 列表 + 正文），关闭则保持单栏</string>
+    <string name="settings_floating_paging_title">悬浮上下翻屏按钮</string>
+    <string name="settings_floating_paging_summary">提供单手上一屏 / 下一屏按钮，可长按拖拽停靠（与悬浮刷新同开时自动合并）</string>
+    <string name="settings_volume_key_paging_title">音量键翻页</string>
+    <string name="settings_volume_key_paging_summary">阅读时按物理音量上/下键翻屏（输入文字或播放视频时自动恢复调音量）</string>
+    <string name="settings_thread_long_press_title">列表长按操作</string>
+    <string name="settings_thread_long_press_preview">速览预览</string>
+    <string name="settings_thread_long_press_last_page">直达末页</string>
+    <string name="settings_haptics_title">触感震动反馈</string>
+    <string name="settings_haptics_off">关闭</string>
+    <string name="settings_haptics_light">轻柔</string>
+    <string name="settings_haptics_standard">标准</string>
+    <string name="settings_open_links_in_app_title">外链应用内打开</string>
+    <string name="settings_open_links_in_app_summary">默认在应用内网页直接浏览外部链接，阅读不中断；关闭则跳转系统浏览器</string>
+    <string name="settings_video_card_title">视频与第三方分享卡片</string>
+    <string name="settings_video_card_summary">识别视频与小红书/闲鱼/淘宝/红果等分享并附加快捷卡片（正文始终保留原链接）</string>
+    <string name="settings_auto_hide_top_bar_title">滑动时自动隐藏顶栏</string>
+    <string name="settings_auto_hide_top_bar_summary">浏览帖子列表与帖子内容时下滑隐藏顶栏，上滑或回到顶部时自动恢复</string>
+    <string name="settings_app_icon_title">应用图标</string>
+    <string name="settings_app_icon_classic">NG 经典</string>
+    <string name="settings_app_icon_mascot">极客掌机</string>
+    <string name="settings_app_icon_confirm_title">切换应用图标？</string>
+    <string name="settings_app_icon_confirm_message">切换为「%1$s」后，部分系统桌面需 1–3 秒刷新或自动重启应用。</string>
+    <string name="settings_app_icon_switched">已切换应用图标为「%1$s」，桌面稍后自动更新</string>
+    <string name="settings_switched_to_tabs_tip">已切换为顶部标签行，点击列表左上角图标可随时切回侧边栏</string>
+    <string name="typography_reset_done_snackbar">已恢复默认排版</string>
+    <string name="typography_retry_catalog">重试</string>
     <string name="settings_palette_dialog_light_themes">浅色主题色调</string>
     <string name="settings_palette_dialog_done">完成</string>
     <string name="settings_thread_list_order_title">列表排布</string>
@@ -39,19 +74,11 @@
     <string name="settings_font_size_title">字号</string>
     <string name="settings_font_size_decrease">减小字号</string>
     <string name="settings_font_size_increase">增大字号</string>
-    <string name="settings_font_preview_title">字号与行距预览</string>
     <string name="settings_font_preview_body">读得舒服，找得快，回得顺手。调整字号与行距时，这里的排版效果会实时变化。</string>
     <string name="settings_line_spacing_title">行距</string>
-    <string name="settings_line_spacing_compact">紧凑</string>
-    <string name="settings_line_spacing_standard">标准</string>
-    <string name="settings_line_spacing_loose">宽松</string>
     <string name="settings_font_family_title">阅读字体</string>
     <string name="settings_font_system_default">系统默认</string>
     <string name="settings_font_system_serif">系统衬线</string>
-    <string name="settings_font_custom_group">已导入字体</string>
-    <string name="settings_font_builtin_group">内置字体</string>
-    <string name="settings_font_import_action">导入本地字体（.ttf / .otf）</string>
-    <string name="settings_font_import_hint">从手机存储选择 .ttf 或 .otf 字体文件，将自动复制并独立保存，清理图片缓存不会删除</string>
     <string name="settings_font_import_success">已导入并启用字体：%1$s</string>
     <string name="settings_font_import_invalid">无法识别该文件，请选择有效的 .ttf 或 .otf 字体文件</string>
     <string name="settings_font_import_failed">导入字体失败</string>
@@ -59,6 +86,23 @@
     <string name="settings_font_deleted">已删除字体：%1$s</string>
     <string name="settings_font_preview_unread_title">未读帖子标题（加粗区分）</string>
     <string name="settings_font_preview_read_title">已读帖子标题（常规字重）</string>
+    <string name="typography_link_title_body">标题正文同步</string>
+    <string name="typography_reset_defaults">恢复默认</string>
+    <string name="typography_unified_size_label">标题与正文字号</string>
+    <string name="typography_title_size_label">列表标题字号</string>
+    <string name="typography_body_size_label">帖子正文字号</string>
+    <string name="typography_line_preset_tight">紧 1.2</string>
+    <string name="typography_line_preset_medium">中 1.6</string>
+    <string name="typography_line_preset_loose">松 1.85</string>
+    <string name="typography_line_preset_wide">宽 2.1</string>
+    <string name="typography_more_fonts">更多字体</string>
+    <string name="typography_online_library_title">在线字体库</string>
+    <string name="typography_import_local_short">导入本地</string>
+    <string name="typography_search_fonts_hint">搜索字体名称或风格</string>
+    <string name="typography_download_action">下载</string>
+    <string name="typography_delete_font_title">删除字体</string>
+    <string name="typography_delete_font_message">确定删除本地字体「%1$s」吗？删除后可随时重新下载。</string>
+    <string name="typography_delete_font_confirm">删除</string>
     <string name="settings_swipe_back_title">整屏右滑返回</string>
 
     <!-- 论坛与发帖 -->
@@ -107,15 +151,20 @@
     <!-- 网络与缓存 -->
     <string name="settings_auto_direct_connect_title">智能直连（IPv4 优先）</string>
     <string name="settings_auto_direct_connect_summary">默认开启：优先使用 IPv4 连接并自动加密解析域名、超时自动重试，国内访问更稳定；关闭后恢复系统默认网络</string>
-    <string name="settings_post_image_quality_title">帖内图片清晰度</string>
-    <string name="settings_post_image_quality_high">高清优先</string>
-    <string name="settings_post_image_quality_wifi">仅 Wi-Fi 高清</string>
-    <string name="settings_post_image_quality_thumb">极速缩略图</string>
+    <string name="settings_post_image_quality_title">帖内图片加载</string>
+    <string name="settings_post_image_quality_high">缩略图优先自动换高清</string>
+    <string name="settings_post_image_quality_thumb">仅缩略图</string>
+    <string name="settings_post_image_quality_click">点击才加载</string>
     <string name="settings_thread_prefetch_title">帖子轻量预加载</string>
-    <string name="settings_thread_prefetch_summary">列表停滚后静默预取可见前 5 帖正文并复用进行中请求，显著提升点开速度</string>
+    <string name="settings_thread_prefetch_summary">列表停滚后静默预取可见中心 8 帖正文并复用进行中请求，显著提升点开速度</string>
     <string name="settings_section_theme_colors">主题与配色</string>
-    <string name="settings_section_reading_typography">阅读与排版</string>
-    <string name="settings_section_list_interaction">列表与交互</string>
+    <string name="settings_section_list_interaction">列表外观</string>
+    <string name="settings_section_paging_feedback">悬浮与翻页</string>
+    <string name="settings_section_nav_gestures">导航与手势</string>
+    <string name="settings_section_media_links">媒体与链接</string>
+    <string name="settings_section_loading_saver">省流与加载</string>
+    <string name="settings_section_connection">连接与服务器</string>
+    <string name="settings_section_cache_storage">缓存与存储</string>
     <string name="settings_forum_server_title">论坛服务器</string>
     <string name="settings_image_cache_limit_title">图片缓存上限</string>
     <string name="settings_clear_image_cache_title">清除图片缓存</string>

@@ -408,8 +408,8 @@ private class AndroidChallengeWebViewHandle(
     override val activityBinding: ChallengeActivityBinding = object : ChallengeActivityBinding {
         override val activity: ComponentActivity
             get() = this@AndroidChallengeWebViewHandle.activity
-        override val webView: WebView
-            get() = initialWebView
+        override val webView: WebView?
+            get() = this@AndroidChallengeWebViewHandle.webView
         override val rootContainer: FrameLayout
             get() = this@AndroidChallengeWebViewHandle.rootContainer
 
@@ -670,8 +670,8 @@ private class AndroidChallengeWebViewHandle(
             view: WebView?,
             detail: RenderProcessGoneDetail?,
         ): Boolean {
-            val didCrash = detail?.didCrash() ?: true
-            val priority = detail?.rendererPriorityAtExit() ?: -1
+            val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.didCrash() ?: true else true
+            val priority = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail?.rendererPriorityAtExit() ?: -1 else -1
             drainPendingDomChecks()
             destroyWebViewSafely()
             eventChannel.trySend(

@@ -19,14 +19,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -34,14 +39,17 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.DetailChromeSpec
+import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
@@ -49,6 +57,7 @@ import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
@@ -69,7 +78,7 @@ internal data class ThreadDetailTopBarMenu(
     val onToggleAuthorOnly: () -> Unit,
     val onToggleFavorite: () -> Unit,
     val onTogglePin: (() -> Unit)? = null,
-    val onOpenReadingTypography: (() -> Unit)? = null,
+    val onExportThread: (() -> Unit)? = null,
     val isRefreshing: Boolean = false,
     val onRefresh: () -> Unit,
     val onToggleAttention: () -> Unit,
@@ -87,29 +96,41 @@ internal data class ThreadDetailTopBarMenu(
 internal fun ThreadDetailTopBar(
     title: String,
     chromeSpec: DetailChromeSpec,
-    @Suppress("UNUSED_PARAMETER") isAuthorOnly: Boolean = false,
     isScrolledState: State<Boolean>,
     glassState: HiGlassState,
     onBack: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleAuthorOnly: () -> Unit = {},
     modifier: Modifier = Modifier,
     onScrollToTop: (() -> Unit)? = null,
     titleVisible: () -> Boolean = { true },
+    onOpenTypography: (() -> Unit)? = null,
     moreMenu: ThreadDetailTopBarMenu? = null,
+    collapseOffsetPxProvider: () -> Float = { 0f },
+    onMoreMenuExpandedChange: ((Boolean) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val isNgClassic = HiTheme.state.isNgClassic
+    val latestCollapseOffsetPx by rememberUpdatedState(collapseOffsetPxProvider)
+    val density = LocalDensity.current
+    val maxCollapsePx = with(density) { ThreadDetailTopBarHeight.toPx() }.coerceAtLeast(1f)
     val glassRevealState = animateFloatAsState(if (isScrolledState.value) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarGlass")
     val showTitle = titleVisible()
     val titleAlphaState = animateFloatAsState(if (showTitle) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarTitle")
     val surfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
     val dividerColor = if (isNgClassic) HiNgClassicTokens.TopBarDivider else cs.outlineVariant
-    val hasTrailingActions = chromeSpec.fullScreenState != null || moreMenu != null
+    val showTypographyButton = chromeSpec.showTypographyAction && onOpenTypography != null
+    val hasTrailingActions = chromeSpec.fullScreenState != null || showTypographyButton || moreMenu != null
     var moreMenuExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(moreMenuExpanded, onMoreMenuExpandedChange) {
+        onMoreMenuExpandedChange?.invoke(moreMenuExpanded)
+    }
 
     HiGlassSurface(
         state = glassState,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                translationY = -collapseOffsetPxProvider().coerceIn(0f, maxCollapsePx)
+            },
         shape = RectangleShape,
         floating = false,
         style = HiGlassStyle.TopBar,
@@ -129,10 +150,18 @@ internal fun ThreadDetailTopBar(
                     }
                     .windowInsetsPadding(WindowInsets.hiTopSafeBar),
             ) {
+                val isCollapsed by remember(maxCollapsePx) {
+                    derivedStateOf { latestCollapseOffsetPx() >= maxCollapsePx - 0.5f }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(ThreadDetailTopBarHeight)
+                        .clipToBounds()
+                        .graphicsLayer {
+                            alpha = (1f - (collapseOffsetPxProvider() / maxCollapsePx).coerceIn(0f, 1f) * 1.4f).coerceIn(0f, 1f)
+                        }
+                        .then(if (isCollapsed) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
                         .padding(
                             start = if (chromeSpec.showBack) 4.dp else 16.dp,
                             end = if (hasTrailingActions) 4.dp else 16.dp,
@@ -140,13 +169,13 @@ internal fun ThreadDetailTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (chromeSpec.showBack) {
-                        TopBarActionButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_action_back), false, onBack)
+                        TopBarActionButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.common_action_back), false, onBack, enabled = !isCollapsed)
                     }
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .then(if (onScrollToTop != null) Modifier.hiTopBarTapToScrollTop(onScrollToTop, enabled = isScrolledState.value) else Modifier)
+                            .then(if (onScrollToTop != null) Modifier.hiTopBarTapToScrollTop(onScrollToTop, enabled = !isCollapsed && isScrolledState.value) else Modifier)
                             .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (hasTrailingActions) 4.dp else 0.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -167,6 +196,16 @@ internal fun ThreadDetailTopBar(
                             contentDescription = stringResource(if (fs.isFullScreen) R.string.shell_detail_show_list else R.string.shell_detail_fullscreen),
                             active = fs.isFullScreen,
                             onClick = fs.onToggle,
+                            enabled = !isCollapsed,
+                        )
+                    }
+                    if (showTypographyButton) {
+                        TopBarActionButton(
+                            icon = HiTopBarIcons.TypographyAa,
+                            contentDescription = stringResource(R.string.thread_detail_more_typography),
+                            active = false,
+                            onClick = onOpenTypography,
+                            enabled = !isCollapsed,
                         )
                     }
                     if (moreMenu != null) {
@@ -177,6 +216,7 @@ internal fun ThreadDetailTopBar(
                             active = moreMenu.isRefreshing,
                             iconRotationZState = refreshSpinAngleState,
                             onClick = { if (!moreMenu.isRefreshing) moreMenu.onRefresh() },
+                            enabled = !isCollapsed,
                         )
                         Box {
                             TopBarActionButton(
@@ -185,6 +225,7 @@ internal fun ThreadDetailTopBar(
                                 active = false,
                                 showStatusDot = moreMenu.isFavorited || moreMenu.isPinned || moreMenu.isAuthorOnly,
                                 onClick = { moreMenuExpanded = true },
+                                enabled = !isCollapsed,
                             )
                             ThreadTopBarMoreDropdownMenu(
                                 expanded = moreMenuExpanded,
@@ -207,15 +248,20 @@ private fun TopBarActionButton(
     onClick: () -> Unit,
     showStatusDot: Boolean = false,
     iconRotationZState: State<Float>? = null,
+    enabled: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptics = rememberHiHaptics()
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .size(48.dp)
             .hiPressScale(interaction)
             .clip(HiShapeTokens.Full)
-            .clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onClick),
+            .clickable(interaction, LocalIndication.current, enabled = enabled, role = Role.Button) {
+                haptics.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -272,10 +318,10 @@ private fun ThreadTopBarMoreDropdownMenu(
                 menu.onTogglePin.invoke()
             }
         }
-        if (menu.onOpenReadingTypography != null) {
-            ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_typography)) {
+        if (menu.onExportThread != null) {
+            ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_export)) {
                 onDismiss()
-                menu.onOpenReadingTypography.invoke()
+                menu.onExportThread.invoke()
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)

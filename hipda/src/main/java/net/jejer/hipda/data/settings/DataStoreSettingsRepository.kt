@@ -34,13 +34,27 @@ internal object SettingsPreferenceKeys {
     val LIGHT_BACKGROUND = stringPreferencesKey("light_background")
     val THEME_SEED = stringPreferencesKey("theme_seed")
     val NAV_BAR_TINTED = booleanPreferencesKey("nav_bar_tinted")
+    val E_INK_MODE_ENABLED = booleanPreferencesKey("e_ink_mode_enabled")
+    val SCREEN_ORIENTATION = stringPreferencesKey("screen_orientation")
+    val LANDSCAPE_COMPACT_THREE_PANE = booleanPreferencesKey("landscape_compact_three_pane")
     val THREAD_LIST_LAYOUT = stringPreferencesKey("thread_list_layout")
     val THREAD_LIST_ORDER = stringPreferencesKey("thread_list_order")
     val THREAD_LIST_ZEBRA = booleanPreferencesKey("thread_list_zebra")
+    val SHOW_AVATARS = booleanPreferencesKey("show_avatars")
     val BLACKLIST_DISPLAY_MODE = stringPreferencesKey("blacklist_display_mode")
     val FONT_STEP = intPreferencesKey("font_step")
+    val TITLE_FONT_SIZE_SP = intPreferencesKey("title_font_size_sp")
+    val BODY_FONT_SIZE_SP = intPreferencesKey("body_font_size_sp")
+    val LINK_TITLE_BODY_FONT_SIZE = booleanPreferencesKey("link_title_body_font_size")
     val LINE_SPACING = stringPreferencesKey("line_spacing")
+    val LINE_HEIGHT_MULTIPLIER = floatPreferencesKey("line_height_multiplier")
     val READING_FONT_ID = stringPreferencesKey("reading_font_id")
+    val FORUM_LIST_PREVIEW_EXPANDED = booleanPreferencesKey("forum_list_preview_expanded")
+    val AUTO_HIDE_TOP_BAR_ON_SCROLL = booleanPreferencesKey("auto_hide_top_bar_on_scroll")
+    val FLOATING_PAGING_ENABLED = booleanPreferencesKey("floating_paging_enabled")
+    val VOLUME_KEY_PAGING_ENABLED = booleanPreferencesKey("volume_key_paging_enabled")
+    val THREAD_LONG_PRESS_ACTION = stringPreferencesKey("thread_long_press_action")
+    val HAPTIC_FEEDBACK_LEVEL = stringPreferencesKey("haptic_feedback_level")
     val SWIPE_BACK_ENABLED = booleanPreferencesKey("swipe_back_enabled")
 
     // 论坛与发帖
@@ -69,6 +83,8 @@ internal object SettingsPreferenceKeys {
     val AUTO_DIRECT_CONNECT_ENABLED = booleanPreferencesKey("auto_direct_connect_enabled")
     val POST_IMAGE_QUALITY = stringPreferencesKey("post_image_quality")
     val THREAD_PREFETCH_ENABLED = booleanPreferencesKey("thread_prefetch_enabled")
+    val OPEN_LINKS_IN_APP = booleanPreferencesKey("open_links_in_app")
+    val VIDEO_CARD_ENABLED = booleanPreferencesKey("video_card_enabled")
     val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
 
     // 界面状态
@@ -117,6 +133,15 @@ class DataStoreSettingsRepository(
     override suspend fun setNavBarTinted(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.NAV_BAR_TINTED, enabled)
 
+    override suspend fun setEInkModeEnabled(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.E_INK_MODE_ENABLED, enabled)
+
+    override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
+        setPreference(SettingsPreferenceKeys.SCREEN_ORIENTATION, mode.name)
+
+    override suspend fun setLandscapeCompactThreePane(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.LANDSCAPE_COMPACT_THREE_PANE, enabled)
+
     override suspend fun setThreadListLayout(layout: ThreadListLayout) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_LAYOUT, layout.name)
 
@@ -126,17 +151,83 @@ class DataStoreSettingsRepository(
     override suspend fun setThreadListZebra(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_ZEBRA, enabled)
 
+    override suspend fun setShowAvatars(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.SHOW_AVATARS, enabled)
+
     override suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) =
         setPreference(SettingsPreferenceKeys.BLACKLIST_DISPLAY_MODE, mode.name)
 
-    override suspend fun setFontStep(step: Int) =
-        setPreference(SettingsPreferenceKeys.FONT_STEP, clampFontStep(step))
+    override suspend fun setFontStep(step: Int) {
+        val clamped = clampFontStep(step)
+        val sp = AppSettings.migrateLegacyFontStepToSp(clamped)
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.FONT_STEP] = clamped
+            prefs[SettingsPreferenceKeys.TITLE_FONT_SIZE_SP] = sp
+            prefs[SettingsPreferenceKeys.BODY_FONT_SIZE_SP] = sp
+        }
+    }
 
-    override suspend fun setLineSpacing(lineSpacing: LineSpacing) =
-        setPreference(SettingsPreferenceKeys.LINE_SPACING, lineSpacing.name)
+    override suspend fun setTitleFontSizeSp(sizeSp: Int) =
+        setPreference(
+            SettingsPreferenceKeys.TITLE_FONT_SIZE_SP,
+            sizeSp.coerceIn(AppSettings.MIN_TITLE_FONT_SIZE_SP, AppSettings.MAX_TITLE_FONT_SIZE_SP),
+        )
+
+    override suspend fun setBodyFontSizeSp(sizeSp: Int) =
+        setPreference(
+            SettingsPreferenceKeys.BODY_FONT_SIZE_SP,
+            sizeSp.coerceIn(AppSettings.MIN_BODY_FONT_SIZE_SP, AppSettings.MAX_BODY_FONT_SIZE_SP),
+        )
+
+    override suspend fun setLinkTitleBodyFontSize(linked: Boolean) =
+        setPreference(SettingsPreferenceKeys.LINK_TITLE_BODY_FONT_SIZE, linked)
+
+    override suspend fun setLineSpacing(lineSpacing: LineSpacing) {
+        val mult = AppSettings.migrateLegacyLineSpacing(lineSpacing)
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.LINE_SPACING] = lineSpacing.name
+            prefs[SettingsPreferenceKeys.LINE_HEIGHT_MULTIPLIER] = mult
+        }
+    }
+
+    override suspend fun setLineHeightMultiplier(multiplier: Float) =
+        setPreference(
+            SettingsPreferenceKeys.LINE_HEIGHT_MULTIPLIER,
+            AppSettings.snapLineHeightMultiplier(multiplier),
+        )
+
+    override suspend fun resetTypographyDefaults() {
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.FONT_STEP] = AppSettings.DEFAULT_FONT_STEP
+            prefs[SettingsPreferenceKeys.TITLE_FONT_SIZE_SP] = AppSettings.DEFAULT_TITLE_FONT_SIZE_SP
+            prefs[SettingsPreferenceKeys.BODY_FONT_SIZE_SP] = AppSettings.DEFAULT_BODY_FONT_SIZE_SP
+            prefs[SettingsPreferenceKeys.LINK_TITLE_BODY_FONT_SIZE] = true
+            prefs[SettingsPreferenceKeys.LINE_SPACING] = LineSpacing.STANDARD.name
+            prefs[SettingsPreferenceKeys.LINE_HEIGHT_MULTIPLIER] = AppSettings.DEFAULT_LINE_HEIGHT_MULTIPLIER
+            prefs[SettingsPreferenceKeys.READING_FONT_ID] = AppSettings.READING_FONT_SYSTEM_DEFAULT
+        }
+    }
 
     override suspend fun setReadingFontId(fontId: String) =
         setPreference(SettingsPreferenceKeys.READING_FONT_ID, sanitizeReadingFontId(fontId))
+
+    override suspend fun setForumListPreviewExpanded(expanded: Boolean) =
+        setPreference(SettingsPreferenceKeys.FORUM_LIST_PREVIEW_EXPANDED, expanded)
+
+    override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL, enabled)
+
+    override suspend fun setFloatingPagingEnabled(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED, enabled)
+
+    override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED, enabled)
+
+    override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) =
+        setPreference(SettingsPreferenceKeys.THREAD_LONG_PRESS_ACTION, action.name)
+
+    override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) =
+        setPreference(SettingsPreferenceKeys.HAPTIC_FEEDBACK_LEVEL, level.name)
 
     override suspend fun setSwipeBackEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.SWIPE_BACK_ENABLED, enabled)
@@ -219,6 +310,12 @@ class DataStoreSettingsRepository(
     override suspend fun setThreadPrefetchEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.THREAD_PREFETCH_ENABLED, enabled)
 
+    override suspend fun setOpenLinksInApp(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.OPEN_LINKS_IN_APP, enabled)
+
+    override suspend fun setVideoCardEnabled(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.VIDEO_CARD_ENABLED, enabled)
+
     override suspend fun setImageCacheLimitMb(limitMb: Int) =
         setPreference(SettingsPreferenceKeys.IMAGE_CACHE_LIMIT_MB, sanitizeImageCacheLimitMb(limitMb))
 
@@ -271,6 +368,22 @@ class DataStoreSettingsRepository(
         } else {
             if (legacyPureBlack == false) DarkBackground.DARK else DarkBackground.PURE_BLACK
         }
+        val resolvedFontStep = clampFontStep(
+            prefs.safeInt(SettingsPreferenceKeys.FONT_STEP) ?: AppSettings.DEFAULT_FONT_STEP,
+        )
+        val legacyMigratedSp = AppSettings.migrateLegacyFontStepToSp(resolvedFontStep)
+        val resolvedTitleSp = (prefs.safeInt(SettingsPreferenceKeys.TITLE_FONT_SIZE_SP) ?: legacyMigratedSp)
+            .coerceIn(AppSettings.MIN_TITLE_FONT_SIZE_SP, AppSettings.MAX_TITLE_FONT_SIZE_SP)
+        val resolvedBodySp = (prefs.safeInt(SettingsPreferenceKeys.BODY_FONT_SIZE_SP) ?: legacyMigratedSp)
+            .coerceIn(AppSettings.MIN_BODY_FONT_SIZE_SP, AppSettings.MAX_BODY_FONT_SIZE_SP)
+        val resolvedLineSpacing = parseEnumOrDefault(
+            raw = prefs.safeString(SettingsPreferenceKeys.LINE_SPACING),
+            entries = LineSpacing.entries,
+            default = LineSpacing.STANDARD,
+        )
+        val resolvedLineHeightMultiplier = prefs.safeFloat(SettingsPreferenceKeys.LINE_HEIGHT_MULTIPLIER)
+            ?.let(AppSettings::snapLineHeightMultiplier)
+            ?: AppSettings.migrateLegacyLineSpacing(resolvedLineSpacing)
         return AppSettings(
             themeMode = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.THEME_MODE),
@@ -286,6 +399,13 @@ class DataStoreSettingsRepository(
             ),
             themeSeed = sanitizeThemeSeed(prefs.safeString(SettingsPreferenceKeys.THEME_SEED)),
             navBarTinted = prefs.safeBoolean(SettingsPreferenceKeys.NAV_BAR_TINTED) ?: false,
+            eInkModeEnabled = prefs.safeBoolean(SettingsPreferenceKeys.E_INK_MODE_ENABLED) ?: false,
+            screenOrientation = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.SCREEN_ORIENTATION),
+                entries = ScreenOrientationMode.entries,
+                default = ScreenOrientationMode.AUTO,
+            ),
+            landscapeCompactThreePane = prefs.safeBoolean(SettingsPreferenceKeys.LANDSCAPE_COMPACT_THREE_PANE) ?: true,
             threadListLayout = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_LAYOUT),
                 entries = ThreadListLayout.entries,
@@ -297,20 +417,33 @@ class DataStoreSettingsRepository(
                 default = ThreadListOrder.AUTHOR_TOP,
             ),
             threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: false,
+            showAvatars = prefs.safeBoolean(SettingsPreferenceKeys.SHOW_AVATARS) ?: true,
             blacklistDisplayMode = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.BLACKLIST_DISPLAY_MODE),
                 entries = BlacklistDisplayMode.entries,
                 default = BlacklistDisplayMode.HIDE,
             ),
-        fontStep = clampFontStep(
-            prefs.safeInt(SettingsPreferenceKeys.FONT_STEP) ?: AppSettings.DEFAULT_FONT_STEP,
-        ),
-        lineSpacing = parseEnumOrDefault(
-            raw = prefs.safeString(SettingsPreferenceKeys.LINE_SPACING),
-            entries = LineSpacing.entries,
-            default = LineSpacing.STANDARD,
-        ),
+        fontStep = resolvedFontStep,
+        titleFontSizeSp = resolvedTitleSp,
+        bodyFontSizeSp = resolvedBodySp,
+        linkTitleBodyFontSize = prefs.safeBoolean(SettingsPreferenceKeys.LINK_TITLE_BODY_FONT_SIZE) ?: true,
+        lineSpacing = resolvedLineSpacing,
+        lineHeightMultiplier = resolvedLineHeightMultiplier,
         readingFontId = sanitizeReadingFontId(prefs.safeString(SettingsPreferenceKeys.READING_FONT_ID)),
+        forumListPreviewExpanded = prefs.safeBoolean(SettingsPreferenceKeys.FORUM_LIST_PREVIEW_EXPANDED) ?: false,
+        autoHideTopBarOnScroll = prefs.safeBoolean(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL) ?: true,
+        floatingPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED) ?: false,
+        volumeKeyPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED) ?: false,
+        threadLongPressAction = parseEnumOrDefault(
+            raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LONG_PRESS_ACTION),
+            entries = ThreadLongPressAction.entries,
+            default = ThreadLongPressAction.PREVIEW,
+        ),
+        hapticFeedbackLevel = parseEnumOrDefault(
+            raw = prefs.safeString(SettingsPreferenceKeys.HAPTIC_FEEDBACK_LEVEL),
+            entries = HapticFeedbackLevel.entries,
+            default = HapticFeedbackLevel.STANDARD,
+        ),
         swipeBackEnabled = prefs.safeBoolean(SettingsPreferenceKeys.SWIPE_BACK_ENABLED) ?: true,
         followedForums = decodeFollowedForums(
             prefs.safeString(SettingsPreferenceKeys.FOLLOWED_FORUMS),
@@ -360,6 +493,8 @@ class DataStoreSettingsRepository(
             default = PostImageQuality.HIGH_PROGRESSIVE,
         ),
         threadPrefetchEnabled = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_PREFETCH_ENABLED) ?: true,
+        openLinksInApp = prefs.safeBoolean(SettingsPreferenceKeys.OPEN_LINKS_IN_APP) ?: true,
+        videoCardEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VIDEO_CARD_ENABLED) ?: true,
         imageCacheLimitMb = sanitizeImageCacheLimitMb(
             prefs.safeInt(SettingsPreferenceKeys.IMAGE_CACHE_LIMIT_MB),
         ),

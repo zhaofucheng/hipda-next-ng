@@ -39,7 +39,7 @@ class ForumLinkGuardTest {
             listOf(
                 ThreadNavArgs(tid = "3478055"),
                 ThreadNavArgs(tid = "3474137", targetPid = "74880921"),
-                ThreadNavArgs(tid = "3468951"),
+                ThreadNavArgs(tid = "3468951", openLastPage = true),
             ),
             threads,
         )
@@ -136,5 +136,19 @@ class ForumLinkGuardTest {
             )
         }
         assertEquals("拦截输入绝不能触发任何站内路由回调", 0, callbackCount)
+    }
+
+    @Test
+    fun p1_18_dispatchAllowedForumLink_threadLastPageSetsOpenLastPageTrue() {
+        val opened = mutableListOf<ThreadNavArgs>()
+        val dispatched = dispatchAllowedForumLink(
+            rawInput = "https://www.4d4y.com/forum/redirect.php?goto=lastpost&tid=123456",
+            forumServer = AppSettings.DEFAULT_FORUM_SERVER,
+            onOpenThread = opened::add,
+            onOpenForum = {},
+            onOpenUserProfile = { _, _ -> },
+        )
+        assertTrue(dispatched)
+        assertEquals(listOf(ThreadNavArgs("123456", openLastPage = true)), opened)
     }
 }

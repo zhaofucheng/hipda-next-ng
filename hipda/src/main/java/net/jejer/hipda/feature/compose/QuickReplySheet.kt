@@ -198,6 +198,7 @@ fun QuickReplySheet(
     val latestOnExpand by rememberUpdatedState(effectiveExpand)
     val latestReducedMotion by rememberUpdatedState(reducedMotion)
     val latestCanExpand by rememberUpdatedState(canExpandToFullEditor)
+    val latestIsSubmitting by rememberUpdatedState(uiState.isSubmitting)
     val latestOnOccupiedChanged by rememberUpdatedState(onOccupiedBottomChanged)
     val latestKeyboardController by rememberUpdatedState(keyboardController)
 
@@ -277,7 +278,7 @@ fun QuickReplySheet(
 
     val requestDismiss: (Float) -> Unit = remember(viewModel, focusManager, fallbackHeightPx, launchTerminalTransition) {
         { initialVelocity ->
-            if (phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
+            if (!latestIsSubmitting && phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
                 focusManager.clearFocus(force = false)
                 viewModel.onDismissSession(emitSavedSnackbar = true)
                 val targetY = measuredSheetHeightPx.coerceAtLeast(fallbackHeightPx)
@@ -291,7 +292,7 @@ fun QuickReplySheet(
     val requestExpandToFullEditor: (Boolean, Float) -> Unit = remember(viewModel, textFieldState, maxUpwardDragPx, launchTerminalTransition) {
         { openImagePicker, initialVelocity ->
             val handler = latestOnExpand
-            if (handler != null && phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
+            if (!latestIsSubmitting && handler != null && phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
                 val sel = textFieldState.selection
                 val handoff = viewModel.onHandoffToFullEditor(textFieldState.text.toString(), sel.start, sel.end, openImagePicker)
                 launchTerminalTransition(SheetMotionPhase.Expanding, -maxUpwardDragPx * 0.5f, HiMotion.spatialDefault(), initialVelocity.coerceAtMost(0f)) {
@@ -303,7 +304,7 @@ fun QuickReplySheet(
 
     val onDragDelta: (Float, Boolean) -> Unit = remember(scope, maxUpwardDragPx, fallbackHeightPx) {
         { deltaY, allowUpwardExpand ->
-            if (phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
+            if (!latestIsSubmitting && phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
                 val wasDragging = isDragging
                 val minOffset = if (allowUpwardExpand && latestCanExpand) -maxUpwardDragPx else 0f
                 val maxOffset = measuredSheetHeightPx.coerceAtLeast(fallbackHeightPx)
@@ -319,7 +320,7 @@ fun QuickReplySheet(
 
     val onDragSettled: (Float, Boolean) -> Unit = remember(scope, dismissThresholdPx, expandThresholdPx, dismissVelocityPx, expandVelocityPx) {
         { velocityY, allowUpwardExpand ->
-            if (phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
+            if (!latestIsSubmitting && phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
                 val cur = if (isDragging) dragOffsetYPx else offsetYPx.value
                 when {
                     cur >= dismissThresholdPx || (cur > 0f && velocityY >= dismissVelocityPx) -> requestDismiss(velocityY)

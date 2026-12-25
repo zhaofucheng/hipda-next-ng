@@ -323,6 +323,7 @@ class WebViewChallengeSolver internal constructor(
                         cookieBridge.syncFromWebView(
                             url = triggerUrl,
                             excludeClearanceValues = snapshot,
+                            cloudflareOnly = true,
                         )
                     } else {
                         null
@@ -353,6 +354,7 @@ class WebViewChallengeSolver internal constructor(
         val syncResult = cookieBridge.syncFromWebView(
             url = triggerUrl,
             excludeClearanceValues = snapshot,
+            cloudflareOnly = true,
         )
         return syncResult.freshClearance != null
     }

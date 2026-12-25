@@ -5,8 +5,8 @@ import android.net.ConnectivityManager
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import net.jejer.hipda.data.settings.PostImageQuality
+import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.parser.threaddetail.ContentBlock
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * 帖子图片 URL 严格 scheme 白名单（闭合 `R-E2a R2-S1` + 界面卡安全条款）。
@@ -15,17 +15,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * 拒绝 `file:`、`content:`、`javascript:`、`intent:`、`data:`、`mailto:`、无 scheme、协议相对路径、
  * 前后空白及任意 ISO 控制字符。
  */
-fun sanitizeImageUrl(rawUrl: String?): String? {
-    if (rawUrl.isNullOrEmpty()) return null
-    if (rawUrl.first().isWhitespace() || rawUrl.last().isWhitespace()) return null
-    if (rawUrl.any { it.isISOControl() }) return null
-    if (!rawUrl.startsWith("http://", ignoreCase = true) && !rawUrl.startsWith("https://", ignoreCase = true)) {
-        return null
-    }
-    val parsed = rawUrl.toHttpUrlOrNull() ?: return null
-    if ((parsed.scheme != "http" && parsed.scheme != "https") || parsed.host.isBlank()) return null
-    return parsed.toString()
-}
+fun sanitizeImageUrl(rawUrl: String?): String? = SafeLinkPolicy.sanitizeHttpUrl(rawUrl)
 
 /** 经白名单净化后的帖子图片地址组：`displayUrl` 与 `viewerUrl` 均优先清晰原图（避免帖内缩略图拉伸发糊且复用看图缓存），`fallbackUrl` 在原图失败时兜底缩略图。 */
 @Immutable
@@ -79,9 +69,14 @@ object ImageLoadingPolicy {
         PostImageQuality.HIGH_PROGRESSIVE -> true
         PostImageQuality.WIFI_ONLY_HIGH -> !isMeteredNetwork(context)
         PostImageQuality.THUMB_ONLY -> false
+        PostImageQuality.CLICK_TO_LOAD -> false
     }
 
-    fun resolveForContext(context: Context): ImageLoadMode {
+    fun resolveForContext(
+        context: Context,
+        quality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
+    ): ImageLoadMode {
+        if (quality == PostImageQuality.CLICK_TO_LOAD) return ImageLoadMode.ClickToLoad
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return ImageLoadMode.AutoLoad
         val metered = runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
         val dataSaver = runCatching {

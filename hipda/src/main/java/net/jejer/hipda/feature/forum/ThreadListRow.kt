@@ -21,12 +21,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.*
@@ -39,10 +37,15 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.time.LocalDate
 import net.jejer.hipda.R
+import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
+import net.jejer.hipda.feature.threaddetail.media.ImageLoadMode
+import net.jejer.hipda.feature.threaddetail.media.ImageLoadingPolicy
+import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -60,8 +63,9 @@ val THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH: Dp = 240.dp
 /** 极窄宽度隐藏全部头像、收窄内边距至 12dp 并精简底行的阈值（< 220dp 触发）。 */
 val THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD: Dp = 220.dp
 
-/** 深色与 OLED 纯黑下已读标题弱化系数（校准 V-C1：全 20 套预设下兼顾视觉弱化与 WCAG ≥ 4.5:1）。 */
-const val THREAD_TITLE_READ_DARK_ALPHA: Float = 0.74f
+/** 深色与 OLED 纯黑下已读标题弱化系数（明显拉开已读/未读色差）。 */
+const val THREAD_TITLE_READ_DARK_ALPHA: Float = 0.52f
+private const val THREAD_TITLE_READ_LIGHT_ALPHA: Float = 0.62f
 
 internal const val THREAD_ROW_SELECTED_ALPHA: Float = 0.36f
 private const val THREAD_ROW_SELECTED_LIGHT_ALPHA: Float = 0.14f
@@ -100,10 +104,19 @@ private val ThreadPicVectorIcon: ImageVector by lazy {
     }.build()
 }
 
+private val PrefetchedBoltVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("ThreadList.PrefetchedBolt", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(13.5f, 2.5f); lineTo(5.5f, 13.5f); horizontalLineTo(11.5f)
+            lineTo(10.5f, 21.5f); lineTo(18.5f, 10.5f); horizontalLineTo(12.5f); close()
+        }
+    }.build()
+}
+
 fun resolveThreadTitleColor(colorScheme: ColorScheme, isVisited: Boolean, darkTheme: Boolean): Color = when {
     !isVisited -> colorScheme.onSurface
     darkTheme -> colorScheme.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_DARK_ALPHA)
-    else -> colorScheme.onSurfaceVariant
+    else -> colorScheme.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_LIGHT_ALPHA).compositeOver(colorScheme.background)
 }
 
 /**
@@ -188,14 +201,17 @@ fun ThreadListRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    onLongClickLabelRes: Int = R.string.common_action_open_last_page,
+    isPrefetched: Boolean = false,
     referenceDate: LocalDate? = null,
     availableWidth: Dp = Dp.Unspecified,
+    previewDigest: ThreadPreviewDigest? = null,
 ) {
     if (availableWidth != Dp.Unspecified) {
-        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, referenceDate)
+        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest)
     } else {
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, referenceDate)
+            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest)
         }
     }
 }
@@ -210,19 +226,24 @@ private fun ThreadListRowContent(
     onClick: () -> Unit,
     modifier: Modifier,
     onLongClick: (() -> Unit)?,
+    onLongClickLabelRes: Int,
+    isPrefetched: Boolean,
     referenceDate: LocalDate?,
+    previewDigest: ThreadPreviewDigest?,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
     val darkTheme = themeState.darkTheme
+    val eInkMode = themeState.eInkMode
+    val showAvatars = themeState.showAvatars
     val isUltraNarrow = availableWidth < THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD
-    val useAvatarLayout = themeState.threadListLayout == HiThreadListLayout.AVATAR && availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH
-    val showInlineAvatar = !isUltraNarrow && !useAvatarLayout
+    val useAvatarLayout = showAvatars && themeState.threadListLayout == HiThreadListLayout.AVATAR && availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH
+    val showInlineAvatar = showAvatars && !isUltraNarrow && !useAvatarLayout
     val horizontalPadding = if (isUltraNarrow) 12.dp else 16.dp
     val effectiveCompactCount = compactLayout || isUltraNarrow
     val interaction = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
-    val longClickLabel = if (onLongClick != null) stringResource(R.string.common_action_open_last_page) else null
+    val longClickLabel = if (onLongClick != null) stringResource(onLongClickLabelRes) else null
+    val prefetchedLabel = stringResource(R.string.forum_badge_prefetched_cd)
     val stickyLabel = stringResource(R.string.forum_badge_sticky)
     val pollLabel = stringResource(R.string.forum_badge_poll)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
@@ -235,15 +256,16 @@ private fun ThreadListRowContent(
     }
     val isNgClassic = themeState.isNgClassic
     val isBlockedAuthor = item.isAuthorBlocked
-    val baseTitleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic) {
-        if (summary.titleColor.isNullOrBlank() && item.isVisited) {
-            when {
-                darkTheme -> cs.onSurfaceVariant.copy(alpha = 0.68f)
+    val baseTitleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic, eInkMode) {
+        when {
+            eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
+            summary.titleColor.isNullOrBlank() && item.isVisited -> when {
+                darkTheme -> cs.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_DARK_ALPHA)
                 isNgClassic -> HiNgClassicTokens.TextVisited
-                else -> resolveThreadTitleColor(cs, isVisited = true, darkTheme = false)
+                else -> cs.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_LIGHT_ALPHA).compositeOver(rowBg)
             }
-        } else {
-            resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
+            summary.titleColor.isNullOrBlank() && !item.isVisited && isNgClassic -> HiNgClassicTokens.TextPrimary
+            else -> resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
         }
     }
     val titleColor = if (isBlockedAuthor) baseTitleColor.copy(alpha = 0.56f) else baseTitleColor
@@ -302,7 +324,7 @@ private fun ThreadListRowContent(
             indication = hiListItemPressIndication(),
             onClick = onClick,
             onLongClickLabel = longClickLabel,
-            onLongClick = onLongClick?.let { cb -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); cb() } },
+            onLongClick = onLongClick,
         )
         .padding(horizontal = horizontalPadding, vertical = 12.dp)
 
@@ -315,6 +337,9 @@ private fun ThreadListRowContent(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (previewDigest != null && !isBlockedAuthor) {
+            ThreadListDigestPreview(previewDigest)
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -334,9 +359,10 @@ private fun ThreadListRowContent(
                     ThreadBlacklistBadge()
                 }
                 if (isNgClassic && trimmedAuthor.isNotEmpty()) {
-                    val ngAuthorAnnotated = remember(authorMetaText, trimmedAuthor, cs.primary, cs.onSurfaceVariant) {
+                    val authorPrimaryColor = if (item.isVisited) cs.primary.copy(alpha = 0.72f) else cs.primary
+                    val ngAuthorAnnotated = remember(authorMetaText, trimmedAuthor, authorPrimaryColor, cs.onSurfaceVariant) {
                         buildAnnotatedString {
-                            withStyle(SpanStyle(color = cs.primary, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
+                            withStyle(SpanStyle(color = authorPrimaryColor, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
                             val suffix = authorMetaText.removePrefix(trimmedAuthor)
                             if (suffix.isNotEmpty()) {
                                 withStyle(SpanStyle(color = cs.onSurfaceVariant)) { append(suffix) }
@@ -362,6 +388,14 @@ private fun ThreadListRowContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (isPrefetched && !isUltraNarrow) {
+                        Icon(
+                            imageVector = PrefetchedBoltVectorIcon,
+                            contentDescription = prefetchedLabel,
+                            modifier = Modifier.size(11.dp),
+                            tint = if (eInkMode) HiEInkTokens.InkSecondary else cs.primary.copy(alpha = 0.65f),
+                        )
+                    }
                     if (countText.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(ForumVectorIcons.ChatBubble, contentDescription = null, modifier = Modifier.size(14.dp), tint = cs.onSurfaceVariant)
@@ -377,11 +411,16 @@ private fun ThreadListRowContent(
     val isAuthorTop = themeState.threadListOrder == HiThreadListOrder.AUTHOR_TOP
     if (isAuthorTop) {
         val topAvatarSize = when {
-            isUltraNarrow -> 0.dp
+            !showAvatars || isUltraNarrow -> 0.dp
             useAvatarLayout -> 28.dp
             else -> 20.dp
         }
         val authorRowStyle = MaterialTheme.typography.bodyMedium
+        val authorAccentColor = when {
+            eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
+            item.isVisited -> cs.primary.copy(alpha = if (darkTheme) 0.70f else 0.72f)
+            else -> cs.primary
+        }
         Column(
             modifier = rowModifier,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -405,9 +444,9 @@ private fun ThreadListRowContent(
                         ThreadBlacklistBadge()
                     }
                     if (trimmedAuthor.isNotEmpty()) {
-                        val authorAnnotated = remember(authorMetaText, trimmedAuthor, cs.primary, cs.onSurfaceVariant) {
+                        val authorAnnotated = remember(authorMetaText, trimmedAuthor, authorAccentColor, cs.onSurfaceVariant) {
                             buildAnnotatedString {
-                                withStyle(SpanStyle(color = cs.primary, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
+                                withStyle(SpanStyle(color = authorAccentColor, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
                                 val suffix = authorMetaText.removePrefix(trimmedAuthor)
                                 if (suffix.isNotEmpty()) {
                                     withStyle(SpanStyle(color = cs.onSurfaceVariant)) { append(suffix) }
@@ -419,12 +458,20 @@ private fun ThreadListRowContent(
                         Text(authorMetaText, style = authorRowStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
                     }
                 }
-                if (summary.withPic || countText.isNotEmpty() || timeText.isNotEmpty()) {
+                if (isPrefetched || summary.withPic || countText.isNotEmpty() || timeText.isNotEmpty()) {
                     Row(
                         modifier = Modifier.alpha(blockedContentAlpha),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (isPrefetched && !isUltraNarrow) {
+                            Icon(
+                                imageVector = PrefetchedBoltVectorIcon,
+                                contentDescription = prefetchedLabel,
+                                modifier = Modifier.size(11.dp),
+                                tint = if (eInkMode) HiEInkTokens.InkSecondary else cs.primary.copy(alpha = 0.65f),
+                            )
+                        }
                         if (summary.withPic && !isUltraNarrow) {
                             Icon(
                                 imageVector = ThreadPicVectorIcon,
@@ -452,6 +499,9 @@ private fun ThreadListRowContent(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (previewDigest != null && !isBlockedAuthor) {
+                ThreadListDigestPreview(previewDigest)
+            }
         }
     } else if (useAvatarLayout) {
         Row(
@@ -543,3 +593,44 @@ internal fun ThreadAuthorAvatar(
 
 private fun formatThreadCountText(reply: String, view: String, compactLayout: Boolean): String =
     if (compactLayout) reply.trim() else listOf(reply.trim(), view.trim()).filter(String::isNotEmpty).joinToString("/")
+
+@Composable
+private fun ThreadListDigestPreview(digest: ThreadPreviewDigest) {
+    val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
+    val context = LocalContext.current
+    val imageQuality = LocalPostImageQuality.current
+    val allowAutoImages = remember(context, imageQuality) {
+        ImageLoadingPolicy.resolveForContext(context, imageQuality) == ImageLoadMode.AutoLoad
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (digest.snippet.isNotBlank()) {
+            Text(
+                text = digest.snippet,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (eInkMode) HiEInkTokens.InkSecondary else cs.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (allowAutoImages && digest.thumbImages.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                digest.thumbImages.take(3).forEach { img ->
+                    key(img.thumbUrl) {
+                        ThreadPreviewThumb(
+                            image = img,
+                            modifier = Modifier.size(56.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

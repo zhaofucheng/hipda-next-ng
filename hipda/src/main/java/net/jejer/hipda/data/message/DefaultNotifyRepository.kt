@@ -522,8 +522,9 @@ class DefaultNotifyRepository internal constructor(
         val (ownerUid, gen) = ensureAccountSynchronized()
         val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
         if (effectiveUid.isNullOrBlank()) return true
-        val smsUidsKey = synchronized(stateLock) {
-            state.unreadSmsUids.sorted().joinToString(",")
+        val (smsUidsKey, notifyKeysKey) = synchronized(stateLock) {
+            state.unreadSmsUids.sorted().joinToString(",") to
+                state.localUnreadKeys.sorted().joinToString(",")
         }
         val latestSms = snapshot.latestUnreadSms
         val fingerprint = buildString {
@@ -533,9 +534,11 @@ class DefaultNotifyRepository internal constructor(
             append('|')
             append(latestSms?.uid?.trim().orEmpty())
             append('|')
-            append(latestSms?.time?.trim().orEmpty())
+            append(latestSms?.summary?.trim()?.hashCode()?.toString().orEmpty())
             append('|')
             append(snapshot.notifyUnreadCount.coerceAtLeast(0))
+            append('|')
+            append(notifyKeysKey)
         }
         return storeMutex.withLock {
             if (!isGenerationCurrent(gen)) return@withLock false

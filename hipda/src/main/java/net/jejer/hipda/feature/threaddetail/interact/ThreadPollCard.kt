@@ -1,8 +1,10 @@
 package net.jejer.hipda.feature.threaddetail.interact
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,6 +27,7 @@ import net.jejer.hipda.feature.common.UiError
 import net.jejer.hipda.feature.common.UiErrorAction
 import net.jejer.hipda.parser.threaddetail.PollOption
 import net.jejer.hipda.parser.threaddetail.ThreadPoll
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
@@ -57,6 +60,7 @@ fun ThreadPollCard(
     onClearError: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
     val maxChoices = poll.maxChoices.coerceAtLeast(1)
     val canSubmitVote = !poll.formhash.isNullOrBlank() && poll.options.any { !it.optionId.isNullOrBlank() }
     val selectionKey = remember(poll.formhash, poll.options.size, maxChoices) { "${poll.formhash.orEmpty()}:${poll.options.size}:$maxChoices" }
@@ -67,7 +71,8 @@ fun ThreadPollCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = HiShapeTokens.Medium,
-        color = cs.surfaceContainerLow,
+        color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow,
+        border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val title = formatPollTitle(poll.titleText)
@@ -198,9 +203,14 @@ private fun PollResultBar(optionKey: String, targetFraction: Float) {
         else fractionAnim.animateTo(targetValue = targetFraction, animationSpec = HiMotion.spatialDefault())
     }
 
-    Box(Modifier.fillMaxWidth().height(6.dp).clip(HiShapeTokens.Full).background(cs.surfaceContainerHighest)) {
+    val eInkMode = HiTheme.state.eInkMode
+    Box(
+        Modifier.fillMaxWidth().height(6.dp).clip(HiShapeTokens.Full)
+            .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHighest)
+            .then(if (eInkMode) Modifier.border(0.75.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Full) else Modifier),
+    ) {
         val fill = fractionAnim.value.coerceIn(0f, 1f)
-        if (fill > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(cs.primary))
+        if (fill > 0f) Box(Modifier.fillMaxHeight().fillMaxWidth(fill).background(if (eInkMode) HiEInkTokens.InkBlack else cs.primary))
     }
 }
 

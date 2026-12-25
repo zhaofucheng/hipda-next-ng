@@ -53,6 +53,7 @@
     <string name="thread_detail_more_pin">本地固定帖子</string>
     <string name="thread_detail_more_unpin">取消本地固定</string>
     <string name="thread_detail_more_typography">字号与排版</string>
+    <string name="thread_detail_more_export">导出帖子 (PDF / MD)</string>
     <string name="thread_detail_more_copy_link">复制链接</string>
     <string name="thread_detail_more_open_in_browser">在浏览器中打开</string>
     <string name="thread_detail_more_share">分享</string>
@@ -89,4 +90,28 @@
     <string name="thread_detail_delete_confirm_message">删除后无法恢复。</string>
     <string name="thread_detail_delete_action_cancel">取消</string>
     <string name="thread_detail_status_deleting">正在删除…</string>
+
+    <!-- 导出帖子、内嵌视频卡片与应用内网页 -->
+    <string name="thread_export_title">导出帖子</string>
+    <string name="thread_export_scope_title">导出范围</string>
+    <string name="thread_export_scope_loaded">当前已加载楼层</string>
+    <string name="thread_export_scope_all">整帖全部楼层（单次最多 %1$d 页）</string>
+    <string name="thread_export_action_md">保存为 Markdown (.md)</string>
+    <string name="thread_export_action_share_md">分享 Markdown</string>
+    <string name="thread_export_action_pdf">打印 / 导出 PDF (.pdf)</string>
+    <string name="thread_export_progress">正在拉取第 %1$d / %2$d 页…</string>
+    <string name="thread_export_saved">已导出至所选文件</string>
+    <string name="thread_export_failed">导出失败</string>
+    <string name="thread_export_partial_warning">第 %1$s 页加载失败，已导出其余楼层</string>
+    <string name="thread_video_play_inline">原地播放</string>
+    <string name="thread_video_open_external">打开应用</string>
+    <string name="thread_video_fullscreen">全屏</string>
+    <string name="thread_video_close">收起视频</string>
+    <string name="in_app_web_copy_link">复制链接</string>
+    <string name="in_app_web_open_external">外部浏览器打开</string>
+    <string name="in_app_web_refresh">刷新网页</string>
+    <string name="thread_share_open_app">打开%1$s</string>
+    <string name="thread_share_copy_code">复制口令</string>
+    <string name="thread_share_copied_opening">已复制口令，正在打开%1$s</string>
+    <string name="thread_share_copied_only">已复制%1$s口令，请打开应用查看</string>
 </resources>

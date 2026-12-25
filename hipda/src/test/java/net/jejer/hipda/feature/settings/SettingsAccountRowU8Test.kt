@@ -155,7 +155,7 @@ class SettingsAccountRowU8Test {
 
         val loginNode = onNodeWithText("登录").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
         val loginBounds = loginNode.fetchSemanticsNode().boundsInRoot
-        val firstGroupBounds = onNodeWithText("外观与阅读").fetchSemanticsNode().boundsInRoot
+        val firstGroupBounds = onNodeWithText("外观").fetchSemanticsNode().boundsInRoot
         assertTrue(
             "未登录账号行应位于首组上方并留有分组间距：loginBottom=${loginBounds.bottom}, groupTop=${firstGroupBounds.top}",
             firstGroupBounds.top - loginBounds.bottom >= with(density) { 12.dp.toPx() },
@@ -169,7 +169,7 @@ class SettingsAccountRowU8Test {
         waitForIdle()
         val accountNode = onNodeWithText("hipda_veteran").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
         val accountBounds = accountNode.fetchSemanticsNode().boundsInRoot
-        val groupBoundsWide = onNodeWithText("外观与阅读").fetchSemanticsNode().boundsInRoot
+        val groupBoundsWide = onNodeWithText("外观").fetchSemanticsNode().boundsInRoot
         assertTrue(
             "宽屏已登录账号行应位于首组上方并留有分组间距",
             groupBoundsWide.top - accountBounds.bottom >= with(density) { 12.dp.toPx() },

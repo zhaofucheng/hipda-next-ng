@@ -77,6 +77,33 @@ enum class PostImageQuality {
     HIGH_PROGRESSIVE,
     WIFI_ONLY_HIGH,
     THUMB_ONLY,
+    CLICK_TO_LOAD,
+}
+
+/**
+ * App-wide screen orientation lock preference.
+ */
+enum class ScreenOrientationMode {
+    AUTO,
+    PORTRAIT,
+    LANDSCAPE,
+}
+
+/**
+ * Thread list item long-press behavior preference.
+ */
+enum class ThreadLongPressAction {
+    PREVIEW,
+    LAST_PAGE,
+}
+
+/**
+ * App-wide haptic feedback intensity level.
+ */
+enum class HapticFeedbackLevel {
+    OFF,
+    LIGHT,
+    STANDARD,
 }
 
 /**
@@ -99,13 +126,27 @@ data class AppSettings(
     val lightBackground: LightBackground = LightBackground.NG_CLASSIC,
     val themeSeed: String = THEME_SEED_HIPDA,
     val navBarTinted: Boolean = false,
+    val eInkModeEnabled: Boolean = false,
+    val screenOrientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
+    val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,
     val threadListOrder: ThreadListOrder = ThreadListOrder.AUTHOR_TOP,
     val threadListZebra: Boolean = false,
+    val showAvatars: Boolean = true,
     val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.HIDE,
     val fontStep: Int = DEFAULT_FONT_STEP,
+    val titleFontSizeSp: Int = DEFAULT_TITLE_FONT_SIZE_SP,
+    val bodyFontSizeSp: Int = DEFAULT_BODY_FONT_SIZE_SP,
+    val linkTitleBodyFontSize: Boolean = true,
     val lineSpacing: LineSpacing = LineSpacing.STANDARD,
+    val lineHeightMultiplier: Float = DEFAULT_LINE_HEIGHT_MULTIPLIER,
     val readingFontId: String = READING_FONT_SYSTEM_DEFAULT,
+    val forumListPreviewExpanded: Boolean = false,
+    val autoHideTopBarOnScroll: Boolean = true,
+    val floatingPagingEnabled: Boolean = false,
+    val volumeKeyPagingEnabled: Boolean = false,
+    val threadLongPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
+    val hapticFeedbackLevel: HapticFeedbackLevel = HapticFeedbackLevel.STANDARD,
     val swipeBackEnabled: Boolean = true,
     // 论坛与发帖
     val followedForums: List<Int> = DEFAULT_FOLLOWED_FORUMS,
@@ -131,6 +172,8 @@ data class AppSettings(
     val autoDirectConnectEnabled: Boolean = true,
     val postImageQuality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
     val threadPrefetchEnabled: Boolean = true,
+    val openLinksInApp: Boolean = true,
+    val videoCardEnabled: Boolean = true,
     val imageCacheLimitMb: Int = DEFAULT_IMAGE_CACHE_LIMIT_MB,
     // 界面状态
     val paneSplitPortrait: PaneSplit = PaneSplit.DEFAULT,
@@ -149,8 +192,39 @@ data class AppSettings(
         const val MIN_FONT_STEP: Int = 0
         const val MAX_FONT_STEP: Int = 9
         const val DEFAULT_FONT_STEP: Int = 2
+        const val MIN_TITLE_FONT_SIZE_SP: Int = 13
+        const val MAX_TITLE_FONT_SIZE_SP: Int = 28
+        const val DEFAULT_TITLE_FONT_SIZE_SP: Int = 16
+        const val MIN_BODY_FONT_SIZE_SP: Int = 12
+        const val MAX_BODY_FONT_SIZE_SP: Int = 28
+        const val DEFAULT_BODY_FONT_SIZE_SP: Int = 16
+        const val MIN_LINE_HEIGHT_MULTIPLIER: Float = 1.10f
+        const val MAX_LINE_HEIGHT_MULTIPLIER: Float = 2.20f
+        const val DEFAULT_LINE_HEIGHT_MULTIPLIER: Float = 1.60f
+        const val LINE_HEIGHT_STEP: Float = 0.05f
         const val READING_FONT_SYSTEM_DEFAULT: String = "system_default"
         const val READING_FONT_SYSTEM_SERIF: String = "system_serif"
+
+        private val LEGACY_STEP_TO_SP = intArrayOf(14, 15, 16, 17, 18, 20, 22, 24, 27, 30)
+
+        fun migrateLegacyFontStepToSp(fontStep: Int): Int {
+            val idx = fontStep.coerceIn(MIN_FONT_STEP, MAX_FONT_STEP)
+            return LEGACY_STEP_TO_SP[idx].coerceIn(MIN_TITLE_FONT_SIZE_SP, MAX_TITLE_FONT_SIZE_SP)
+        }
+
+        fun migrateLegacyLineSpacing(spacing: LineSpacing): Float = when (spacing) {
+            LineSpacing.COMPACT -> 1.45f
+            LineSpacing.STANDARD -> 1.60f
+            LineSpacing.LOOSE -> 1.85f
+        }
+
+        fun snapLineHeightMultiplier(raw: Float): Float {
+            if (!raw.isFinite()) return DEFAULT_LINE_HEIGHT_MULTIPLIER
+            val clamped = raw.coerceIn(MIN_LINE_HEIGHT_MULTIPLIER, MAX_LINE_HEIGHT_MULTIPLIER)
+            val snapped = kotlin.math.round(clamped / LINE_HEIGHT_STEP) * LINE_HEIGHT_STEP
+            return (kotlin.math.round(snapped * 100f) / 100f)
+                .coerceIn(MIN_LINE_HEIGHT_MULTIPLIER, MAX_LINE_HEIGHT_MULTIPLIER)
+        }
         const val DEFAULT_FLOATING_REFRESH_Y_RATIO: Float = 0.88f
         const val DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES: Int = 15
         val ALLOWED_NOTIFICATION_POLL_INTERVALS: List<Int> = listOf(15, 30, 60)

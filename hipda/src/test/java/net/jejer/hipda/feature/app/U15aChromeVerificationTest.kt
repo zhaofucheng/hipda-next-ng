@@ -161,15 +161,14 @@ class U15aChromeVerificationTest {
             val expectedEntries = listOf(
                 HiShellTestTags.SidebarToggleButton,
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew),
-                HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search),
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms),
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify),
                 HiShellTestTags.SidebarMineGroup,
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(2)),
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(6)),
-                HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(7)),
                 HiShellTestTags.SidebarManageForumsButton,
             )
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).assertDoesNotExist()
             expectedEntries.forEach { tag ->
                 val b = onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue(

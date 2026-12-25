@@ -26,6 +26,8 @@ fun interface AuthCookieWriteGuard {
  */
 class AppCookieInterceptor(
     private val siteCookieStore: SiteCookieStore,
+    private val persistResponseCookies: Boolean = true,
+    private val shouldPersistCookiesForUrl: (HttpUrl) -> Boolean = { true },
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -40,6 +42,9 @@ class AppCookieInterceptor(
         }.build()
 
         val response = chain.proceed(requestWithCookies)
+        if (!persistResponseCookies || !shouldPersistCookiesForUrl(requestWithCookies.url)) {
+            return response
+        }
         val responseCookies = Cookie.parseAll(requestWithCookies.url, response.headers)
         if (responseCookies.isNotEmpty()) {
             val guard = requestWithCookies.tag(AuthCookieWriteGuard::class.java)

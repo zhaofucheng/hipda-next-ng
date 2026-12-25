@@ -13,13 +13,16 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.ForumSwitchStyle
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PostImageQuality
+import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.settings.ThreadListLayout
 import net.jejer.hipda.data.settings.ThreadListOrder
+import net.jejer.hipda.data.settings.ThreadLongPressAction
 import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
 
@@ -56,13 +59,27 @@ class SettingsViewModel(
     fun setLightBackground(background: LightBackground) = persist { settingsRepository.setLightBackground(background) }
     fun setThemeSeed(seed: String) = persist { settingsRepository.setThemeSeed(seed) }
     fun setNavBarTinted(enabled: Boolean) = persist { settingsRepository.setNavBarTinted(enabled) }
+    fun setEInkModeEnabled(enabled: Boolean) = persist { settingsRepository.setEInkModeEnabled(enabled) }
+    fun setScreenOrientation(mode: ScreenOrientationMode) = persist { settingsRepository.setScreenOrientation(mode) }
+    fun setLandscapeCompactThreePane(enabled: Boolean) = persist { settingsRepository.setLandscapeCompactThreePane(enabled) }
     fun setThreadListLayout(layout: ThreadListLayout) = persist { settingsRepository.setThreadListLayout(layout) }
     fun setThreadListOrder(order: ThreadListOrder) = persist { settingsRepository.setThreadListOrder(order) }
     fun setThreadListZebra(enabled: Boolean) = persist { settingsRepository.setThreadListZebra(enabled) }
+    fun setShowAvatars(enabled: Boolean) = persist { settingsRepository.setShowAvatars(enabled) }
     fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = persist { settingsRepository.setBlacklistDisplayMode(mode) }
     fun setFontStep(step: Int) = persist { settingsRepository.setFontStep(step) }
+    fun setTitleFontSizeSp(sizeSp: Int) = persist { settingsRepository.setTitleFontSizeSp(sizeSp) }
+    fun setBodyFontSizeSp(sizeSp: Int) = persist { settingsRepository.setBodyFontSizeSp(sizeSp) }
+    fun setLinkTitleBodyFontSize(linked: Boolean) = persist { settingsRepository.setLinkTitleBodyFontSize(linked) }
     fun setLineSpacing(spacing: LineSpacing) = persist { settingsRepository.setLineSpacing(spacing) }
+    fun setLineHeightMultiplier(multiplier: Float) = persist { settingsRepository.setLineHeightMultiplier(multiplier) }
+    fun resetTypographyDefaults() = persist { settingsRepository.resetTypographyDefaults() }
     fun setReadingFontId(fontId: String) = persist { settingsRepository.setReadingFontId(fontId) }
+    fun setAutoHideTopBarOnScroll(enabled: Boolean) = persist { settingsRepository.setAutoHideTopBarOnScroll(enabled) }
+    fun setFloatingPagingEnabled(enabled: Boolean) = persist { settingsRepository.setFloatingPagingEnabled(enabled) }
+    fun setVolumeKeyPagingEnabled(enabled: Boolean) = persist { settingsRepository.setVolumeKeyPagingEnabled(enabled) }
+    fun setThreadLongPressAction(action: ThreadLongPressAction) = persist { settingsRepository.setThreadLongPressAction(action) }
+    fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = persist { settingsRepository.setHapticFeedbackLevel(level) }
     fun setSwipeBackEnabled(enabled: Boolean) = persist { settingsRepository.setSwipeBackEnabled(enabled) }
     fun setForumSwitchStyle(style: ForumSwitchStyle) = persist { settingsRepository.setForumSwitchStyle(style) }
     fun setRefreshOnForumSwitch(enabled: Boolean) = persist { settingsRepository.setRefreshOnForumSwitch(enabled) }
@@ -70,6 +87,8 @@ class SettingsViewModel(
     fun setAutoDirectConnectEnabled(enabled: Boolean) = persist { settingsRepository.setAutoDirectConnectEnabled(enabled) }
     fun setPostImageQuality(quality: PostImageQuality) = persist { settingsRepository.setPostImageQuality(quality) }
     fun setThreadPrefetchEnabled(enabled: Boolean) = persist { settingsRepository.setThreadPrefetchEnabled(enabled) }
+    fun setOpenLinksInApp(enabled: Boolean) = persist { settingsRepository.setOpenLinksInApp(enabled) }
+    fun setVideoCardEnabled(enabled: Boolean) = persist { settingsRepository.setVideoCardEnabled(enabled) }
     fun setShowStickyThreads(show: Boolean) = persist { settingsRepository.setShowStickyThreads(show) }
     fun setTailEnabled(enabled: Boolean) = persist { settingsRepository.setTailEnabled(enabled) }
     fun setTailText(text: String) = persist { settingsRepository.setTailText(text.trim()) }

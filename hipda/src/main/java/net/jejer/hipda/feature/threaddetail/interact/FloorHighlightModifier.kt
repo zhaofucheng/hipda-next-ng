@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.delay
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 
@@ -34,7 +35,12 @@ fun Modifier.floorHighlight(
     onHighlightFinished: (Long) -> Unit = {},
 ): Modifier {
     val reducedMotion = HiTheme.isReducedMotion
-    val highlightColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = FLOOR_HIGHLIGHT_PEAK_ALPHA)
+    val eInkMode = HiTheme.state.eInkMode
+    val highlightColor = if (eInkMode) {
+        HiEInkTokens.InkBlack.copy(alpha = 0.12f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = FLOOR_HIGHLIGHT_PEAK_ALPHA)
+    }
     val latestOnFinished by rememberUpdatedState(onHighlightFinished)
     val alphaAnim = remember { Animatable(0f) }
     var completedToken by remember { mutableStateOf<Long?>(null) }

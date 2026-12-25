@@ -23,14 +23,14 @@
     <string name="common_empty_floors">没有符合条件的楼层</string>
     <string name="common_empty_sms">暂无短消息</string>
     <string name="common_empty_notify">暂无提醒</string>
-    <string name="common_search_hint">搜索标题、正文或作者</string>
+    <string name="common_search_hint">搜索内容，或粘贴帖子链接 / TID 直达</string>
     <string name="common_floor_badge">%1$d楼</string>
     <string name="common_blacklist_badge">黑名单</string>
     <string name="common_floor_blocked_compact">已屏蔽黑名单 · %1$s · %2$d楼</string>
     <string name="common_floor_blocked_expand">查看</string>
     <string name="common_floor_blocked_collapse">收起</string>
-    <string name="common_page_indicator">第 %1$d / %2$d 页</string>
-    <string name="common_page_prev">上一页</string>
-    <string name="common_page_next">下一页</string>
+    <string name="common_screen_prev">上一屏</string>
+    <string name="common_screen_next">下一屏</string>
     <string name="common_action_load_more">加载更多</string>
+    <string name="common_action_undo">撤销</string>
 </resources>

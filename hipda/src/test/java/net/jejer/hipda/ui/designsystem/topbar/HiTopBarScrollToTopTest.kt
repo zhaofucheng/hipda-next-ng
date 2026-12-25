@@ -278,11 +278,9 @@ class HiTopBarScrollToTopTest {
                             ThreadDetailTopBar(
                                 title = "帖子顶栏测试",
                                 chromeSpec = DetailChromeSpec(showBack = true),
-                                isAuthorOnly = false,
                                 isScrolledState = detailScrolledState,
                                 glassState = glassState,
                                 onBack = {},
-                                onToggleAuthorOnly = {},
                                 onScrollToTop = {},
                             )
                         }

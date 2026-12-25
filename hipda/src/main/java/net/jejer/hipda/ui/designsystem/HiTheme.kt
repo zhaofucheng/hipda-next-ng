@@ -21,11 +21,23 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import net.jejer.hipda.ui.designsystem.glass.GlassDegradationReason
+import net.jejer.hipda.ui.designsystem.glass.GlassEnvironmentState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
+import net.jejer.hipda.ui.designsystem.glass.LocalGlassEnvironmentState
 import net.jejer.hipda.ui.designsystem.glass.LocalHiGlassStyle
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.LocalHiMotionDurationScale
 import net.jejer.hipda.ui.designsystem.motion.ProvideHiMotionDurationScale
+
+private val ZeroMotionDurationScale = object : MotionDurationScale {
+    override val scaleFactor: Float get() = 0f
+}
+
+private val EInkDegradedGlassState = GlassEnvironmentState(
+    reasons = setOf(GlassDegradationReason.REDUCE_TRANSPARENCY),
+    refractionSupported = false,
+)
 
 /** 圆角 4 档令牌：小 8dp、中 12dp、大 20dp、全圆角。 */
 @Immutable
@@ -67,12 +79,14 @@ data class HiThemeState(
     val lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     val darkBackground: HiDarkBackground = if (pureBlack) HiDarkBackground.PURE_BLACK else HiDarkBackground.DARK,
     val navBarTinted: Boolean = false,
+    val eInkMode: Boolean = false,
+    val showAvatars: Boolean = true,
     val threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
     val threadListOrder: HiThreadListOrder = HiThreadListOrder.TITLE_TOP,
     val threadListZebra: Boolean = false,
 ) {
     val isNgClassic: Boolean
-        get() = !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC
+        get() = !eInkMode && !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC
 }
 
 val LocalHiTypographyTokens = staticCompositionLocalOf { hiTypographyTokens() }
@@ -135,24 +149,35 @@ fun HiTheme(
     seed: HiThemeSeed = HiColorPresets.Brand.toSeed(),
     fontSizeStep: HiFontSizeStep = HiFontSizeStep.DEFAULT,
     lineHeightPreset: HiLineHeightPreset = HiLineHeightPreset.DEFAULT,
+    titleFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
+    bodyFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
+    lineHeightMultiplier: Float = lineHeightPreset.multiplier,
     glassStyle: HiGlassStyle = HiGlassStyle.Navigation,
     motionDurationScale: MotionDurationScale? = null,
     lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     darkBackground: HiDarkBackground = if (pureBlack) HiDarkBackground.PURE_BLACK else HiDarkBackground.DARK,
     navBarTinted: Boolean = false,
+    eInkMode: Boolean = false,
+    showAvatars: Boolean = true,
     threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
     threadListOrder: HiThreadListOrder = HiThreadListOrder.TITLE_TOP,
     threadListZebra: Boolean = false,
     fontFamily: FontFamily = FontFamily.Default,
     content: @Composable () -> Unit,
 ) {
-    val darkTheme = when (themeMode) {
-        HiThemeMode.SYSTEM -> isSystemInDarkTheme()
-        HiThemeMode.LIGHT -> false
-        HiThemeMode.DARK -> true
+    val darkTheme = if (eInkMode) {
+        false
+    } else {
+        when (themeMode) {
+            HiThemeMode.SYSTEM -> isSystemInDarkTheme()
+            HiThemeMode.LIGHT -> false
+            HiThemeMode.DARK -> true
+        }
     }
-    val effectivePureBlackFlag = darkBackground == HiDarkBackground.PURE_BLACK
-    val colorScheme: ColorScheme = if (seed is HiThemeSeed.Wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val effectivePureBlackFlag = !eInkMode && darkBackground == HiDarkBackground.PURE_BLACK
+    val colorScheme: ColorScheme = if (eInkMode) {
+        remember { hiEInkColorScheme() }
+    } else if (seed is HiThemeSeed.Wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         val configuration = LocalConfiguration.current
         remember(darkTheme, darkBackground, lightBackground, context, configuration) {
@@ -180,15 +205,26 @@ fun HiTheme(
             )
         }
     }
-    val typographyTokens = remember(fontSizeStep, lineHeightPreset, fontFamily) {
+    val typographyTokens = remember(fontSizeStep, lineHeightPreset, titleFontSizeSp, bodyFontSizeSp, lineHeightMultiplier, fontFamily) {
         hiTypographyTokens(
             fontSizeStep = fontSizeStep,
             lineHeightPreset = lineHeightPreset,
             fontFamily = fontFamily,
+            titleFontSizeSp = titleFontSizeSp,
+            bodyFontSizeSp = bodyFontSizeSp,
+            lineHeightMultiplier = lineHeightMultiplier,
         )
     }
-    val effectiveLightBackground = if (darkTheme) HiLightBackground.STANDARD else lightBackground
-    val themeState = remember(themeMode, darkTheme, darkBackground, seed, effectiveLightBackground, navBarTinted, threadListLayout, threadListOrder, threadListZebra) {
+    val effectiveLightBackground = when {
+        eInkMode -> HiLightBackground.PURE_WHITE
+        darkTheme -> HiLightBackground.STANDARD
+        else -> lightBackground
+    }
+    val themeState = remember(
+        themeMode, darkTheme, darkBackground, seed, effectiveLightBackground,
+        navBarTinted, eInkMode, showAvatars,
+        threadListLayout, threadListOrder, threadListZebra,
+    ) {
         val effectivePureBlack = darkTheme && effectivePureBlackFlag
         HiThemeState(
             themeMode = themeMode,
@@ -197,18 +233,24 @@ fun HiTheme(
             seed = seed,
             lightBackground = effectiveLightBackground,
             darkBackground = darkBackground,
-            navBarTinted = navBarTinted,
+            navBarTinted = !eInkMode && navBarTinted,
+            eInkMode = eInkMode,
+            showAvatars = showAvatars,
             threadListLayout = threadListLayout,
             threadListOrder = threadListOrder,
-            threadListZebra = !effectivePureBlack && threadListZebra,
+            threadListZebra = !eInkMode && !effectivePureBlack && threadListZebra,
         )
     }
 
-    ProvideHiMotionDurationScale(motionDurationScale = motionDurationScale) {
+    val effectiveMotionScale = if (eInkMode) ZeroMotionDurationScale else motionDurationScale
+    val inheritedGlassEnv = LocalGlassEnvironmentState.current
+    val effectiveGlassEnv = if (eInkMode) EInkDegradedGlassState else inheritedGlassEnv
+    ProvideHiMotionDurationScale(motionDurationScale = effectiveMotionScale) {
         CompositionLocalProvider(
             LocalHiTypographyTokens provides typographyTokens,
             LocalHiThemeState provides themeState,
             LocalHiGlassStyle provides glassStyle,
+            LocalGlassEnvironmentState provides effectiveGlassEnv,
         ) {
             MaterialTheme(
                 colorScheme = colorScheme,

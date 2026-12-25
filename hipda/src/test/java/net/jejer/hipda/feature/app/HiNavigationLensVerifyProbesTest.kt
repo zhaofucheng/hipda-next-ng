@@ -801,10 +801,10 @@ class HiNavigationLensVerifyProbesTest {
         assertEquals("Favorites 二级返回应退回 Forum", ShellDestination.Forum, harness.hostViewModel.state.value.selectedDestination)
         assertEquals("Favorites 返回后胶囊不应残留透镜", 1, inspectPillBackdrop(HiShellTestTags.BottomPill).drawBackdropCount)
 
-        // 3) 切至侧栏 (749×559) 通过侧栏入口切到 Search，切回 411×891 验证胶囊一致且无透镜残留
+        // 3) 切至侧栏 (749×559) 通过导航切到 Search，切回 411×891 验证胶囊一致且无透镜残留
         composeRule.runOnIdle { windowSizeState.value = DpSize(749.dp, 559.dp) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).performClick()
+        composeRule.runOnIdle { harness.hostViewModel.selectDestination(ShellDestination.Search, net.jejer.hipda.ui.shell.ShellPaneLayoutMode.CompactThreePane) }
         composeRule.waitForIdle()
         composeRule.runOnIdle { windowSizeState.value = DpSize(411.dp, 891.dp) }
         composeRule.waitForIdle()

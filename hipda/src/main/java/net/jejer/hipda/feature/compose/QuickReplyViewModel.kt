@@ -82,6 +82,7 @@ class QuickReplyViewModel internal constructor(
     private var isSessionActive: Boolean = false
     private var sessionToken: Long = 0L
     private var lastSubmittedText: String? = null
+    private var restoredAttachments: List<String> = emptyList()
     private var openedTarget: QuickReplyTarget? = null
 
     init {
@@ -113,7 +114,10 @@ class QuickReplyViewModel internal constructor(
         )
         if (isSessionActive && normalized == openedTarget) return
         val tidChanged = _uiState.value.target.tid != cleanTid
-        if (tidChanged) lastSubmittedText = null
+        if (tidChanged) {
+            lastSubmittedText = null
+            restoredAttachments = emptyList()
+        }
         openedTarget = normalized
         val myToken = ++sessionToken
         isSessionActive = true
@@ -137,7 +141,8 @@ class QuickReplyViewModel internal constructor(
                 .onFailure { if (it is CancellationException) throw it }
                 .getOrNull()
             if (myToken != sessionToken || !isSessionActive) return@launch
-            if (draft != null && draft.content.isNotBlank()) {
+            if (draft != null && (draft.content.isNotBlank() || draft.attachments.isNotEmpty())) {
+                restoredAttachments = draft.attachments
                 _uiState.update { cur ->
                     if (cur.target.tid != cleanTid) return@update cur
                     val applyText = cur.text.isEmpty()
@@ -156,10 +161,11 @@ class QuickReplyViewModel internal constructor(
                         text = if (applyText) draft.content else cur.text,
                         textSyncVersion = if (applyText) cur.textSyncVersion + 1L else cur.textSyncVersion,
                         hadPersistedDraft = true,
-                        showDraftRestoredBanner = applyText || cur.showDraftRestoredBanner,
+                        showDraftRestoredBanner = (applyText && draft.content.isNotBlank()) || cur.showDraftRestoredBanner,
                     )
                 }
             } else {
+                restoredAttachments = emptyList()
                 _uiState.update { cur -> if (cur.target.tid != cleanTid) cur else cur.copy(hadPersistedDraft = false, showDraftRestoredBanner = false) }
             }
         }
@@ -193,18 +199,20 @@ class QuickReplyViewModel internal constructor(
      * - 内容为空且从未有草稿，或与上次已发内容相同：不保存不提示。
      */
     fun onDismissSession(emitSavedSnackbar: Boolean = true) {
-        if (!isSessionActive) return
+        if (!isSessionActive || _uiState.value.isSubmitting || submitJob?.isActive == true) return
         isSessionActive = false
         openJob?.cancel()
         val snap = _uiState.value
         val draftKey = safeReplyDraftKey(snap.target.tid)
         val trimmed = snap.text.trim()
-        if (trimmed.isEmpty() || trimmed == lastSubmittedText) {
+        val savedAttachments = restoredAttachments
+        if ((trimmed.isEmpty() && savedAttachments.isEmpty()) || trimmed == lastSubmittedText) {
             if (snap.hadPersistedDraft && draftKey != null) enqueueDraftMutation { postRepository.deleteDraft(draftKey) }
+            restoredAttachments = emptyList()
             resetInputState(hadPersistedDraft = false)
         } else if (draftKey != null) {
             val quotePid = snap.target.targetPid?.takeIf { snap.target.mode == QuickReplyMode.QuotePost }
-            enqueueDraftMutation { postRepository.saveDraft(key = draftKey, content = snap.text, quotePid = quotePid) }
+            enqueueDraftMutation { postRepository.saveDraft(key = draftKey, content = snap.text, quotePid = quotePid, attachments = savedAttachments) }
             resetInputState(hadPersistedDraft = true)
             if (emitSavedSnackbar) _events.tryEmit(QuickReplyEvent.DraftSaved(draftKey))
         }
@@ -219,6 +227,7 @@ class QuickReplyViewModel internal constructor(
     ): FullEditorHandoff {
         isSessionActive = false
         openJob?.cancel()
+        restoredAttachments = emptyList()
         val snap = _uiState.value
         val target = snap.target
         val isQuote = target.mode == QuickReplyMode.QuotePost
@@ -245,13 +254,14 @@ class QuickReplyViewModel internal constructor(
             return
         }
         val content = snap.text
-        if (content.isBlank()) return
+        val attachmentsToSubmit = restoredAttachments
+        if (content.isBlank() && attachmentsToSubmit.isEmpty()) return
         val remainingCooldown = maxOf(snap.cooldownSeconds, postRepository.getRemainingCooldownSeconds().coerceAtLeast(0))
         if (remainingCooldown > 0) {
             applyCooldownFailure(remainingCooldown)
             return
         }
-        val request = buildSubmitRequest(snap.target, content, safeReplyDraftKey(snap.target.tid))
+        val request = buildSubmitRequest(snap.target, content, safeReplyDraftKey(snap.target.tid), attachmentsToSubmit)
         val submittedTid = snap.target.tid
         val submittedTrimmed = content.trim()
         val myToken = sessionToken
@@ -268,6 +278,7 @@ class QuickReplyViewModel internal constructor(
             when (result) {
                 is PostSubmitResult.Success -> {
                     lastSubmittedText = submittedTrimmed
+                    restoredAttachments = emptyList()
                     isSessionActive = false
                     val nextCd = postRepository.getRemainingCooldownSeconds().coerceAtLeast(0)
                     _uiState.update {
@@ -294,6 +305,7 @@ class QuickReplyViewModel internal constructor(
     }
 
     private fun resetInputState(hadPersistedDraft: Boolean, restoreOpenedTarget: Boolean = false) {
+        if (!hadPersistedDraft) restoredAttachments = emptyList()
         val restoredTarget = if (restoreOpenedTarget) openedTarget else null
         _uiState.update {
             it.copy(
@@ -330,12 +342,20 @@ class QuickReplyViewModel internal constructor(
     companion object {
         internal fun safeReplyDraftKey(tid: String): DraftKey? = net.jejer.hipda.feature.compose.safeReplyDraftKey(tid)
 
-        internal fun buildSubmitRequest(target: QuickReplyTarget, content: String, draftKey: DraftKey?): PostSubmitRequest {
+        internal fun buildSubmitRequest(
+            target: QuickReplyTarget,
+            content: String,
+            draftKey: DraftKey?,
+            newAttachments: List<String> = emptyList(),
+        ): PostSubmitRequest {
             val pid = target.targetPid?.trim()?.takeIf { it.isNotEmpty() }
             return when {
-                target.mode == QuickReplyMode.QuotePost && pid != null -> PostSubmitRequest.QuotePost(target.tid, pid, content, draftKey)
-                target.mode == QuickReplyMode.ReplyPost && pid != null -> PostSubmitRequest.ReplyPost(target.tid, pid, content, draftKey)
-                else -> PostSubmitRequest.ReplyThread(target.tid, content, quickReply = true, draftKey = draftKey)
+                target.mode == QuickReplyMode.QuotePost && pid != null ->
+                    PostSubmitRequest.QuotePost(target.tid, pid, content, draftKey, newAttachments = newAttachments)
+                target.mode == QuickReplyMode.ReplyPost && pid != null ->
+                    PostSubmitRequest.ReplyPost(target.tid, pid, content, draftKey, newAttachments = newAttachments)
+                else ->
+                    PostSubmitRequest.ReplyThread(target.tid, content, quickReply = true, draftKey = draftKey, newAttachments = newAttachments)
             }
         }
 

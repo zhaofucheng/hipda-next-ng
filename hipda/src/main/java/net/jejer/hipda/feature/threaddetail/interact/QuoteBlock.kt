@@ -1,8 +1,12 @@
 package net.jejer.hipda.feature.threaddetail.interact
 
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -10,7 +14,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -22,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.threaddetail.body.sanitizePostUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -93,34 +104,102 @@ fun QuoteBlock(
     }
     val sizeAnimModifier = if (reducedMotion) Modifier else Modifier.hiAnimateContentSize(HiMotion.spatialDefault(IntSize.VisibilityThreshold), Alignment.TopStart)
 
-    val quoteBg = if (HiTheme.state.isNgClassic) HiNgClassicTokens.QuoteBackground else cs.surfaceContainerLow
-    Surface(modifier = modifier.fillMaxWidth().then(sizeAnimModifier), shape = HiShapeTokens.Medium, color = quoteBg) {
-        Column(
-            modifier = Modifier.fillMaxWidth().then(cardClickModifier).padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    val themeState = HiTheme.state
+    val eInkMode = themeState.eInkMode
+    val quoteBg = when {
+        eInkMode -> HiEInkTokens.PaperWhite
+        themeState.isNgClassic -> HiNgClassicTokens.QuoteBackground
+        else -> cs.surfaceContainerLow
+    }
+    val quoteBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
+    val accentBarColor = if (eInkMode) HiEInkTokens.InkBlack else cs.primary.copy(alpha = 0.55f)
+    val quoteBodyColor = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface.copy(alpha = 0.86f)
+    val formattedHeader = remember(quote.authorAndTime) {
+        quote.authorAndTime.replace(" 发表于 ", " · ").trim()
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth().then(sizeAnimModifier),
+        shape = HiShapeTokens.Medium,
+        color = quoteBg,
+        border = quoteBorder,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .then(cardClickModifier)
+                .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (quote.authorAndTime.isNotBlank()) {
-                val headerJumpMod = if (canJump && isTruncated && !expanded) {
-                    Modifier.clickable(onClickLabel = stringResource(R.string.thread_detail_quote_jump), onClick = jumpAction)
-                } else {
-                    Modifier
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accentBarColor),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (formattedHeader.isNotBlank()) {
+                    val headerJumpMod = if (canJump && isTruncated && !expanded) {
+                        Modifier.clickable(onClickLabel = stringResource(R.string.thread_detail_quote_jump), onClick = jumpAction)
+                    } else {
+                        Modifier
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().then(headerJumpMod),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = formattedHeader,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (canJump) {
+                            Icon(
+                                imageVector = QuoteJumpArrowVectorIcon,
+                                contentDescription = null,
+                                tint = cs.primary.copy(alpha = 0.8f),
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
                 }
-                Text(quote.authorAndTime, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = headerJumpMod)
-            }
-            if (content.isNotEmpty()) {
-                Text(
-                    text = annotatedContent, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
-                    maxLines = if (expanded) Int.MAX_VALUE else QUOTE_COLLAPSED_MAX_LINES, overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { if (!expanded) isTruncated = it.hasVisualOverflow },
-                )
-            }
-            if (isTruncated || expanded) {
-                Text(
-                    text = stringResource(if (expanded) R.string.thread_detail_quote_collapse else R.string.thread_detail_quote_expand),
-                    style = MaterialTheme.typography.labelMedium, color = cs.primary,
-                    modifier = Modifier.clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 2.dp),
-                )
+                if (content.isNotEmpty()) {
+                    Text(
+                        text = annotatedContent,
+                        style = HiTheme.typography.postBody,
+                        color = quoteBodyColor,
+                        maxLines = if (expanded) Int.MAX_VALUE else QUOTE_COLLAPSED_MAX_LINES,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { if (!expanded) isTruncated = it.hasVisualOverflow },
+                    )
+                }
+                if (isTruncated || expanded) {
+                    Text(
+                        text = stringResource(if (expanded) R.string.thread_detail_quote_collapse else R.string.thread_detail_quote_expand),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.primary,
+                        modifier = Modifier.clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 2.dp),
+                    )
+                }
             }
         }
     }
+}
+
+private val QuoteJumpArrowVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("QuoteBlock.JumpArrow", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(7f, 17f); lineTo(17f, 7f)
+            moveTo(9f, 7f); horizontalLineTo(17f); verticalLineTo(15f)
+        }
+    }.build()
 }

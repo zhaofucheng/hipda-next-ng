@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ForumListSource
+import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.RootSidebarMenuButton
 import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
@@ -58,6 +59,7 @@ import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
@@ -100,24 +102,33 @@ private val FilterListVectorIcon: ImageVector by lazy {
 class ForumTopBarScrollState internal constructor(
     private val scope: CoroutineScope,
     private val isReducedMotion: () -> Boolean,
+    private val isEInkMode: () -> Boolean = { false },
 ) {
     private val offsetAnim = Animatable(0f)
     var maxCollapseOffsetPx: Float by mutableFloatStateOf(0f)
         private set
+    var isCollapsePaused: Boolean = false
     val collapseOffsetPx: Float get() = offsetAnim.value
     val collapseFraction: Float get() = if (maxCollapseOffsetPx > 0f) (collapseOffsetPx / maxCollapseOffsetPx).coerceIn(0f, 1f) else 0f
 
     val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (maxCollapseOffsetPx <= 0f) return Offset.Zero
+            if (maxCollapseOffsetPx <= 0f || isCollapsePaused) return Offset.Zero
             val scrollUp = if (consumed.y > 0f || available.y > 0f) consumed.y.coerceAtLeast(0f) + available.y.coerceAtLeast(0f) else 0f
             val deltaY = if (scrollUp > 0f) scrollUp else consumed.y
-            if (deltaY != 0f) snapOffsetTo((collapseOffsetPx - deltaY).coerceIn(0f, maxCollapseOffsetPx))
+            if (deltaY != 0f) {
+                val target = if (isEInkMode()) {
+                    if (deltaY < 0f) maxCollapseOffsetPx else 0f
+                } else {
+                    (collapseOffsetPx - deltaY).coerceIn(0f, maxCollapseOffsetPx)
+                }
+                snapOffsetTo(target)
+            }
             return Offset.Zero
         }
 
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-            if (maxCollapseOffsetPx > 0f) animateOffsetTo(if (collapseOffsetPx > maxCollapseOffsetPx * 0.5f) maxCollapseOffsetPx else 0f)
+            if (maxCollapseOffsetPx > 0f && !isCollapsePaused) animateOffsetTo(if (collapseOffsetPx > maxCollapseOffsetPx * 0.5f) maxCollapseOffsetPx else 0f)
             return Velocity.Zero
         }
     }
@@ -145,7 +156,8 @@ class ForumTopBarScrollState internal constructor(
 fun rememberForumTopBarScrollState(collapsible: Boolean): ForumTopBarScrollState {
     val scope = rememberHiMotionCoroutineScope()
     val reducedMotion by rememberUpdatedState(HiTheme.isReducedMotion)
-    val state = remember(scope) { ForumTopBarScrollState(scope) { reducedMotion } }
+    val eInkMode by rememberUpdatedState(HiTheme.state.eInkMode)
+    val state = remember(scope) { ForumTopBarScrollState(scope, { reducedMotion }, { eInkMode }) }
     val maxPx = with(LocalDensity.current) { if (collapsible) FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() else 0f }
     SideEffect { state.syncMaxCollapseOffsetPx(maxPx) }
     return state
@@ -182,6 +194,9 @@ fun ForumTopBar(
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     onSearchClick: (() -> Unit)? = null,
+    previewExpanded: Boolean = false,
+    onTogglePreviewExpanded: (() -> Unit)? = null,
+    onSwitchToSidebar: (() -> Unit)? = null,
 ) {
     val showCategoryFilter = source == ForumListSource.Forum(BUY_AND_SELL_FID)
     val latestIsScrolled by rememberUpdatedState(isScrolled)
@@ -215,6 +230,9 @@ fun ForumTopBar(
                             isRefreshing = isRefreshing,
                             onRefresh = onRefresh,
                             onSearchClick = onSearchClick,
+                            previewExpanded = previewExpanded,
+                            onTogglePreviewExpanded = onTogglePreviewExpanded,
+                            onSwitchToSidebar = onSwitchToSidebar,
                         )
                         if (showForumTabs) BalancedForumTabRow(source, followedForums, onSelectSource, onManageForumsClick)
                     }
@@ -280,6 +298,9 @@ private fun ForumTopBarUpperRow(
     isRefreshing: Boolean,
     onRefresh: (() -> Unit)?,
     onSearchClick: (() -> Unit)?,
+    previewExpanded: Boolean,
+    onTogglePreviewExpanded: (() -> Unit)?,
+    onSwitchToSidebar: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
@@ -295,8 +316,13 @@ private fun ForumTopBarUpperRow(
     val filterTypeLabel = stringResource(R.string.forum_action_filter_type)
     val categoryMenuItemLabel = if (isFiltered) "$filterTypeLabel · $activeCategoryLabel" else filterTypeLabel
     val refreshLabel = stringResource(R.string.common_action_refresh)
+    val haptics = rememberHiHaptics()
     val searchLabel = stringResource(R.string.shell_sidebar_search)
+    val digestLabel = stringResource(if (previewExpanded) R.string.forum_digest_collapse_cd else R.string.forum_digest_expand_cd)
+    val switchToSidebarLabel = stringResource(R.string.forum_switch_to_sidebar_cd)
+    val showTabsToSidebarButton = showForumTabs && onOpenSidebar == null && onSwitchToSidebar != null
     val hideUpperRowSemantics by remember(showForumTabs, scrollState) { derivedStateOf { !showForumTabs && scrollState.collapseFraction >= 0.99f } }
+    SideEffect { scrollState.isCollapsePaused = menuExpanded || categoryMenuExpanded }
     LaunchedEffect(showCategoryFilter) { if (!showCategoryFilter) categoryMenuExpanded = false }
     LaunchedEffect(scrollState) {
         snapshotFlow { scrollState.collapseFraction >= 0.99f }.distinctUntilChanged().collect { if (it && upperRowHasFocus) focusManager.clearFocus() }
@@ -305,21 +331,26 @@ private fun ForumTopBarUpperRow(
 
     HiCappedFontScale {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val startPadding = if (onOpenSidebar != null) 4.dp else 16.dp
-            val baseButtons = (if (onOpenSidebar != null) 1 else 0) + 1 + (if (showSortMenu) 1 else 0)
+            val hasLeadingButton = onOpenSidebar != null || showTabsToSidebarButton
+            val startPadding = if (hasLeadingButton) 4.dp else 16.dp
+            val hasDigestAction = onTogglePreviewExpanded != null
+            val hasRefreshAction = onRefresh != null
+            val hasSearchAction = onSearchClick != null
+            val fixedButtons = (if (hasLeadingButton) 1 else 0) +
+                (if (hasDigestAction) 1 else 0) +
+                1 + // 发新帖按钮
+                (if (showSortMenu) 1 else 0)
             val widthForButtons: (Int) -> Dp = { count ->
                 FORUM_TOP_BAR_ACTION_SIZE * count + startPadding + 4.dp + FORUM_TOP_BAR_MIN_TITLE_WIDTH
             }
-            val hasRefreshAction = onRefresh != null
-            val hasSearchAction = onSearchClick != null
-            val collapseRefreshIntoMore = hasRefreshAction && showSortMenu &&
-                maxWidth < widthForButtons(baseButtons + 1)
-            val visibleRefreshButtons = if (hasRefreshAction && !collapseRefreshIntoMore) 1 else 0
-            val collapseSearchIntoMore = hasSearchAction && showSortMenu &&
-                maxWidth < widthForButtons(baseButtons + visibleRefreshButtons + 1)
-            val visibleSearchButtons = if (hasSearchAction && !collapseSearchIntoMore) 1 else 0
-            val collapseCategoryIntoMore = showCategoryFilter && showSortMenu &&
-                maxWidth < widthForButtons(baseButtons + visibleRefreshButtons + visibleSearchButtons + 1)
+            // 折叠优先级（低→高）：板块分类 → 刷新 → 搜索；始终直接暴露 [摘要]、[Aa]、[⋮]
+            val maxOptionalSlots = ((maxWidth - widthForButtons(fixedButtons)) / FORUM_TOP_BAR_ACTION_SIZE).toInt().coerceAtLeast(0)
+            val canOverflow = showSortMenu
+            val collapseCategoryIntoMore = canOverflow && showCategoryFilter &&
+                maxOptionalSlots < (if (hasSearchAction) 1 else 0) + (if (hasRefreshAction) 1 else 0) + 1
+            val collapseRefreshIntoMore = canOverflow && hasRefreshAction &&
+                maxOptionalSlots < (if (hasSearchAction) 1 else 0) + 1
+            val collapseSearchIntoMore = canOverflow && hasSearchAction && maxOptionalSlots < 1
             Row(
                 modifier = Modifier.fillMaxWidth().height(FORUM_TOP_BAR_TITLE_ROW_HEIGHT)
                     .onFocusChanged { upperRowHasFocus = it.hasFocus }
@@ -332,6 +363,23 @@ private fun ForumTopBarUpperRow(
             ) {
                 if (onOpenSidebar != null) {
                     RootSidebarMenuButton(onClick = onOpenSidebar, unreadCount = sidebarUnreadCount)
+                } else if (showTabsToSidebarButton) {
+                    val switchInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onSwitchToSidebar.invoke()
+                        },
+                        interactionSource = switchInteraction,
+                        modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(switchInteraction),
+                    ) {
+                        Icon(
+                            imageVector = HiTopBarIcons.SwitchToSidebar,
+                            contentDescription = switchToSidebarLabel,
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -341,6 +389,24 @@ private fun ForumTopBarUpperRow(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(title, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (hasDigestAction) {
+                    val digestInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onTogglePreviewExpanded.invoke()
+                        },
+                        interactionSource = digestInteraction,
+                        modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(digestInteraction),
+                    ) {
+                        Icon(
+                            imageVector = if (previewExpanded) HiTopBarIcons.DigestCollapse else HiTopBarIcons.DigestExpand,
+                            contentDescription = digestLabel,
+                            tint = if (previewExpanded) cs.primary else cs.onSurface,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
                 if (showCategoryFilter && !collapseCategoryIntoMore) {
                     Box {
@@ -373,7 +439,12 @@ private fun ForumTopBarUpperRow(
                 if (hasRefreshAction && !collapseRefreshIntoMore) {
                     val refreshInteraction = remember { MutableInteractionSource() }
                     IconButton(
-                        onClick = { if (!isRefreshing) onRefresh.invoke() },
+                        onClick = {
+                            if (!isRefreshing) {
+                                haptics.tap()
+                                onRefresh.invoke()
+                            }
+                        },
                         interactionSource = refreshInteraction,
                         modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(refreshInteraction),
                     ) {

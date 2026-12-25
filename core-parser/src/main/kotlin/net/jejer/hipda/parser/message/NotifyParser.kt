@@ -69,6 +69,10 @@ object NotifyParser {
             infoBuilder.append(PHRASE_THREAD_REPLY)
         }
 
+        val isNew = root.select("img").any {
+            it.attr("src").contains(DiscuzUrlHelper.NEW_PM_IMAGE_MARKER)
+        }
+
         return NotifyItem(
             kind = NotifyKind.THREAD,
             title = title,
@@ -79,7 +83,7 @@ object NotifyParser {
             tid = tid,
             pid = pid,
             time = timeElement.text(),
-            isNew = true,
+            isNew = isNew,
         )
     }
 

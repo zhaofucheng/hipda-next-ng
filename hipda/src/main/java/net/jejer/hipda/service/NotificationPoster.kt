@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -101,10 +102,14 @@ class AndroidNotificationPoster @Inject constructor(
             .setContentText(content.text)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
             .setSmallIcon(R.drawable.ic_stat_hi)
             .setColor(accentColor)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .apply {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    setDefaults(NotificationCompat.DEFAULT_ALL)
+                }
+            }
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotification)
             .build()
@@ -126,32 +131,40 @@ class AndroidNotificationPoster @Inject constructor(
     }
 
     private fun ensureChannels(notificationManager: NotificationManager) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val accentColor = ContextCompat.getColor(context, R.color.icon_blue)
-        if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
-            val primaryChannel = NotificationChannel(
-                CHANNEL_ID,
-                context.getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                enableLights(true)
-                lightColor = accentColor
-                enableVibration(true)
-                setBypassDnd(false)
+        Api26NotificationChannels.ensure(context, notificationManager, accentColor)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private object Api26NotificationChannels {
+        fun ensure(context: Context, notificationManager: NotificationManager, accentColor: Int) {
+            if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+                val primaryChannel = NotificationChannel(
+                    CHANNEL_ID,
+                    context.getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    enableLights(true)
+                    lightColor = accentColor
+                    enableVibration(true)
+                    setBypassDnd(false)
+                }
+                notificationManager.createNotificationChannel(primaryChannel)
             }
-            notificationManager.createNotificationChannel(primaryChannel)
-        }
-        if (notificationManager.getNotificationChannel(CHANNEL_ID_REPLY) == null) {
-            val replyChannel = NotificationChannel(
-                CHANNEL_ID_REPLY,
-                context.getString(R.string.notification_channel_reply_name),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                enableLights(true)
-                lightColor = accentColor
-                enableVibration(true)
-                setBypassDnd(false)
+            if (notificationManager.getNotificationChannel(CHANNEL_ID_REPLY) == null) {
+                val replyChannel = NotificationChannel(
+                    CHANNEL_ID_REPLY,
+                    context.getString(R.string.notification_channel_reply_name),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    enableLights(true)
+                    lightColor = accentColor
+                    enableVibration(true)
+                    setBypassDnd(false)
+                }
+                notificationManager.createNotificationChannel(replyChannel)
             }
-            notificationManager.createNotificationChannel(replyChannel)
         }
     }
 

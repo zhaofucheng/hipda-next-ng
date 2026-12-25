@@ -782,7 +782,11 @@ class NextAppTracerBulletTest {
         assertNotNull(optionalMethod.getAnnotation(BindsOptionalOf::class.java))
 
         val context = ApplicationProvider.getApplicationContext<Application>()
-        val loader = ImageLoaderModule.provideImageLoader(context, OkHttpClient())
+        val loader = ImageLoaderModule.provideImageLoader(
+            context = context,
+            okHttpClient = OkHttpClient(),
+            siteCookieStore = net.jejer.hipda.data.network.InMemorySiteCookieStore(),
+        )
         assertNotNull(loader.diskCache)
         assertEquals(500L * 1024L * 1024L, ImageLoaderModule.DEFAULT_DISK_CACHE_MAX_BYTES)
         loader.shutdown()

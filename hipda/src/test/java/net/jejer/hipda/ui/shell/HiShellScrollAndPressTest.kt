@@ -813,7 +813,7 @@ class HiShellScrollAndPressTest {
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
     fun navItemPress_sidebar_scalesTo097AndReboundsTo1WithoutHaptics() =
-        verifyItemPressScale(itemTag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search))
+        verifyItemPressScale(itemTag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms))
 
     private fun verifyNavItemPressScale(target: ShellDestination) =
         verifyItemPressScale(itemTag = HiShellTestTags.navItem(target))

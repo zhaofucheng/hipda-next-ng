@@ -247,7 +247,8 @@ class ForumViewModel internal constructor(
         val q = forumQuery(src.fid, sortByPostTime = sortByPostTime)
         initializedQueries.add(q)
         clearNewThreadsCount(src)
-        viewModelScope.launch {
+        activeRefreshJob?.cancel()
+        activeRefreshJob = viewModelScope.launch {
             settingsRepository.setSortByPostTime(src.fid, sortByPostTime)
             executeForumRefresh(src, q, AccessPriority.UserBlocking, emptyList())
         }
@@ -361,6 +362,8 @@ class ForumViewModel internal constructor(
         }
     }
 
+    private var todayNewLoadToken = 0L
+
     private suspend fun loadTodayNew(
         page: Int,
         append: Boolean,
@@ -371,38 +374,46 @@ class ForumViewModel internal constructor(
     ) {
         syncReferenceDate()
         val gen = auxState.value.authGeneration
+        val token = ++todayNewLoadToken
         val prevVisibleCount = if (append) todayNewItems.first().size else 0
         todayNewState.update { it.copy(isLoading = !append, isLoadingMore = append, error = null, challengeFailure = null, autoLoadMorePaused = false) }
         val reqSearchId = if (append) todayNewState.value.searchId else null
-        when (val res = searchRepository.getNewPosts(page = page, searchId = reqSearchId, priority = priority)) {
-            is SearchResult.Success -> {
-                if (auxState.value.authGeneration != gen) return
-                val mapped = res.items.mapNotNull(SearchItem::toThreadSummary)
-                val merged = if (append) (todayNewState.value.rawThreads + mapped).distinctBy(ThreadSummary::tid) else mapped
-                val afterVisibleCount = if (append) threadListRepository.observeFiltered(flowOf(merged)).first().size else 0
-                todayNewState.update { cur ->
-                    val stalledAppend = append && res.hasNextPage && (merged.size <= cur.rawThreads.size || afterVisibleCount <= prevVisibleCount)
-                    cur.copy(rawThreads = merged, page = res.page, searchId = if (append) (res.searchId ?: cur.searchId) else res.searchId, hasMore = res.hasNextPage, hasLoadedOnce = true, isLoading = false, isLoadingMore = false, autoLoadMorePaused = stalledAppend)
-                }
-                if (!append) {
-                    val newCount = if (diffPrevious.isEmpty()) 0 else computeTopNewThreadsCount(diffPrevious, todayNewItems.first())
-                    val feedback = if (diffPrevious.isNotEmpty()) ForumRefreshFeedback(++refreshFeedbackSeq, newCount) else null
-                    auxState.update {
-                        it.copy(
-                            switchRefreshingSource = if (clearSwitchMarker && it.switchRefreshingSource == ForumListSource.TodayNew) null else it.switchRefreshingSource,
-                            newThreadsBySource = it.newThreadsBySource + (ForumListSource.TodayNew to newCount),
-                            refreshFeedbackBySource = if (feedback != null) it.refreshFeedbackBySource + (ForumListSource.TodayNew to feedback) else it.refreshFeedbackBySource - ForumListSource.TodayNew,
-                        )
+        try {
+            when (val res = searchRepository.getNewPosts(page = page, searchId = reqSearchId, priority = priority)) {
+                is SearchResult.Success -> {
+                    if (auxState.value.authGeneration != gen) return
+                    val mapped = res.items.mapNotNull(SearchItem::toThreadSummary)
+                    val merged = if (append) (todayNewState.value.rawThreads + mapped).distinctBy(ThreadSummary::tid) else mapped
+                    val afterVisibleCount = if (append) threadListRepository.observeFiltered(flowOf(merged)).first().size else 0
+                    todayNewState.update { cur ->
+                        val stalledAppend = append && res.hasNextPage && (merged.size <= cur.rawThreads.size || afterVisibleCount <= prevVisibleCount)
+                        cur.copy(rawThreads = merged, page = res.page, searchId = if (append) (res.searchId ?: cur.searchId) else res.searchId, hasMore = res.hasNextPage, hasLoadedOnce = true, isLoading = false, isLoadingMore = false, autoLoadMorePaused = stalledAppend)
+                    }
+                    if (!append) {
+                        val newCount = if (diffPrevious.isEmpty()) 0 else computeTopNewThreadsCount(diffPrevious, todayNewItems.first())
+                        val feedback = if (diffPrevious.isNotEmpty()) ForumRefreshFeedback(++refreshFeedbackSeq, newCount) else null
+                        auxState.update {
+                            it.copy(
+                                switchRefreshingSource = if (clearSwitchMarker && it.switchRefreshingSource == ForumListSource.TodayNew) null else it.switchRefreshingSource,
+                                newThreadsBySource = it.newThreadsBySource + (ForumListSource.TodayNew to newCount),
+                                refreshFeedbackBySource = if (feedback != null) it.refreshFeedbackBySource + (ForumListSource.TodayNew to feedback) else it.refreshFeedbackBySource - ForumListSource.TodayNew,
+                            )
+                        }
                     }
                 }
+                is SearchError -> {
+                    if (auxState.value.authGeneration != gen) return
+                    if (clearSwitchMarker) clearSwitchRefreshingSource(ForumListSource.TodayNew)
+                    val mappedErr = UiErrorMapper.map(res)
+                    val cf = (res as? SearchError.ChallengeRequired)?.let { if (it.rejected) ChallengeFailureKind.Rejected else ChallengeFailureKind.Incomplete }
+                    todayNewState.update { it.copy(hasLoadedOnce = true, isLoading = false, isLoadingMore = false, error = mappedErr, challengeFailure = cf, autoLoadMorePaused = false) }
+                    if (!append && (diffPrevious.isNotEmpty() || emitErrorOnCachedFallback) && res !is SearchError.AuthRequired) _refreshErrors.tryEmit(mappedErr)
+                }
             }
-            is SearchError -> {
-                if (auxState.value.authGeneration != gen) return
+        } finally {
+            if (token == todayNewLoadToken) {
+                todayNewState.update { if (it.isLoading || it.isLoadingMore) it.copy(isLoading = false, isLoadingMore = false) else it }
                 if (clearSwitchMarker) clearSwitchRefreshingSource(ForumListSource.TodayNew)
-                val mappedErr = UiErrorMapper.map(res)
-                val cf = (res as? SearchError.ChallengeRequired)?.let { if (it.rejected) ChallengeFailureKind.Rejected else ChallengeFailureKind.Incomplete }
-                todayNewState.update { it.copy(hasLoadedOnce = true, isLoading = false, isLoadingMore = false, error = mappedErr, challengeFailure = cf, autoLoadMorePaused = false) }
-                if (!append && (diffPrevious.isNotEmpty() || emitErrorOnCachedFallback) && res !is SearchError.AuthRequired) _refreshErrors.tryEmit(mappedErr)
             }
         }
     }

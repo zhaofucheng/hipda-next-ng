@@ -1,0 +1,375 @@
+package net.jejer.hipda.data.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import java.lang.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import net.jejer.hipda.data.network.DirectConnectConfig
+
+@Serializable
+private data class PersistedStartupSnapshot(
+    val themeMode: String = ThemeMode.SYSTEM.name,
+    val darkBackground: String = DarkBackground.PURE_BLACK.name,
+    val lightBackground: String = LightBackground.NG_CLASSIC.name,
+    val themeSeed: String = AppSettings.THEME_SEED_HIPDA,
+    val navBarTinted: Boolean = false,
+    val eInkModeEnabled: Boolean = false,
+    val screenOrientation: String = ScreenOrientationMode.AUTO.name,
+    val landscapeCompactThreePane: Boolean = true,
+    val threadListLayout: String = ThreadListLayout.AVATAR.name,
+    val threadListOrder: String = ThreadListOrder.AUTHOR_TOP.name,
+    val threadListZebra: Boolean = false,
+    val showAvatars: Boolean = true,
+    val blacklistDisplayMode: String = BlacklistDisplayMode.HIDE.name,
+    val fontStep: Int = AppSettings.DEFAULT_FONT_STEP,
+    val titleFontSizeSp: Int? = null,
+    val bodyFontSizeSp: Int? = null,
+    val linkTitleBodyFontSize: Boolean = true,
+    val lineSpacing: String = LineSpacing.STANDARD.name,
+    val lineHeightMultiplier: Float? = null,
+    val readingFontId: String = AppSettings.READING_FONT_SYSTEM_DEFAULT,
+    val forumListPreviewExpanded: Boolean = false,
+    val autoHideTopBarOnScroll: Boolean = true,
+    val floatingPagingEnabled: Boolean = false,
+    val volumeKeyPagingEnabled: Boolean = false,
+    val threadLongPressAction: String = ThreadLongPressAction.PREVIEW.name,
+    val hapticFeedbackLevel: String = HapticFeedbackLevel.STANDARD.name,
+    val swipeBackEnabled: Boolean = true,
+    val followedForums: List<Int> = AppSettings.DEFAULT_FOLLOWED_FORUMS,
+    val forumSwitchStyle: String = ForumSwitchStyle.SIDEBAR.name,
+    val refreshOnForumSwitch: Boolean = true,
+    val floatingRefreshEnabled: Boolean = false,
+    val floatingRefreshOnRight: Boolean = true,
+    val floatingRefreshYRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
+    val showStickyThreads: Boolean = true,
+    val sortByPostTime: Map<Int, Boolean> = emptyMap(),
+    val tailEnabled: Boolean = false,
+    val tailText: String = "",
+    val tailUrl: String = "",
+    val notificationsEnabled: Boolean = true,
+    val notificationPollIntervalMinutes: Int = AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES,
+    val notificationPermissionPrompted: Boolean = false,
+    val silentModeEnabled: Boolean = false,
+    val silentBeginMinutes: Int = AppSettings.DEFAULT_SILENT_BEGIN_MINUTES,
+    val silentEndMinutes: Int = AppSettings.DEFAULT_SILENT_END_MINUTES,
+    val forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
+    val autoDirectConnectEnabled: Boolean = true,
+    val postImageQuality: String = PostImageQuality.HIGH_PROGRESSIVE.name,
+    val threadPrefetchEnabled: Boolean = true,
+    val openLinksInApp: Boolean = true,
+    val videoCardEnabled: Boolean = true,
+    val imageCacheLimitMb: Int = AppSettings.DEFAULT_IMAGE_CACHE_LIMIT_MB,
+    val paneSplitPortrait: String = PaneSplit.DEFAULT.name,
+    val paneSplitLandscape: String = PaneSplit.DEFAULT.name,
+    val paneMiddleWidthPortraitDp: Int? = null,
+    val paneMiddleWidthLandscapeDp: Int? = null,
+    val sidebarCollapsedPortrait: Boolean = false,
+    val sidebarCollapsedLandscape: Boolean = false,
+)
+
+/**
+ * 极轻量冷启动设置同步镜像：
+ * - 在 `Application.onCreate` 提前触发 `SharedPreferences` 异步预加载；
+ * - 让 `NextAppRoot` 首帧直接拿到 `StateFlow<AppSettings>.value` 立即渲染并发起首页网络请求，
+ *   消除等待 `DataStore` 冷流首次磁盘 IO 导致的首帧空白 `Box` 与闪烁。
+ */
+class StartupSettingsSnapshotStore(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val stateLock = Any()
+
+    @Volatile
+    private var cached: AppSettings? = null
+
+    fun prewarm(): AppSettings = read()
+
+    fun read(): AppSettings {
+        cached?.let { return it }
+        synchronized(stateLock) {
+            cached?.let { return it }
+            val raw = runCatching { prefs.getString(KEY_SNAPSHOT_JSON, null) }.getOrNull()
+            val decoded = if (!raw.isNullOrBlank()) {
+                runCatching { snapshotJson.decodeFromString<PersistedStartupSnapshot>(raw).toAppSettings() }.getOrNull()
+            } else {
+                null
+            }
+            val resolved = (decoded ?: AppSettings()).also {
+                DirectConnectConfig.enabled = it.autoDirectConnectEnabled
+            }
+            cached = resolved
+            return resolved
+        }
+    }
+
+    fun write(settings: AppSettings) {
+        synchronized(stateLock) {
+            cached = settings
+            val encoded = runCatching { snapshotJson.encodeToString(settings.toPersistedSnapshot()) }.getOrNull() ?: return
+            prefs.edit { putString(KEY_SNAPSHOT_JSON, encoded) }
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "hi_startup_settings_snapshot"
+        private const val KEY_SNAPSHOT_JSON = "snapshot_v15"
+        private val snapshotJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        private val lock = Any()
+        private var activeRef: Pair<WeakReference<Context>, StartupSettingsSnapshotStore>? = null
+
+        fun forContext(context: Context): StartupSettingsSnapshotStore = synchronized(lock) {
+            val appContext = context.applicationContext
+            val current = activeRef
+            if (current != null && current.first.get() === appContext) {
+                return current.second
+            }
+            StartupSettingsSnapshotStore(appContext).also { store ->
+                activeRef = WeakReference(appContext) to store
+            }
+        }
+
+        fun peekActiveOrNull(): StartupSettingsSnapshotStore? = synchronized(lock) {
+            val current = activeRef ?: return null
+            if (current.first.get() != null) current.second else null
+        }
+    }
+}
+
+/**
+ * 包装 [DataStoreSettingsRepository]，对外暴露热 [StateFlow] 以实现首帧 0ms 直出，
+ * 所有写操作委托底层 DataStore 单一权威并在返回前同步刷新热流与启动镜像。
+ */
+class WarmSettingsRepository(
+    private val delegate: SettingsRepository,
+    private val snapshotStore: StartupSettingsSnapshotStore,
+    scope: CoroutineScope,
+) : SettingsRepository {
+
+    private val state = MutableStateFlow(snapshotStore.read())
+    override val settings: StateFlow<AppSettings> = state.asStateFlow()
+
+    init {
+        scope.launch {
+            delegate.settings.collect { latest ->
+                state.value = latest
+                snapshotStore.write(latest)
+            }
+        }
+    }
+
+    private suspend inline fun mutate(block: SettingsRepository.() -> Unit) {
+        delegate.block()
+        val latest = delegate.settings.first()
+        state.value = latest
+        snapshotStore.write(latest)
+    }
+
+    override suspend fun setThemeMode(themeMode: ThemeMode) = mutate { setThemeMode(themeMode) }
+    override suspend fun setPureBlack(enabled: Boolean) = mutate { setPureBlack(enabled) }
+    override suspend fun setDarkBackground(background: DarkBackground) = mutate { setDarkBackground(background) }
+    override suspend fun setLightBackground(background: LightBackground) = mutate { setLightBackground(background) }
+    override suspend fun setThemeSeed(themeSeed: String) = mutate { setThemeSeed(themeSeed) }
+    override suspend fun setNavBarTinted(enabled: Boolean) = mutate { setNavBarTinted(enabled) }
+    override suspend fun setEInkModeEnabled(enabled: Boolean) = mutate { setEInkModeEnabled(enabled) }
+    override suspend fun setScreenOrientation(mode: ScreenOrientationMode) = mutate { setScreenOrientation(mode) }
+    override suspend fun setLandscapeCompactThreePane(enabled: Boolean) = mutate { setLandscapeCompactThreePane(enabled) }
+    override suspend fun setThreadListLayout(layout: ThreadListLayout) = mutate { setThreadListLayout(layout) }
+    override suspend fun setThreadListOrder(order: ThreadListOrder) = mutate { setThreadListOrder(order) }
+    override suspend fun setThreadListZebra(enabled: Boolean) = mutate { setThreadListZebra(enabled) }
+    override suspend fun setShowAvatars(enabled: Boolean) = mutate { setShowAvatars(enabled) }
+    override suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = mutate { setBlacklistDisplayMode(mode) }
+    override suspend fun setFontStep(step: Int) = mutate { setFontStep(step) }
+    override suspend fun setTitleFontSizeSp(sizeSp: Int) = mutate { setTitleFontSizeSp(sizeSp) }
+    override suspend fun setBodyFontSizeSp(sizeSp: Int) = mutate { setBodyFontSizeSp(sizeSp) }
+    override suspend fun setLinkTitleBodyFontSize(linked: Boolean) = mutate { setLinkTitleBodyFontSize(linked) }
+    override suspend fun setLineSpacing(lineSpacing: LineSpacing) = mutate { setLineSpacing(lineSpacing) }
+    override suspend fun setLineHeightMultiplier(multiplier: Float) = mutate { setLineHeightMultiplier(multiplier) }
+    override suspend fun resetTypographyDefaults() = mutate { resetTypographyDefaults() }
+    override suspend fun setReadingFontId(fontId: String) = mutate { setReadingFontId(fontId) }
+    override suspend fun setForumListPreviewExpanded(expanded: Boolean) = mutate { setForumListPreviewExpanded(expanded) }
+    override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) = mutate { setAutoHideTopBarOnScroll(enabled) }
+    override suspend fun setFloatingPagingEnabled(enabled: Boolean) = mutate { setFloatingPagingEnabled(enabled) }
+    override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) = mutate { setVolumeKeyPagingEnabled(enabled) }
+    override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) = mutate { setThreadLongPressAction(action) }
+    override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = mutate { setHapticFeedbackLevel(level) }
+    override suspend fun setSwipeBackEnabled(enabled: Boolean) = mutate { setSwipeBackEnabled(enabled) }
+
+    override suspend fun setFollowedForums(forumIds: List<Int>) = mutate { setFollowedForums(forumIds) }
+    override suspend fun setForumSwitchStyle(style: ForumSwitchStyle) = mutate { setForumSwitchStyle(style) }
+    override suspend fun setRefreshOnForumSwitch(enabled: Boolean) = mutate { setRefreshOnForumSwitch(enabled) }
+    override suspend fun setFloatingRefreshEnabled(enabled: Boolean) = mutate { setFloatingRefreshEnabled(enabled) }
+    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) = mutate { setFloatingRefreshDock(onRight, yRatio) }
+    override suspend fun setShowStickyThreads(show: Boolean) = mutate { setShowStickyThreads(show) }
+    override suspend fun setSortByPostTime(fid: Int, sortByPostTime: Boolean) = mutate { setSortByPostTime(fid, sortByPostTime) }
+    override suspend fun setTailEnabled(enabled: Boolean) = mutate { setTailEnabled(enabled) }
+    override suspend fun setTailText(text: String) = mutate { setTailText(text) }
+    override suspend fun setTailUrl(url: String) = mutate { setTailUrl(url) }
+
+    override suspend fun setNotificationsEnabled(enabled: Boolean) = mutate { setNotificationsEnabled(enabled) }
+    override suspend fun setNotificationPollIntervalMinutes(intervalMinutes: Int) = mutate { setNotificationPollIntervalMinutes(intervalMinutes) }
+    override suspend fun setNotificationPermissionPrompted(prompted: Boolean) = mutate { setNotificationPermissionPrompted(prompted) }
+    override suspend fun setSilentModeEnabled(enabled: Boolean) = mutate { setSilentModeEnabled(enabled) }
+    override suspend fun setSilentBeginMinutes(minutes: Int) = mutate { setSilentBeginMinutes(minutes) }
+    override suspend fun setSilentEndMinutes(minutes: Int) = mutate { setSilentEndMinutes(minutes) }
+
+    override suspend fun setForumServer(server: String) = mutate { setForumServer(server) }
+    override suspend fun setAutoDirectConnectEnabled(enabled: Boolean) = mutate { setAutoDirectConnectEnabled(enabled) }
+    override suspend fun setPostImageQuality(quality: PostImageQuality) = mutate { setPostImageQuality(quality) }
+    override suspend fun setThreadPrefetchEnabled(enabled: Boolean) = mutate { setThreadPrefetchEnabled(enabled) }
+    override suspend fun setOpenLinksInApp(enabled: Boolean) = mutate { setOpenLinksInApp(enabled) }
+    override suspend fun setVideoCardEnabled(enabled: Boolean) = mutate { setVideoCardEnabled(enabled) }
+    override suspend fun setImageCacheLimitMb(limitMb: Int) = mutate { setImageCacheLimitMb(limitMb) }
+
+    override suspend fun setPaneSplitPortrait(split: PaneSplit) = mutate { setPaneSplitPortrait(split) }
+    override suspend fun setPaneSplitLandscape(split: PaneSplit) = mutate { setPaneSplitLandscape(split) }
+    override suspend fun setPaneMiddleWidthPortraitDp(widthDp: Int?) = mutate { setPaneMiddleWidthPortraitDp(widthDp) }
+    override suspend fun setPaneMiddleWidthLandscapeDp(widthDp: Int?) = mutate { setPaneMiddleWidthLandscapeDp(widthDp) }
+    override suspend fun setSidebarCollapsedPortrait(collapsed: Boolean) = mutate { setSidebarCollapsedPortrait(collapsed) }
+    override suspend fun setSidebarCollapsedLandscape(collapsed: Boolean) = mutate { setSidebarCollapsedLandscape(collapsed) }
+}
+
+private fun <T : Enum<T>> enumOrDefault(raw: String, entries: List<T>, default: T): T =
+    entries.firstOrNull { it.name == raw } ?: default
+
+private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
+    val darkBg = enumOrDefault(darkBackground, DarkBackground.entries, DarkBackground.PURE_BLACK)
+        val resolvedFontStep = fontStep.coerceIn(AppSettings.MIN_FONT_STEP, AppSettings.MAX_FONT_STEP)
+        val migratedSp = AppSettings.migrateLegacyFontStepToSp(resolvedFontStep)
+        val resolvedLineSpacing = enumOrDefault(lineSpacing, LineSpacing.entries, LineSpacing.STANDARD)
+        return AppSettings(
+        themeMode = enumOrDefault(themeMode, ThemeMode.entries, ThemeMode.SYSTEM),
+        pureBlack = darkBg == DarkBackground.PURE_BLACK,
+        darkBackground = darkBg,
+        lightBackground = enumOrDefault(lightBackground, LightBackground.entries, LightBackground.NG_CLASSIC),
+        themeSeed = themeSeed.ifBlank { AppSettings.THEME_SEED_HIPDA },
+        navBarTinted = navBarTinted,
+        eInkModeEnabled = eInkModeEnabled,
+        screenOrientation = enumOrDefault(screenOrientation, ScreenOrientationMode.entries, ScreenOrientationMode.AUTO),
+        landscapeCompactThreePane = landscapeCompactThreePane,
+        threadListLayout = enumOrDefault(threadListLayout, ThreadListLayout.entries, ThreadListLayout.AVATAR),
+        threadListOrder = enumOrDefault(threadListOrder, ThreadListOrder.entries, ThreadListOrder.AUTHOR_TOP),
+        threadListZebra = threadListZebra,
+        showAvatars = showAvatars,
+        blacklistDisplayMode = enumOrDefault(blacklistDisplayMode, BlacklistDisplayMode.entries, BlacklistDisplayMode.HIDE),
+        fontStep = resolvedFontStep,
+        titleFontSizeSp = (titleFontSizeSp ?: migratedSp)
+            .coerceIn(AppSettings.MIN_TITLE_FONT_SIZE_SP, AppSettings.MAX_TITLE_FONT_SIZE_SP),
+        bodyFontSizeSp = (bodyFontSizeSp ?: migratedSp)
+            .coerceIn(AppSettings.MIN_BODY_FONT_SIZE_SP, AppSettings.MAX_BODY_FONT_SIZE_SP),
+        linkTitleBodyFontSize = linkTitleBodyFontSize,
+        lineSpacing = resolvedLineSpacing,
+        lineHeightMultiplier = lineHeightMultiplier?.let(AppSettings::snapLineHeightMultiplier)
+            ?: AppSettings.migrateLegacyLineSpacing(resolvedLineSpacing),
+        readingFontId = readingFontId.ifBlank { AppSettings.READING_FONT_SYSTEM_DEFAULT },
+        forumListPreviewExpanded = forumListPreviewExpanded,
+        autoHideTopBarOnScroll = autoHideTopBarOnScroll,
+        floatingPagingEnabled = floatingPagingEnabled,
+        volumeKeyPagingEnabled = volumeKeyPagingEnabled,
+        threadLongPressAction = enumOrDefault(threadLongPressAction, ThreadLongPressAction.entries, ThreadLongPressAction.PREVIEW),
+        hapticFeedbackLevel = enumOrDefault(hapticFeedbackLevel, HapticFeedbackLevel.entries, HapticFeedbackLevel.STANDARD),
+        swipeBackEnabled = swipeBackEnabled,
+        followedForums = followedForums.ifEmpty { AppSettings.DEFAULT_FOLLOWED_FORUMS },
+        forumSwitchStyle = enumOrDefault(forumSwitchStyle, ForumSwitchStyle.entries, ForumSwitchStyle.SIDEBAR),
+        refreshOnForumSwitch = refreshOnForumSwitch,
+        floatingRefreshEnabled = floatingRefreshEnabled,
+        floatingRefreshOnRight = floatingRefreshOnRight,
+        floatingRefreshYRatio = floatingRefreshYRatio.coerceIn(0.1f, 0.9f),
+        showStickyThreads = showStickyThreads,
+        sortByPostTime = sortByPostTime,
+        tailEnabled = tailEnabled,
+        tailText = tailText,
+        tailUrl = tailUrl,
+        notificationsEnabled = notificationsEnabled,
+        notificationPollIntervalMinutes = notificationPollIntervalMinutes.takeIf { it > 0 } ?: AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES,
+        notificationPermissionPrompted = notificationPermissionPrompted,
+        silentModeEnabled = silentModeEnabled,
+        silentBeginMinutes = silentBeginMinutes.coerceIn(0, 1439),
+        silentEndMinutes = silentEndMinutes.coerceIn(0, 1439),
+        forumServer = forumServer.ifBlank { AppSettings.DEFAULT_FORUM_SERVER },
+        autoDirectConnectEnabled = autoDirectConnectEnabled,
+        postImageQuality = enumOrDefault(postImageQuality, PostImageQuality.entries, PostImageQuality.HIGH_PROGRESSIVE),
+        threadPrefetchEnabled = threadPrefetchEnabled,
+        openLinksInApp = openLinksInApp,
+        videoCardEnabled = videoCardEnabled,
+        imageCacheLimitMb = imageCacheLimitMb.takeIf { it > 0 } ?: AppSettings.DEFAULT_IMAGE_CACHE_LIMIT_MB,
+        paneSplitPortrait = enumOrDefault(paneSplitPortrait, PaneSplit.entries, PaneSplit.DEFAULT),
+        paneSplitLandscape = enumOrDefault(paneSplitLandscape, PaneSplit.entries, PaneSplit.DEFAULT),
+        paneMiddleWidthPortraitDp = paneMiddleWidthPortraitDp,
+        paneMiddleWidthLandscapeDp = paneMiddleWidthLandscapeDp,
+        sidebarCollapsedPortrait = sidebarCollapsedPortrait,
+        sidebarCollapsedLandscape = sidebarCollapsedLandscape,
+    )
+}
+
+private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = PersistedStartupSnapshot(
+    themeMode = themeMode.name,
+    darkBackground = darkBackground.name,
+    lightBackground = lightBackground.name,
+    themeSeed = themeSeed,
+    navBarTinted = navBarTinted,
+    eInkModeEnabled = eInkModeEnabled,
+    screenOrientation = screenOrientation.name,
+    landscapeCompactThreePane = landscapeCompactThreePane,
+    threadListLayout = threadListLayout.name,
+    threadListOrder = threadListOrder.name,
+    threadListZebra = threadListZebra,
+    showAvatars = showAvatars,
+    blacklistDisplayMode = blacklistDisplayMode.name,
+    fontStep = fontStep,
+    titleFontSizeSp = titleFontSizeSp,
+    bodyFontSizeSp = bodyFontSizeSp,
+    linkTitleBodyFontSize = linkTitleBodyFontSize,
+    lineSpacing = lineSpacing.name,
+    lineHeightMultiplier = lineHeightMultiplier,
+    readingFontId = readingFontId,
+    forumListPreviewExpanded = forumListPreviewExpanded,
+    autoHideTopBarOnScroll = autoHideTopBarOnScroll,
+    floatingPagingEnabled = floatingPagingEnabled,
+    volumeKeyPagingEnabled = volumeKeyPagingEnabled,
+    threadLongPressAction = threadLongPressAction.name,
+    hapticFeedbackLevel = hapticFeedbackLevel.name,
+    swipeBackEnabled = swipeBackEnabled,
+    followedForums = followedForums,
+    forumSwitchStyle = forumSwitchStyle.name,
+    refreshOnForumSwitch = refreshOnForumSwitch,
+    floatingRefreshEnabled = floatingRefreshEnabled,
+    floatingRefreshOnRight = floatingRefreshOnRight,
+    floatingRefreshYRatio = floatingRefreshYRatio,
+    showStickyThreads = showStickyThreads,
+    sortByPostTime = sortByPostTime,
+    tailEnabled = tailEnabled,
+    tailText = tailText,
+    tailUrl = tailUrl,
+    notificationsEnabled = notificationsEnabled,
+    notificationPollIntervalMinutes = notificationPollIntervalMinutes,
+    notificationPermissionPrompted = notificationPermissionPrompted,
+    silentModeEnabled = silentModeEnabled,
+    silentBeginMinutes = silentBeginMinutes,
+    silentEndMinutes = silentEndMinutes,
+    forumServer = forumServer,
+    autoDirectConnectEnabled = autoDirectConnectEnabled,
+    postImageQuality = postImageQuality.name,
+    threadPrefetchEnabled = threadPrefetchEnabled,
+    openLinksInApp = openLinksInApp,
+    videoCardEnabled = videoCardEnabled,
+    imageCacheLimitMb = imageCacheLimitMb,
+    paneSplitPortrait = paneSplitPortrait.name,
+    paneSplitLandscape = paneSplitLandscape.name,
+    paneMiddleWidthPortraitDp = paneMiddleWidthPortraitDp,
+    paneMiddleWidthLandscapeDp = paneMiddleWidthLandscapeDp,
+    sidebarCollapsedPortrait = sidebarCollapsedPortrait,
+    sidebarCollapsedLandscape = sidebarCollapsedLandscape,
+)

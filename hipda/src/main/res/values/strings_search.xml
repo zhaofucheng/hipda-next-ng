@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 搜索页文案 -->
-    <string name="search_open_link">打开这个链接</string>
+    <string name="search_paste_link_action">粘贴</string>
+    <string name="search_direct_guide">支持粘贴帖子链接、分享文案或输入 TID 直达</string>
+    <string name="search_open_thread_id">直达帖子 #%1$s</string>
+    <string name="search_open_thread_last_page">直达帖子 #%1$s 最新回复</string>
+    <string name="search_open_post_floor">直达指定楼层</string>
+    <string name="search_open_forum">直达版块 #%1$d</string>
+    <string name="search_open_user">查看用户主页 #%1$s</string>
     <string name="search_recent_title">最近搜索</string>
     <string name="search_filter_title">标题</string>
     <string name="search_filter_fulltext">全文</string>

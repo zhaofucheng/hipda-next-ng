@@ -352,7 +352,7 @@ class ChallengeStatusAndPresenterTest {
 
             val rawHandle = runBlocking { acquireDeferred.await() }
             val binding = requireNotNull(rawHandle.activityBinding)
-            val originalWebView = binding.webView
+            val originalWebView = requireNotNull(binding.webView)
             val loadUrlCalls = AtomicInteger(0)
             val reloadCalls = AtomicInteger(0)
             val trackingHandle = TrackingWebViewHandle(

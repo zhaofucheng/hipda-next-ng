@@ -123,9 +123,15 @@ object TextColorContrastAdjuster {
             val b = hex[2].digitToIntOrNull(16) ?: return null
             Color(r * 17, g * 17, b * 17)
         }
-        4 -> parseHexColor("${hex}00")
+        4 -> {
+            val r = hex[0].digitToIntOrNull(16) ?: return null
+            val g = hex[1].digitToIntOrNull(16) ?: return null
+            val b = hex[2].digitToIntOrNull(16) ?: return null
+            if (hex[3].digitToIntOrNull(16) == null) return null
+            Color(r * 17, g * 17, b * 17)
+        }
         6 -> hex.toLongOrNull(16)?.let { Color(0xFF000000L or it) }
-        8 -> hex.toLongOrNull(16)?.let { Color(0xFF000000L or (it and 0x00FFFFFFL)) }
+        8 -> hex.toLongOrNull(16)?.let { Color(0xFF000000L or ((it ushr 8) and 0x00FFFFFFL)) }
         else -> null
     }
 

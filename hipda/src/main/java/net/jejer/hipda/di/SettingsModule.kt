@@ -20,6 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import net.jejer.hipda.data.settings.DataStoreSettingsRepository
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
+import net.jejer.hipda.data.settings.WarmSettingsRepository
 
 @Qualifier
 @Retention(AnnotationRetention.BINARY)
@@ -39,17 +41,28 @@ object SettingsModule {
     @SettingsDataStore
     fun provideSettingsDataStore(
         @ApplicationContext context: Context,
-    ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
-        corruptionHandler = ReplaceFileCorruptionHandler(
-            produceNewData = { emptyPreferences() },
-        ),
-        scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
-        produceFile = { settingsDataStoreFile(context) },
-    )
+    ): DataStore<Preferences> {
+        StartupSettingsSnapshotStore.forContext(context)
+        return PreferenceDataStoreFactory.create(
+            corruptionHandler = ReplaceFileCorruptionHandler(
+                produceNewData = { emptyPreferences() },
+            ),
+            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+            produceFile = { settingsDataStoreFile(context) },
+        )
+    }
 
     @Provides
     @Singleton
     fun provideSettingsRepository(
         @SettingsDataStore dataStore: DataStore<Preferences>,
-    ): SettingsRepository = DataStoreSettingsRepository(dataStore)
+    ): SettingsRepository {
+        val delegate = DataStoreSettingsRepository(dataStore)
+        val snapshotStore = StartupSettingsSnapshotStore.peekActiveOrNull() ?: return delegate
+        return WarmSettingsRepository(
+            delegate = delegate,
+            snapshotStore = snapshotStore,
+            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+        )
+    }
 }

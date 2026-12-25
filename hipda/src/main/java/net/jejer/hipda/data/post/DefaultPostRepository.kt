@@ -73,6 +73,10 @@ class DefaultPostRepository internal constructor(
 
     private val submitMutex = Mutex()
     private val cooldownLock = Any()
+    private val prePostOrigins = object : LinkedHashMap<String, Pair<String?, Long>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String?, Long>>?): Boolean =
+            size > 16
+    }
 
     private var cooldownOwnerUid: String? = authRepository.currentAccount.value?.uid
 
@@ -124,7 +128,13 @@ class DefaultPostRepository internal constructor(
 
         return when (val parsed = PrePostParser.parse(response.html, request.mode)) {
             is PrePostParseResult.Success -> {
-                PrePostResult.Success(decodePrePostInfoForEditor(parsed.info))
+                val decoded = decodePrePostInfoForEditor(parsed.info)
+                if (decoded.formhash.isNotBlank()) {
+                    synchronized(prePostOrigins) {
+                        prePostOrigins[decoded.formhash] = authRepository.currentAccount.value?.uid to authRepository.sessionEpoch
+                    }
+                }
+                PrePostResult.Success(decoded)
             }
 
             is PrePostParseResult.Error -> {
@@ -168,23 +178,25 @@ class DefaultPostRepository internal constructor(
                 }
 
             val settings = settingsRepository.settings.first()
-            val message = buildFinalMessage(
+            var activePrePostInfo = prePostInfo
+            var message = buildFinalMessage(
                 request = request,
-                prePostInfo = prePostInfo,
+                prePostInfo = activePrePostInfo,
                 newAttachments = cleanedNewAttachments,
                 settings = settings,
             )
 
-            val postPath = buildSubmitPath(request, prePostInfo)
-            val fields = buildSubmitFields(
+            var postPath = buildSubmitPath(request, activePrePostInfo)
+            var fields = buildSubmitFields(
                 request = request,
-                prePostInfo = prePostInfo,
+                prePostInfo = activePrePostInfo,
                 finalMessage = message,
                 newAttachments = cleanedNewAttachments,
                 deletedAttachments = cleanedDeletedAttachments,
                 postTimeMs = nowMs(),
             )
 
+            val epochBeforePost = authRepository.sessionEpoch
             val response = try {
                 forumHttpClient.postGbkForm(
                     relativePath = postPath,
@@ -199,11 +211,39 @@ class DefaultPostRepository internal constructor(
                 return@withLock mapExceptionToSubmitResult(e)
             }
 
-            val submitResult = evaluateSubmitResponse(
+            var submitResult = evaluateSubmitResponse(
                 request = request,
                 response = response,
                 forumServer = settings.forumServer,
             )
+
+            // 静默重登推进 sessionEpoch 后旧 formhash 可能失效：同一账号下仅重取并重试一次。
+            if (submitResult is PostSubmitResult.SiteError &&
+                authRepository.sessionEpoch != epochBeforePost &&
+                authRepository.currentAccount.value?.uid == activeUidAtStart
+            ) {
+                val refreshed = fetchPrePost(toPrePostRequest(request), priority)
+                if (refreshed is PrePostResult.Success && refreshed.info.formhash.isNotBlank()) {
+                    activePrePostInfo = refreshed.info
+                    message = buildFinalMessage(request, activePrePostInfo, cleanedNewAttachments, settings)
+                    postPath = buildSubmitPath(request, activePrePostInfo)
+                    fields = buildSubmitFields(request, activePrePostInfo, message, cleanedNewAttachments, cleanedDeletedAttachments, nowMs())
+                    val retryResponse = try {
+                        forumHttpClient.postGbkForm(
+                            relativePath = postPath,
+                            fields = fields,
+                            priority = priority,
+                            requireAuth = true,
+                            isUnauthenticated = ::isPostResponseUnauthenticated,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        return@withLock mapExceptionToSubmitResult(e)
+                    }
+                    submitResult = evaluateSubmitResponse(request, retryResponse, settings.forumServer)
+                }
+            }
 
             if (submitResult is PostSubmitResult.Success) {
                 if (enforcesCooldown) {
@@ -270,7 +310,11 @@ class DefaultPostRepository internal constructor(
     ): PrePostResolution {
         val provided = request.prePostInfo
         if (provided != null && provided.formhash.isNotBlank()) {
-            return PrePostResolution.Ready(provided)
+            val origin = synchronized(prePostOrigins) { prePostOrigins[provided.formhash] }
+            val currentOrigin = authRepository.currentAccount.value?.uid to authRepository.sessionEpoch
+            if (origin == null || origin == currentOrigin) {
+                return PrePostResolution.Ready(provided)
+            }
         }
         return when (val fetched = fetchPrePost(toPrePostRequest(request), priority)) {
             is PrePostResult.Success -> {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -255,7 +256,7 @@ internal fun UnreadQuickSheetOverlay(
                             item(key = "section_sms") {
                                 QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_sms))
                             }
-                            items(unreadSmsItems, key = { "sms:${it.uid}:${it.time}" }) { sms ->
+                            itemsIndexed(unreadSmsItems, key = { idx, sms -> "sms:${sms.uid}:${sms.time}:$idx" }) { _, sms ->
                                 QuickSheetSmsRow(sms, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
                                     if (isNavigating) return@QuickSheetSmsRow
                                     isNavigating = true

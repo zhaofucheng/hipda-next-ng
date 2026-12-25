@@ -58,6 +58,7 @@ class BlacklistViewModel(
     private val blacklistRepository: BlacklistRepository,
 ) : ViewModel() {
 
+    private var activeUid: String? = authRepository.currentAccount.value?.uid
     private var latestUndoTokenId = 0L
     private var activeUndoToken: BlacklistUndoToken? = null
     private var pendingRestoreToken: BlacklistUndoToken? = null
@@ -73,12 +74,28 @@ class BlacklistViewModel(
 
     init {
         viewModelScope.launch {
-            authRepository.currentAccount.collect { account ->
-                val loggedIn = account != null
-                if (!loggedIn) { activeUndoToken = null; pendingRestoreToken = null }
-                _uiState.update { if (!loggedIn) BlacklistUiState(isLoggedIn = false) else it.copy(isLoggedIn = true, error = null) }
-                if (loggedIn) sync(AccessPriority.UserBlocking)
-            }
+            authRepository.currentAccount
+                .map { it?.uid }
+                .distinctUntilChanged()
+                .collect { uid ->
+                    val loggedIn = uid != null
+                    val uidChanged = uid != activeUid
+                    activeUid = uid
+                    if (!loggedIn || uidChanged) {
+                        activeUndoToken = null
+                        pendingRestoreToken = null
+                    }
+                    _uiState.update {
+                        if (!loggedIn) {
+                            BlacklistUiState(isLoggedIn = false)
+                        } else if (uidChanged) {
+                            BlacklistUiState(isLoggedIn = true)
+                        } else {
+                            it.copy(isLoggedIn = true, error = null)
+                        }
+                    }
+                    if (loggedIn) sync(AccessPriority.UserBlocking)
+                }
         }
         viewModelScope.launch {
             blacklistRepository.blockedUsernames.collect { blocked ->

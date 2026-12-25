@@ -42,44 +42,95 @@ enum class HiLightBackground {
 object HiNgClassicTokens {
     val WindowBackground = Color(0xFFFFFFFF)
     val TopBarBackground = Color(0xFFF5F5F5)
-    val TextPrimary = Color(0xFF222222)
-    val TextVisited = Color(0xFF969696)
+    val TextPrimary = Color(0xFF111111)
+    val TextVisited = Color(0xFF929292)
     val TextSecondary = Color(0xFF6E6E6E)
     val BrandBlue = Color(0xFF33B6EA)
     val ListDivider = Color(0x38C0C0C0)
     val TopBarDivider = Color(0xFFE0E0E0)
-    val QuoteBackground = Color(0x22C0C0C0)
+    val QuoteBackground = Color(0xFFF6F7F9)
     val FloorBadgeBackground = Color(0x2AC0C0C0)
 }
 
-/** 统一列表/楼层/侧栏分割线颜色：浅色 NG 用经典灰线，深色与 OLED 纯黑提亮避免隐形，标准浅色保持细腻半透。 */
+/** 墨水屏（E-Ink）高对比纯黑白线框令牌：零浅灰色块防 16 阶灰阶抖动残影，细实线分隔。 */
+object HiEInkTokens {
+    val PaperWhite = Color(0xFFFFFFFF)
+    val InkBlack = Color(0xFF000000)
+    val InkVisited = Color(0xFF666666)
+    val InkSecondary = Color(0xFF444444)
+    val WireframeBorder = Color(0xFF1A1A1A)
+    val SubtleDivider = Color(0xFF333333)
+}
+
+/** 墨水屏（E-Ink）专用纯黑白高对比 [ColorScheme]：所有容器表面均为纯白，靠清晰黑框区分层级。 */
+fun hiEInkColorScheme(): ColorScheme = lightColorScheme(
+    primary = HiEInkTokens.InkBlack,
+    onPrimary = HiEInkTokens.PaperWhite,
+    primaryContainer = HiEInkTokens.PaperWhite,
+    onPrimaryContainer = HiEInkTokens.InkBlack,
+    inversePrimary = HiEInkTokens.PaperWhite,
+    secondary = HiEInkTokens.InkBlack,
+    onSecondary = HiEInkTokens.PaperWhite,
+    secondaryContainer = HiEInkTokens.PaperWhite,
+    onSecondaryContainer = HiEInkTokens.InkBlack,
+    tertiary = HiEInkTokens.InkBlack,
+    onTertiary = HiEInkTokens.PaperWhite,
+    tertiaryContainer = HiEInkTokens.PaperWhite,
+    onTertiaryContainer = HiEInkTokens.InkBlack,
+    background = HiEInkTokens.PaperWhite,
+    onBackground = HiEInkTokens.InkBlack,
+    surface = HiEInkTokens.PaperWhite,
+    onSurface = HiEInkTokens.InkBlack,
+    surfaceVariant = HiEInkTokens.PaperWhite,
+    onSurfaceVariant = HiEInkTokens.InkSecondary,
+    surfaceTint = HiEInkTokens.PaperWhite,
+    inverseSurface = HiEInkTokens.InkBlack,
+    inverseOnSurface = HiEInkTokens.PaperWhite,
+    error = HiEInkTokens.InkBlack,
+    onError = HiEInkTokens.PaperWhite,
+    errorContainer = HiEInkTokens.PaperWhite,
+    onErrorContainer = HiEInkTokens.InkBlack,
+    outline = HiEInkTokens.InkBlack,
+    outlineVariant = HiEInkTokens.SubtleDivider,
+    scrim = Color.Black,
+    surfaceBright = HiEInkTokens.PaperWhite,
+    surfaceDim = HiEInkTokens.PaperWhite,
+    surfaceContainerLowest = HiEInkTokens.PaperWhite,
+    surfaceContainerLow = HiEInkTokens.PaperWhite,
+    surfaceContainer = HiEInkTokens.PaperWhite,
+    surfaceContainerHigh = HiEInkTokens.PaperWhite,
+    surfaceContainerHighest = HiEInkTokens.PaperWhite,
+)
+
+/** 统一列表/楼层/侧栏分割线颜色：墨水屏实线、浅色 NG 经典灰线、深色与 OLED 纯黑提亮避免隐形。 */
 fun hiListDividerColor(colorScheme: ColorScheme, themeState: HiThemeState): Color = when {
+    themeState.eInkMode -> HiEInkTokens.SubtleDivider
     themeState.isNgClassic -> HiNgClassicTokens.ListDivider
     themeState.pureBlack -> colorScheme.outlineVariant.copy(alpha = 0.78f)
     themeState.darkTheme -> colorScheme.outlineVariant.copy(alpha = 0.70f)
     else -> colorScheme.outlineVariant.copy(alpha = 0.50f)
 }
 
-/** 统一列表/楼层分割线线宽：NG 经典 1dp、深色/纯黑 0.75dp、标准浅色 0.5dp。 */
+/** 统一列表/楼层分割线线宽：墨水屏与 NG 经典 1dp、深色/纯黑 0.75dp、标准浅色 0.5dp。 */
 fun hiListDividerThickness(themeState: HiThemeState): Dp = when {
-    themeState.isNgClassic -> 1.dp
+    themeState.eInkMode || themeState.isNgClassic -> 1.dp
     themeState.darkTheme -> 0.75.dp
     else -> 0.5.dp
 }
 
-/** 悬浮按钮/胶囊描边色：纯黑与深色提亮描边，避免轮廓融入暗底。 */
+/** 悬浮按钮/胶囊描边色：墨水屏纯黑线框，纯黑与深色提亮描边避免轮廓融入暗底。 */
 fun hiFloatingBorderColor(colorScheme: ColorScheme, themeState: HiThemeState): Color = when {
+    themeState.eInkMode -> HiEInkTokens.WireframeBorder
     themeState.pureBlack -> colorScheme.outlineVariant.copy(alpha = 0.80f)
     themeState.darkTheme -> colorScheme.outlineVariant.copy(alpha = 0.65f)
     else -> colorScheme.outlineVariant.copy(alpha = 0.58f)
 }
 
 /**
- * 导航栏着色开启时，顶部状态栏与底部虚拟导航栏统一的实色着色值；
- * 浅色下直接取所选主题色，深色下压暗调和避免夜间刺眼。关闭时返回 `null`。
+ * 导航栏着色开启时，顶部状态栏与底部虚拟导航栏统一的实色着色值；墨水屏模式下恒保持纯白不着色。
  */
 fun resolveSystemBarTintColor(colorScheme: ColorScheme, themeState: HiThemeState): Color? {
-    if (!themeState.navBarTinted) return null
+    if (themeState.eInkMode || !themeState.navBarTinted) return null
     return if (themeState.darkTheme) {
         colorScheme.primary.copy(alpha = 0.24f).compositeOver(colorScheme.surfaceContainer)
     } else {

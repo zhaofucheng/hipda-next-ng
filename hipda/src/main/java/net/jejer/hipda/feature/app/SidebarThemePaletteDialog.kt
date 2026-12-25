@@ -68,6 +68,7 @@ internal fun SidebarThemePaletteDialog(
     onSelectDarkBackground: (DarkBackground) -> Unit,
     onSelectThemeSeed: (String) -> Unit,
     onToggleNavBarTinted: (Boolean) -> Unit,
+    onToggleEInkMode: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit,
     isDynamicColorSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
 ) {
@@ -268,7 +269,27 @@ internal fun SidebarThemePaletteDialog(
                     }
                 }
 
-                // 4. 底部：导航栏着色开关 + 完成按钮
+                // 4. 墨水屏模式快捷开关 + 底部导航栏着色开关 + 完成按钮
+                if (onToggleEInkMode != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(HiShapeTokens.Small)
+                            .clickable(role = Role.Switch) { onToggleEInkMode(!settings.eInkModeEnabled) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_eink_mode_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurface,
+                            )
+                        }
+                        Switch(checked = settings.eInkModeEnabled, onCheckedChange = null)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

@@ -110,4 +110,32 @@ class SmartDohDnsTest {
         )
         dns.lookup("nonexistent.invalid")
     }
+
+    @Test
+    fun p2_20_negativeCacheAndFakeIpProbeCache_preventRepeatedLookups() {
+        var now = 1_000_000L
+        val dohCalls = AtomicInteger(0)
+        val probeCalls = AtomicInteger(0)
+        val fakeIp = InetAddress.getByName("198.18.0.42")
+        val dns = SmartDohDns(
+            isDirectConnectEnabled = { true },
+            systemLookup = { host -> if (host == "fake.test") listOf(fakeIp) else throw UnknownHostException("fail") },
+            fakeIpReachabilityProber = { probeCalls.incrementAndGet(); true },
+            dohResolver = { dohCalls.incrementAndGet(); null },
+            nowMs = { now },
+        )
+
+        // Negative cache hit suppresses second DoH query within 10s.
+        runCatching { dns.lookup("dead.invalid") }
+        runCatching { dns.lookup("dead.invalid") }
+        assertEquals(1, dohCalls.get())
+        now += SmartDohDns.NEGATIVE_CACHE_TTL_MS + 1L
+        runCatching { dns.lookup("dead.invalid") }
+        assertEquals(2, dohCalls.get())
+
+        // Fake-IP reachability probe is cached within 30s.
+        assertEquals(listOf(fakeIp), dns.lookup("fake.test"))
+        assertEquals(listOf(fakeIp), dns.lookup("fake.test"))
+        assertEquals(1, probeCalls.get())
+    }
 }

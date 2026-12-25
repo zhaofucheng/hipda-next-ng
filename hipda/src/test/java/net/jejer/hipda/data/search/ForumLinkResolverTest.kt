@@ -172,4 +172,24 @@ class ForumLinkResolverTest {
             assertNull("Expected null for '$input'", ForumLinkResolver.resolve(input))
         }
     }
+
+    @Test
+    fun p1_18_resolveDirectInput_validatesPseudoStaticHostAndAllowsForumAndRelativePaths() {
+        assertEquals(
+            ResolvedForumLink.Thread(tid = "3478046", page = 2),
+            ForumLinkResolver.resolveDirectInput("https://www.4d4y.com/forum/thread-3478046-2-1.html"),
+        )
+        assertEquals(
+            ResolvedForumLink.Thread(tid = "3478046", page = 1),
+            ForumLinkResolver.resolveDirectInput("thread-3478046-1-1.html"),
+        )
+        assertNull(
+            "External domain pseudo-static URL must be rejected",
+            ForumLinkResolver.resolveDirectInput("https://evil.example/thread-3478046-1-1.html"),
+        )
+        assertNull(
+            "Share text containing external domain pseudo-static URL must be rejected",
+            ForumLinkResolver.resolveDirectInput("看看这个 https://evil.example/forum/thread-3478046-1-1.html"),
+        )
+    }
 }

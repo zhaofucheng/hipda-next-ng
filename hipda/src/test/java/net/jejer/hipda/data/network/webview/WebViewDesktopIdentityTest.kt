@@ -80,7 +80,7 @@ class WebViewDesktopIdentityTest {
         val challengeController = Robolectric.buildActivity(ChallengeActivity::class.java, launchIntent).setup()
         shadowOf(Looper.getMainLooper()).idle()
         val challengeHandle = awaitWithMainLooper(acquireDeferred)
-        val challengeUa = requireNotNull(challengeHandle.activityBinding).webView.settings.userAgentString
+        val challengeUa = requireNotNull(challengeHandle.activityBinding?.webView).settings.userAgentString
         challengeHandle.close()
         shadowOf(Looper.getMainLooper()).idle()
         challengeController.destroy()

@@ -46,7 +46,13 @@ class ForumHttpClient(
         priority = priority,
         requireAuth = requireAuth,
         isUnauthenticated = isUnauthenticated,
-        buildRequest = { url -> Request.Builder().url(url).get().build() },
+        buildRequest = { url ->
+            Request.Builder()
+                .url(url)
+                .tag(AccessPriority::class.java, priority)
+                .get()
+                .build()
+        },
     )
 
     /**

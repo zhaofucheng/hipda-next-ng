@@ -5,7 +5,8 @@ ksp = "2.3.14"
 compileSdk = "37"
 compileSdkMinor = "1"
 targetSdk = "36"
-minSdk = "26"
+minSdk = "24"
+desugarJdkLibs = "2.1.5"
 
 # Jetpack Compose & UI
 androidxAnnotation = "1.10.0"
@@ -60,6 +61,7 @@ profileinstaller = "1.4.1"
 
 [libraries]
 # Core & Compose
+desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidxAnnotation" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }

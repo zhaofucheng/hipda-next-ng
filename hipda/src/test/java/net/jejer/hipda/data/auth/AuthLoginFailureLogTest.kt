@@ -388,8 +388,6 @@ class AuthLoginFailureLogTest {
             settingsRepository = settingsRepository,
             siteAccessGateway = primaryGateway,
             recoveryHttpClient = recoveryClient,
-            challengeDetector = detector,
-            challengeSolver = solver,
             loginErrorLogWriter = writer,
         )
 

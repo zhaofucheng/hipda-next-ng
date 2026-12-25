@@ -1,7 +1,9 @@
 package net.jejer.hipda.feature.threaddetail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,14 +48,19 @@ import net.jejer.hipda.R
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.forum.formatRelativePostTime
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.interact.floorHighlight
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.parser.threaddetail.ThreadPoll
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 
 internal val PostMaxContentWidth = 680.dp
 
@@ -79,9 +86,13 @@ internal fun PostFloorCard(
     pollSlot: (@Composable (ThreadPoll) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val isNgClassic = HiTheme.state.isNgClassic
+    val themeState = HiTheme.state
+    val isNgClassic = themeState.isNgClassic
+    val eInkMode = themeState.eInkMode
+    val showAvatars = themeState.showAvatars
     val floor = item.floor
     var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked) { mutableStateOf(false) }
+    var showExactTime by remember(item.postId) { mutableStateOf(false) }
     val showBlockedCollapsed = item.isAuthorBlocked && !temporarilyExpanded
 
     if (showBlockedCollapsed) {
@@ -134,6 +145,20 @@ internal fun PostFloorCard(
         Modifier.semantics(mergeDescendants = true) { contentDescription = authorAccessibilityLabel }
     }
 
+    val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
+    val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
+    val formattedTime = remember(floor.timePost, showExactTime, yesterdayLabel, dayBeforeYesterdayLabel) {
+        if (showExactTime) {
+            floor.timePost
+        } else {
+            formatRelativePostTime(
+                raw = floor.timePost,
+                yesterdayLabel = yesterdayLabel,
+                dayBeforeYesterdayLabel = dayBeforeYesterdayLabel,
+            )
+        }
+    }
+
     Column(
         modifier = modifier
             .widthIn(max = PostMaxContentWidth)
@@ -150,27 +175,66 @@ internal fun PostFloorCard(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 42.dp)
                     .then(authorClickModifier)
-                    .padding(vertical = 6.dp),
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FloorAvatar(
-                    author = floor.author,
-                    avatarUrl = floor.avatarUrl,
-                )
+                if (showAvatars) {
+                    FloorAvatar(
+                        author = floor.author,
+                        avatarUrl = floor.avatarUrl,
+                        eInkMode = eInkMode,
+                    )
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(floor.author, style = MaterialTheme.typography.labelLarge, color = if (isNgClassic) cs.primary else cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = floor.author,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isNgClassic) cs.primary else cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         if (isOp) {
-                            Text(opBadge, style = MaterialTheme.typography.labelSmall, color = cs.primary, maxLines = 1)
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f),
+                                border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
+                            ) {
+                                Text(
+                                    text = opBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
+                                    color = cs.primary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        if (formattedTime.isNotBlank()) {
+                            Text(
+                                text = "· $formattedTime",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable { showExactTime = !showExactTime },
+                            )
                         }
                         if (item.isAuthorBlocked) {
                             Surface(
                                 shape = HiShapeTokens.Small,
                                 color = cs.errorContainer,
                                 contentColor = cs.onErrorContainer,
+                                border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
                                 modifier = Modifier
                                     .clip(HiShapeTokens.Small)
                                     .clickable(role = Role.Button) { temporarilyExpanded = false },
@@ -184,7 +248,6 @@ internal fun PostFloorCard(
                             }
                         }
                     }
-                    Text(floor.timePost, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Row(
@@ -293,6 +356,7 @@ private fun BlockedFloorCompactBanner(
 @Composable
 private fun FloorQuickReplyButton(onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val haptics = rememberHiHaptics()
     val interaction = remember { MutableInteractionSource() }
     val desc = stringResource(R.string.thread_detail_menu_reply)
     Box(
@@ -300,7 +364,10 @@ private fun FloorQuickReplyButton(onClick: () -> Unit) {
             .size(width = 34.dp, height = 36.dp)
             .hiPressScale(interaction)
             .clip(HiShapeTokens.Full)
-            .clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onClick),
+            .clickable(interaction, LocalIndication.current, role = Role.Button) {
+                haptics.tap()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -355,14 +422,15 @@ private fun WarnedFloorBadge(floorNumber: Int, clickable: Boolean, onClick: () -
 }
 
 @Composable
-private fun FloorAvatar(author: String, avatarUrl: String?) {
+private fun FloorAvatar(author: String, avatarUrl: String?, eInkMode: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val initial = author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(34.dp)
             .clip(HiShapeTokens.Full)
-            .background(cs.surfaceContainerHigh),
+            .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh)
+            .then(if (eInkMode) Modifier.border(0.75.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Full) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(

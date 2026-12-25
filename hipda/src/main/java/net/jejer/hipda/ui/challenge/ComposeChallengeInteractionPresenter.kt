@@ -139,8 +139,12 @@ class ComposeChallengeInteractionPresenter internal constructor(
                             onDismissed = { dismissedDeferred.complete(Unit) },
                             webViewSlot = {
                                 AndroidView(
-                                    factory = {
+                                    factory = { ctx ->
                                         val webView = binding.webView
+                                        if (webView == null) {
+                                            finishWith(SolveResult.Cancelled)
+                                            return@AndroidView android.view.View(ctx)
+                                        }
                                         (webView.parent as? ViewGroup)?.removeView(webView)
                                         webView.layoutParams = ViewGroup.LayoutParams(
                                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -189,9 +193,10 @@ class ComposeChallengeInteractionPresenter internal constructor(
                     binding.setInteractiveMode(false)
                     composeView.disposeComposition()
                     (composeView.parent as? ViewGroup)?.removeView(composeView)
-                    val webView = binding.webView
-                    if (webView.parent !== binding.rootContainer) {
-                        (webView.parent as? ViewGroup)?.removeView(webView)
+                    binding.webView?.let { webView ->
+                        if (webView.parent !== binding.rootContainer) {
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                        }
                     }
                 }
             }

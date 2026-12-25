@@ -558,7 +558,7 @@ class SinglePaneWeChatTransitionTest {
             composeRule.runOnIdle { harness.hostViewModel.selectSidebarEntry(ShellSidebarEntry.Settings, ShellPaneLayoutMode.SinglePane) }
             repeat(10) {
                 composeRule.mainClock.advanceTimeByFrame()
-                composeRule.onAllNodesWithText("外观与阅读").fetchSemanticsNodes().firstOrNull()?.let {
+                composeRule.onAllNodesWithText("外观").fetchSemanticsNodes().firstOrNull()?.let {
                     settingsGroupLefts += it.boundsInRoot.left
                 }
             }

@@ -119,6 +119,26 @@ class UserParserTest {
             UserParser.parseBlacklist(emptyConfirmedHtml),
         )
 
+        val encodedHtml = """
+            <html><body>
+              <div class="blacklist">
+                <ul class="commonlist">
+                  <li><a href="space.php?username=%D5%C5%C8%FD">张三</a></li>
+                  <li><a href="space.php?username=%E6%9D%8E%E5%9B%9B">李四</a></li>
+                  <li><a href="space.php?username=John%20Doe">John Doe</a></li>
+                  <li><a href="space.php?username=Jane+Doe">Jane Doe</a></li>
+                </ul>
+              </div>
+            </body></html>
+        """.trimIndent()
+        assertEquals(
+            BlacklistParseResult.Success(
+                usernames = listOf("张三", "李四", "John Doe", "Jane Doe"),
+                isEmptyConfirmed = false,
+            ),
+            UserParser.parseBlacklist(encodedHtml),
+        )
+
         val emptyUnconfirmedHtml = """
             <html><body>
               <div class="blacklist"><ul class="commonlist"></ul></div>

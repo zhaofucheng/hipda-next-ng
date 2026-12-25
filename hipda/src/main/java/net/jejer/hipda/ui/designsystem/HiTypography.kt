@@ -5,9 +5,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 
@@ -60,98 +63,124 @@ enum class HiLineHeightPreset(val multiplier: Float) {
 data class HiTypographyTokens(
     val fontSizeStep: HiFontSizeStep,
     val lineHeightPreset: HiLineHeightPreset,
+    val titleFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
+    val bodyFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
+    val lineHeightMultiplier: Float = lineHeightPreset.multiplier,
     val threadTitle: TextStyle,
     val threadTitleRead: TextStyle,
     val postBody: TextStyle,
     val materialTypography: Typography,
 )
 
-/** 按字号档位、正文行距与阅读字体生成排版体系与 Material 3 [Typography]。 */
+/** 按字号档位/独立标题正文字号、行距倍率与阅读字体生成排版体系与 Material 3 [Typography]。 */
 fun hiTypographyTokens(
     fontSizeStep: HiFontSizeStep = HiFontSizeStep.DEFAULT,
     lineHeightPreset: HiLineHeightPreset = HiLineHeightPreset.DEFAULT,
     fontFamily: FontFamily = FontFamily.Default,
+    titleFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
+    bodyFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
+    lineHeightMultiplier: Float = lineHeightPreset.multiplier,
 ): HiTypographyTokens {
-    val base = fontSizeStep.baseSp
-    val delta = fontSizeStep.deltaSp
+    val safeTitleSp = titleFontSizeSp.coerceIn(13, 28)
+    val safeBodySp = bodyFontSizeSp.coerceIn(12, 28)
+    val safeLineHeight = lineHeightMultiplier.coerceIn(1.10f, 2.20f)
+    val delta = safeBodySp - HiFontSizeStep.DEFAULT.baseSp
     val chromeDelta = delta.coerceIn(-2f, 2f)
     val cappedBase = HiFontSizeStep.DEFAULT.baseSp + chromeDelta
     val threadTitleStyle = TextStyle(
         fontFamily = fontFamily,
+        fontSynthesis = FontSynthesis.All,
         fontWeight = FontWeight.Medium,
-        fontSize = base.sp,
-        lineHeight = (base * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER).sp,
+        fontSize = safeTitleSp.sp,
+        lineHeight = (safeTitleSp * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER).sp,
     )
     val threadTitleReadStyle = threadTitleStyle.copy(fontWeight = FontWeight.Normal)
     val postBodyStyle = TextStyle(
         fontFamily = fontFamily,
+        fontSynthesis = FontSynthesis.All,
         fontWeight = FontWeight.Normal,
-        fontSize = base.sp,
-        lineHeight = (base * lineHeightPreset.multiplier).sp,
+        fontSize = safeBodySp.sp,
+        lineHeight = (safeBodySp * safeLineHeight).sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None,
+        ),
     )
     val typography = Typography(
         headlineMedium = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.SemiBold,
             fontSize = (24f + chromeDelta).sp,
             lineHeight = ((24f + chromeDelta) * 1.3f).sp,
         ),
         headlineSmall = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.SemiBold,
             fontSize = (20f + chromeDelta).sp,
             lineHeight = ((20f + chromeDelta) * 1.35f).sp,
         ),
         titleLarge = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Medium,
             fontSize = (18f + chromeDelta).sp,
             lineHeight = ((18f + chromeDelta) * 1.35f).sp,
         ),
         titleMedium = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Medium,
             fontSize = cappedBase.sp,
             lineHeight = (cappedBase * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER).sp,
         ),
         titleSmall = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Medium,
             fontSize = (14f + chromeDelta).sp,
             lineHeight = ((14f + chromeDelta) * 1.4f).sp,
         ),
         bodyLarge = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Normal,
             fontSize = cappedBase.sp,
-            lineHeight = (cappedBase * lineHeightPreset.multiplier).sp,
+            lineHeight = (cappedBase * safeLineHeight).sp,
         ),
         bodyMedium = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Normal,
             fontSize = (14f + chromeDelta).sp,
             lineHeight = ((14f + chromeDelta) * 1.5f).sp,
         ),
         bodySmall = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Normal,
             fontSize = (12f + chromeDelta * 0.5f).sp,
             lineHeight = ((12f + chromeDelta * 0.5f) * 1.4f).sp,
         ),
         labelLarge = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
             lineHeight = 20.sp,
         ),
         labelMedium = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
             lineHeight = 16.sp,
         ),
         labelSmall = TextStyle(
             fontFamily = fontFamily,
+            fontSynthesis = FontSynthesis.All,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             lineHeight = 16.sp,
@@ -160,6 +189,9 @@ fun hiTypographyTokens(
     return HiTypographyTokens(
         fontSizeStep = fontSizeStep,
         lineHeightPreset = lineHeightPreset,
+        titleFontSizeSp = safeTitleSp,
+        bodyFontSizeSp = safeBodySp,
+        lineHeightMultiplier = safeLineHeight,
         threadTitle = threadTitleStyle,
         threadTitleRead = threadTitleReadStyle,
         postBody = postBodyStyle,

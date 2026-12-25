@@ -626,11 +626,12 @@ class FullEditorViewModel internal constructor(
         }
     }
 
-    /** 回复交接以 `handoff.text` 为权威正文（绝不覆盖正文）；仅补齐 `hadPersistedDraft` 与非空交接时的已存附件。 */
+    /** 回复交接以 `handoff.text` 为权威正文（绝不覆盖正文）；仅在非空交接或纯图草稿时补齐已存附件（保留 R-D6 S2 删空不复活）。 */
     private fun syncReplyDraftMeta(tid: String, handoffHasContent: Boolean, token: Long) = launchDraftRead(safeReplyDraftKey(tid), token) { draft ->
         if (draft.content.isBlank() && draft.attachments.isEmpty()) return@launchDraftRead
+        val shouldRestoreAttachments = handoffHasContent || draft.content.isBlank()
         _uiState.update { cur ->
-            val extra = if (handoffHasContent) toUploadedItems(draft.attachments.filterNot { it in cur.uploadedImageIds }) else emptyList()
+            val extra = if (shouldRestoreAttachments) toUploadedItems(draft.attachments.filterNot { it in cur.uploadedImageIds }) else emptyList()
             cur.copy(uploads = cur.uploads + extra, hadPersistedDraft = true)
         }
     }

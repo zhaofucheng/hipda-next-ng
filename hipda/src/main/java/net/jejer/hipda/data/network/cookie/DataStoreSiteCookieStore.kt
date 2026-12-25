@@ -1,6 +1,5 @@
 package net.jejer.hipda.data.network.cookie
 
-import androidx.annotation.VisibleForTesting
 import androidx.datastore.core.DataStore
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -86,8 +85,7 @@ class DataStoreSiteCookieStore internal constructor(
         if (dirty) drainPersistQueue(isScheduledWorker = false)
     }
 
-    @VisibleForTesting
-    internal suspend fun flush() {
+    override suspend fun flush() {
         ensureInitialized()
         drainPersistQueue(isScheduledWorker = false)
     }

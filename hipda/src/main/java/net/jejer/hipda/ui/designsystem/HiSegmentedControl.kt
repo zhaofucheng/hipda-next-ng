@@ -2,6 +2,7 @@ package net.jejer.hipda.ui.designsystem
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 
 /** Equal-width radio options with a shared sliding selection indicator. */
@@ -32,13 +34,20 @@ internal fun HiSegmentedControl(
     labels: List<String>,
     selectedIndex: Int,
     modifier: Modifier = Modifier,
+    hapticOnSelect: Boolean = true,
     onSelect: (Int) -> Unit,
 ) {
     if (labels.isEmpty()) return
     val clampedIndex = selectedIndex.coerceIn(0, labels.lastIndex)
+    val haptics = rememberHiHaptics()
     val colors = MaterialTheme.colorScheme
-    val trackColor = colors.surfaceContainer
-    val thumbColor = if (HiTheme.state.darkTheme) colors.surfaceContainerHighest else colors.surfaceContainerLowest
+    val eInkMode = HiTheme.state.eInkMode
+    val trackColor = if (eInkMode) HiEInkTokens.PaperWhite else colors.surfaceContainer
+    val thumbColor = when {
+        eInkMode -> HiEInkTokens.InkBlack
+        HiTheme.state.darkTheme -> colors.surfaceContainerHighest
+        else -> colors.surfaceContainerLowest
+    }
     val selectedPosition = if (HiTheme.isReducedMotion) {
         null
     } else {
@@ -47,7 +56,10 @@ internal fun HiSegmentedControl(
     HiCappedFontScale {
         Row(
             modifier.fillMaxWidth().selectableGroup()
-                .clip(HiShapeTokens.Full).background(trackColor).padding(3.dp)
+                .clip(HiShapeTokens.Full)
+                .background(trackColor)
+                .then(if (eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Full) else Modifier)
+                .padding(3.dp)
                 .drawBehind {
                     val width = size.width / labels.size
                     val position = selectedPosition?.value ?: clampedIndex.toFloat()
@@ -62,9 +74,18 @@ internal fun HiSegmentedControl(
         ) {
             labels.forEachIndexed { index, label ->
                 val selected = index == clampedIndex
+                val textColor = when {
+                    eInkMode && selected -> HiEInkTokens.PaperWhite
+                    eInkMode -> HiEInkTokens.InkBlack
+                    selected -> colors.primary
+                    else -> colors.onSurfaceVariant
+                }
                 Box(
                     Modifier.weight(1f).heightIn(min = 48.dp).clip(HiShapeTokens.Full)
-                        .selectable(selected, role = Role.RadioButton) { onSelect(index) }
+                        .selectable(selected, role = Role.RadioButton) {
+                            if (hapticOnSelect && index != clampedIndex) haptics.tap()
+                            onSelect(index)
+                        }
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -72,7 +93,7 @@ internal fun HiSegmentedControl(
                         label,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                        color = if (selected) colors.primary else colors.onSurfaceVariant,
+                        color = textColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

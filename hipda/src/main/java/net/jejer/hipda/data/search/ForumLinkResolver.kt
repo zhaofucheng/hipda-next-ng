@@ -33,10 +33,13 @@ object ForumLinkResolver {
     private val HOST_PORT_PREFIX_REGEX = Regex("""^[^/?#:]+:\d+(?:/.*)?$""")
     private val PSEUDO_STATIC_THREAD_REGEX = Regex("""^thread-(\d+)-(\d+)-\d+\.html$""", RegexOption.IGNORE_CASE)
     private val DIRECT_TID_INPUT_REGEX = Regex("""^(?:(?:tid\s*[:=]\s*)|#)?(\d{4,10})$""", RegexOption.IGNORE_CASE)
+    private val EMBEDDED_HTTP_URL_REGEX = Regex("""https?://[^\s"'<>\]】）)，。、~～]+""", RegexOption.IGNORE_CASE)
 
     /**
-     * 扩展直达解析（用于搜索栏一键直达）：除完整论坛链接外，还支持直接输入帖子 ID（如 `3478046`、`tid=3478046`、`#3478046`）
-     * 或伪静态链接（如 `thread-3478046-1-1.html`）。
+     * 扩展直达解析（用于搜索栏一键直达）：除完整论坛链接外，还支持：
+     * - 直接输入帖子 ID（如 `3478046`、`tid=3478046`、`#3478046`）
+     * - 伪静态链接（如 `thread-3478046-1-1.html`）
+     * - 含标题换行的分享文案（如 `帖子标题\nhttps://www.4d4y.com/forum/viewthread.php?tid=...`）
      */
     fun resolveDirectInput(
         rawInput: String,
@@ -48,10 +51,14 @@ object ForumLinkResolver {
             val tid = parsePositiveNumericId(m.groupValues[1]) ?: return null
             return ResolvedForumLink.Thread(tid = tid, page = 1)
         }
-        PSEUDO_STATIC_THREAD_REGEX.matchEntire(trimmed.substringAfterLast('/'))?.let { m ->
+        PSEUDO_STATIC_THREAD_REGEX.matchEntire(trimmed.removePrefix("./").trimStart('/'))?.let { m ->
             val tid = parsePositiveNumericId(m.groupValues[1]) ?: return null
             val page = parsePositiveInt(m.groupValues[2]) ?: 1
             return ResolvedForumLink.Thread(tid = tid, page = page)
+        }
+        for (match in EMBEDDED_HTTP_URL_REGEX.findAll(trimmed)) {
+            val candidate = match.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}')
+            resolve(candidate, forumServer)?.let { return it }
         }
         return null
     }
@@ -99,7 +106,7 @@ object ForumLinkResolver {
         val beforeFragment = trimmed.substringBefore('#')
         val questionIndex = beforeFragment.indexOf('?')
         if (questionIndex < 0) {
-            return null
+            return resolveRelativePseudoStatic(beforeFragment)
         }
         val pathPart = beforeFragment.substring(0, questionIndex)
         val queryPart = beforeFragment.substring(questionIndex + 1)
@@ -122,6 +129,25 @@ object ForumLinkResolver {
         return resolveScript(scriptName, queryPart)
     }
 
+    private fun resolveRelativePseudoStatic(pathPart: String): ResolvedForumLink? {
+        val cleaned = pathPart.removePrefix("./").trimStart('/')
+        if (cleaned.isEmpty()) return null
+        val segments = cleaned.split('/').filter { it.isNotEmpty() }
+        val fileName = when {
+            segments.size == 1 -> segments[0]
+            segments.size == 2 && segments[0].equals("forum", ignoreCase = true) -> segments[1]
+            else -> return null
+        }
+        return parsePseudoStaticThread(fileName)
+    }
+
+    private fun parsePseudoStaticThread(fileName: String): ResolvedForumLink.Thread? {
+        val match = PSEUDO_STATIC_THREAD_REGEX.matchEntire(fileName) ?: return null
+        val tid = parsePositiveNumericId(match.groupValues[1]) ?: return null
+        val page = parsePositiveInt(match.groupValues[2]) ?: 1
+        return ResolvedForumLink.Thread(tid = tid, page = page)
+    }
+
     private fun resolveHttpUrl(
         url: HttpUrl,
         configuredServer: ConfiguredServer?,
@@ -140,6 +166,7 @@ object ForumLinkResolver {
             return null
         }
 
+        parsePseudoStaticThread(scriptName)?.let { return it }
         val query = url.encodedQuery ?: return null
         return resolveScript(scriptName, query)
     }

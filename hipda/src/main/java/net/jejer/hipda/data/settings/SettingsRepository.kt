@@ -22,13 +22,28 @@ interface SettingsRepository {
     suspend fun setLightBackground(background: LightBackground)
     suspend fun setThemeSeed(themeSeed: String)
     suspend fun setNavBarTinted(enabled: Boolean) {}
+    suspend fun setEInkModeEnabled(enabled: Boolean) {}
+    suspend fun setScreenOrientation(mode: ScreenOrientationMode) {}
+    suspend fun setLandscapeCompactThreePane(enabled: Boolean) {}
     suspend fun setThreadListLayout(layout: ThreadListLayout)
     suspend fun setThreadListOrder(order: ThreadListOrder) {}
     suspend fun setThreadListZebra(enabled: Boolean)
+    suspend fun setShowAvatars(enabled: Boolean) {}
     suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) {}
     suspend fun setFontStep(step: Int)
+    suspend fun setTitleFontSizeSp(sizeSp: Int) {}
+    suspend fun setBodyFontSizeSp(sizeSp: Int) {}
+    suspend fun setLinkTitleBodyFontSize(linked: Boolean) {}
     suspend fun setLineSpacing(lineSpacing: LineSpacing)
+    suspend fun setLineHeightMultiplier(multiplier: Float) {}
+    suspend fun resetTypographyDefaults() {}
     suspend fun setReadingFontId(fontId: String) {}
+    suspend fun setForumListPreviewExpanded(expanded: Boolean) {}
+    suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) {}
+    suspend fun setFloatingPagingEnabled(enabled: Boolean) {}
+    suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
+    suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}
+    suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) {}
     suspend fun setSwipeBackEnabled(enabled: Boolean)
 
     // 论坛与发帖
@@ -56,6 +71,8 @@ interface SettingsRepository {
     suspend fun setAutoDirectConnectEnabled(enabled: Boolean)
     suspend fun setPostImageQuality(quality: PostImageQuality) {}
     suspend fun setThreadPrefetchEnabled(enabled: Boolean) {}
+    suspend fun setOpenLinksInApp(enabled: Boolean) {}
+    suspend fun setVideoCardEnabled(enabled: Boolean) {}
     suspend fun setImageCacheLimitMb(limitMb: Int)
 
     // 界面状态

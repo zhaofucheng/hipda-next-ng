@@ -140,7 +140,8 @@ class TextColorContrastAdjusterTest {
     fun parseCssColor_supportsHexShorthandRgbNamedAndInvalidFallback() {
         assertEquals(Color(0xFFFF0000), TextColorContrastAdjuster.parseCssColor("#ff0000"))
         assertEquals(Color(0xFFFF0000), TextColorContrastAdjuster.parseCssColor("#F00"))
-        assertEquals(Color(0xFF123400), TextColorContrastAdjuster.parseCssColor("#1234"))
+        assertEquals(Color(0xFF112233), TextColorContrastAdjuster.parseCssColor("#1234"))
+        assertEquals(Color(0xFF112233), TextColorContrastAdjuster.parseCssColor("#11223380"))
         assertEquals(Color(0xFF000080), TextColorContrastAdjuster.parseCssColor("  NAVY "))
         assertEquals(Color(0xFF4B0082), TextColorContrastAdjuster.parseCssColor("indigo"))
         assertEquals(Color(0xFF0A141E), TextColorContrastAdjuster.parseCssColor("rgb(10, 20, 30)"))

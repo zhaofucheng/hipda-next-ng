@@ -53,6 +53,8 @@ data class ThreadNavArgs(
     val author: String? = null,
     val targetPid: String? = null,
     val openLastPage: Boolean = false,
+    val authorOnly: Boolean = false,
+    val listFingerprint: String? = null,
     val navSeq: Long = 0L,
 )
 
@@ -62,9 +64,11 @@ data class SmsConversationArgs(
     val username: String,
 )
 
-/** 设置 5 个顶层分组。 */
+/** 设置 7 个顶层分组。 */
 enum class SettingsGroup {
     Appearance,
+    Typography,
+    ReadingAndInteraction,
     ForumAndPost,
     Notification,
     NetworkAndCache,
@@ -88,6 +92,9 @@ data class RootSidebarMenuSpec(
 )
 
 val LocalRootSidebarMenuSpec = compositionLocalOf<RootSidebarMenuSpec?> { null }
+
+/** 列表与详情顶栏滚动自动隐藏全局开关（默认开启，由 `NextAppRoot` 注入）。 */
+val LocalAutoHideTopBarOnScroll = staticCompositionLocalOf { true }
 
 /** 窄屏侧边栏模式四个根页面共用的 48×48dp 顶栏菜单按钮（复用论坛顶栏图标，未读 > 0 时右上角显示与胶囊同款角标）。 */
 @Composable
@@ -142,6 +149,7 @@ data class DetailChromeSpec(
     val showBack: Boolean,
     val fullScreenState: FullScreenToggle? = null,
     val suppressBottomGlass: Boolean = false,
+    val showTypographyAction: Boolean = true,
 )
 
 @Immutable

@@ -1,102 +1,98 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import net.jejer.hipda.R
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.feature.common.HiFontSizeSliderRow
-import net.jejer.hipda.feature.common.HiThemeSettingsAdapter
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import net.jejer.hipda.feature.common.ReadingTypographyController
+import net.jejer.hipda.feature.common.TypographyControlsPanel
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
-import net.jejer.hipda.ui.designsystem.HiSegmentedControl
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 
-/** 帖子详情内「字号与排版」快捷调节弹层：半透明轻遮罩，拖动字号与行距时背后正文实时缩放重排。 */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 论坛列表与帖子详情共用的居中浮窗卡片排版面板：
+ * - 屏幕居中圆角卡片（非全屏、不占满底边），无冗余标题行，四周透出实时阅读界面；
+ * - 轻遮罩点击即关，调节字号/行距/字体时背后实时生效。
+ */
 @Composable
-internal fun ReadingTypographySheet(
+fun ReadingTypographySheet(
     controller: ReadingTypographyController,
     onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val stepEnum = remember(controller.fontStep) { HiThemeSettingsAdapter.resolveFontSizeStep(controller.fontStep) }
-    val stepLabel = "${stepEnum.baseSp.toInt()}sp"
-    val lineSpacingOptions = listOf(
-        LineSpacing.COMPACT to stringResource(R.string.settings_line_spacing_compact),
-        LineSpacing.STANDARD to stringResource(R.string.settings_line_spacing_standard),
-        LineSpacing.LOOSE to stringResource(R.string.settings_line_spacing_loose),
-    )
+    val themeState = HiTheme.state
+    val eInkMode = themeState.eInkMode
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = HiShapeTokens.Large,
-        containerColor = cs.surfaceContainerHigh,
-        scrimColor = Color.Black.copy(alpha = 0.14f),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        HiCappedFontScale {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (eInkMode) Color.Transparent else Color.Black.copy(alpha = 0.24f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            HiCappedFontScale {
+                Surface(
+                    shape = HiShapeTokens.Large,
+                    color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+                    border = if (eInkMode) {
+                        BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder)
+                    } else {
+                        BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.55f))
+                    },
+                    shadowElevation = if (eInkMode) 0.dp else 10.dp,
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp, vertical = 24.dp)
+                        .widthIn(min = 300.dp, max = 460.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = 540.dp)
+                        // 拦截卡片内部点击，避免透传给外层遮罩误关闭
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                 ) {
-                    Text(
-                        text = stringResource(R.string.thread_detail_more_typography),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface,
-                        modifier = Modifier.weight(1f),
+                    TypographyControlsPanel(
+                        controller = controller,
+                        showPreviewCanvas = false,
+                        compactMode = true,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
                     )
-                    Text(
-                        text = stepLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = cs.primary,
-                    )
-                }
-
-                HiFontSizeSliderRow(
-                    stepEnum = stepEnum,
-                    onSelectStep = controller.onSelectFontStep,
-                )
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_line_spacing_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                    HiSegmentedControl(
-                        labels = lineSpacingOptions.map { it.second },
-                        selectedIndex = lineSpacingOptions.indexOfFirst { it.first == controller.lineSpacing },
-                    ) { idx ->
-                        controller.onSelectLineSpacing(lineSpacingOptions[idx].first)
-                    }
                 }
             }
         }

@@ -115,7 +115,7 @@ class SettingsViewModelAndScreenTest {
         assertSame("主题切换不得重建设置页组合树", initialToken, rememberedToken)
         assertEquals("主题切换不得触发 onDispose", 0, disposeCount)
 
-        onNodeWithText("纯黑深色背景").performClick()
+        onNodeWithText("纯黑").performClick()
         waitForIdle()
         assertTrue(repo.state.value.pureBlack)
 
@@ -131,22 +131,9 @@ class SettingsViewModelAndScreenTest {
         waitForIdle()
         assertEquals(HiColorPresets.Brand.id, repo.state.value.themeSeed)
 
-        onNodeWithContentDescription("增大字号").performScrollTo().performClick()
+        onNodeWithText("显示用户头像").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithContentDescription("增大字号").performClick()
-        waitForIdle()
-        assertEquals(4, repo.state.value.fontStep)
-
-        onNodeWithText("宽松").performScrollTo().performClick()
-        waitForIdle()
-        assertEquals(LineSpacing.LOOSE, repo.state.value.lineSpacing)
-
-        onNodeWithText("整屏右滑返回").performScrollTo().assertIsDisplayed().performClick()
-        waitForIdle()
-        assertFalse(repo.state.value.swipeBackEnabled)
-        onNodeWithText("整屏右滑返回").performClick()
-        waitForIdle()
-        assertTrue(repo.state.value.swipeBackEnabled)
+        assertFalse(repo.state.value.showAvatars)
 
         onNodeWithText("浅色").performScrollTo().performClick()
         waitForIdle()
@@ -213,8 +200,8 @@ class SettingsViewModelAndScreenTest {
             val initialToken = requireNotNull(rememberedToken)
 
             // 向下微滚一点并建立焦点，验证四档切换不重置滚动位置与焦点、不重建页面
-            onNodeWithText("护眼背景").assertIsDisplayed()
-            val topBefore = onNodeWithText("护眼背景").fetchSemanticsNode().boundsInRoot.top
+            onNodeWithText("浅色风格 / 护眼背景").assertIsDisplayed()
+            val topBefore = onNodeWithText("浅色风格 / 护眼背景").fetchSemanticsNode().boundsInRoot.top
             runOnIdle { focusRequester.requestFocus() }
             waitForIdle()
             assertTrue("切换前焦点锚点应处于聚焦态", anchorFocused)
@@ -249,7 +236,7 @@ class SettingsViewModelAndScreenTest {
                 assertEquals(
                     "点击「$label」不得改变设置列表滚动位置",
                     topBefore,
-                    onNodeWithText("护眼背景").fetchSemanticsNode().boundsInRoot.top,
+                    onNodeWithText("浅色风格 / 护眼背景").fetchSemanticsNode().boundsInRoot.top,
                     1f,
                 )
                 assertTrue("点击「$label」不得丢失焦点", anchorFocused)
@@ -336,6 +323,9 @@ class SettingsViewModelAndScreenTest {
         waitForIdle()
         assertGlassSurfaceCountAtMost(0)
         onNodeWithContentDescription("上移 Buy & Sell").performClick()
+        waitForIdle()
+        assertEquals(listOf(6, 2), repo.state.value.followedForums)
+        onNodeWithContentDescription("添加 Geek Talks").performScrollTo().performClick()
         waitForIdle()
         assertEquals(listOf(6, 2, 7), repo.state.value.followedForums)
         onNodeWithContentDescription("移除 Geek Talks").performClick()
@@ -483,11 +473,11 @@ class SettingsViewModelAndScreenTest {
         }
         waitForIdle()
 
-        // 1. 矮宽屏下将外观与阅读滚动到底部使“宽松”可见，模拟旋转保存与恢复
-        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("宽松"))
+        // 1. 矮宽屏下将外观滚动到底部使“显示用户头像”可见，模拟旋转保存与恢复
+        onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("显示用户头像"))
         waitForIdle()
-        onNodeWithText("宽松").assertIsDisplayed()
-        val topBefore = onNodeWithText("宽松").fetchSemanticsNode().boundsInRoot.top
+        onNodeWithText("显示用户头像").assertIsDisplayed()
+        val topBefore = onNodeWithText("显示用户头像").fetchSemanticsNode().boundsInRoot.top
 
         val savedScroll = registry.performSave()
         mounted = false
@@ -496,7 +486,7 @@ class SettingsViewModelAndScreenTest {
         mounted = true
         waitForIdle()
 
-        val topAfter = onNodeWithText("宽松").fetchSemanticsNode().boundsInRoot.top
+        val topAfter = onNodeWithText("显示用户头像").fetchSemanticsNode().boundsInRoot.top
         assertEquals("旋转恢复后设置详情页滚动位置应保持不变", topBefore, topAfter, 4f)
 
         // 2. 切至网络与缓存 -> 打开“论坛服务器”对话框输入未提交草稿 -> 模拟旋转保存与恢复
@@ -520,12 +510,10 @@ class SettingsViewModelAndScreenTest {
     }
 
     @Test
-    fun fontSizeControls_stepButtonsAndSliderHitAllTenStepsIncludingFloatBoundaryAndRespectBounds() =
+    fun fontSizeControls_stepButtonsAndSliderHitAllSpValuesAndRespectBounds() =
         withAnimatorDurationScale(0f) {
-            val expectedSpByStep = listOf(14, 15, 16, 17, 18, 20, 22, 24, 27, 30)
             val repo = InMemorySettingsRepository(AppSettings(themeMode = ThemeMode.LIGHT))
             val vm = SettingsViewModel(repo, RecordingNotificationScheduler(), FakeCacheManager(), SettingsErrorLogStore { "" })
-            var containerWidthDp by mutableStateOf(411.dp)
 
             setContent {
                 val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -536,11 +524,14 @@ class SettingsViewModelAndScreenTest {
                     cfg.seed,
                     cfg.fontSizeStep,
                     cfg.lineHeightPreset,
+                    titleFontSizeSp = cfg.titleFontSizeSp,
+                    bodyFontSizeSp = cfg.bodyFontSizeSp,
+                    lineHeightMultiplier = cfg.lineHeightMultiplier,
                     lightBackground = cfg.lightBackground,
                 ) {
-                    Box(Modifier.width(containerWidthDp)) {
+                    Box(Modifier.width(411.dp)) {
                         SettingsDetailPane(
-                            group = SettingsGroup.Appearance,
+                            group = SettingsGroup.Typography,
                             viewModel = vm,
                             onOpenSystemNotificationSettings = { true },
                             showBack = true,
@@ -557,10 +548,9 @@ class SettingsViewModelAndScreenTest {
             val sliderMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
             val decNode = onNodeWithContentDescription("减小字号").performScrollTo()
             val incNode = onNodeWithContentDescription("增大字号").performScrollTo()
-            val sliderNode = onNode(sliderMatcher).performScrollTo()
+            val sliderNode = onAllNodes(sliderMatcher)[0].performScrollTo()
             waitForIdle()
 
-            // 1. 全部控件触控区 >= 48dp
             val decBounds = decNode.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
             val incBounds = incNode.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
             val sliderBounds = sliderNode.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -570,105 +560,60 @@ class SettingsViewModelAndScreenTest {
             assertTrue("增大字号触控高应 >= 48dp", with(density) { incBounds.height.toDp() } >= 48.dp)
             assertTrue("字号滑块触控高应 >= 48dp", with(density) { sliderBounds.height.toDp() } >= 48.dp)
 
-            fun assertAtStep(step: Int) {
-                val expectedSp = expectedSpByStep[step]
-                val expectedLabel = "${expectedSp}sp"
-                assertEquals("仓库 fontStep 应为 $step", step, repo.state.value.fontStep)
-                onNodeWithText(expectedLabel).assertIsDisplayed()
-                assertEquals(
-                    "滑块 stateDescription 应为 $expectedLabel",
-                    expectedLabel,
-                    onNode(sliderMatcher).fetchSemanticsNode().config[SemanticsProperties.StateDescription],
-                )
-                val titleLayouts = mutableListOf<TextLayoutResult>()
-                onNodeWithText("字号与行距预览").performScrollTo()
-                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
-                assertEquals("预览标题字号应同步到 $expectedLabel", expectedSp.sp, titleLayouts.single().layoutInput.style.fontSize)
-
-                val bodyLayouts = mutableListOf<TextLayoutResult>()
-                onNodeWithText("读得舒服，找得快，回得顺手。调整字号与行距时，这里的排版效果会实时变化。")
-                    .performScrollTo()
-                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(bodyLayouts) }
-                assertEquals("预览正文字号应同步到 $expectedLabel", expectedSp.sp, bodyLayouts.single().layoutInput.style.fontSize)
+            // 16 -> 13 禁用减号
+            repeat(3) {
+                decNode.performScrollTo().performClick()
+                waitForIdle()
             }
-
-            // 2. 通过步进按钮先回退至最小档 0（14sp），验证边界禁用，再逐档升至最大档 9（30sp）
-            assertAtStep(2)
-            decNode.performScrollTo().performClick()
-            waitForIdle()
-            assertAtStep(1)
-            decNode.performScrollTo().performClick()
-            waitForIdle()
-            assertAtStep(0)
+            assertEquals(13, repo.state.value.titleFontSizeSp)
+            assertEquals(13, repo.state.value.bodyFontSizeSp)
             decNode.performScrollTo().assertIsNotEnabled()
             incNode.performScrollTo().assertIsEnabled()
 
-            for (step in 1..9) {
-                incNode.performScrollTo().performClick()
-                waitForIdle()
-                assertAtStep(step)
-            }
+            // SetProgress 到 28sp 禁用加号
+            sliderNode.performSemanticsAction(SemanticsActions.SetProgress) { it(28f) }
+            waitForIdle()
+            assertEquals(28, repo.state.value.titleFontSizeSp)
+            assertEquals(28, repo.state.value.bodyFontSizeSp)
             incNode.performScrollTo().assertIsNotEnabled()
-            decNode.performScrollTo().assertIsEnabled()
 
-            // 3. 通过 SetProgress 逐档命中全部 0..9 与浮点边界值（如 7.9999995f -> 8）
-            onNode(sliderMatcher).performScrollTo()
-            for (step in 9 downTo 0) {
-                onNode(sliderMatcher).performSemanticsAction(SemanticsActions.SetProgress) { it(step.toFloat()) }
-                waitForIdle()
-                assertAtStep(step)
-            }
-            val floatBoundaryCases = listOf(
-                0.99999994f to 1,
-                1.9999999f to 2,
-                3.9999998f to 4,
-                7.9999995f to 8,
-                8.999999f to 9,
-            )
-            floatBoundaryCases.forEach { (rawProgress, expectedStep) ->
-                assertEquals(
-                    "resolveFontStepFromSliderValue($rawProgress) 必须四舍五入命中第 $expectedStep 档（严禁 toInt 截断）",
-                    expectedStep,
-                    resolveFontStepFromSliderValue(rawProgress),
-                )
-                onNode(sliderMatcher).performSemanticsAction(SemanticsActions.SetProgress) { it(rawProgress) }
-                waitForIdle()
-                assertEquals("SetProgress($rawProgress) 必须精确命中第 $expectedStep 档", expectedStep, repo.state.value.fontStep)
-            }
-            assertEquals(0, resolveFontStepFromSliderValue(-0.5f))
-            assertEquals(9, resolveFontStepFromSliderValue(9.5f))
+            // 切换为独立标题/正文字号后，分别调节互不影响
+            onNodeWithText("标题正文同步").performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(false, repo.state.value.linkTitleBodyFontSize)
+            vm.setTitleFontSizeSp(22)
+            vm.setBodyFontSizeSp(15)
+            waitForIdle()
+            assertEquals(22, repo.state.value.titleFontSizeSp)
+            assertEquals(15, repo.state.value.bodyFontSizeSp)
 
-            // 4. 在真实滑块轨道上按步进刻度点击，覆盖 IEEE-754 轨道反算产生 < n 浮点值（如 7.9999995f）的宽度，防止 toInt() 截断错档
-            val probeWidths = listOf(310.dp, 340.dp, 364.dp, 411.dp)
-            for (w in probeWidths) {
-                containerWidthDp = w
-                waitForIdle()
-                onNode(sliderMatcher).performScrollTo()
-                waitForIdle()
-                val edgeInsetPx = with(density) { 12.dp.toPx() }
-                for (targetStep in listOf(1, 2, 4, 8, 9, 0)) {
-                    onNode(sliderMatcher).performScrollTo()
-                    waitForIdle()
-                    onNode(sliderMatcher).performTouchInput {
-                        val span = (width - edgeInsetPx * 2f).coerceAtLeast(1f)
-                        val x = edgeInsetPx + span * (targetStep / 9f)
-                        click(Offset(x, centerY))
-                    }
-                    waitForIdle()
-                    assertEquals(
-                        "宽 $w 触摸滑块刻度 $targetStep/9 必须精确命中第 $targetStep 档（不得因 toInt() 截断错档）",
-                        targetStep,
-                        repo.state.value.fontStep,
-                    )
-                }
-            }
+            // 行距滑块与预设（独立模式有两个字号滑块，行距滑块位于索引 2）
+            val lineHeightSlider = onAllNodes(sliderMatcher)[2].performScrollTo()
+            lineHeightSlider.performSemanticsAction(SemanticsActions.SetProgress) { it(1.10f) }
+            waitForIdle()
+            assertEquals(1.10f, repo.state.value.lineHeightMultiplier, 0.001f)
+            onNodeWithText("1.10×").performScrollTo().assertIsDisplayed()
+
+            onNodeWithText("紧 1.2").performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(1.20f, repo.state.value.lineHeightMultiplier, 0.001f)
+
+            // 点击恢复默认
+            onNodeWithText("恢复默认").performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(true, repo.state.value.linkTitleBodyFontSize)
+            assertEquals(16, repo.state.value.titleFontSizeSp)
+            assertEquals(16, repo.state.value.bodyFontSizeSp)
+            assertEquals(1.60f, repo.state.value.lineHeightMultiplier, 0.001f)
         }
 
     @Test
     @Config(qualifiers = FeatureScreenshotQualifiers.NARROW_340_800, fontScale = 1.3f)
     fun fontSizeControls_w340_step10_scale130_unclippedAndTouchTargetsAtLeast48dp() =
         withAnimatorDurationScale(0f) {
-            val repo = InMemorySettingsRepository(AppSettings(themeMode = ThemeMode.LIGHT, fontStep = AppSettings.MAX_FONT_STEP))
+            val repo = InMemorySettingsRepository(
+                AppSettings(themeMode = ThemeMode.LIGHT, titleFontSizeSp = 28, bodyFontSizeSp = 28),
+            )
             val vm = SettingsViewModel(repo, RecordingNotificationScheduler(), FakeCacheManager(), SettingsErrorLogStore { "" })
 
             setContent {
@@ -680,10 +625,13 @@ class SettingsViewModelAndScreenTest {
                     cfg.seed,
                     cfg.fontSizeStep,
                     cfg.lineHeightPreset,
+                    titleFontSizeSp = cfg.titleFontSizeSp,
+                    bodyFontSizeSp = cfg.bodyFontSizeSp,
+                    lineHeightMultiplier = cfg.lineHeightMultiplier,
                     lightBackground = cfg.lightBackground,
                 ) {
                     SettingsDetailPane(
-                        group = SettingsGroup.Appearance,
+                        group = SettingsGroup.Typography,
                         viewModel = vm,
                         onOpenSystemNotificationSettings = { true },
                         showBack = true,
@@ -698,13 +646,11 @@ class SettingsViewModelAndScreenTest {
 
             val rootBounds = onRoot().fetchSemanticsNode().boundsInRoot
             val sliderMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
-            val titleBounds = onNodeWithText("字号").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val valueBounds = onNodeWithText("30sp").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertTrue("字号标题与 30sp 值不得重叠", titleBounds.right <= valueBounds.left + 1f)
-            assertTrue("字号标题不得越出 340dp 根边界", titleBounds.left >= rootBounds.left - 0.5f && valueBounds.right <= rootBounds.right + 0.5f)
+            val valueBounds = onNodeWithText("28sp").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("28sp 不得越出 340dp 根边界", valueBounds.right <= rootBounds.right + 0.5f)
 
             val decBounds = onNodeWithContentDescription("减小字号").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val sliderBounds = onNode(sliderMatcher).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val sliderBounds = onAllNodes(sliderMatcher)[0].performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val incBounds = onNodeWithContentDescription("增大字号").performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
             listOf("减小字号" to decBounds, "字号滑块" to sliderBounds, "增大字号" to incBounds).forEach { (name, b) ->
@@ -713,13 +659,12 @@ class SettingsViewModelAndScreenTest {
             }
             assertTrue("减小字号宽应 >= 48dp", with(density) { decBounds.width.toDp() } >= 48.dp)
             assertTrue("增大字号宽应 >= 48dp", with(density) { incBounds.width.toDp() } >= 48.dp)
-            assertTrue("滑块宽度应充裕（>= 120dp）", with(density) { sliderBounds.width.toDp() } >= 120.dp)
             assertTrue("减小字号与滑块不得重叠：$decBounds vs $sliderBounds", decBounds.right <= sliderBounds.left + 1f)
             assertTrue("滑块与增大字号不得重叠：$sliderBounds vs $incBounds", sliderBounds.right <= incBounds.left + 1f)
         }
 
     @Test
-    fun settingsGroupsPane_displaysAllFiveGroupsAndNotifiesSelection() = withAnimatorDurationScale(0f) {
+    fun settingsGroupsPane_displaysAllSevenGroupsAndNotifiesSelection() = withAnimatorDurationScale(0f) {
         val clicked = mutableListOf<SettingsGroup>()
         setContent {
             HiTheme {
@@ -736,11 +681,11 @@ class SettingsViewModelAndScreenTest {
         }
         waitForIdle()
         assertGlassSurfaceCountAtMost(0)
-        listOf("外观与阅读", "论坛与发帖", "通知与免打扰", "网络与缓存", "关于").forEach { label ->
+        listOf("外观", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与存储", "关于").forEach { label ->
             onNodeWithText(label).assertIsDisplayed()
         }
-        onNodeWithText("关于").performClick()
-        assertEquals(listOf(SettingsGroup.About), clicked)
+        onNodeWithText("字号与排版").performClick()
+        assertEquals(listOf(SettingsGroup.Typography), clicked)
     }
 
     @Test

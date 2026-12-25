@@ -47,7 +47,21 @@ class SmartDohDns internal constructor(
         val expiresAtMs: Long,
     )
 
-    private val dohCache = ConcurrentHashMap<String, CachedEntry>()
+    private data class CachedProbeResult(
+        val reachable: Boolean,
+        val expiresAtMs: Long,
+    )
+
+    private val cacheLock = Any()
+    private val dohCache = object : LinkedHashMap<String, CachedEntry>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedEntry>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
+    private val fakeIpProbeCache = object : LinkedHashMap<String, CachedProbeResult>(MAX_FAKE_IP_PROBE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedProbeResult>?): Boolean =
+            size > MAX_FAKE_IP_PROBE_ENTRIES
+    }
+    private val inFlightDohLocks = ConcurrentHashMap<String, Any>()
 
     override fun lookup(hostname: String): List<InetAddress> {
         val host = hostname.trim()
@@ -69,9 +83,9 @@ class SmartDohDns internal constructor(
 
         val systemAddresses = runCatching { systemLookup(host) }.getOrNull().orEmpty()
 
-        // Transparent soft-router (旁路由) Fake-IP check: if 198.18.x is reachable on 443, trust it.
+        // Transparent soft-router (旁路由) Fake-IP check: short-cached TCP 443 reachability probe.
         val fakeIp = systemAddresses.firstOrNull(::isFakeIpV4)
-        if (fakeIp != null && runCatching { fakeIpReachabilityProber(fakeIp) }.getOrDefault(false)) {
+        if (fakeIp != null && isFakeIpReachableCached(fakeIp)) {
             return systemAddresses
         }
 
@@ -81,20 +95,43 @@ class SmartDohDns internal constructor(
             return sortIpv4First(cleanSystem)
         }
 
-        // System DNS failed, was poisoned, or returned IPv6-only: consult cached or live DoH (IPv4 A).
-        val cached = dohCache[host]
-        val now = nowMs()
-        if (cached != null && cached.expiresAtMs > now && cached.addresses.isNotEmpty()) {
-            return sortIpv4First(cached.addresses + cleanSystem).distinct()
+        // System DNS failed, was poisoned, or returned IPv6-only: consult cached or single-flight DoH.
+        readDohCache(host, nowMs())?.let { cached ->
+            if (cached.addresses.isNotEmpty()) {
+                return sortIpv4First(cached.addresses + cleanSystem).distinct()
+            }
+            if (cleanSystem.isNotEmpty()) {
+                return sortIpv4First(cleanSystem)
+            }
+            throw UnknownHostException("SmartDohDns negative-cached $host")
         }
 
-        val dohResult = runCatching { dohResolver(host) }.getOrNull()
-        val cleanDoh = dohResult?.addresses?.filterNot(::isPoisonedDirectIp).orEmpty()
-        if (cleanDoh.isNotEmpty()) {
-            val ttlSec = (dohResult?.ttlSeconds ?: MIN_CACHE_TTL_SECONDS)
-                .coerceIn(MIN_CACHE_TTL_SECONDS, MAX_CACHE_TTL_SECONDS)
-            dohCache[host] = CachedEntry(cleanDoh, now + ttlSec * 1_000L)
-            return sortIpv4First(cleanDoh + cleanSystem).distinct()
+        val hostLock = inFlightDohLocks.computeIfAbsent(host) { Any() }
+        val resolvedDoh = try {
+            synchronized(hostLock) {
+                val now = nowMs()
+                readDohCache(host, now)?.let { return@synchronized it.addresses }
+                val dohResult = runCatching { dohResolver(host) }.getOrNull()
+                val cleanDoh = dohResult?.addresses?.filterNot(::isPoisonedDirectIp).orEmpty()
+                if (cleanDoh.isNotEmpty()) {
+                    val ttlSec = (dohResult?.ttlSeconds ?: MIN_CACHE_TTL_SECONDS)
+                        .coerceIn(MIN_CACHE_TTL_SECONDS, MAX_CACHE_TTL_SECONDS)
+                    synchronized(cacheLock) {
+                        dohCache[host] = CachedEntry(cleanDoh, now + ttlSec * 1_000L)
+                    }
+                } else {
+                    synchronized(cacheLock) {
+                        dohCache[host] = CachedEntry(emptyList(), now + NEGATIVE_CACHE_TTL_MS)
+                    }
+                }
+                cleanDoh
+            }
+        } finally {
+            inFlightDohLocks.remove(host, hostLock)
+        }
+
+        if (resolvedDoh.isNotEmpty()) {
+            return sortIpv4First(resolvedDoh + cleanSystem).distinct()
         }
 
         if (cleanSystem.isNotEmpty()) {
@@ -104,12 +141,46 @@ class SmartDohDns internal constructor(
     }
 
     fun clearCache() {
-        dohCache.clear()
+        synchronized(cacheLock) {
+            dohCache.clear()
+            fakeIpProbeCache.clear()
+        }
+        inFlightDohLocks.clear()
+    }
+
+    private fun readDohCache(host: String, now: Long): CachedEntry? = synchronized(cacheLock) {
+        val entry = dohCache[host] ?: return@synchronized null
+        if (entry.expiresAtMs <= now) {
+            dohCache.remove(host)
+            null
+        } else {
+            entry
+        }
+    }
+
+    private fun isFakeIpReachableCached(addr: InetAddress): Boolean {
+        val key = addr.hostAddress ?: return false
+        val now = nowMs()
+        synchronized(cacheLock) {
+            val cached = fakeIpProbeCache[key]
+            if (cached != null && cached.expiresAtMs > now) {
+                return cached.reachable
+            }
+        }
+        val reachable = runCatching { fakeIpReachabilityProber(addr) }.getOrDefault(false)
+        synchronized(cacheLock) {
+            fakeIpProbeCache[key] = CachedProbeResult(reachable, now + FAKE_IP_PROBE_TTL_MS)
+        }
+        return reachable
     }
 
     companion object {
         internal const val MIN_CACHE_TTL_SECONDS: Long = 60L
         internal const val MAX_CACHE_TTL_SECONDS: Long = 300L
+        internal const val NEGATIVE_CACHE_TTL_MS: Long = 10_000L
+        internal const val FAKE_IP_PROBE_TTL_MS: Long = 30_000L
+        internal const val MAX_CACHE_ENTRIES: Int = 128
+        private const val MAX_FAKE_IP_PROBE_ENTRIES: Int = 32
         private const val FAKE_IP_PROBE_TIMEOUT_MS: Int = 500
 
         private val DOH_ENDPOINTS = listOf(
@@ -175,13 +246,15 @@ class SmartDohDns internal constructor(
 
         private fun detectAndroidVpnOrProxy(context: Context): Boolean {
             if (!System.getProperty("http.proxyHost").isNullOrBlank() ||
-                !System.getProperty("https.proxyHost").isNullOrBlank()
+                !System.getProperty("https.proxyHost").isNullOrBlank() ||
+                !System.getProperty("socksProxyHost").isNullOrBlank()
             ) {
                 return true
             }
             return runCatching {
                 val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                     ?: return@runCatching false
+                if (cm.defaultProxy != null) return@runCatching true
                 val active = cm.activeNetwork ?: return@runCatching false
                 val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)

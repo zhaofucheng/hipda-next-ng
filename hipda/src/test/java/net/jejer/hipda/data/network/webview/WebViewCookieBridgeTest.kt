@@ -834,6 +834,24 @@ class WebViewCookieBridgeTest {
         )
     }
 
+    @Test
+    fun syncFromWebView_cloudflareOnly_persistsOnlyCfClearanceAndCfBm() = runBlocking {
+        val expires = futureHttpDate(1800)
+        fakeWebView.getCookieInfoSupported = true
+        fakeWebView.seedCookie(forumUrl, "cf_clearance=fresh_cf; Domain=.4d4y.com; Path=/; Expires=$expires; Secure")
+        fakeWebView.seedCookie(forumUrl, "__cf_bm=fresh_bm; Domain=.4d4y.com; Path=/; Expires=$expires; Secure")
+        fakeWebView.seedCookie(forumUrl, "cdb_auth=stale_auth; Domain=.4d4y.com; Path=/; Expires=$expires; HttpOnly")
+        fakeWebView.seedCookie(forumUrl, "cdb_sid=stale_sid; Path=/")
+
+        val result = bridge.syncFromWebView(url = forumUrl, cloudflareOnly = true)
+
+        assertEquals("fresh_cf", result.freshClearance)
+        assertEquals(
+            setOf("cf_clearance", "__cf_bm"),
+            store.loadForRequest(forumUrl).map { it.name }.toSet(),
+        )
+    }
+
     /**
      * Realistic in-memory [WebViewCookieAccess] backed by a cookie store keyed by
      * `(name, domain, path, hostOnly, partitioned)` to match Chromium `CookieManager` behavior:

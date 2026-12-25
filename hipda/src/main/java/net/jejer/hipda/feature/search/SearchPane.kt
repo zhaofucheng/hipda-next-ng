@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.search
 
+import android.content.ClipboardManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
@@ -22,6 +23,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -93,6 +95,7 @@ fun SearchPane(
         uiState = uiState, modifier = modifier, showBack = showBack, onBack = onBack,
         contentPadding = contentPadding, listState = listState, vm = viewModel,
         onOpenThread = onOpenThread, onOpenLogin = onOpenLogin,
+        onOpenForum = onOpenForum, onOpenUserProfile = onOpenUserProfile,
         searchFocusRequest = searchFocusRequest,
         onOpenResolvedLink = {
             viewModel.uiState.value.let { dispatchAllowedForumLink(it.query, it.forumServer, onOpenThread, onOpenForum, onOpenUserProfile) }
@@ -138,6 +141,8 @@ internal fun SearchScreenContent(
     vm: SearchViewModel? = null, onOpenThread: (ThreadNavArgs) -> Unit = {},
     onOpenLogin: () -> Unit = {}, onOpenResolvedLink: () -> Unit = {},
     searchFocusRequest: SearchFocusRequest? = null,
+    onOpenForum: (fid: Int) -> Unit = {},
+    onOpenUserProfile: (uid: String, username: String) -> Unit = { _, _ -> },
 ) {
     val cs = MaterialTheme.colorScheme; val searchPaneTitle = stringResource(R.string.shell_nav_search)
     val isScrolled by rememberListScrolled(listState)
@@ -178,6 +183,10 @@ internal fun SearchScreenContent(
                                 when {
                                     uiState.resolvedLink != null -> onOpenResolvedLink()
                                     submitLink is ResolvedForumLink.Thread -> onOpenThread(ThreadNavArgs(tid = submitLink.tid))
+                                    submitLink is ResolvedForumLink.ThreadLastPage -> onOpenThread(ThreadNavArgs(tid = submitLink.tid, openLastPage = true))
+                                    submitLink is ResolvedForumLink.Post -> submitLink.tid?.let { onOpenThread(ThreadNavArgs(tid = it, targetPid = submitLink.pid)) }
+                                    submitLink is ResolvedForumLink.Forum -> onOpenForum(submitLink.fid)
+                                    submitLink is ResolvedForumLink.User -> onOpenUserProfile(submitLink.uid, "")
                                     else -> vm?.submitSearch()
                                 }
                             },
@@ -192,22 +201,28 @@ internal fun SearchScreenContent(
                 HorizontalDivider(modifier = Modifier.graphicsLayer { alpha = dividerAlpha.value }, color = cs.outlineVariant.copy(alpha = 0.6f), thickness = 0.5.dp)
             }
             val directLink = remember(uiState.resolvedLink, uiState.query, uiState.forumServer) {
-                uiState.resolvedLink ?: ForumLinkResolver.resolveDirectInput(uiState.query, uiState.forumServer)
+                (uiState.resolvedLink ?: ForumLinkResolver.resolveDirectInput(uiState.query, uiState.forumServer))
+                    ?.takeUnless { it is ResolvedForumLink.Post && it.tid.isNullOrBlank() }
             }
             if (directLink != null) {
                 Column(bodyWidthModifier) {
                     val linkInt = remember { MutableInteractionSource() }
-                    val directLabel = when {
-                        uiState.resolvedLink != null -> stringResource(R.string.search_open_link)
-                        directLink is ResolvedForumLink.Thread -> "${stringResource(R.string.search_open_link)} · #${directLink.tid}"
-                        else -> stringResource(R.string.search_open_link)
+                    val directLabel = when (directLink) {
+                        is ResolvedForumLink.Thread -> stringResource(R.string.search_open_thread_id, directLink.tid)
+                        is ResolvedForumLink.ThreadLastPage -> stringResource(R.string.search_open_thread_last_page, directLink.tid)
+                        is ResolvedForumLink.Post -> stringResource(R.string.search_open_post_floor)
+                        is ResolvedForumLink.Forum -> stringResource(R.string.search_open_forum, directLink.fid)
+                        is ResolvedForumLink.User -> stringResource(R.string.search_open_user, directLink.uid)
                     }
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 52.dp).background(cs.primaryContainer.copy(alpha = 0.28f)).clickable(linkInt, hiListItemPressIndication()) {
-                            if (uiState.resolvedLink != null) {
-                                onOpenResolvedLink()
-                            } else if (directLink is ResolvedForumLink.Thread) {
-                                onOpenThread(ThreadNavArgs(tid = directLink.tid))
+                            when {
+                                uiState.resolvedLink != null -> onOpenResolvedLink()
+                                directLink is ResolvedForumLink.Thread -> onOpenThread(ThreadNavArgs(tid = directLink.tid))
+                                directLink is ResolvedForumLink.ThreadLastPage -> onOpenThread(ThreadNavArgs(tid = directLink.tid, openLastPage = true))
+                                directLink is ResolvedForumLink.Post -> directLink.tid?.let { onOpenThread(ThreadNavArgs(tid = it, targetPid = directLink.pid)) }
+                                directLink is ResolvedForumLink.Forum -> onOpenForum(directLink.fid)
+                                directLink is ResolvedForumLink.User -> onOpenUserProfile(directLink.uid, "")
                             }
                         }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -288,10 +303,12 @@ private fun SearchCompactInput(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val sidebarModalDrawerVisible = LocalSidebarModalDrawerVisible.current
     val searchHint = stringResource(R.string.common_search_hint)
+    val pasteLabel = stringResource(R.string.search_paste_link_action)
     val inputStyle = remember(cs.onSurface) { SEARCH_INPUT_STYLE.copy(color = cs.onSurface) }
     HiCappedFontScale {
         BasicTextField(
@@ -304,7 +321,7 @@ private fun SearchCompactInput(
                 Box(Modifier.fillMaxWidth().heightIn(min = SEARCH_INPUT_TOUCH_HEIGHT), contentAlignment = Alignment.CenterStart) {
                     Box(Modifier.fillMaxWidth().height(SEARCH_INPUT_VISUAL_HEIGHT).clip(HiShapeTokens.Full).background(cs.surfaceContainerHigh))
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = if (query.isNotEmpty()) 0.dp else 14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = if (query.isNotEmpty()) 0.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Rounded.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -315,7 +332,34 @@ private fun SearchCompactInput(
                             }
                             innerTextField()
                         }
-                        if (query.isNotEmpty()) MineIconButton(Icons.Rounded.Close, clearDesc, onClear)
+                        if (query.isNotEmpty()) {
+                            MineIconButton(Icons.Rounded.Close, clearDesc, onClear)
+                        } else {
+                            Text(
+                                text = pasteLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = cs.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .clip(HiShapeTokens.Full)
+                                    .clickable(role = Role.Button) {
+                                        val clipText = runCatching {
+                                            context.getSystemService(ClipboardManager::class.java)
+                                                ?.primaryClip
+                                                ?.takeIf { it.itemCount > 0 }
+                                                ?.getItemAt(0)
+                                                ?.coerceToText(context)
+                                                ?.toString()
+                                                ?.trim()
+                                        }.getOrNull()
+                                        if (!clipText.isNullOrEmpty()) {
+                                            onQueryChange(clipText)
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             },
@@ -449,20 +493,40 @@ private fun SearchFilterCapsulesAndPanel(uiState: SearchUiState, clearDesc: Stri
 
 @Composable
 private fun SearchInitialContent(recentHistory: List<String>, onClickHistory: (String) -> Unit, onDeleteHistory: (String) -> Unit, contentPadding: PaddingValues, listState: LazyListState) {
-    if (recentHistory.isEmpty()) return
     val cs = MaterialTheme.colorScheme; val deleteDesc = stringResource(R.string.search_action_delete_history)
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
-        item("recent_header") { Text(stringResource(R.string.search_recent_title), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp).semantics { heading() }) }
-        items(items = recentHistory, key = { "history:$it" }) { query ->
-            val rowInt = remember { MutableInteractionSource() }
-            Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(rowInt, hiListItemPressIndication()) { onClickHistory(query) }.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(query, style = MaterialTheme.typography.bodyLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    MineIconButton(Icons.Rounded.Close, deleteDesc, { onDeleteHistory(query) }, iconSize = 18.dp)
+        item("direct_guide") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .clip(HiShapeTokens.Medium)
+                    .background(cs.surfaceContainerLow)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                Text(
+                    text = stringResource(R.string.search_direct_guide),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+        }
+        if (recentHistory.isNotEmpty()) {
+            item("recent_header") { Text(stringResource(R.string.search_recent_title), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp).semantics { heading() }) }
+            items(items = recentHistory, key = { "history:$it" }) { query ->
+                val rowInt = remember { MutableInteractionSource() }
+                Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(rowInt, hiListItemPressIndication()) { onClickHistory(query) }.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(query, style = MaterialTheme.typography.bodyLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        MineIconButton(Icons.Rounded.Close, deleteDesc, { onDeleteHistory(query) }, iconSize = 18.dp)
+                    }
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f), thickness = 0.5.dp, modifier = Modifier.padding(start = 46.dp))
                 }
-                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.4f), thickness = 0.5.dp, modifier = Modifier.padding(start = 46.dp))
             }
         }
     }

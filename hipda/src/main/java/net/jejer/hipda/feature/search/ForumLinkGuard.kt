@@ -23,7 +23,7 @@ fun dispatchAllowedForumLink(
     when (val t = resolveAllowedForumLink(rawInput, forumServer) ?: return false) {
         is ResolvedForumLink.Forum -> onOpenForum(t.fid)
         is ResolvedForumLink.Thread -> onOpenThread(ThreadNavArgs(t.tid))
-        is ResolvedForumLink.ThreadLastPage -> onOpenThread(ThreadNavArgs(t.tid))
+        is ResolvedForumLink.ThreadLastPage -> onOpenThread(ThreadNavArgs(t.tid, openLastPage = true))
         is ResolvedForumLink.Post -> onOpenThread(ThreadNavArgs(requireNotNull(t.tid), targetPid = t.pid))
         is ResolvedForumLink.User -> onOpenUserProfile(t.uid, "")
     }

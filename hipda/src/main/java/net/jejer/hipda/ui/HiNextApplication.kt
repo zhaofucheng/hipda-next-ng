@@ -2,12 +2,21 @@ package net.jejer.hipda.ui
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.os.Bundle
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
+import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
+import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 
 @HiltAndroidApp
 class HiNextApplication : Application(), Configuration.Provider, Application.ActivityLifecycleCallbacks {
@@ -15,16 +24,33 @@ class HiNextApplication : Application(), Configuration.Provider, Application.Act
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
+    @Inject
+    lateinit var threadDetailRepository: ThreadDetailRepository
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
             .build()
+
+    private val appPrewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         visibleActivityCount.set(0)
         registerActivityLifecycleCallbacks(this)
         CrashLogExceptionHandler.install(this)
+        // 并行预热冷启动设置镜像与自定义字体缓存，消除首帧磁盘 IO 等待
+        val snapshotStore = StartupSettingsSnapshotStore.forContext(this)
+        appPrewarmScope.launch {
+            val snapshot = runCatching { snapshotStore.prewarm() }.getOrNull()
+            val fontId = snapshot?.readingFontId?.trim().orEmpty()
+            if (fontId.isNotEmpty() &&
+                fontId != AppSettings.READING_FONT_SYSTEM_DEFAULT &&
+                fontId != AppSettings.READING_FONT_SYSTEM_SERIF
+            ) {
+                runCatching { HiLocalFontStore.resolveFontFamily(this@HiNextApplication, fontId) }
+            }
+        }
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -44,6 +70,19 @@ class HiNextApplication : Application(), Configuration.Provider, Application.Act
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
     override fun onActivityDestroyed(activity: Activity) = Unit
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            if (::threadDetailRepository.isInitialized) {
+                threadDetailRepository.invalidatePrefetchCache(null)
+            }
+        }
+    }
 
     companion object {
         private val visibleActivityCount = AtomicInteger(0)

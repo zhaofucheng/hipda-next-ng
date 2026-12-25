@@ -33,6 +33,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -63,8 +65,11 @@ import net.jejer.hipda.feature.threaddetail.interact.FloorWarningDialog
 import net.jejer.hipda.feature.threaddetail.interact.ThreadPollCard
 import net.jejer.hipda.feature.threaddetail.interact.copyFloorPlainTextToClipboard
 import net.jejer.hipda.feature.threaddetail.interact.shareFloorPlainText
+import net.jejer.hipda.feature.threaddetail.export.ThreadExportSheet
 import net.jejer.hipda.feature.threaddetail.media.AboveViewportHeightCompensationAuthority
+import net.jejer.hipda.feature.threaddetail.media.ActiveInlineVideoController
 import net.jejer.hipda.feature.threaddetail.media.LocalAboveViewportHeightCompensationAuthority
+import net.jejer.hipda.feature.threaddetail.media.LocalActiveInlineVideoController
 import net.jejer.hipda.feature.threaddetail.media.LocalThreadImageGallery
 import net.jejer.hipda.feature.threaddetail.media.extractThreadGalleryItems
 import net.jejer.hipda.parser.threaddetail.PostFloor
@@ -514,6 +519,7 @@ fun ThreadDetailPane(
         viewModel.bindArgs(args) { resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true) }
     }
     val context = LocalContext.current
+    val resources = LocalResources.current
     val density = LocalDensity.current
     val reducedMotion = HiTheme.isReducedMotion
     val snackbarController = LocalPaneSnackbarController.current
@@ -536,14 +542,32 @@ fun ThreadDetailPane(
         }
     }
     val toolbarScrollController = rememberScrollHideBarController(args.tid, snapByDirectionOnReducedMotion = true) { !toolbarForceVisibleState.value }
+    val autoHideTopBar = LocalAutoHideTopBarOnScroll.current
+    var isTopBarMoreMenuExpanded by remember(args.tid) { mutableStateOf(false) }
+    val topBarForceVisibleState = remember(args.tid, listState, touchExplorationState) {
+        derivedStateOf {
+            val s = latestUiState
+            touchExplorationState.value ||
+                s.isLoading || s.pendingScroll != null ||
+                isTopBarMoreMenuExpanded ||
+                !listState.canScrollBackward ||
+                isThreadListAtEndOrShort(listState)
+        }
+    }
+    val topBarScrollController = rememberScrollHideBarController(args.tid, snapByDirectionOnReducedMotion = true) {
+        autoHideTopBar && !topBarForceVisibleState.value
+    }
     var activeReplyTarget by rememberSaveable(args.tid, stateSaver = QuickReplyTargetSaver) { mutableStateOf<QuickReplyTarget?>(null) }
     var boundQuickReplyVm by remember(args.tid, quickReplyViewModel) { mutableStateOf(quickReplyViewModel) }
     var quickReplyOccupiedBottomDp by remember(args.tid) { mutableStateOf(0.dp) }
     var shouldLiftListForQuickReply by remember(args.tid) { mutableStateOf(false) }
     var showTypographySheet by remember(args.tid) { mutableStateOf(false) }
+    var showExportSheet by remember(args.tid) { mutableStateOf(false) }
+    val inlineVideoController = remember(args.tid) { ActiveInlineVideoController() }
     val readingTypographyController = LocalReadingTypographyController.current
     val isQuickReplyOpen = activeReplyTarget != null
-    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || activeMenuFloor != null || activeSelectionFloor != null || activeWarningFloor != null || uiState.deleteDialog != null
+    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || showExportSheet ||
+        activeMenuFloor != null || activeSelectionFloor != null || activeWarningFloor != null || uiState.deleteDialog != null
     DisposableEffect(onInlineOverlayStateChanged, args.tid, hasInlineOverlay) {
         onInlineOverlayStateChanged?.invoke(args.tid, hasInlineOverlay)
         onDispose { onInlineOverlayStateChanged?.invoke(args.tid, false) }
@@ -749,7 +773,9 @@ fun ThreadDetailPane(
     val hasActiveFilter = uiState.filter !is ThreadDetailFilterUi.All
     val topClearance = statusBarTop + ThreadDetailTopBarHeight + if (hasActiveFilter) FilterCapsuleBarHeight else 0.dp
     val showChallenge = uiState.floors.isEmpty() && (uiState.challengeState !is ChallengeState.Idle || uiState.challengeFailure != null)
+    val argsBound = uiState.tid == args.tid && uiState.tid.isNotBlank()
     val bodySlot = when {
+        !argsBound -> DetailBodySlot.PENDING
         showChallenge -> DetailBodySlot.CHALLENGE
         uiState.isLoading && uiState.floors.isEmpty() && uiState.isPrefetchResolving -> DetailBodySlot.PENDING
         uiState.isLoading && uiState.floors.isEmpty() -> DetailBodySlot.SKELETON
@@ -790,6 +816,21 @@ fun ThreadDetailPane(
     LaunchedEffect(toolbarScrollController, args.tid, args.navSeq, uiState.filter, uiState.resetEpoch, toolbarMounted) {
         if (toolbarMounted) toolbarScrollController.show()
     }
+    SideEffect {
+        topBarScrollController.syncMaxOffset(
+            if (autoHideTopBar && bodySlot == DetailBodySlot.CONTENT) with(density) { ThreadDetailTopBarHeight.toPx() } else 0f,
+        )
+    }
+    LaunchedEffect(topBarScrollController, topBarForceVisibleState, autoHideTopBar) {
+        if (!autoHideTopBar) {
+            topBarScrollController.show()
+            return@LaunchedEffect
+        }
+        snapshotFlow { topBarForceVisibleState.value }.distinctUntilChanged().collect { if (it) topBarScrollController.show() }
+    }
+    LaunchedEffect(topBarScrollController, args.tid, args.navSeq, uiState.filter, uiState.resetEpoch) {
+        topBarScrollController.show()
+    }
     val latestDensity by rememberUpdatedState(density)
     DisposableEffect(onToolbarClearanceProviderChanged, args.tid, toolbarScrollController) {
         onToolbarClearanceProviderChanged?.invoke(args.tid) {
@@ -800,6 +841,30 @@ fun ThreadDetailPane(
 
     LaunchedEffect(bodySlot, effectiveSuppressBottomGlass) {
         if (bodySlot != DetailBodySlot.CONTENT || effectiveSuppressBottomGlass) isJumpBarExpanded = false
+        if (bodySlot != DetailBodySlot.CONTENT) inlineVideoController.stopAll()
+    }
+
+    val floatingConfig = LocalFloatingRefreshConfig.current
+    val instantPaging = HiTheme.state.eInkMode || reducedMotion
+    val latestInstantPaging by rememberUpdatedState(instantPaging)
+    val onPageUpAction: () -> Unit = {
+        anchorController.clearLandingAnchor()
+        coroutineScope.launch { listState.pageByViewport(down = false, instant = latestInstantPaging) }
+    }
+    val onPageDownAction: () -> Unit = {
+        anchorController.clearLandingAnchor()
+        coroutineScope.launch { listState.pageByViewport(down = true, instant = latestInstantPaging) }
+    }
+    BindVolumeKeyPaging(
+        enabled = floatingConfig.volumeKeyPagingEnabled &&
+            bodySlot == DetailBodySlot.CONTENT &&
+            !hasInlineOverlay &&
+            !inlineVideoController.hasActiveVideo,
+        priority = VOLUME_PAGING_PRIORITY_DETAIL,
+    ) { down ->
+        anchorController.clearLandingAnchor()
+        coroutineScope.launch { listState.pageByViewport(down = down, instant = latestInstantPaging) }
+        true
     }
 
     LaunchedEffect(uiState.pendingScroll?.id, uiState.isLoading, uiState.floors.size, reducedMotion) {
@@ -963,10 +1028,13 @@ fun ThreadDetailPane(
                         CompositionLocalProvider(
                             LocalAboveViewportHeightCompensationAuthority provides scrollCompensationAuthority,
                             LocalThreadImageGallery provides threadImageGallery,
+                            LocalActiveInlineVideoController provides inlineVideoController,
                         ) {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize().nestedScroll(toolbarScrollController.nestedScrollConnection)
+                                modifier = Modifier.fillMaxSize()
+                                    .nestedScroll(toolbarScrollController.nestedScrollConnection)
+                                    .nestedScroll(topBarScrollController.nestedScrollConnection)
                                     .nestedScroll(pagingNestedScroll).hiGlassSource(detailGlassState).background(cs.background),
                                 contentPadding = PaddingValues(top = topClearance, bottom = effectiveListBottomClearance),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1069,9 +1137,11 @@ fun ThreadDetailPane(
 
             val latestVisiblePage by rememberUpdatedState(visiblePage)
             val isAuthorOnly = uiState.filter is ThreadDetailFilterUi.AuthorOnly
-            val showAuthorOnlyAction = uiState.floors.isNotEmpty() || isAuthorOnly
+            val hasFloors = uiState.floors.isNotEmpty()
+            val showAuthorOnlyAction = hasFloors || isAuthorOnly
             val topBarMenu = remember(
                 isAuthorOnly,
+                hasFloors,
                 showAuthorOnlyAction,
                 uiState.isFavorited,
                 uiState.isAttention,
@@ -1120,11 +1190,13 @@ fun ThreadDetailPane(
                             )
                         }
                     },
-                    onOpenReadingTypography = readingTypographyController?.let {
+                    onExportThread = if (hasFloors) {
                         {
                             isJumpBarExpanded = false
-                            showTypographySheet = true
+                            showExportSheet = true
                         }
+                    } else {
+                        null
                     },
                     onRefresh = refreshCurrentPageAnchored,
                     onToggleAttention = viewModel::toggleAttention,
@@ -1159,18 +1231,30 @@ fun ThreadDetailPane(
                     onBack = onBack,
                     onScrollToTop = if (bodySlot == DetailBodySlot.CONTENT) onTopBarScrollToTop else null,
                     titleVisible = { topBarTitleVisibleState.value },
-                    moreMenu = topBarMenu,
-                )
-                FilterCapsuleBar(uiState.filter, viewModel::clearFilter)
-                ThreadRefreshFeedbackPill(
-                    feedback = uiState.refreshFeedback,
-                    onJumpToLatest = {
-                        viewModel.dismissRefreshFeedback()
-                        viewModel.jumpToLastPage(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
+                    onOpenTypography = readingTypographyController?.let {
+                        {
+                            isJumpBarExpanded = false
+                            showTypographySheet = true
+                        }
                     },
-                    onDismiss = viewModel::dismissRefreshFeedback,
-                    modifier = Modifier.padding(top = 8.dp),
+                    moreMenu = topBarMenu,
+                    collapseOffsetPxProvider = { topBarScrollController.hiddenOffsetPx },
+                    onMoreMenuExpandedChange = { isTopBarMoreMenuExpanded = it },
                 )
+                Box(Modifier.graphicsLayer { translationY = -topBarScrollController.hiddenOffsetPx }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        FilterCapsuleBar(uiState.filter, viewModel::clearFilter)
+                        ThreadRefreshFeedbackPill(
+                            feedback = uiState.refreshFeedback,
+                            onJumpToLatest = {
+                                viewModel.dismissRefreshFeedback()
+                                viewModel.jumpToLastPage(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
+                            },
+                            onDismiss = viewModel::dismissRefreshFeedback,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
             }
 
             // 严格兄弟节点 3：底部高透楼层导航胶囊 + 圆形快捷回复按钮（快速回复面板展开或 suppressBottomGlass == true 时整块卸载 HiGlassRegion）
@@ -1213,10 +1297,12 @@ fun ThreadDetailPane(
             HiFloatingRefreshButton(
                 isRefreshing = uiState.isLoading,
                 onRefresh = refreshCurrentPageAnchored,
-                visible = bodySlot == DetailBodySlot.CONTENT &&
-                    activeReplyTarget == null &&
-                    !isJumpBarExpanded &&
-                    toolbarScrollController.hiddenFraction < 0.5f,
+                visible = toolbarScrollController.hiddenFraction < 0.5f,
+                suppressForOverlay = bodySlot != DetailBodySlot.CONTENT || hasInlineOverlay,
+                onPageUp = onPageUpAction,
+                onPageDown = onPageDownAction,
+                canPageUp = listState.canScrollBackward || uiState.hasPreviousPage,
+                canPageDown = listState.canScrollForward || uiState.hasNextPage,
             )
 
             // 严格兄弟节点 4：楼层长按菜单（纯色表面，零玻璃标记开销）
@@ -1253,7 +1339,7 @@ fun ThreadDetailPane(
                 },
                 onSelectText = { floor -> activeSelectionFloor = floor },
                 onShare = { floor ->
-                    val floorHeader = context.getString(R.string.thread_detail_floor_title, floor.floor, floor.author)
+                    val floorHeader = resources.getString(R.string.thread_detail_floor_title, floor.floor, floor.author)
                     shareFloorPlainText(
                         context = context,
                         forumServer = latestUiState.forumServer,
@@ -1341,6 +1427,18 @@ fun ThreadDetailPane(
                 ReadingTypographySheet(
                     controller = readingTypographyController,
                     onDismiss = { showTypographySheet = false },
+                )
+            }
+            if (showExportSheet) {
+                val loadedRawFloors = remember(uiState.floors) { uiState.floors.map { it.floor } }
+                ThreadExportSheet(
+                    tid = currentTid,
+                    title = resolvedTitle,
+                    forumServer = uiState.forumServer,
+                    lastPage = uiState.lastPage,
+                    loadedFloors = loadedRawFloors,
+                    fetchAllFloors = viewModel::fetchAllPagesForExport,
+                    onDismiss = { showExportSheet = false },
                 )
             }
         }
@@ -1447,14 +1545,22 @@ private fun ThreadRefreshFeedbackPill(
             }
         } else {
             val themeState = HiTheme.state
-            val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.92f else 0.86f) else Color.White.copy(alpha = 0.90f)
-            val pillBorder = BorderStroke(0.75.dp, hiFloatingBorderColor(cs, themeState))
+            val eInkMode = themeState.eInkMode
+            val pillBg = when {
+                eInkMode -> net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
+                darkTheme -> cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.92f else 0.86f)
+                else -> Color.White.copy(alpha = 0.90f)
+            }
+            val pillBorder = BorderStroke(
+                if (eInkMode) 1.dp else 0.75.dp,
+                if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState),
+            )
             Surface(
                 shape = HiShapeTokens.Full,
                 color = pillBg,
-                contentColor = cs.onSurfaceVariant,
+                contentColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.InkBlack else cs.onSurfaceVariant,
                 border = pillBorder,
-                shadowElevation = 2.dp,
+                shadowElevation = if (eInkMode) 0.dp else 2.dp,
             ) {
                 Text(
                     text = label,

@@ -423,6 +423,33 @@ class DeepLinkAndPostRoutingTest {
     }
 
     @Test
+    fun p1_18_androidExternalLinkOpener_whenSelfDoesNotMatch_usesImplicitIntentDirectlyForDefaultBrowser() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val shadowPm = Shadows.shadowOf(context.packageManager)
+        val externalUrl = "https://example.org/article"
+        val filter = IntentFilter(Intent.ACTION_VIEW).apply {
+            addCategory(Intent.CATEGORY_DEFAULT)
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addDataScheme("https")
+            addDataAuthority("example.org", null)
+        }
+        val chrome = android.content.ComponentName("com.android.chrome", "com.android.chrome.Main")
+        val firefox = android.content.ComponentName("org.mozilla.firefox", "org.mozilla.firefox.App")
+        shadowPm.addActivityIfNotPresent(chrome)
+        shadowPm.addIntentFilterForActivity(chrome, filter)
+        shadowPm.getInternalMutablePackageInfo("com.android.chrome").activities?.forEach { it.exported = true }
+        shadowPm.addActivityIfNotPresent(firefox)
+        shadowPm.addIntentFilterForActivity(firefox, filter)
+        shadowPm.getInternalMutablePackageInfo("org.mozilla.firefox").activities?.forEach { it.exported = true }
+
+        val launched = mutableListOf<Intent>()
+        assertTrue(AndroidExternalLinkOpener(context) { launched += it }.open(externalUrl))
+        assertEquals(1, launched.size)
+        assertEquals(Intent.ACTION_VIEW, launched.single().action)
+        assertNull("Must not pin component or wrap in chooser when self does not match", launched.single().component)
+    }
+
+    @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun unsupportedExternalDeepLink_showsFeedbackSnackbarAndOpensExternalBrowserOnAction() {
         val harness = MultiPaneTestHarness()

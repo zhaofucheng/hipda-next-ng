@@ -1,10 +1,32 @@
 package net.jejer.hipda.data.threaddetail
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.parser.threaddetail.PostFloor
+
+/** 后台预取单帖结果：区分成功、单帖跳过（如已删/无权限）与整批中止（断网/验证/掉登录）。 */
+enum class ThreadPrefetchOutcome {
+    Prefetched,
+    SkipSingle,
+    AbortBatch,
+}
+
+/** 第 1 页内存热缓存非阻塞读取快照（支持 SWR 软新鲜期静默校验）。 */
+data class CachedPage1Snapshot(
+    val result: ThreadDetailLoadResult.Success,
+    val isStaleForRevalidate: Boolean,
+)
+
+/** 阅读进度内存镜像读取状态（区分已知空、命中与冷启动未知）。 */
+sealed interface CachedReadingPosition {
+    data object Unknown : CachedReadingPosition
+    data object KnownEmpty : CachedReadingPosition
+    data class Hit(val entity: ReadingPositionEntity) : CachedReadingPosition
+}
 
 /**
  * Repository for loading thread detail pages, maintaining browse history and reading positions,
@@ -27,6 +49,18 @@ interface ThreadDetailRepository {
         forumName: String? = null,
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): ThreadDetailLoadResult
+
+    /** 支持显式跳过缓存与列表指纹校验的重载（保留 6 参主签名兼容既有调用方与测试替身）。 */
+    suspend fun loadPageFresh(
+        tid: String,
+        page: Int = 1,
+        filter: ThreadDetailFilter = ThreadDetailFilter.All,
+        recordHistory: Boolean = true,
+        forumName: String? = null,
+        priority: AccessPriority = AccessPriority.UserBlocking,
+        bypassCache: Boolean = false,
+        expectedFingerprint: String? = null,
+    ): ThreadDetailLoadResult = loadPage(tid, page, filter, recordHistory, forumName, priority)
 
     /**
      * Loads the last page of [tid] via `redirect.php?goto=lastpost&from=fastpost&tid={tid}`.
@@ -113,15 +147,45 @@ interface ThreadDetailRepository {
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): PollVoteResult
 
-    /** 轻量后台预取首页纯 HTML（不记历史、遇验证/失败静默放弃），结果进入短时内存热缓存供首点秒开。 */
+    /** 后台异步记录浏览历史（供命中内存缓存秒开路径调用，避免阻塞首帧）。 */
+    fun scheduleRecordBrowseHistory(result: ThreadDetailLoadResult.Success, forumName: String?) {}
+
+    /** 非阻塞读取阅读进度内存镜像，用于进帖首帧 0ms 判断是否可直接展示第 1 页缓存。 */
+    fun peekReadingPosition(tid: String): CachedReadingPosition = CachedReadingPosition.Unknown
+
+    /** 轻量后台预取首页纯 HTML（不记历史、遇单帖异常跳过，遇验证/断网/掉登录中止整批）。 */
     suspend fun prefetchPage(
         tid: String,
         forumName: String? = null,
-    ): Boolean = false
+        listFingerprint: String? = null,
+    ): ThreadPrefetchOutcome = ThreadPrefetchOutcome.SkipSingle
+
+    /** 取消滑出当前可视目标集合且未被前台认领的在途预加载任务，节省流量与解析算力。 */
+    fun cancelUnclaimedPrefetchesExcept(activeTids: Set<String>) {}
+
+    /** 当前内存预取热缓存中存活的主题 `tid` 集合（供列表行轻量就绪标记订阅）。 */
+    val prefetchedTids: StateFlow<Set<String>>
+        get() = EMPTY_PREFETCHED_TIDS
+
+    /** 当前内存预取热缓存中存活的主题首页摘要映射（供列表页局部订阅展开预览）。 */
+    val previewDigests: StateFlow<Map<String, ThreadPreviewDigest>>
+        get() = EMPTY_PREVIEW_DIGESTS
 
     /** 非阻塞判断指定帖子首页是否已在有效预取热缓存中（用于进帖时消除无谓骨架屏闪烁）。 */
     fun hasFreshPrefetch(tid: String): Boolean = false
 
+    /** 非破坏性读取预取缓存中的首页结果（供列表长按 0ms 速览预览，不移除缓存以便随后进帖依然秒开）。 */
+    fun peekPrefetchedPage(tid: String): ThreadDetailLoadResult.Success? = null
+
+    /** 非破坏性读取第 1 页缓存快照（含 SWR 过期校验标记与列表指纹校验）。 */
+    fun peekCachedPage1(tid: String, expectedFingerprint: String? = null): CachedPage1Snapshot? =
+        peekPrefetchedPage(tid)?.let { CachedPage1Snapshot(it, isStaleForRevalidate = false) }
+
     /** 主动刷新或写操作后失效指定帖子（或全量）预取热缓存。 */
     fun invalidatePrefetchCache(tid: String? = null) {}
+
+    companion object {
+        private val EMPTY_PREFETCHED_TIDS: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+        private val EMPTY_PREVIEW_DIGESTS: StateFlow<Map<String, ThreadPreviewDigest>> = MutableStateFlow(emptyMap())
+    }
 }

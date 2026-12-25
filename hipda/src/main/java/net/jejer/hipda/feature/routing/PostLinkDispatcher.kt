@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.net.toUri
 import net.jejer.hipda.data.search.ForumLinkResolver
 import net.jejer.hipda.data.search.ResolvedForumLink
 import net.jejer.hipda.feature.common.PostLinkDispatcher
@@ -31,42 +32,41 @@ class AndroidExternalLinkOpener(
 
     override fun open(rawUrl: String): Boolean {
         val safeUrl = SafeLinkPolicy.sanitizeLinkUrl(rawUrl) ?: return false
-        val uri = Uri.parse(safeUrl)
+        val uri = safeUrl.toUri()
         val baseIntent = buildBrowsableViewIntent(uri)
         val pm = context.packageManager
         val selfPackage = context.packageName
 
         val resolved = queryHandlers(pm, baseIntent)
         val selfMatches = resolved.any { it.packageName == selfPackage }
+        if (!selfMatches) {
+            // 本应用不在匹配集内：直接发起隐式 Intent，完整尊重用户系统默认浏览器设置（不强制弹选择器）
+            return runCatching {
+                launchIntent(baseIntent)
+                true
+            }.getOrDefault(false)
+        }
+
         val externalTargets = resolved
             .filter { it.packageName != selfPackage && it.exported }
             .distinctBy { "${it.packageName}/${it.name}" }
-
         if (externalTargets.isNotEmpty()) {
             return launchExternalTargets(uri, externalTargets)
         }
 
-        if (selfMatches) {
-            // 本应用自身匹配此 URL（例如未知路径的 4d4y.com 链接）：仅尝试显式浏览器组件，绝不回落未过滤隐式 Intent 以防死循环
-            if (safeUrl.startsWith("http://") || safeUrl.startsWith("https://")) {
-                val browserSelector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
-                val httpsBrowsableProbe = Intent(Intent.ACTION_VIEW, Uri.parse("https://"))
-                    .addCategory(Intent.CATEGORY_BROWSABLE)
-                val browsers = (queryHandlers(pm, browserSelector) + queryHandlers(pm, httpsBrowsableProbe))
-                    .filter { it.packageName != selfPackage && it.exported }
-                    .distinctBy { "${it.packageName}/${it.name}" }
-                if (browsers.isNotEmpty()) {
-                    return launchExternalTargets(uri, browsers)
-                }
+        // 本应用自身匹配此 URL（例如未知路径的 4d4y.com 链接）：仅尝试显式浏览器组件，绝不回落未过滤隐式 Intent 以防死循环
+        if (safeUrl.startsWith("http://") || safeUrl.startsWith("https://")) {
+            val browserSelector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
+            val httpsBrowsableProbe = Intent(Intent.ACTION_VIEW, "https://".toUri())
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val browsers = (queryHandlers(pm, browserSelector) + queryHandlers(pm, httpsBrowsableProbe))
+                .filter { it.packageName != selfPackage && it.exported }
+                .distinctBy { "${it.packageName}/${it.name}" }
+            if (browsers.isNotEmpty()) {
+                return launchExternalTargets(uri, browsers)
             }
-            return false
         }
-
-        // Android 11+ 无 <queries> 时外部域名 queryIntentActivities 可能返回空，但本应用不在匹配集内可安全隐式拉起
-        return runCatching {
-            launchIntent(baseIntent)
-            true
-        }.getOrDefault(false)
+        return false
     }
 
     private fun launchExternalTargets(uri: Uri, targets: List<ActivityInfo>): Boolean {
@@ -117,6 +117,7 @@ class DefaultPostLinkDispatcher(
     private val onOpenUserProfile: (uid: String) -> Unit,
     internal val externalLinkOpener: ExternalLinkOpener,
     private val onExternalOpenFailed: (() -> Unit)? = null,
+    private val inAppWebOpener: ((String) -> Boolean)? = null,
 ) : PostLinkDispatcher {
 
     override fun dispatch(rawUrl: String): Boolean {
@@ -150,6 +151,13 @@ class DefaultPostLinkDispatcher(
     }
 
     private fun openExternal(safeUrl: String): Boolean {
+        if (!safeUrl.startsWith("mailto:") &&
+            inAppWebOpener != null &&
+            SafeLinkPolicy.sanitizeHttpUrl(safeUrl) != null &&
+            inAppWebOpener.invoke(safeUrl)
+        ) {
+            return true
+        }
         val opened = externalLinkOpener.open(safeUrl)
         if (!opened) onExternalOpenFailed?.invoke()
         return opened

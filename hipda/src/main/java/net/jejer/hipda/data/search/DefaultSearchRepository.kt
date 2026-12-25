@@ -250,7 +250,14 @@ class DefaultSearchRepository @Inject constructor(
             )
         }
 
-        val siteError = parsedPage.meta.errorMessage
+        val siteError = parsedPage.meta.errorMessage ?: run {
+            val doc = response.parsedDocumentOrParse()
+            doc.selectFirst("div.alert_info")?.let { info ->
+                val cloned = info.clone()
+                cloned.select("script, style, a").remove()
+                cloned.text().trim().takeIf { it.isNotEmpty() }
+            }
+        }
         if (siteError != null) {
             val trimmedError = siteError.trim()
             if (isEmptySearchMessage(trimmedError)) {

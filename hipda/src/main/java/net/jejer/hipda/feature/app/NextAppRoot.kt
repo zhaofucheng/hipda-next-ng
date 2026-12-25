@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.app
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -34,6 +35,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,26 +45,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.ImageLoader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
+import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.common.AttachmentDownloadHandler
 import net.jejer.hipda.feature.common.FloatingRefreshConfig
@@ -70,6 +79,7 @@ import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.HiThemeSettingsAdapter
 import net.jejer.hipda.feature.common.HiUnreadPulsePill
 import net.jejer.hipda.feature.common.ImageViewerBoundsRegistry
+import net.jejer.hipda.feature.common.LocalAutoHideTopBarOnScroll
 import net.jejer.hipda.feature.common.LocalFloatingRefreshConfig
 import net.jejer.hipda.feature.common.LocalReadingTypographyController
 import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
@@ -109,17 +119,24 @@ import net.jejer.hipda.feature.routing.AttachmentDownloader
 import net.jejer.hipda.feature.routing.DeepLinkTarget
 import net.jejer.hipda.feature.routing.DefaultPostLinkDispatcher
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
+import net.jejer.hipda.feature.routing.InAppWebOverlay
 import net.jejer.hipda.feature.routing.requiresLegacyDownloadPermission
 import net.jejer.hipda.feature.settings.AboutAssetDocument
 import net.jejer.hipda.feature.settings.AboutAssetDocumentDialog
 import net.jejer.hipda.feature.threaddetail.ThreadDetailPane
 import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
+import net.jejer.hipda.feature.threaddetail.media.LocalVideoCardEnabled
 import net.jejer.hipda.feature.update.UpdateDialogHost
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarBottomGap
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarHeight
 import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.LocalOnlineFontManager
 import net.jejer.hipda.ui.designsystem.SyncHiEdgeToEdge
+import net.jejer.hipda.ui.designsystem.resolveOnlineFontManager
+import net.jejer.hipda.ui.designsystem.feedback.performHapticLevelPreview
+import net.jejer.hipda.ui.designsystem.feedback.rememberConfiguredHapticFeedback
+import net.jejer.hipda.ui.designsystem.findComponentActivity
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.resolveSystemBarTintColor
 import net.jejer.hipda.ui.designsystem.glass.LocalHiGlassSuspended
@@ -129,8 +146,11 @@ import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
 import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
+import net.jejer.hipda.ui.shell.LocalSidebarOrientationControl
 import net.jejer.hipda.ui.shell.LocalSidebarPaletteOpener
+import net.jejer.hipda.ui.shell.LocalSidebarQuickToggles
 import net.jejer.hipda.ui.shell.LocalSidebarThemeToggle
+import net.jejer.hipda.ui.shell.SidebarQuickTogglesState
 import net.jejer.hipda.ui.shell.ShellDestination
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
@@ -210,6 +230,8 @@ fun NextAppRoot(
     val resolvedExternalLinkOpener = remember(externalLinkOpener, context) {
         externalLinkOpener ?: AndroidExternalLinkOpener(context)
     }
+    var activeInAppWebUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    val latestOpenLinksInApp by rememberUpdatedState(settings.openLinksInApp)
     val latestForumServer by rememberUpdatedState(settings.forumServer)
     val postLinkDispatcher = remember(hostViewModel, forumViewModel, resolvedExternalLinkOpener, snackbarController, resources) {
         DefaultPostLinkDispatcher(
@@ -227,6 +249,14 @@ fun NextAppRoot(
             onExternalOpenFailed = {
                 coroutineScope.launch {
                     snackbarController.show(resources.getString(R.string.routing_error_no_browser), PaneSnackbarTarget.DetailPane)
+                }
+            },
+            inAppWebOpener = { safeUrl ->
+                if (latestOpenLinksInApp) {
+                    activeInAppWebUrl = safeUrl
+                    true
+                } else {
+                    false
                 }
             },
         )
@@ -354,6 +384,7 @@ fun NextAppRoot(
     val currentPaneLayout = currentShellPaneLayout(
         leftCollapsedPref = sidebarCollapsedPref,
         hasDetailContent = appState.hasDetailContent,
+        preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
     )
     var latestMiddleWidthDp by remember {
         mutableStateOf(
@@ -426,34 +457,220 @@ fun NextAppRoot(
         persistedMiddleWidthDp = persistedMiddleWidthDp,
     )
 
-    val readingFontFamily = remember(context, settings.readingFontId) {
-        HiLocalFontStore.resolveFontFamily(context, settings.readingFontId)
+    val hostActivity = remember(context) { context.findComponentActivity() }
+    LaunchedEffect(hostActivity, settings.screenOrientation) {
+        val act = hostActivity ?: return@LaunchedEffect
+        val target = when (settings.screenOrientation) {
+            ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        if (act.requestedOrientation != target) {
+            act.requestedOrientation = target
+        }
     }
+
+    val immediateFontFamily = remember(context, settings.readingFontId) {
+        HiLocalFontStore.peekCachedFontFamily(context, settings.readingFontId)
+    }
+    var asyncFontEntry by remember { mutableStateOf<Pair<String, FontFamily>?>(null) }
+    LaunchedEffect(context, settings.readingFontId) {
+        val targetId = settings.readingFontId
+        if (HiLocalFontStore.peekCachedFontFamily(context, targetId) != null) {
+            asyncFontEntry = null
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            HiLocalFontStore.resolveFontFamily(context, targetId)
+        }
+        asyncFontEntry = targetId to loaded
+    }
+    val readingFontFamily = immediateFontFamily
+        ?: asyncFontEntry?.takeIf { it.first == settings.readingFontId }?.second
+        ?: FontFamily.Default
+    val isInAppWebOpen = activeInAppWebUrl != null
+    val hasShellOtherOverlay = isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
+        showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog ||
+        (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
+    val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && !hasShellOtherOverlay && !isModalDrawerVisible
     val floatingRefreshConfig = remember(
         settings.floatingRefreshEnabled,
+        settings.floatingPagingEnabled,
+        effectiveVolumeKeyPaging,
         settings.floatingRefreshOnRight,
         settings.floatingRefreshYRatio,
         hostViewModel,
     ) {
         FloatingRefreshConfig(
             enabled = settings.floatingRefreshEnabled,
+            pagingEnabled = settings.floatingPagingEnabled,
+            volumeKeyPagingEnabled = effectiveVolumeKeyPaging,
             onRight = settings.floatingRefreshOnRight,
             yRatio = settings.floatingRefreshYRatio,
             onDockChanged = hostViewModel::persistFloatingRefreshDock,
         )
     }
-    val threadPrefetchConfig = remember(settings.threadPrefetchEnabled, hostViewModel) {
+    val prefetchedTids by hostViewModel.prefetchedTidsFlow.collectAsStateWithLifecycle()
+    // 严格只传递 StateFlow 引用给 ForumPane 局部订阅，严禁在 NextAppRoot 收集 previewDigestsFlow 引发全局重组
+    val threadPrefetchConfig = remember(
+        settings.threadPrefetchEnabled,
+        settings.threadLongPressAction,
+        settings.forumListPreviewExpanded,
+        prefetchedTids,
+        hostViewModel,
+    ) {
         ThreadPrefetchConfig(
             enabled = settings.threadPrefetchEnabled,
+            prefetchedTids = prefetchedTids,
+            longPressAction = settings.threadLongPressAction,
+            previewExpanded = settings.forumListPreviewExpanded,
+            previewDigestsFlow = hostViewModel.previewDigestsFlow,
+            onTogglePreviewExpanded = { hostViewModel.persistForumListPreviewExpanded(!settings.forumListPreviewExpanded) },
             onPrefetchThread = hostViewModel::prefetchThread,
+            onSyncPrefetchTargets = hostViewModel::syncPrefetchTargets,
+            onPeekCachedPage1 = hostViewModel::peekCachedThreadPage1,
+            onLoadPreview = hostViewModel::loadThreadPreview,
         )
     }
-    val readingTypographyController = remember(settings.fontStep, settings.lineSpacing, hostViewModel) {
+    val readingTypographyController = remember(
+        settings.fontStep,
+        settings.titleFontSizeSp,
+        settings.bodyFontSizeSp,
+        settings.linkTitleBodyFontSize,
+        settings.lineSpacing,
+        settings.lineHeightMultiplier,
+        settings.readingFontId,
+        hostViewModel,
+    ) {
         ReadingTypographyController(
             fontStep = settings.fontStep,
+            titleFontSizeSp = settings.titleFontSizeSp,
+            bodyFontSizeSp = settings.bodyFontSizeSp,
+            linkTitleBodyFontSize = settings.linkTitleBodyFontSize,
             lineSpacing = settings.lineSpacing,
+            lineHeightMultiplier = settings.lineHeightMultiplier,
+            readingFontId = settings.readingFontId,
             onSelectFontStep = hostViewModel::persistFontStep,
+            onSetTitleFontSizeSp = hostViewModel::persistTitleFontSizeSp,
+            onSetBodyFontSizeSp = hostViewModel::persistBodyFontSizeSp,
+            onSetLinkTitleBodyFontSize = hostViewModel::persistLinkTitleBodyFontSize,
             onSelectLineSpacing = hostViewModel::persistLineSpacing,
+            onSetLineHeightMultiplier = hostViewModel::persistLineHeightMultiplier,
+            onSelectReadingFont = hostViewModel::persistReadingFontId,
+            onResetDefaults = hostViewModel::persistResetTypographyDefaults,
+        )
+    }
+    val onlineFontManager = remember(context) { resolveOnlineFontManager(context) }
+    val rootView = LocalView.current
+    val configuredHaptics = rememberConfiguredHapticFeedback(settings.hapticFeedbackLevel)
+    var quickTipJob by remember { mutableStateOf<Job?>(null) }
+    val showQuickToggleTip: (String) -> Unit = remember(snackbarController, snackbarHostState, coroutineScope) {
+        { msg: String ->
+            quickTipJob?.cancel()
+            quickTipJob = coroutineScope.launch {
+                val timer = launch {
+                    kotlinx.coroutines.delay(2800L)
+                    if (snackbarHostState.currentSnackbarData?.visuals?.message == msg) {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                    }
+                }
+                try {
+                    snackbarController.show(
+                        message = msg,
+                        target = PaneSnackbarTarget.ContentArea,
+                        duration = SnackbarDuration.Indefinite,
+                    )
+                } finally {
+                    timer.cancel()
+                }
+            }
+        }
+    }
+    val sidebarOrientationControl = remember(settings.screenOrientation, hostViewModel, resources, showQuickToggleTip) {
+        settings.screenOrientation to {
+            val next = when (settings.screenOrientation) {
+                ScreenOrientationMode.AUTO -> ScreenOrientationMode.PORTRAIT
+                ScreenOrientationMode.PORTRAIT -> ScreenOrientationMode.LANDSCAPE
+                ScreenOrientationMode.LANDSCAPE -> ScreenOrientationMode.AUTO
+            }
+            hostViewModel.persistScreenOrientation(next)
+            val tipRes = when (next) {
+                ScreenOrientationMode.AUTO -> R.string.shell_tip_orientation_auto
+                ScreenOrientationMode.PORTRAIT -> R.string.shell_tip_orientation_portrait
+                ScreenOrientationMode.LANDSCAPE -> R.string.shell_tip_orientation_landscape
+            }
+            showQuickToggleTip(resources.getString(tipRes))
+        }
+    }
+    val sidebarQuickToggles = remember(
+        settings.floatingRefreshEnabled,
+        settings.floatingPagingEnabled,
+        settings.volumeKeyPagingEnabled,
+        settings.showAvatars,
+        settings.hapticFeedbackLevel,
+        settings.landscapeCompactThreePane,
+        settings.forumSwitchStyle,
+        hostViewModel,
+        rootView,
+        resources,
+        showQuickToggleTip,
+    ) {
+        SidebarQuickTogglesState(
+            floatingRefreshEnabled = settings.floatingRefreshEnabled,
+            floatingPagingEnabled = settings.floatingPagingEnabled,
+            volumeKeyPagingEnabled = settings.volumeKeyPagingEnabled,
+            showAvatars = settings.showAvatars,
+            hapticFeedbackLevel = settings.hapticFeedbackLevel,
+            landscapeCompactThreePane = settings.landscapeCompactThreePane,
+            forumSwitchStyle = settings.forumSwitchStyle,
+            onToggleFloatingRefresh = {
+                val next = !settings.floatingRefreshEnabled
+                hostViewModel.persistFloatingRefreshEnabled(next)
+                showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_floating_refresh_on else R.string.shell_tip_floating_refresh_off))
+            },
+            onToggleFloatingPaging = {
+                val next = !settings.floatingPagingEnabled
+                hostViewModel.persistFloatingPagingEnabled(next)
+                showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_floating_paging_on else R.string.shell_tip_floating_paging_off))
+            },
+            onToggleVolumeKeyPaging = {
+                val next = !settings.volumeKeyPagingEnabled
+                hostViewModel.persistVolumeKeyPagingEnabled(next)
+                showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_volume_paging_on else R.string.shell_tip_volume_paging_off))
+            },
+            onToggleShowAvatars = {
+                val next = !settings.showAvatars
+                hostViewModel.persistShowAvatars(next)
+                showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_avatars_on else R.string.shell_tip_avatars_off))
+            },
+            onCycleHapticFeedback = {
+                val next = when (settings.hapticFeedbackLevel) {
+                    HapticFeedbackLevel.OFF -> HapticFeedbackLevel.LIGHT
+                    HapticFeedbackLevel.LIGHT -> HapticFeedbackLevel.STANDARD
+                    HapticFeedbackLevel.STANDARD -> HapticFeedbackLevel.OFF
+                }
+                performHapticLevelPreview(rootView, next)
+                hostViewModel.persistHapticFeedbackLevel(next)
+                val tipRes = when (next) {
+                    HapticFeedbackLevel.OFF -> R.string.shell_tip_haptics_off
+                    HapticFeedbackLevel.LIGHT -> R.string.shell_tip_haptics_light
+                    HapticFeedbackLevel.STANDARD -> R.string.shell_tip_haptics_standard
+                }
+                showQuickToggleTip(resources.getString(tipRes))
+            },
+            onToggleLandscapeThreePane = {
+                val next = !settings.landscapeCompactThreePane
+                hostViewModel.persistLandscapeCompactThreePane(next)
+                showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_landscape_three_pane_on else R.string.shell_tip_landscape_three_pane_off))
+            },
+            onToggleForumSwitchStyle = {
+                val next = if (settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR) {
+                    ForumSwitchStyle.TABS
+                } else {
+                    ForumSwitchStyle.SIDEBAR
+                }
+                hostViewModel.persistForumSwitchStyle(next)
+            },
         )
     }
 
@@ -463,12 +680,17 @@ fun NextAppRoot(
         themeConfig.seed,
         themeConfig.fontSizeStep,
         themeConfig.lineHeightPreset,
+        titleFontSizeSp = themeConfig.titleFontSizeSp,
+        bodyFontSizeSp = themeConfig.bodyFontSizeSp,
+        lineHeightMultiplier = themeConfig.lineHeightMultiplier,
         lightBackground = themeConfig.lightBackground,
         darkBackground = themeConfig.darkBackground,
         navBarTinted = themeConfig.navBarTinted,
         threadListLayout = themeConfig.threadListLayout,
         threadListOrder = themeConfig.threadListOrder,
         threadListZebra = themeConfig.threadListZebra,
+        eInkMode = themeConfig.eInkMode,
+        showAvatars = themeConfig.showAvatars,
         fontFamily = readingFontFamily,
     ) {
         val systemBarTintColor = resolveSystemBarTintColor(MaterialTheme.colorScheme, HiTheme.state)
@@ -485,7 +707,7 @@ fun NextAppRoot(
         LaunchedEffect(appContext, account?.uid) {
             PinnedThreadsStore.ensureInitialized(appContext, account?.uid)
         }
-        val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = !currentPaneLayout.isSidebar && settings.forumSwitchStyle == ForumSwitchStyle.TABS)
+        val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = settings.autoHideTopBarOnScroll)
         val isDarkThemeNow = HiTheme.state.darkTheme
         val onToggleSidebarTheme = remember(isDarkThemeNow, hostViewModel) {
             {
@@ -494,27 +716,30 @@ fun NextAppRoot(
         }
         CompositionLocalProvider(
             LocalHiImageLoader provides (imageLoader ?: LocalHiImageLoader.current),
+            LocalHapticFeedback provides configuredHaptics,
             LocalPaneSnackbarController provides snackbarController,
             LocalImageViewerBoundsRegistry provides imageViewerBoundsRegistry,
             LocalPostLinkDispatcher provides postLinkDispatcher,
             LocalAttachmentDownloadHandler provides attachmentDownloadHandler,
             LocalFullEditorReplyResults provides editorHost.replyResults,
             LocalFloatingRefreshConfig provides floatingRefreshConfig,
+            LocalAutoHideTopBarOnScroll provides settings.autoHideTopBarOnScroll,
             LocalPostImageQuality provides settings.postImageQuality,
+            LocalVideoCardEnabled provides settings.videoCardEnabled,
             LocalThreadPrefetchConfig provides threadPrefetchConfig,
             LocalReadingTypographyController provides readingTypographyController,
+            LocalOnlineFontManager provides onlineFontManager,
             LocalSidebarThemeToggle provides onToggleSidebarTheme,
             LocalSidebarPaletteOpener provides { showThemePaletteDialog = true },
+            LocalSidebarOrientationControl provides sidebarOrientationControl,
+            LocalSidebarQuickToggles provides sidebarQuickToggles,
             LocalPinnedThreadOpener provides { pinnedArgs ->
                 hostViewModel.openThread(pinnedArgs)
             },
         ) {
             Box(modifier = modifier.fillMaxSize()) {
-                val hasShellOtherOverlay = isImageViewerOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-                    showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog ||
-                    (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
-                // 全屏看图或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）
-                CompositionLocalProvider(LocalHiGlassSuspended provides (isImageViewerOpen || editorHost.isFullScreen)) {
+                // 全屏看图、应用内网页或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）
+                CompositionLocalProvider(LocalHiGlassSuspended provides (isImageViewerOpen || isInAppWebOpen || editorHost.isFullScreen)) {
                 val isShellSecondaryPage = currentPaneLayout.layoutMode.isSinglePaneMode() &&
                     resolveMultiPaneBackAction(appState, currentPaneLayout.layoutMode).supportsSinglePanePredictiveBack()
                 HiAdaptiveShell(
@@ -548,6 +773,7 @@ fun NextAppRoot(
                     hasDetailContent = appState.hasDetailContent,
                     hideBottomNavigation = appState.isSinglePaneSecondary,
                     allowNarrowModalSidebar = settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR,
+                    preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
                     isSecondaryPage = isShellSecondaryPage,
                     hasOtherOverlay = hasShellOtherOverlay,
                     messagesUnreadCount = sidebarState.totalUnreadCount,
@@ -578,7 +804,7 @@ fun NextAppRoot(
                         onMiddlePaneWidthChanged = { latestMiddleWidthDp = it },
                         suppressDetailBottomGlass = editorHost.isInRightPane,
                         swipeBackEnabled = settings.swipeBackEnabled,
-                        hasSwipeBackOverlay = isImageViewerOpen || editorHost.isVisible || isModalSidebarOpen ||
+                        hasSwipeBackOverlay = isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || isModalSidebarOpen ||
                             (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true),
                         rightPaneOverlay = if (editorHost.isInRightPane) {
                             { editorHost.renderInPlacement(FullEditorPlacement.RightPane, windowDpSize.width.value) }
@@ -608,6 +834,33 @@ fun NextAppRoot(
                                 },
                                 onSearchClick = {
                                     hostViewModel.selectDestination(ShellDestination.Search, paneLayout.layoutMode)
+                                },
+                                onOpenImageViewer = { launchArgs ->
+                                    if (imageViewerRenderer != null) activeImageViewerArgs = launchArgs
+                                },
+                                onSwitchToSidebar = {
+                                    hostViewModel.persistForumSwitchStyle(ForumSwitchStyle.SIDEBAR)
+                                    val switchedMsg = resources.getString(R.string.forum_switched_to_sidebar_msg)
+                                    val undoLabel = resources.getString(R.string.common_action_undo)
+                                    coroutineScope.launch {
+                                        val timer = launch {
+                                            kotlinx.coroutines.delay(2500L)
+                                            if (snackbarHostState.currentSnackbarData?.visuals?.message == switchedMsg) {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                            }
+                                        }
+                                        try {
+                                            snackbarController.show(
+                                                message = switchedMsg,
+                                                target = PaneSnackbarTarget.ContentArea,
+                                                actionLabel = undoLabel,
+                                                duration = androidx.compose.material3.SnackbarDuration.Indefinite,
+                                                onAction = { hostViewModel.persistForumSwitchStyle(ForumSwitchStyle.TABS) },
+                                            )
+                                        } finally {
+                                            timer.cancel()
+                                        }
+                                    }
                                 },
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,
@@ -727,10 +980,21 @@ fun NextAppRoot(
 
                 // 看图全屏覆盖期间暂缓挂起登录浮层（保留 loginOverlayMode 待退出看图后恢复），确保任何触发顺序下均严格满足「看图 > 登录」
                 val overlayMode = appState.loginOverlayMode
-                if (overlayMode != null && loginOverlayRenderer != null && !isImageViewerOpen) {
+                if (overlayMode != null && loginOverlayRenderer != null && !isImageViewerOpen && !isInAppWebOpen) {
                     loginOverlayRenderer.Content(
                         overlayMode, hostViewModel::dismissLoginOverlay, hostViewModel::dismissLoginOverlay, accountAvatarResolver,
                     )
+                }
+
+                val webUrl = activeInAppWebUrl
+                if (webUrl != null) {
+                    androidx.compose.runtime.key(webUrl) {
+                        InAppWebOverlay(
+                            initialUrl = webUrl,
+                            externalLinkOpener = resolvedExternalLinkOpener,
+                            onDismiss = { activeInAppWebUrl = null },
+                        )
+                    }
                 }
 
                 // 兜底拦截：位于登录浮层之后确保 LIFO 返回优先级严格满足「看图 > 登录 > 完整编辑器(全屏/模态) > 抽屉 > 表情 > 快速回复 > 位置栈 > 多栏返回栈」；
@@ -834,6 +1098,7 @@ fun NextAppRoot(
                         onSelectDarkBackground = hostViewModel::persistDarkBackground,
                         onSelectThemeSeed = hostViewModel::persistThemeSeed,
                         onToggleNavBarTinted = hostViewModel::persistNavBarTinted,
+                        onToggleEInkMode = hostViewModel::persistEInkModeEnabled,
                         onDismiss = { showThemePaletteDialog = false },
                     )
                 }

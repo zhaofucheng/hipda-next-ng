@@ -27,9 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,9 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
@@ -55,13 +57,15 @@ import net.jejer.hipda.service.hasNotificationPermission
 import net.jejer.hipda.ui.designsystem.*
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.feedback.performHapticLevelPreview
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.motion.*
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.designsystem.topbar.HiSolidTopBar
 import net.jejer.hipda.ui.shell.ForumMetadata
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 
-private enum class SettingsSubPage { ManageForums, Blacklist, ReadingFont }
+private enum class SettingsSubPage { ManageForums, Blacklist }
 private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, ErrorLogs }
 
 /** 纯色设置顶栏（委托设计系统统一 [HiSolidTopBar]，零毛玻璃，静止无底线、滚动后 0.5dp 底线淡入）。 */
@@ -91,7 +95,7 @@ internal fun HiExpandableSection(visible: Boolean, content: @Composable () -> Un
     ) { content() }
 }
 
-/** 5 组设置主目录页（首行独立账号入口 + 5 组设置；单栏点进二级详情，宽屏/铰链作为分组栏常显并高亮当前组，零毛玻璃）。 */
+/** 7 组设置主目录页（首行独立账号入口 + 7 组设置；单栏点进二级详情，宽屏/铰链作为分组栏常显并高亮当前组，零毛玻璃）。 */
 @Composable
 fun SettingsGroupsPane(
     selectedGroup: SettingsGroup,
@@ -205,7 +209,7 @@ private fun SettingsAccountEntryRow(
     }
 }
 
-/** 5 组设置详情页（含管理版块、黑名单下钻子页；纯色顶栏零毛玻璃；主题切换与旋转均保留滚动位置与未提交文本）。 */
+/** 7 组设置详情页（含管理版块、黑名单下钻子页；纯色顶栏零毛玻璃；主题切换与旋转均保留滚动位置与未提交文本）。 */
 @Composable
 fun SettingsDetailPane(
     group: SettingsGroup,
@@ -228,16 +232,6 @@ fun SettingsDetailPane(
     when (subPage) {
         SettingsSubPage.ManageForums -> { ManageForumsScreen(uiState.settings.followedForums, viewModel::addFollowedForum, viewModel::removeFollowedForum, viewModel::moveFollowedForum, { subPage = null }, contentPadding, modifier); return }
         SettingsSubPage.Blacklist -> { blacklistContent({ subPage = null }, contentPadding); return }
-        SettingsSubPage.ReadingFont -> {
-            ReadingFontPickerScreen(
-                selectedFontId = uiState.settings.readingFontId,
-                onSelectFont = viewModel::setReadingFontId,
-                onBack = { subPage = null },
-                contentPadding = contentPadding,
-                modifier = modifier,
-            )
-            return
-        }
         null -> Unit
     }
 
@@ -329,6 +323,7 @@ fun SettingsDetailPane(
     val clearedFmt = stringResource(R.string.settings_cache_cleared)
     val copiedMsg = stringResource(R.string.settings_copied_content)
     val logsEmptyMsg = stringResource(R.string.settings_error_logs_empty)
+    val switchedToTabsTip = stringResource(R.string.settings_switched_to_tabs_tip)
     val releasePageNoBrowserMsg = stringResource(R.string.routing_error_no_browser)
     val logsTitle = stringResource(R.string.settings_error_logs_title)
     fun showContentSnackbar(msg: String) { scope.launch { snackbar.show(msg, PaneSnackbarTarget.ContentArea) } }
@@ -352,7 +347,15 @@ fun SettingsDetailPane(
                         settings = uiState.settings,
                         isDynamicColorSupported = isDynamicColorSupported,
                         vm = viewModel,
-                        onOpenReadingFont = { subPage = SettingsSubPage.ReadingFont },
+                    )
+                    SettingsGroup.Typography -> typographyItems(
+                        settings = uiState.settings,
+                        vm = viewModel,
+                    )
+                    SettingsGroup.ReadingAndInteraction -> readingAndInteractionItems(
+                        settings = uiState.settings,
+                        vm = viewModel,
+                        onSwitchedToTabs = { showContentSnackbar(switchedToTabsTip) },
                     )
                     SettingsGroup.ForumAndPost -> forumAndPostItems(
                         uiState.settings, viewModel,
@@ -403,15 +406,8 @@ private fun LazyListScope.appearanceItems(
     settings: AppSettings,
     isDynamicColorSupported: Boolean,
     vm: SettingsViewModel,
-    onOpenReadingFont: () -> Unit,
 ) {
     item("appearance_content") {
-        val context = LocalContext.current
-        val systemDefaultFontLabel = stringResource(R.string.settings_font_system_default)
-        val systemSerifFontLabel = stringResource(R.string.settings_font_system_serif)
-        val currentFontSummary = remember(context, settings.readingFontId, systemDefaultFontLabel, systemSerifFontLabel) {
-            HiLocalFontStore.resolveDisplayName(context, settings.readingFontId, systemDefaultFontLabel, systemSerifFontLabel)
-        }
         val isEffectivePureBlack = settings.darkBackground == DarkBackground.PURE_BLACK && when (settings.themeMode) {
             ThemeMode.DARK -> true
             ThemeMode.LIGHT -> false
@@ -451,20 +447,13 @@ private fun LazyListScope.appearanceItems(
                 settings.navBarTinted,
                 vm::setNavBarTinted,
             )
-
-            SettingsSectionHeader(stringResource(R.string.settings_section_reading_typography), showTopDivider = true)
-            FontSizeSettingBlock(settings.fontStep, settings.lineSpacing, vm::setFontStep)
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_line_spacing_title),
-                listOf(LineSpacing.COMPACT to stringResource(R.string.settings_line_spacing_compact), LineSpacing.STANDARD to stringResource(R.string.settings_line_spacing_standard), LineSpacing.LOOSE to stringResource(R.string.settings_line_spacing_loose)),
-                settings.lineSpacing, vm::setLineSpacing,
+            SwitchSettingRow(
+                stringResource(R.string.settings_eink_mode_title),
+                stringResource(R.string.settings_eink_mode_summary),
+                settings.eInkModeEnabled,
+                vm::setEInkModeEnabled,
             )
-            ClickableSettingRow(
-                title = stringResource(R.string.settings_font_family_title),
-                summary = currentFontSummary,
-                showChevron = true,
-                onClick = onOpenReadingFont,
-            )
+            AppIconSelectorBlock()
 
             SettingsSectionHeader(stringResource(R.string.settings_section_list_interaction), showTopDivider = true)
             SegmentedSettingBlock(
@@ -483,10 +472,128 @@ private fun LazyListScope.appearanceItems(
                 ),
                 settings.threadListLayout, vm::setThreadListLayout,
             )
-            if (!isEffectivePureBlack) {
+            if (!isEffectivePureBlack && !settings.eInkModeEnabled) {
                 SwitchSettingRow(stringResource(R.string.settings_thread_list_zebra_title), null, settings.threadListZebra, vm::setThreadListZebra)
             }
+            SwitchSettingRow(
+                stringResource(R.string.settings_show_avatars_title),
+                stringResource(R.string.settings_show_avatars_summary),
+                settings.showAvatars,
+                vm::setShowAvatars,
+            )
+        }
+    }
+}
+
+private fun LazyListScope.readingAndInteractionItems(
+    settings: AppSettings,
+    vm: SettingsViewModel,
+    onSwitchedToTabs: () -> Unit,
+) {
+    item("reading_and_interaction_content") {
+        Column(Modifier.fillMaxWidth()) {
+            SettingsSectionHeader(stringResource(R.string.settings_section_paging_feedback), showTopDivider = false)
+            SwitchSettingRow(
+                stringResource(R.string.settings_floating_refresh_title),
+                stringResource(R.string.settings_floating_refresh_summary),
+                settings.floatingRefreshEnabled,
+                vm::setFloatingRefreshEnabled,
+            )
+            SwitchSettingRow(
+                stringResource(R.string.settings_floating_paging_title),
+                stringResource(R.string.settings_floating_paging_summary),
+                settings.floatingPagingEnabled,
+                vm::setFloatingPagingEnabled,
+            )
+            SwitchSettingRow(
+                stringResource(R.string.settings_volume_key_paging_title),
+                stringResource(R.string.settings_volume_key_paging_summary),
+                settings.volumeKeyPagingEnabled,
+                vm::setVolumeKeyPagingEnabled,
+            )
+
+            SettingsSectionHeader(stringResource(R.string.settings_section_nav_gestures), showTopDivider = true)
+            SwitchSettingRow(
+                stringResource(R.string.settings_auto_hide_top_bar_title),
+                stringResource(R.string.settings_auto_hide_top_bar_summary),
+                settings.autoHideTopBarOnScroll,
+                vm::setAutoHideTopBarOnScroll,
+            )
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_forum_switch_title),
+                listOf(
+                    ForumSwitchStyle.TABS to stringResource(R.string.settings_forum_switch_tabs),
+                    ForumSwitchStyle.SIDEBAR to stringResource(R.string.settings_forum_switch_sidebar),
+                ),
+                settings.forumSwitchStyle,
+                onSelect = { next ->
+                    vm.setForumSwitchStyle(next)
+                    if (next == ForumSwitchStyle.TABS && settings.forumSwitchStyle != ForumSwitchStyle.TABS) {
+                        onSwitchedToTabs()
+                    }
+                },
+            )
+            SwitchSettingRow(
+                stringResource(R.string.settings_refresh_on_forum_switch_title),
+                null,
+                settings.refreshOnForumSwitch,
+                vm::setRefreshOnForumSwitch,
+            )
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_screen_orientation_title),
+                listOf(
+                    ScreenOrientationMode.AUTO to stringResource(R.string.shell_sidebar_orientation_auto),
+                    ScreenOrientationMode.PORTRAIT to stringResource(R.string.shell_sidebar_orientation_portrait),
+                    ScreenOrientationMode.LANDSCAPE to stringResource(R.string.shell_sidebar_orientation_landscape),
+                ),
+                settings.screenOrientation,
+                vm::setScreenOrientation,
+            )
+            SwitchSettingRow(
+                stringResource(R.string.settings_landscape_three_pane_title),
+                stringResource(R.string.settings_landscape_three_pane_summary),
+                settings.landscapeCompactThreePane,
+                vm::setLandscapeCompactThreePane,
+            )
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_thread_long_press_title),
+                listOf(
+                    ThreadLongPressAction.PREVIEW to stringResource(R.string.settings_thread_long_press_preview),
+                    ThreadLongPressAction.LAST_PAGE to stringResource(R.string.settings_thread_long_press_last_page),
+                ),
+                settings.threadLongPressAction,
+                vm::setThreadLongPressAction,
+            )
+            val hapticsView = LocalView.current
+            SegmentedSettingBlock(
+                stringResource(R.string.settings_haptics_title),
+                listOf(
+                    HapticFeedbackLevel.OFF to stringResource(R.string.settings_haptics_off),
+                    HapticFeedbackLevel.LIGHT to stringResource(R.string.settings_haptics_light),
+                    HapticFeedbackLevel.STANDARD to stringResource(R.string.settings_haptics_standard),
+                ),
+                settings.hapticFeedbackLevel,
+                onSelect = { level ->
+                    performHapticLevelPreview(hapticsView, level)
+                    vm.setHapticFeedbackLevel(level)
+                },
+                hapticOnSelect = false,
+            )
             SwitchSettingRow(stringResource(R.string.settings_swipe_back_title), null, settings.swipeBackEnabled, vm::setSwipeBackEnabled)
+
+            SettingsSectionHeader(stringResource(R.string.settings_section_media_links), showTopDivider = true)
+            SwitchSettingRow(
+                stringResource(R.string.settings_open_links_in_app_title),
+                stringResource(R.string.settings_open_links_in_app_summary),
+                settings.openLinksInApp,
+                vm::setOpenLinksInApp,
+            )
+            SwitchSettingRow(
+                stringResource(R.string.settings_video_card_title),
+                stringResource(R.string.settings_video_card_summary),
+                settings.videoCardEnabled,
+                vm::setVideoCardEnabled,
+            )
         }
     }
 }
@@ -502,32 +609,6 @@ private fun LazyListScope.forumAndPostItems(
     item("manage_forums") {
         val summary = remember(settings.followedForums) { ForumMetadataRegistry.resolveAll(settings.followedForums).joinToString("、") { it.fullName } }
         ClickableSettingRow(stringResource(R.string.settings_manage_forums_title), summary.ifBlank { null }, showChevron = true, onClick = onOpenManageForums)
-    }
-    item("forum_switch_style") {
-        SegmentedSettingBlock(
-            stringResource(R.string.settings_forum_switch_title),
-            listOf(
-                ForumSwitchStyle.TABS to stringResource(R.string.settings_forum_switch_tabs),
-                ForumSwitchStyle.SIDEBAR to stringResource(R.string.settings_forum_switch_sidebar),
-            ),
-            settings.forumSwitchStyle, vm::setForumSwitchStyle,
-        )
-    }
-    item("refresh_on_switch") {
-        SwitchSettingRow(
-            stringResource(R.string.settings_refresh_on_forum_switch_title),
-            null,
-            settings.refreshOnForumSwitch,
-            vm::setRefreshOnForumSwitch,
-        )
-    }
-    item("floating_refresh") {
-        SwitchSettingRow(
-            stringResource(R.string.settings_floating_refresh_title),
-            stringResource(R.string.settings_floating_refresh_summary),
-            settings.floatingRefreshEnabled,
-            vm::setFloatingRefreshEnabled,
-        )
     }
     item("show_sticky") { SwitchSettingRow(stringResource(R.string.settings_show_sticky_title), null, settings.showStickyThreads, vm::setShowStickyThreads) }
     item("tail") {
@@ -648,23 +729,23 @@ private fun LazyListScope.networkAndCacheItems(
     onClearImageCache: () -> Unit,
     onClearWebCache: () -> Unit,
 ) {
-    item("auto_direct_connect") {
-        SwitchSettingRow(
-            stringResource(R.string.settings_auto_direct_connect_title),
-            stringResource(R.string.settings_auto_direct_connect_summary),
-            uiState.settings.autoDirectConnectEnabled,
-            vm::setAutoDirectConnectEnabled,
-        )
+    item("section_loading_saver") {
+        SettingsSectionHeader(stringResource(R.string.settings_section_loading_saver), showTopDivider = false)
     }
     item("post_image_quality") {
+        val effectiveQuality = if (uiState.settings.postImageQuality == PostImageQuality.WIFI_ONLY_HIGH) {
+            PostImageQuality.HIGH_PROGRESSIVE
+        } else {
+            uiState.settings.postImageQuality
+        }
         SegmentedSettingBlock(
             stringResource(R.string.settings_post_image_quality_title),
             listOf(
                 PostImageQuality.HIGH_PROGRESSIVE to stringResource(R.string.settings_post_image_quality_high),
-                PostImageQuality.WIFI_ONLY_HIGH to stringResource(R.string.settings_post_image_quality_wifi),
                 PostImageQuality.THUMB_ONLY to stringResource(R.string.settings_post_image_quality_thumb),
+                PostImageQuality.CLICK_TO_LOAD to stringResource(R.string.settings_post_image_quality_click),
             ),
-            uiState.settings.postImageQuality,
+            effectiveQuality,
             vm::setPostImageQuality,
         )
     }
@@ -676,7 +757,21 @@ private fun LazyListScope.networkAndCacheItems(
             vm::setThreadPrefetchEnabled,
         )
     }
+    item("section_connection") {
+        SettingsSectionHeader(stringResource(R.string.settings_section_connection), showTopDivider = true)
+    }
+    item("auto_direct_connect") {
+        SwitchSettingRow(
+            stringResource(R.string.settings_auto_direct_connect_title),
+            stringResource(R.string.settings_auto_direct_connect_summary),
+            uiState.settings.autoDirectConnectEnabled,
+            vm::setAutoDirectConnectEnabled,
+        )
+    }
     item("forum_server") { ClickableSettingRow(stringResource(R.string.settings_forum_server_title), uiState.settings.forumServer, onClick = onEditForumServer) }
+    item("section_cache_storage") {
+        SettingsSectionHeader(stringResource(R.string.settings_section_cache_storage), showTopDivider = true)
+    }
     item("image_cache_limit") { ClickableSettingRow(stringResource(R.string.settings_image_cache_limit_title), formatCacheLimitMb(uiState.settings.imageCacheLimitMb), onClick = onPickCacheLimit) }
     cacheClearRow("clear_image_cache", R.string.settings_clear_image_cache_title, uiState.isClearingImageCache, { stringResource(R.string.settings_cache_used, formatCacheSizeBytes(uiState.imageCacheSizeBytes)) }, onClearImageCache)
     cacheClearRow("clear_web_cache", R.string.settings_clear_web_cache_title, uiState.isClearingWebCache, { null }, onClearWebCache)
@@ -749,16 +844,27 @@ private fun LazyListScope.aboutItems(
 }
 
 @Composable
-internal fun <T> SegmentedSettingBlock(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> SegmentedSettingBlock(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    hapticOnSelect: Boolean = true,
+) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-        HiSegmentedControl(options.map { it.second }, options.indexOfFirst { it.first == selected }) { onSelect(options[it].first) }
+        HiSegmentedControl(
+            labels = options.map { it.second },
+            selectedIndex = options.indexOfFirst { it.first == selected },
+            hapticOnSelect = hapticOnSelect,
+        ) { onSelect(options[it].first) }
     }
 }
 
 @Composable
 private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported: Boolean, onSelectSeed: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val haptics = rememberHiHaptics()
     val themeState = HiTheme.state
     val isWallpaperSaved = selectedSeed.equals(AppSettings.THEME_SEED_WALLPAPER, ignoreCase = true)
     val isWallpaperActive = isDynamicColorSupported && isWallpaperSaved
@@ -795,7 +901,10 @@ private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier.size(48.dp).clip(HiShapeTokens.Full)
-                        .clickable(interaction, hiListItemPressIndication()) { onSelectSeed(preset.id) }
+                        .clickable(interaction, hiListItemPressIndication()) {
+                            if (!isSelected) haptics.tap()
+                            onSelectSeed(preset.id)
+                        }
                         .hiPressScale(interaction)
                         .semantics { contentDescription = preset.label; selected = isSelected; role = Role.RadioButton },
                     contentAlignment = Alignment.Center,
@@ -816,6 +925,131 @@ private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AppIconSelectorBlock() {
+    val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val haptics = rememberHiHaptics()
+    val snackbar = LocalPaneSnackbarController.current
+    val scope = rememberCoroutineScope()
+    val switchedFmt = stringResource(R.string.settings_app_icon_switched)
+
+    var activeIcon by remember(context) { mutableStateOf(AppIconManager.currentIcon(context)) }
+    var pendingIcon by remember { mutableStateOf<AppLauncherIcon?>(null) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_app_icon_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = cs.onSurface,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AppLauncherIcon.entries.forEach { icon ->
+                val isSelected = activeIcon == icon
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = {
+                        haptics.tap()
+                        if (!isSelected) pendingIcon = icon
+                    },
+                    interactionSource = interaction,
+                    shape = HiShapeTokens.Medium,
+                    color = if (isSelected) cs.primaryContainer.copy(alpha = 0.42f) else cs.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 0.5.dp,
+                        color = if (isSelected) cs.primary else cs.outlineVariant.copy(alpha = 0.55f),
+                    ),
+                    modifier = Modifier.weight(1f).hiPressScale(interaction).semantics {
+                        selected = isSelected
+                        role = Role.RadioButton
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val previewBitmap = remember(context, icon.previewRes) {
+                            runCatching {
+                                ContextCompat.getDrawable(context, icon.previewRes)
+                                    ?.toBitmap(width = 96, height = 96)
+                                    ?.asImageBitmap()
+                            }.getOrNull()
+                        }
+                        if (previewBitmap != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = previewBitmap,
+                                contentDescription = null,
+                                modifier = Modifier.size(40.dp).clip(HiShapeTokens.Small),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(HiShapeTokens.Small)
+                                    .background(cs.primaryContainer),
+                            )
+                        }
+                        Text(
+                            text = stringResource(icon.labelRes),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isSelected) cs.primary else cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingIcon?.let { target ->
+        val label = stringResource(target.labelRes)
+        AlertDialog(
+            onDismissRequest = { pendingIcon = null },
+            shape = HiShapeTokens.Large,
+            title = { Text(stringResource(R.string.settings_app_icon_confirm_title)) },
+            text = { Text(stringResource(R.string.settings_app_icon_confirm_message, label)) },
+            dismissButton = {
+                TextButton(onClick = { pendingIcon = null }, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) {
+                    Text(stringResource(R.string.settings_action_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingIcon = null
+                        if (AppIconManager.applyIcon(context, target)) {
+                            activeIcon = target
+                            scope.launch {
+                                snackbar.show(String.format(switchedFmt, label), PaneSnackbarTarget.ContentArea)
+                            }
+                        }
+                    },
+                    modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+                ) {
+                    Text(stringResource(R.string.settings_action_confirm))
+                }
+            },
+        )
     }
 }
 
@@ -841,40 +1075,54 @@ private fun SettingsSectionHeader(title: String, showTopDivider: Boolean) {
     }
 }
 
-internal fun resolveFontStepFromSliderValue(rawValue: Float): Int =
-    resolveHiFontStepFromSliderValue(rawValue)
-
-@Composable
-private fun FontSizeSettingBlock(fontStep: Int, lineSpacing: LineSpacing, onSelectStep: (Int) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val stepEnum = remember(fontStep) { HiThemeSettingsAdapter.resolveFontSizeStep(fontStep) }
-    val stepLabel = "${stepEnum.baseSp.toInt()}sp"
-    val linePreset = when (lineSpacing) { LineSpacing.COMPACT -> HiLineHeightPreset.COMPACT; LineSpacing.STANDARD -> HiLineHeightPreset.STANDARD; LineSpacing.LOOSE -> HiLineHeightPreset.RELAXED }
-    val activeFontFamily = HiTheme.typography.postBody.fontFamily ?: FontFamily.Default
-    val previewTokens = remember(stepEnum, linePreset, activeFontFamily) { hiTypographyTokens(stepEnum, linePreset, activeFontFamily) }
-
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        HiCappedFontScale {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.settings_font_size_title), style = MaterialTheme.typography.titleMedium, color = cs.onSurface, modifier = Modifier.weight(1f))
-                Text(stepLabel, style = MaterialTheme.typography.labelLarge, color = cs.primary)
-            }
+private fun LazyListScope.typographyItems(
+    settings: AppSettings,
+    vm: SettingsViewModel,
+) {
+    item("typography_panel") {
+        val controller = remember(
+            settings.fontStep,
+            settings.titleFontSizeSp,
+            settings.bodyFontSizeSp,
+            settings.linkTitleBodyFontSize,
+            settings.lineSpacing,
+            settings.lineHeightMultiplier,
+            settings.readingFontId,
+            vm,
+        ) {
+            ReadingTypographyController(
+                fontStep = settings.fontStep,
+                titleFontSizeSp = settings.titleFontSizeSp,
+                bodyFontSizeSp = settings.bodyFontSizeSp,
+                linkTitleBodyFontSize = settings.linkTitleBodyFontSize,
+                lineSpacing = settings.lineSpacing,
+                lineHeightMultiplier = settings.lineHeightMultiplier,
+                readingFontId = settings.readingFontId,
+                onSelectFontStep = vm::setFontStep,
+                onSetTitleFontSizeSp = vm::setTitleFontSizeSp,
+                onSetBodyFontSizeSp = vm::setBodyFontSizeSp,
+                onSetLinkTitleBodyFontSize = vm::setLinkTitleBodyFontSize,
+                onSelectLineSpacing = vm::setLineSpacing,
+                onSetLineHeightMultiplier = vm::setLineHeightMultiplier,
+                onSelectReadingFont = vm::setReadingFontId,
+                onResetDefaults = vm::resetTypographyDefaults,
+            )
         }
-        Surface(Modifier.fillMaxWidth(), shape = HiShapeTokens.Medium, color = cs.surfaceContainerLow) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.settings_font_preview_title), style = previewTokens.threadTitle, color = cs.onSurface)
-                Text(stringResource(R.string.settings_font_preview_body), style = previewTokens.postBody, color = cs.onSurfaceVariant)
-            }
-        }
-        HiCappedFontScale {
-            HiFontSizeSliderRow(stepEnum = stepEnum, onSelectStep = onSelectStep)
-        }
+        TypographyControlsPanel(
+            controller = controller,
+            showPreviewCanvas = true,
+        )
     }
 }
 
 @Composable
-private fun SwitchSettingRow(title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit) =
-    ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, trailing = { Switch(checked = checked, onCheckedChange = null) }) { onCheckedChange(!checked) }
+private fun SwitchSettingRow(title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val haptics = rememberHiHaptics()
+    ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, trailing = { Switch(checked = checked, onCheckedChange = null) }) {
+        haptics.tap()
+        onCheckedChange(!checked)
+    }
+}
 
 @Composable
 private fun ClickableSettingRow(
@@ -1048,6 +1296,8 @@ private fun TextInputDialog(title: String, initialValue: String, validator: (Str
 internal fun settingsGroupTitle(group: SettingsGroup): String = stringResource(
     when (group) {
         SettingsGroup.Appearance -> R.string.settings_group_appearance
+        SettingsGroup.Typography -> R.string.settings_group_typography
+        SettingsGroup.ReadingAndInteraction -> R.string.settings_group_reading_interaction
         SettingsGroup.ForumAndPost -> R.string.settings_group_forum_post
         SettingsGroup.Notification -> R.string.settings_group_notification
         SettingsGroup.NetworkAndCache -> R.string.settings_group_network_cache
@@ -1057,235 +1307,10 @@ internal fun settingsGroupTitle(group: SettingsGroup): String = stringResource(
 
 private fun settingsGroupIcon(group: SettingsGroup): ImageVector = when (group) {
     SettingsGroup.Appearance -> Icons.Rounded.Settings
+    SettingsGroup.Typography -> HiTopBarIcons.TypographyAa
+    SettingsGroup.ReadingAndInteraction -> Icons.Rounded.Edit
     SettingsGroup.ForumAndPost -> Icons.AutoMirrored.Rounded.List
     SettingsGroup.Notification -> Icons.Rounded.Notifications
     SettingsGroup.NetworkAndCache -> Icons.Rounded.Build
     SettingsGroup.About -> Icons.Rounded.Info
-}
-
-@Composable
-private fun ReadingFontPickerScreen(
-    selectedFontId: String,
-    onSelectFont: (String) -> Unit,
-    onBack: () -> Unit,
-    contentPadding: PaddingValues,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbar = LocalPaneSnackbarController.current
-    val listState = rememberLazyListState()
-    val scrolled by remember(listState) {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
-    }
-    var customFonts by remember(context) { mutableStateOf(HiLocalFontStore.listCustomFonts(context)) }
-    var isImporting by remember { mutableStateOf(false) }
-
-    val importSuccessFmt = stringResource(R.string.settings_font_import_success)
-    val importInvalidMsg = stringResource(R.string.settings_font_import_invalid)
-    val importFailedMsg = stringResource(R.string.settings_font_import_failed)
-    val deletedFmt = stringResource(R.string.settings_font_deleted)
-
-    val fontPickerLauncher = if (LocalActivityResultRegistryOwner.current != null) {
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri == null || isImporting) return@rememberLauncherForActivityResult
-            isImporting = true
-            scope.launch {
-                val result = withContext(Dispatchers.IO) { HiLocalFontStore.importFont(context, uri) }
-                customFonts = withContext(Dispatchers.IO) { HiLocalFontStore.listCustomFonts(context) }
-                isImporting = false
-                when (result) {
-                    is CustomFontImportResult.Success -> {
-                        onSelectFont(result.entry.id)
-                        snackbar.show(String.format(importSuccessFmt, result.entry.displayName), PaneSnackbarTarget.ContentArea)
-                    }
-                    CustomFontImportResult.InvalidFormat ->
-                        snackbar.show(importInvalidMsg, PaneSnackbarTarget.ContentArea)
-                    CustomFontImportResult.Failed ->
-                        snackbar.show(importFailedMsg, PaneSnackbarTarget.ContentArea)
-                }
-            }
-        }
-    } else {
-        null
-    }
-
-    val builtinOptions = listOf(
-        AppSettings.READING_FONT_SYSTEM_DEFAULT to stringResource(R.string.settings_font_system_default),
-        AppSettings.READING_FONT_SYSTEM_SERIF to stringResource(R.string.settings_font_system_serif),
-    )
-
-    Column(modifier.fillMaxSize().background(cs.surface), horizontalAlignment = Alignment.CenterHorizontally) {
-        SettingsSolidTopBar(stringResource(R.string.settings_font_family_title), scrolled, showBack = true, onBack = onBack)
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(top = 12.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp),
-            modifier = Modifier.weight(1f).widthIn(max = 680.dp).fillMaxWidth(),
-        ) {
-            item("font_preview") {
-                Surface(
-                    shape = HiShapeTokens.Medium,
-                    color = cs.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_font_preview_unread_title),
-                            style = HiTheme.typography.threadTitle,
-                            color = cs.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_font_preview_read_title),
-                            style = HiTheme.typography.threadTitleRead,
-                            color = cs.onSurfaceVariant,
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_font_preview_body),
-                            style = HiTheme.typography.postBody,
-                            color = cs.onSurface,
-                        )
-                    }
-                }
-            }
-
-            item("builtin_header") {
-                Text(
-                    text = stringResource(R.string.settings_font_builtin_group),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.primary,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                )
-            }
-            items(builtinOptions, key = { it.first }) { (id, label) ->
-                val selected = selectedFontId == id
-                val previewFamily = remember(context, id) { HiLocalFontStore.resolveFontFamily(context, id) }
-                ReadingFontOptionRow(
-                    title = label,
-                    subtitle = null,
-                    selected = selected,
-                    titleFontFamily = previewFamily,
-                    onClick = { onSelectFont(id) },
-                )
-            }
-
-            if (customFonts.isNotEmpty()) {
-                item("custom_header") {
-                    Text(
-                        text = stringResource(R.string.settings_font_custom_group),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = cs.primary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                    )
-                }
-                items(customFonts, key = { it.id }) { entry ->
-                    val selected = selectedFontId == entry.id
-                    val previewFamily by produceState<FontFamily>(initialValue = FontFamily.Default, context, entry.id) {
-                        value = withContext(Dispatchers.IO) { HiLocalFontStore.resolveFontFamily(context, entry.id) }
-                    }
-                    ReadingFontOptionRow(
-                        title = entry.displayName,
-                        subtitle = formatCacheSizeBytes(entry.sizeBytes),
-                        selected = selected,
-                        titleFontFamily = previewFamily,
-                        onClick = { onSelectFont(entry.id) },
-                        deleteContentDescription = stringResource(R.string.settings_font_delete_cd, entry.displayName),
-                        onDelete = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) { HiLocalFontStore.deleteCustomFont(context, entry.id) }
-                                if (selected) onSelectFont(AppSettings.READING_FONT_SYSTEM_DEFAULT)
-                                customFonts = withContext(Dispatchers.IO) { HiLocalFontStore.listCustomFonts(context) }
-                                snackbar.show(String.format(deletedFmt, entry.displayName), PaneSnackbarTarget.ContentArea)
-                            }
-                        },
-                    )
-                }
-            }
-
-            item("import_local_font") {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val interaction = remember { MutableInteractionSource() }
-                    OutlinedButton(
-                        onClick = {
-                            if (!isImporting) {
-                                fontPickerLauncher?.launch(arrayOf("*/*"))
-                            }
-                        },
-                        enabled = !isImporting && fontPickerLauncher != null,
-                        interactionSource = interaction,
-                        shape = HiShapeTokens.Medium,
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).hiPressScale(interaction),
-                    ) {
-                        if (isImporting) {
-                            HiLoadingSpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.size(8.dp))
-                        }
-                        Text(stringResource(R.string.settings_font_import_action))
-                    }
-                    Text(
-                        text = stringResource(R.string.settings_font_import_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReadingFontOptionRow(
-    title: String,
-    subtitle: String?,
-    selected: Boolean,
-    titleFontFamily: FontFamily = FontFamily.Default,
-    onClick: () -> Unit,
-    deleteContentDescription: String? = null,
-    onDelete: (() -> Unit)? = null,
-) {
-    val cs = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
-            .clickable(interaction, hiListItemPressIndication(), role = Role.RadioButton, onClick = onClick)
-            .semantics { this.selected = selected }
-            .padding(start = 16.dp, end = if (onDelete != null) 4.dp else 16.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = titleFontFamily),
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-        }
-        if (onDelete != null && deleteContentDescription != null) {
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.defaultMinSize(48.dp, 48.dp),
-            ) {
-                Icon(Icons.Rounded.Delete, contentDescription = deleteContentDescription, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            }
-        }
-    }
 }

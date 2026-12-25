@@ -329,13 +329,14 @@ class U36ReleasePageAndSearchFocusTest {
 
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
-    fun acceptance2e_expandedThreePaneSidebarSearch_focuses() {
+    fun acceptance2e_expandedThreePaneTopBarSearch_focuses() {
         val harness = MultiPaneTestHarness()
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).performClick()
+        composeRule.onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("搜索").performClick()
         composeRule.waitForIdle()
 
         searchInput().assertIsDisplayed().assertIsFocused()
@@ -344,19 +345,15 @@ class U36ReleasePageAndSearchFocusTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun acceptance2e_narrowModalSidebarDrawerSearch_focusesAfterDrawerCloses() {
+    fun acceptance2e_narrowTopBarSearch_focuses() {
         val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription("展开侧栏", substring = true).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
-        composeRule.onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).performClick()
+        composeRule.onNodeWithContentDescription("搜索").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
         searchInput().assertIsDisplayed().assertIsFocused()
         assertEquals(1, keyboard.showCalls.get())
     }
@@ -536,9 +533,9 @@ class U36ReleasePageAndSearchFocusTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
 
-        // 冻结帧推进：点侧栏「搜索」后只前进两帧，抽屉仍在退场
+        // 冻结帧推进：请求搜索后若抽屉仍在退场，不得抢先弹键盘；若中途切走开帖，不得丢失保护
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search)).performClick()
+        composeRule.runOnIdle { harness.hostViewModel.selectDestination(ShellDestination.Search, ShellPaneLayoutMode.SinglePane) }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeByFrame()
         assertEquals("抽屉还在退场时不得先弹键盘", 0, keyboard.showCalls.get())

@@ -2736,6 +2736,104 @@ class AuthRepositoryTest {
         )
     }
 
+    @Test
+    fun p1_9_backgroundSilentFailure_doesNotOverwriteGlobalSessionExpired() = runBlocking {
+        val account = SavedAccount(
+            uid = "70001",
+            username = "SilentUser",
+            passwordMd5 = computeLegacyPasswordMd5("old_pw"),
+            lastLoginAt = 1_000L,
+        )
+        credentialsStore.upsert(account)
+        credentialsStore.setActive(account.uid)
+
+        val primaryClient = createPrimaryClient()
+        val recoveryClient = createRecoveryClient(primaryClient)
+        val primaryGateway = SiteAccessGateway(
+            client = primaryClient,
+            detector = ChallengeDetector(),
+            solver = ChallengeSolver { SolveResult.Cancelled },
+            clock = { nowMs.get() },
+            gatewayScope = scope,
+            solveTimeout = 5.seconds,
+        )
+        val repo = DefaultAuthRepository(
+            credentialsStore = credentialsStore,
+            siteCookieStore = cookieStore,
+            settingsRepository = settingsRepository,
+            siteAccessGateway = primaryGateway,
+            recoveryGateway = primaryGateway.shareChallengeStateWith(recoveryClient),
+            clock = { nowMs.get() },
+            scope = scope,
+            webViewCookieAccess = webViewCookieAccess,
+            cookieDispatcher = cookieDispatcher,
+        )
+        withTimeout(5.seconds) { repo.currentAccount.first { it?.uid == account.uid } }
+
+        // BackgroundSilent gets a network/server error (500), NOT CHALLENGE_ABANDONED.
+        server.enqueue(MockResponse.Builder().code(500).body("boom").build())
+        val result = repo.trySilentRelogin(failedEpoch = repo.sessionEpoch, priority = AccessPriority.BackgroundSilent)
+
+        assertTrue(result is SilentReloginResult.Failed)
+        assertEquals(
+            "BackgroundSilent failure must NOT flip global authState to SessionExpired",
+            AuthState.SignedIn(account),
+            repo.authState.value,
+        )
+    }
+
+    @Test
+    fun p1_10_removeInactiveAccount_doesNotInvalidateActiveCookieWriteGuard() = runBlocking {
+        val active = SavedAccount(
+            uid = "80001",
+            username = "ActiveUser",
+            passwordMd5 = computeLegacyPasswordMd5("pw1"),
+            lastLoginAt = 1_000L,
+        )
+        val inactive = SavedAccount(
+            uid = "80002",
+            username = "InactiveUser",
+            passwordMd5 = computeLegacyPasswordMd5("pw2"),
+            lastLoginAt = 2_000L,
+        )
+        credentialsStore.upsert(active)
+        credentialsStore.upsert(inactive)
+        credentialsStore.setActive(active.uid)
+
+        val primaryClient = createPrimaryClient()
+        val recoveryClient = createRecoveryClient(primaryClient)
+        val primaryGateway = SiteAccessGateway(
+            client = primaryClient,
+            detector = ChallengeDetector(),
+            solver = ChallengeSolver { SolveResult.Cancelled },
+            clock = { nowMs.get() },
+            gatewayScope = scope,
+            solveTimeout = 5.seconds,
+        )
+        val repo = DefaultAuthRepository(
+            credentialsStore = credentialsStore,
+            siteCookieStore = cookieStore,
+            settingsRepository = settingsRepository,
+            siteAccessGateway = primaryGateway,
+            recoveryGateway = primaryGateway.shareChallengeStateWith(recoveryClient),
+            clock = { nowMs.get() },
+            scope = scope,
+            webViewCookieAccess = webViewCookieAccess,
+            cookieDispatcher = cookieDispatcher,
+        )
+        withTimeout(5.seconds) { repo.savedAccounts.first { it.size == 2 } }
+
+        val guard = repo.captureCookieWriteGuard()
+        repo.removeAccount(inactive.uid)
+
+        var allowedAfterInactiveRemoval = false
+        guard.saveIfValid { allowAuth -> allowedAfterInactiveRemoval = allowAuth }
+        assertTrue(
+            "Removing an inactive account must not bump authGeneration or block active session cookie writes",
+            allowedAfterInactiveRemoval,
+        )
+    }
+
     companion object {
         private const val TEST_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"

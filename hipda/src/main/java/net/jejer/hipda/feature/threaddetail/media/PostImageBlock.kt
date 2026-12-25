@@ -43,6 +43,7 @@ import coil3.Image as CoilImage
 import coil3.compose.asPainter
 import coil3.decode.DataSource
 import coil3.request.ImageRequest
+import net.jejer.hipda.data.settings.PostImageQuality
 import coil3.request.SuccessResult
 import coil3.size.Dimension
 import coil3.size.Precision
@@ -50,9 +51,16 @@ import coil3.size.Scale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.LocalImageViewerBoundsRegistry
@@ -67,7 +75,13 @@ import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.designsystem.state.hiSkeleton
 
 private const val MAX_POST_IMAGE_DECODE_HEIGHT_PX: Int = 4096
-private const val PROGRESSIVE_THUMB_FALLBACK_DELAY_MS: Long = 220L
+private const val VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS: Long = 450L
+
+/** 单地址无缩略图大图的并发加载门控：防止慢网下一层楼十几张原图同时占满带宽。 */
+private val SingleUrlLoadSemaphore = Semaphore(3)
+
+/** 缩略图已展示后的后台静默换高清串行通道：每次仅升级 1 张，确保滑帖与缩略图零卡顿。 */
+private val BackgroundHdUpgradeSemaphore = Semaphore(1)
 
 private sealed interface PostImageLoadState {
     data object TapToLoad : PostImageLoadState
@@ -169,7 +183,8 @@ fun PostImageBlock(
     val context = LocalContext.current
     val imageQuality = LocalPostImageQuality.current
     val preferHighRes = remember(context, imageQuality) {
-        ImageLoadingPolicy.shouldLoadHighRes(context, imageQuality)
+        ImageLoadingPolicy.shouldLoadHighRes(context, imageQuality) ||
+            imageQuality == PostImageQuality.CLICK_TO_LOAD
     }
     val resolvedUrls = remember(image.thumbUrl, image.fullUrl, preferHighRes) {
         resolveImageUrls(image, preferHighRes = preferHighRes)
@@ -186,8 +201,8 @@ fun PostImageBlock(
     val latestThreadGallery by rememberUpdatedState(threadGallery)
     val reducedMotion = HiTheme.isReducedMotion
 
-    val initialMode = remember(context, displayUrl) {
-        if (displayUrl == null) ImageLoadMode.ClickToLoad else ImageLoadingPolicy.resolveForContext(context)
+    val initialMode = remember(context, displayUrl, imageQuality) {
+        if (displayUrl == null) ImageLoadMode.ClickToLoad else ImageLoadingPolicy.resolveForContext(context, imageQuality)
     }
     val initialRatio = remember(displayUrl, viewerUrl) {
         if (displayUrl == null) ImageAspectRatioCache.DEFAULT_ASPECT_RATIO
@@ -196,10 +211,10 @@ fun PostImageBlock(
     val aspectRatioAnim = remember(displayUrl) { Animatable(initialRatio) }
     val layoutTracker = remember(displayUrl) { PostImageLayoutTracker() }
     var containerWidthPx by remember(displayUrl) { mutableIntStateOf(0) }
-    var loadToken by remember(displayUrl) {
+    var loadToken by remember(displayUrl, initialMode) {
         mutableIntStateOf(if (displayUrl != null && initialMode == ImageLoadMode.AutoLoad) 1 else 0)
     }
-    var loadState by remember(displayUrl) {
+    var loadState by remember(displayUrl, initialMode) {
         mutableStateOf<PostImageLoadState>(
             when {
                 displayUrl == null -> PostImageLoadState.Failed(canRetry = false)
@@ -276,42 +291,62 @@ fun PostImageBlock(
             }
         }
 
-        // 高清模式下优先拉取原图；仅当原图 220ms 内未返回（慢网/大图）时才补发缩略图快速占位，
-        // 避免缓存命中或快网下双发请求抢占连接、二次解码与二次重组；原图到位后无感替换。
+        // 三档重构核心：若高清图已落内存或磁盘缓存则 0ms 瞬出清晰大图，绝不先闪糊缩略图再等 450ms；
+        // 否则第一阶段【只拉缩略图】让整页秒出，仅在用户仍停留且列表停滚稳定 ≥ 450ms 时后台单通道静默换高清。
         if (preferHighRes && fallbackUrl != null && fallbackUrl != displayUrl) {
-            coroutineScope {
-                var fullSucceeded = false
-                var thumbShown = false
-                val thumbJob = launch {
-                    delay(PROGRESSIVE_THUMB_FALLBACK_DELAY_MS)
-                    if (fullSucceeded) return@launch
-                    val thumbResult = executeLoad(fallbackUrl)
-                    if (thumbResult != null && !fullSucceeded) {
-                        commitLoaded(thumbResult, isProgressiveUpgrade = false)
-                        thumbShown = true
+            val hdAlreadyCached = imageLoader.memoryCache?.keys?.any { it.key == displayUrl } == true ||
+                imageLoader.diskCache?.let { diskCache ->
+                    withContext(Dispatchers.IO) {
+                        runCatching { diskCache.openSnapshot(displayUrl)?.use { true } == true }.getOrDefault(false)
+                    }
+                } == true
+            if (hdAlreadyCached) {
+                val cachedHd = executeLoad(displayUrl)
+                if (cachedHd != null) {
+                    commitLoaded(cachedHd, isProgressiveUpgrade = true)
+                    return@LaunchedEffect
+                }
+            }
+            val thumbResult = executeLoad(fallbackUrl)
+            if (thumbResult != null) {
+                commitLoaded(thumbResult, isProgressiveUpgrade = false)
+                // 第二阶段：等待列表停止滚动并在当前帖停留稳定，再串行拉取高清原图替换
+                while (true) {
+                    snapshotFlow { !listState.isScrollInProgress }
+                        .distinctUntilChanged()
+                        .filter { it }
+                        .first()
+                    delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
+                    if (!listState.isScrollInProgress) break
+                }
+                fun isFloorNearViewport(): Boolean = listState.layoutInfo.visibleItemsInfo.let { vis ->
+                    vis.isEmpty() || vis.any { it.key == "floor:$floorPostId" }
+                }
+                if (isFloorNearViewport()) {
+                    val hdResult = BackgroundHdUpgradeSemaphore.withPermit {
+                        if (!isFloorNearViewport()) return@withPermit null
+                        executeLoad(displayUrl)
+                    }
+                    if (hdResult != null && isFloorNearViewport()) {
+                        commitLoaded(hdResult, isProgressiveUpgrade = true)
                     }
                 }
-                val fullResult = executeLoad(displayUrl)
-                if (fullResult != null) {
-                    fullSucceeded = true
-                    thumbJob.cancel()
-                    commitLoaded(fullResult, isProgressiveUpgrade = thumbShown)
-                } else {
-                    thumbJob.cancel()
-                    val fallbackResult = if (thumbShown) null else executeLoad(fallbackUrl)
-                    if (fallbackResult != null) {
-                        commitLoaded(fallbackResult, isProgressiveUpgrade = false)
-                    } else if (!thumbShown) {
-                        loadToken = -abs(loadToken)
-                        loadState = PostImageLoadState.Failed(canRetry = true)
-                    }
-                }
+                return@LaunchedEffect
+            }
+            // 缩略图不可用时直接回退拉取原图
+            val directFull = SingleUrlLoadSemaphore.withPermit { executeLoad(displayUrl) }
+            if (directFull == null) {
+                loadToken = -abs(loadToken)
+                loadState = PostImageLoadState.Failed(canRetry = true)
+            } else {
+                commitLoaded(directFull, isProgressiveUpgrade = false)
             }
             return@LaunchedEffect
         }
 
-        val result = executeLoad(displayUrl)
-            ?: fallbackUrl?.let { executeLoad(it) }
+        val result = SingleUrlLoadSemaphore.withPermit {
+            executeLoad(displayUrl) ?: fallbackUrl?.let { executeLoad(it) }
+        }
 
         if (result == null) {
             loadToken = -abs(loadToken)
@@ -398,7 +433,7 @@ fun PostImageBlock(
                                         sourceBoundsInWindow = layoutTracker.boundsInWindow,
                                         imageIndexInFloor = latestMatchedIndex,
                                         fallbackBoundsKey = latestBoundsKey,
-                                        clickedThumbnailUrl = displayUrl,
+                                        clickedThumbnailUrl = sanitizeImageUrl(image.thumbUrl)?.takeIf { it != url } ?: displayUrl,
                                     ),
                                 )
                             },

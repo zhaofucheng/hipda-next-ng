@@ -6,8 +6,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -66,6 +68,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -88,6 +91,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -110,6 +114,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -118,6 +123,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -128,9 +135,14 @@ import androidx.compose.ui.unit.sp
 import net.jejer.hipda.R
 import net.jejer.hipda.data.pin.PinnedThreadEntry
 import net.jejer.hipda.data.pin.PinnedThreadsStore
+import net.jejer.hipda.data.settings.ForumSwitchStyle
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
+import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.feature.common.AccountAvatarImage
+import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
@@ -138,6 +150,7 @@ import net.jejer.hipda.ui.designsystem.hiListDividerColor
 import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.feedback.HiCountBadge
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
@@ -179,6 +192,41 @@ val LocalSidebarThemeToggle = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** 侧边栏顶栏调色盘快捷弹窗回调，由 `NextAppRoot` 注入；为空时不展示（保持单测零侵入）。 */
 val LocalSidebarPaletteOpener = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** 侧边栏顶栏屏幕方向快捷循环切换控制器（当前模式 + 点击切换下一模式回调），由 `NextAppRoot` 注入。 */
+val LocalSidebarOrientationControl = staticCompositionLocalOf<Pair<ScreenOrientationMode, () -> Unit>?> { null }
+
+/** 侧边栏紧凑快捷开关组状态与回调（点击原地生效且不关闭侧栏），由 `NextAppRoot` 注入。 */
+@Immutable
+data class SidebarQuickTogglesState(
+    val floatingRefreshEnabled: Boolean,
+    val floatingPagingEnabled: Boolean,
+    val volumeKeyPagingEnabled: Boolean,
+    val showAvatars: Boolean,
+    val hapticFeedbackLevel: HapticFeedbackLevel,
+    val landscapeCompactThreePane: Boolean,
+    val forumSwitchStyle: ForumSwitchStyle = ForumSwitchStyle.SIDEBAR,
+    val onToggleFloatingRefresh: () -> Unit,
+    val onToggleFloatingPaging: () -> Unit,
+    val onToggleVolumeKeyPaging: () -> Unit,
+    val onToggleShowAvatars: () -> Unit,
+    val onCycleHapticFeedback: () -> Unit,
+    val onToggleLandscapeThreePane: () -> Unit,
+    val onToggleForumSwitchStyle: () -> Unit = {},
+)
+
+val LocalSidebarQuickToggles = staticCompositionLocalOf<SidebarQuickTogglesState?> { null }
+
+private val SidebarOrientationVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("HiSidebar.Orientation", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(7f, 4.5f); horizontalLineTo(17f); arcTo(2f, 2f, 0f, false, true, 19f, 6.5f)
+            verticalLineTo(17.5f); arcTo(2f, 2f, 0f, false, true, 17f, 19.5f); horizontalLineTo(7f)
+            arcTo(2f, 2f, 0f, false, true, 5f, 17.5f); verticalLineTo(6.5f); arcTo(2f, 2f, 0f, false, true, 7f, 4.5f); close()
+            moveTo(10f, 16.5f); horizontalLineTo(14f)
+        }
+    }.build()
+}
 
 private val SidebarPaletteVectorIcon: ImageVector by lazy {
     ImageVector.Builder("HiSidebar.Palette", 24.dp, 24.dp, 24f, 24f).apply {
@@ -584,11 +632,13 @@ private fun SidebarColumnBody(
             }
         }
 
-        if (expanded && (LocalSidebarPaletteOpener.current != null || LocalSidebarThemeToggle.current != null)) {
+        if (expanded && (LocalSidebarPaletteOpener.current != null || LocalSidebarThemeToggle.current != null || LocalSidebarOrientationControl.current != null)) {
             SidebarThemeQuickRow()
         }
 
-        // 中间可滚动区：上方 5 行功能入口 + 9dp 分隔线 + 关注版块列表
+        // 中间可滚动区：可选快捷开关区 + 上方 5 行功能入口 + 9dp 分隔线 + 关注版块列表
+        val quickToggles = if (expanded) LocalSidebarQuickToggles.current else null
+        var quickTogglesExpanded by rememberSaveable { mutableStateOf(true) }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -596,6 +646,23 @@ private fun SidebarColumnBody(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
+            if (quickToggles != null) {
+                item(key = "quick_toggles") {
+                    SidebarQuickTogglesSection(
+                        state = quickToggles,
+                        expanded = quickTogglesExpanded,
+                        onToggleExpanded = { quickTogglesExpanded = !quickTogglesExpanded },
+                    )
+                    val themeState = HiTheme.state
+                    Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            thickness = hiListDividerThickness(themeState),
+                            color = hiListDividerColor(cs, themeState),
+                        )
+                    }
+                }
+            }
             item(key = "today_new") {
                 SidebarNavigationRow(
                     label = stringResource(R.string.shell_sidebar_today_new),
@@ -606,18 +673,6 @@ private fun SidebarColumnBody(
                     unreadCount = 0,
                     tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew),
                     onClick = { onSelectEntry(ShellSidebarEntry.TodayNew) },
-                )
-            }
-            item(key = "search") {
-                SidebarNavigationRow(
-                    label = stringResource(R.string.shell_sidebar_search),
-                    selectedIcon = Icons.Rounded.Search,
-                    unselectedIcon = Icons.Outlined.Search,
-                    selected = state.selectedEntry == ShellSidebarEntry.Search,
-                    expanded = expanded,
-                    unreadCount = 0,
-                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Search),
-                    onClick = { onSelectEntry(ShellSidebarEntry.Search) },
                 )
             }
             item(key = "sms") {
@@ -852,57 +907,473 @@ private fun SidebarExpandedTopBar(
 @Composable
 private fun SidebarThemeQuickRow() {
     val cs = MaterialTheme.colorScheme
+    val haptics = rememberHiHaptics()
     val paletteOpener = LocalSidebarPaletteOpener.current
     val themeToggle = LocalSidebarThemeToggle.current
+    val orientationControl = LocalSidebarOrientationControl.current
+    val quickToggles = LocalSidebarQuickToggles.current
     val isDarkTheme = HiTheme.state.darkTheme
+    val eInkMode = HiTheme.state.eInkMode
+    val isPhysicalLandscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isLandscapeContext = orientationControl?.first == ScreenOrientationMode.LANDSCAPE || isPhysicalLandscape
 
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(start = 10.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (paletteOpener != null) {
+                val paletteInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .hiPressScale(paletteInteraction)
+                        .clip(HiShapeTokens.Full)
+                        .clickable(paletteInteraction, LocalIndication.current, role = Role.Button) {
+                            haptics.tap()
+                            paletteOpener()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SidebarPaletteVectorIcon,
+                        contentDescription = stringResource(R.string.shell_sidebar_theme_palette),
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            if (themeToggle != null) {
+                val themeInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .hiPressScale(themeInteraction)
+                        .clip(HiShapeTokens.Full)
+                        .clickable(themeInteraction, LocalIndication.current, role = Role.Button) {
+                            haptics.tap()
+                            themeToggle()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isDarkTheme) SidebarSunVectorIcon else SidebarMoonVectorIcon,
+                        contentDescription = stringResource(
+                            if (isDarkTheme) R.string.shell_sidebar_switch_to_light else R.string.shell_sidebar_switch_to_dark,
+                        ),
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            if (orientationControl != null && !isLandscapeContext) {
+                SidebarOrientationChip(
+                    mode = orientationControl.first,
+                    onCycle = orientationControl.second,
+                    eInkMode = eInkMode,
+                    haptics = haptics,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+        }
+
+        if (isLandscapeContext && (orientationControl != null || quickToggles != null)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (orientationControl != null) {
+                    SidebarOrientationChip(
+                        mode = orientationControl.first,
+                        onCycle = orientationControl.second,
+                        eInkMode = eInkMode,
+                        haptics = haptics,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (quickToggles != null) {
+                    val threePaneInteraction = remember { MutableInteractionSource() }
+                    val threePaneActive = quickToggles.landscapeCompactThreePane
+                    val threePaneLabel = stringResource(R.string.shell_sidebar_toggle_landscape_three_pane)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .hiPressScale(threePaneInteraction)
+                            .clip(HiShapeTokens.Full)
+                            .background(
+                                when {
+                                    eInkMode -> HiEInkTokens.PaperWhite
+                                    threePaneActive -> cs.primaryContainer.copy(alpha = 0.78f)
+                                    else -> cs.surfaceContainerHighest.copy(alpha = 0.55f)
+                                },
+                            )
+                            .then(
+                                if (eInkMode) {
+                                    Modifier.border(
+                                        width = if (threePaneActive) 1.25.dp else 0.75.dp,
+                                        color = if (threePaneActive) HiEInkTokens.InkBlack else HiEInkTokens.SubtleDivider,
+                                        shape = HiShapeTokens.Full,
+                                    )
+                                } else Modifier,
+                            )
+                            .clickable(threePaneInteraction, LocalIndication.current, role = Role.Switch) {
+                                haptics.tap()
+                                quickToggles.onToggleLandscapeThreePane()
+                            }
+                            .semantics { selected = threePaneActive }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Icon(
+                            imageVector = HiTopBarIcons.ThreePane,
+                            contentDescription = null,
+                            tint = if (threePaneActive) cs.primary else cs.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = threePaneLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (threePaneActive) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (threePaneActive) cs.primary else cs.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarOrientationChip(
+    mode: ScreenOrientationMode,
+    onCycle: () -> Unit,
+    eInkMode: Boolean,
+    haptics: net.jejer.hipda.ui.designsystem.feedback.HiHaptics,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val orientInteraction = remember { MutableInteractionSource() }
+    val modeShortLabel = stringResource(
+        when (mode) {
+            ScreenOrientationMode.AUTO -> R.string.shell_sidebar_orientation_auto
+            ScreenOrientationMode.PORTRAIT -> R.string.shell_sidebar_orientation_portrait
+            ScreenOrientationMode.LANDSCAPE -> R.string.shell_sidebar_orientation_landscape
+        },
+    )
+    val modeChipLabel = stringResource(R.string.shell_sidebar_orientation_chip, modeShortLabel)
+    val cd = stringResource(R.string.shell_sidebar_orientation_cd, modeShortLabel)
+    val activeLock = mode != ScreenOrientationMode.AUTO
     Row(
+        modifier = modifier
+            .height(32.dp)
+            .hiPressScale(orientInteraction)
+            .clip(HiShapeTokens.Full)
+            .background(
+                when {
+                    eInkMode -> HiEInkTokens.PaperWhite
+                    activeLock -> cs.primaryContainer.copy(alpha = 0.65f)
+                    else -> cs.surfaceContainerHighest.copy(alpha = 0.55f)
+                },
+            )
+            .then(
+                if (eInkMode) {
+                    Modifier.border(
+                        width = if (activeLock) 1.25.dp else 0.75.dp,
+                        color = if (activeLock) HiEInkTokens.InkBlack else HiEInkTokens.SubtleDivider,
+                        shape = HiShapeTokens.Full,
+                    )
+                } else Modifier,
+            )
+            .clickable(orientInteraction, LocalIndication.current, role = Role.Button) {
+                haptics.tap()
+                onCycle()
+            }
+            .semantics { contentDescription = cd }
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(
+            imageVector = SidebarOrientationVectorIcon,
+            contentDescription = null,
+            tint = if (activeLock) cs.primary else cs.onSurfaceVariant,
+            modifier = Modifier
+                .size(14.dp)
+                .graphicsLayer {
+                    rotationZ = if (mode == ScreenOrientationMode.LANDSCAPE) 90f else 0f
+                },
+        )
+        Text(
+            text = modeChipLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (activeLock) cs.primary else cs.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SidebarQuickTogglesSection(
+    state: SidebarQuickTogglesState,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = HiMotion.spatialFast(),
+        label = "SidebarQuickTogglesChevron",
+    )
+    val hapticShortLabel = stringResource(
+        when (state.hapticFeedbackLevel) {
+            HapticFeedbackLevel.OFF -> R.string.shell_sidebar_haptics_off
+            HapticFeedbackLevel.LIGHT -> R.string.shell_sidebar_haptics_light
+            HapticFeedbackLevel.STANDARD -> R.string.shell_sidebar_haptics_standard
+        },
+    )
+    val hapticChipText = stringResource(R.string.shell_sidebar_toggle_haptics_fmt, hapticShortLabel)
+    var showSwitchToTabsDialog by remember { mutableStateOf(false) }
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .padding(start = 10.dp, end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 12.dp),
     ) {
-        if (paletteOpener != null) {
-            val paletteInteraction = remember { MutableInteractionSource() }
-            Box(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .clip(HiShapeTokens.Small)
+                .clickable(role = Role.Button, onClick = onToggleExpanded)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.shell_sidebar_quick_toggles_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = chevronRotation },
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = hiExpandVertically(HiMotion.spatialFast(), expandFrom = Alignment.Top) +
+                hiFadeIn(HiMotion.effectsFast()),
+            exit = hiShrinkVertically(HiMotion.exit(HiMotion.spatialFast()), shrinkTowards = Alignment.Top) +
+                hiFadeOut(HiMotion.exit(HiMotion.effectsFast())),
+            label = "SidebarQuickTogglesGrid",
+        ) {
+            Column(
                 modifier = Modifier
-                    .size(40.dp)
-                    .hiPressScale(paletteInteraction)
-                    .clip(HiShapeTokens.Full)
-                    .clickable(paletteInteraction, LocalIndication.current, role = Role.Button, onClick = paletteOpener),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = SidebarPaletteVectorIcon,
-                    contentDescription = stringResource(R.string.shell_sidebar_theme_palette),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SidebarQuickToggleChip(
+                        label = stringResource(R.string.shell_sidebar_toggle_floating_refresh),
+                        checked = state.floatingRefreshEnabled,
+                        onClick = state.onToggleFloatingRefresh,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SidebarQuickToggleChip(
+                        label = stringResource(R.string.shell_sidebar_toggle_floating_paging),
+                        checked = state.floatingPagingEnabled,
+                        onClick = state.onToggleFloatingPaging,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SidebarQuickToggleChip(
+                        label = stringResource(R.string.shell_sidebar_toggle_volume_paging),
+                        checked = state.volumeKeyPagingEnabled,
+                        onClick = state.onToggleVolumeKeyPaging,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SidebarQuickToggleChip(
+                        label = stringResource(R.string.shell_sidebar_toggle_avatars),
+                        checked = state.showAvatars,
+                        onClick = state.onToggleShowAvatars,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SidebarQuickToggleChip(
+                        label = hapticChipText,
+                        checked = state.hapticFeedbackLevel != HapticFeedbackLevel.OFF,
+                        onClick = state.onCycleHapticFeedback,
+                        hapticOnClick = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val isSidebarMode = state.forumSwitchStyle == ForumSwitchStyle.SIDEBAR
+                    SidebarQuickToggleChip(
+                        label = stringResource(
+                            if (isSidebarMode) R.string.shell_sidebar_toggle_nav_sidebar
+                            else R.string.shell_sidebar_toggle_nav_tabs,
+                        ),
+                        checked = isSidebarMode,
+                        onClick = {
+                            if (isSidebarMode) {
+                                showSwitchToTabsDialog = true
+                            } else {
+                                state.onToggleForumSwitchStyle()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
-        if (themeToggle != null) {
-            val themeInteraction = remember { MutableInteractionSource() }
+    }
+
+    if (showSwitchToTabsDialog) {
+        val haptics = rememberHiHaptics()
+        AlertDialog(
+            onDismissRequest = { showSwitchToTabsDialog = false },
+            title = { Text(stringResource(R.string.shell_switch_to_tabs_dialog_title)) },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(HiShapeTokens.Small)
+                            .background(cs.primaryContainer.copy(alpha = 0.7f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = HiTopBarIcons.SwitchToSidebar,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.shell_switch_to_tabs_dialog_message),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchToTabsDialog = false }) {
+                    Text(stringResource(R.string.settings_action_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSwitchToTabsDialog = false
+                        haptics.tap()
+                        state.onToggleForumSwitchStyle()
+                    },
+                ) {
+                    Text(stringResource(R.string.shell_switch_to_tabs_dialog_confirm))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SidebarQuickToggleChip(
+    label: String,
+    checked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    hapticOnClick: Boolean = true,
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptics = rememberHiHaptics()
+    val eInkMode = HiTheme.state.eInkMode
+    val interaction = remember { MutableInteractionSource() }
+    val bgColor = when {
+        eInkMode -> HiEInkTokens.PaperWhite
+        checked -> cs.primaryContainer.copy(alpha = 0.78f)
+        else -> cs.surfaceContainerHighest.copy(alpha = 0.50f)
+    }
+    val fgColor = when {
+        eInkMode -> if (checked) HiEInkTokens.InkBlack else HiEInkTokens.InkSecondary
+        checked -> cs.primary
+        else -> cs.onSurfaceVariant
+    }
+    val border = when {
+        eInkMode -> BorderStroke(if (checked) 1.25.dp else 0.75.dp, if (checked) HiEInkTokens.InkBlack else HiEInkTokens.SubtleDivider)
+        checked -> BorderStroke(0.75.dp, cs.primary.copy(alpha = 0.32f))
+        else -> BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.45f))
+    }
+    Surface(
+        onClick = {
+            if (hapticOnClick) haptics.tap()
+            onClick()
+        },
+        interactionSource = interaction,
+        shape = HiShapeTokens.Small,
+        color = bgColor,
+        contentColor = fgColor,
+        border = border,
+        modifier = modifier
+            .height(34.dp)
+            .hiPressScale(interaction)
+            .semantics {
+                this.selected = checked
+                role = Role.Switch
+            },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .hiPressScale(themeInteraction)
+                    .size(5.dp)
                     .clip(HiShapeTokens.Full)
-                    .clickable(themeInteraction, LocalIndication.current, role = Role.Button, onClick = themeToggle),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (isDarkTheme) SidebarSunVectorIcon else SidebarMoonVectorIcon,
-                    contentDescription = stringResource(
-                        if (isDarkTheme) R.string.shell_sidebar_switch_to_light else R.string.shell_sidebar_switch_to_dark,
-                    ),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+                    .background(if (checked) fgColor else fgColor.copy(alpha = 0.30f)),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Spacer(Modifier.weight(1f))
     }
 }
 

@@ -434,6 +434,40 @@ class QuickReplyViewModelTest {
         collectJob.cancel()
     }
 
+    @Test
+    fun restoredDraftAttachments_arePreservedOnDismissAndForwardedOnSubmit() = runTest(testDispatcher) {
+        val repo = FakePostRepository()
+        val draftKey = DraftKey.reply("2605099")
+        repo.saveDraft(draftKey, content = "带图回复 [attachimg]101[/attachimg]", attachments = listOf("101", "102"))
+        val vm = QuickReplyViewModel(repo, FakeQuickReplyAuthRepository())
+
+        vm.open(QuickReplyTarget(tid = "2605099", fid = 2))
+        advanceUntilIdle()
+        assertEquals("带图回复 [attachimg]101[/attachimg]", vm.uiState.value.text)
+
+        // 关闭面板不得抹除已有图片附件
+        vm.onDismissSession(emitSavedSnackbar = false)
+        advanceUntilIdle()
+        assertEquals(listOf("101", "102"), repo.draftFor(draftKey)?.attachments)
+
+        // 重新打开后直接提交，必须透传 newAttachments
+        vm.open(QuickReplyTarget(tid = "2605099", fid = 2))
+        advanceUntilIdle()
+        vm.submit()
+        advanceUntilIdle()
+        assertEquals(listOf("101", "102"), repo.submitRequests.last().newAttachments)
+
+        // 纯图草稿（无正文）同样必须被识别且关闭时不误删
+        val imgOnlyKey = DraftKey.reply("2605100")
+        repo.saveDraft(imgOnlyKey, content = "", attachments = listOf("201"))
+        vm.open(QuickReplyTarget(tid = "2605100", fid = 2))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.hadPersistedDraft)
+        vm.onDismissSession(emitSavedSnackbar = false)
+        advanceUntilIdle()
+        assertEquals(listOf("201"), repo.draftFor(imgOnlyKey)?.attachments)
+    }
+
     /** 真实 `DefaultPostRepository` + Room `DraftDao` + `MockWebServer` 离线端到端提交与草稿/冷却闭环（无 `Thread.sleep`，R-E5 S3）。 */
     @Test
     fun realDefaultPostRepository_withMockWebServer_submitsReplyDeletesDraftAndStarts30sCooldown() = runBlocking {

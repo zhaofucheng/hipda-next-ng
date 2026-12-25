@@ -25,7 +25,7 @@ enum class ChallengeInteractionReason {
  */
 interface ChallengeActivityBinding {
     val activity: ComponentActivity
-    val webView: WebView
+    val webView: WebView?
     val rootContainer: FrameLayout
 
     /** Toggles window touch/focus flags and WebView visibility/interactivity on the main thread. */

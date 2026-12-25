@@ -1,5 +1,6 @@
 package net.jejer.hipda.ui.designsystem
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,9 +48,15 @@ internal fun HiFilledTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     fieldModifier: Modifier = Modifier,
 ) {
+    val eInkMode = HiTheme.state.eInkMode
+    val eInkBorder = if (eInkMode) {
+        Modifier.border(if (errorText != null) 1.5.dp else 1.dp, if (errorText != null) MaterialTheme.colorScheme.error else HiEInkTokens.WireframeBorder, HiShapeTokens.Medium)
+    } else {
+        Modifier
+    }
     val field: @Composable (Modifier) -> Unit = { inputModifier ->
         TextField(
-            value, onValueChange, inputModifier.hiFilledFieldSemantics(label, errorText), enabled = enabled,
+            value, onValueChange, inputModifier.hiFilledFieldSemantics(label, errorText).then(eInkBorder), enabled = enabled,
             readOnly = readOnly, placeholder = placeholder, leadingIcon = leadingIcon,
             trailingIcon = trailingIcon, isError = errorText != null, supportingText = errorText?.let { { HiFilledFieldError(it) } },
             visualTransformation = visualTransformation, keyboardOptions = keyboardOptions,
@@ -79,8 +86,12 @@ internal fun HiFilledTextField(
     maxLines: Int = Int.MAX_VALUE,
     interactionSource: MutableInteractionSource? = null,
 ) {
+    val eInkMode = HiTheme.state.eInkMode
     TextField(
-        value, onValueChange, modifier.defaultMinSize(minHeight = 48.dp), placeholder = placeholder,
+        value, onValueChange,
+        modifier.defaultMinSize(minHeight = 48.dp)
+            .then(if (eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Medium) else Modifier),
+        placeholder = placeholder,
         maxLines = maxLines, interactionSource = interactionSource, shape = HiShapeTokens.Medium,
         colors = filledFieldColors(inModal = false),
     )
@@ -98,8 +109,14 @@ internal fun HiFilledTextField(
     lineLimits: TextFieldLineLimits,
     interactionSource: MutableInteractionSource,
 ) {
+    val eInkMode = HiTheme.state.eInkMode
+    val eInkBorder = if (eInkMode) {
+        Modifier.border(if (errorText != null) 1.5.dp else 1.dp, if (errorText != null) MaterialTheme.colorScheme.error else HiEInkTokens.WireframeBorder, HiShapeTokens.Medium)
+    } else {
+        Modifier
+    }
     TextField(
-        state = state, modifier = modifier.hiFilledFieldSemantics(null, errorText), textStyle = textStyle,
+        state = state, modifier = modifier.hiFilledFieldSemantics(null, errorText).then(eInkBorder), textStyle = textStyle,
         placeholder = placeholder, isError = errorText != null, supportingText = errorText?.let { { HiFilledFieldError(it) } },
         keyboardOptions = keyboardOptions, lineLimits = lineLimits, interactionSource = interactionSource,
         shape = HiShapeTokens.Medium, colors = filledFieldColors(inModal),

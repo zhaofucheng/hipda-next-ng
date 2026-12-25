@@ -77,7 +77,9 @@ class ManualRedirectInterceptor(
     }
 
     private fun shouldStripSensitiveHeaders(previousUrl: HttpUrl, nextUrl: HttpUrl): Boolean =
-        previousUrl.host != nextUrl.host || (previousUrl.isHttps && !nextUrl.isHttps)
+        previousUrl.host != nextUrl.host ||
+            previousUrl.port != nextUrl.port ||
+            (previousUrl.isHttps && !nextUrl.isHttps)
 
     companion object {
         const val MAX_FOLLOW_UPS: Int = 16

@@ -199,8 +199,11 @@ class MessagesListViewModel internal constructor(
         val isNotify = activeTab == ShellSidebarEntry.Notify
         if (!(if (isNotify) notifyRequestedInGen else smsRequestedInGen)) { loadTab(activeTab, false, AccessPriority.UserBlocking); return }
         syncUnreadWatermark(isNotify, if (isNotify) notifyRepository.notifyUnreadCount.value else notifyRepository.smsUnreadCount.value)
+        val hasNewUnreadSmsWithoutBadge = !isNotify &&
+            notifyRepository.smsUnreadCount.value > 0 &&
+            smsState.value.items.none { it.isNew }
         val shouldRefresh = if (isNotify) notifyNeedsRefreshOnEntry && notifyLoadJob?.isActive != true
-        else smsNeedsRefreshOnEntry && smsLoadJob?.isActive != true
+        else (smsNeedsRefreshOnEntry || hasNewUnreadSmsWithoutBadge) && smsLoadJob?.isActive != true
         if (!shouldRefresh) return
         val hasItems = if (isNotify) uiState.value.notify.entries.isNotEmpty() else smsState.value.items.isNotEmpty()
         loadTab(activeTab, hasItems, AccessPriority.UserBlocking)
@@ -215,6 +218,7 @@ class MessagesListViewModel internal constructor(
 
     fun markConversationLocallyRead(uid: String) {
         val trimmed = uid.trim().ifEmpty { return }
+        smsNeedsRefreshOnEntry = true
         smsState.update { cur -> cur.copy(items = cur.items.map { if (it.uid == trimmed && it.isNew) it.copy(isNew = false) else it }) }
     }
 
@@ -250,7 +254,7 @@ class MessagesListViewModel internal constructor(
 
     private fun loadTab(entry: ShellSidebarEntry, isRefresh: Boolean, priority: AccessPriority) {
         if (entry == ShellSidebarEntry.Sms) {
-            smsRequestedInGen = true; smsNeedsRefreshOnEntry = false
+            smsRequestedInGen = true
             syncedSmsUnread = notifyRepository.smsUnreadCount.value
             smsLoadJob?.cancel()
             val had = smsState.value.items.isNotEmpty()
@@ -263,7 +267,7 @@ class MessagesListViewModel internal constructor(
                 { err, ch, ex, auth -> smsState.update { it.copy(hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = if (!ex || auth) err else null, challengeFailure = if (!ex) ch else null, items = if (auth) emptyList() else it.items) } },
             )
         } else {
-            notifyRequestedInGen = true; notifyNeedsRefreshOnEntry = false
+            notifyRequestedInGen = true
             syncedNotifyUnread = notifyRepository.notifyUnreadCount.value
             notifyLoadJob?.cancel()
             val had = uiState.value.notify.entries.isNotEmpty()

@@ -963,6 +963,41 @@ class NotifyRepositoryTest {
         assertEquals(DataStore::class.java, provideStore.returnType)
     }
 
+    @Test
+    fun p1_16_consumeNotificationAlertIfChanged_ignoresVolatileTimeAndTracksNotifyKeys() = runBlocking {
+        val stack = createStack()
+        val snapT1 = UnreadSnapshot(
+            smsUnreadCount = 1,
+            notifyUnreadCount = 2,
+            latestUnreadSms = net.jejer.hipda.parser.message.SmsConversationItem(
+                uid = "20000",
+                author = "HiPeer",
+                avatarUrl = null,
+                summary = "你好",
+                time = "刚刚",
+                isNew = true,
+            ),
+        )
+        val snapT2 = snapT1.copy(latestUnreadSms = snapT1.latestUnreadSms?.copy(time = "5分钟前"))
+        assertTrue("First unread snapshot must alert", stack.notifyRepo.consumeNotificationAlertIfChanged(snapT1))
+        assertFalse(
+            "Changing only volatile relative time must NOT re-trigger alert",
+            stack.notifyRepo.consumeNotificationAlertIfChanged(snapT2),
+        )
+
+        // Loading unread notifications updates localUnreadKeys -> must trigger a new alert even with same counts.
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
+        assertTrue(stack.notifyRepo.getNotifications() is MessageResult.Success)
+        assertTrue(
+            "Changed unread notification key set must trigger alert",
+            stack.notifyRepo.consumeNotificationAlertIfChanged(snapT2),
+        )
+        assertFalse(
+            "Repeating identical unread state must be suppressed",
+            stack.notifyRepo.consumeNotificationAlertIfChanged(snapT2),
+        )
+    }
+
     private fun syntheticNotifyFeedHtml(
         includeNewMarkers: Boolean,
         uid: String = "10000",
@@ -987,6 +1022,7 @@ class NotifyRepositoryTest {
               <ul class="feed">
                 <li>
                   <div class="f_thread">
+                    $newImg
                     <a href="space.php?uid=11111">Alice</a> 回复了您的帖子
                     <a href="redirect.php?goto=findpost&amp;pid=9001&amp;ptid=8001">普通主题&amp;#128512;</a>
                     <em>2026-11-20 10:00</em>

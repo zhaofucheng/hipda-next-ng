@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,9 +16,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.ImageLoader
+import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Optional
 import javax.inject.Inject
+import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -58,25 +61,52 @@ class MainActivity : ComponentActivity() {
     lateinit var notifyRepository: NotifyRepository
 
     @Inject
-    lateinit var foregroundUnreadPoller: ForegroundUnreadPoller
+    lateinit var foregroundUnreadPoller: Lazy<ForegroundUnreadPoller>
 
     @Inject
-    lateinit var notificationPoster: NotificationPoster
+    lateinit var notificationPoster: Lazy<NotificationPoster>
 
     @Inject
-    lateinit var notificationScheduler: NotificationScheduler
+    lateinit var notificationScheduler: Lazy<NotificationScheduler>
 
     @Inject
     lateinit var imageLoader: ImageLoader
 
     @Inject
-    lateinit var attachmentDownloader: AttachmentDownloader
+    lateinit var attachmentDownloader: Lazy<AttachmentDownloader>
 
-    @Inject lateinit var loginOverlayRenderer: Optional<LoginOverlayRenderer>
-    @Inject lateinit var messagesPaneRenderer: Optional<MessagesPaneRenderer>
-    @Inject lateinit var searchMinePaneRenderer: Optional<SearchMinePaneRenderer>
-    @Inject lateinit var settingsProfilePaneRenderer: Optional<SettingsProfilePaneRenderer>
-    @Inject lateinit var imageViewerRenderer: Optional<ImageViewerRenderer>
+    @Inject lateinit var loginOverlayRenderer: Lazy<Optional<LoginOverlayRenderer>>
+    @Inject lateinit var messagesPaneRenderer: Lazy<Optional<MessagesPaneRenderer>>
+    @Inject lateinit var searchMinePaneRenderer: Lazy<Optional<SearchMinePaneRenderer>>
+    @Inject lateinit var settingsProfilePaneRenderer: Lazy<Optional<SettingsProfilePaneRenderer>>
+    @Inject lateinit var imageViewerRenderer: Lazy<Optional<ImageViewerRenderer>>
+
+    private class VolumeKeyHandlerEntry(
+        val priority: Int,
+        val order: Long,
+        val handler: (pageDown: Boolean) -> Boolean,
+    )
+
+    private val volumeKeyHandlers = ArrayList<VolumeKeyHandlerEntry>()
+    private var volumeKeyOrderSeq = 0L
+    private var consumedVolumeDownKey: Boolean = false
+    private var consumedVolumeUpKey: Boolean = false
+
+    internal fun registerVolumeKeyPageHandler(
+        priority: Int,
+        handler: (pageDown: Boolean) -> Boolean,
+    ): Any {
+        val entry = VolumeKeyHandlerEntry(priority = priority, order = ++volumeKeyOrderSeq, handler = handler)
+        volumeKeyHandlers.add(entry)
+        return entry
+    }
+
+    internal fun unregisterVolumeKeyPageHandler(token: Any) {
+        volumeKeyHandlers.removeAll { it === token }
+    }
+
+    private fun resolveActiveVolumeKeyHandler(): ((Boolean) -> Boolean)? =
+        volumeKeyHandlers.maxWithOrNull(compareBy<VolumeKeyHandlerEntry> { it.priority }.thenBy { it.order })?.handler
 
     private val hostViewModel: NextAppHostViewModel by lazy(LazyThreadSafetyMode.NONE) {
         ViewModelProvider(this)[NextAppHostViewModel::class.java]
@@ -87,9 +117,65 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         if (granted) {
             lifecycleScope.launch {
-                runCatching { notificationScheduler.syncFromSettings() }
+                runCatching { notificationScheduler.get().syncFromSettings() }
             }
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            consumedVolumeDownKey = false
+            consumedVolumeUpKey = false
+        }
+    }
+
+    override fun onPause() {
+        consumedVolumeDownKey = false
+        consumedVolumeUpKey = false
+        super.onPause()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val handler = resolveActiveVolumeKeyHandler()
+        if (handler != null) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    when (event.action) {
+                        KeyEvent.ACTION_DOWN -> {
+                            if (event.repeatCount == 0 && handler(true)) {
+                                consumedVolumeDownKey = true
+                                return true
+                            }
+                            if (consumedVolumeDownKey) return true
+                        }
+                        KeyEvent.ACTION_UP -> if (consumedVolumeDownKey) {
+                            consumedVolumeDownKey = false
+                            return true
+                        }
+                    }
+                }
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    when (event.action) {
+                        KeyEvent.ACTION_DOWN -> {
+                            if (event.repeatCount == 0 && handler(false)) {
+                                consumedVolumeUpKey = true
+                                return true
+                            }
+                            if (consumedVolumeUpKey) return true
+                        }
+                        KeyEvent.ACTION_UP -> if (consumedVolumeUpKey) {
+                            consumedVolumeUpKey = false
+                            return true
+                        }
+                    }
+                }
+            }
+        } else {
+            consumedVolumeDownKey = false
+            consumedVolumeUpKey = false
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,7 +184,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && !isLaunchedFromHistory(intent)) {
             sanitizeIncomingIntent(intent)?.let(hostViewModel::submitIncomingIntent)
         }
-        bindForegroundUnreadPolling(authRepository, hostViewModel, foregroundUnreadPoller)
+        bindForegroundUnreadPolling(authRepository, hostViewModel) { foregroundUnreadPoller.get() }
         bindSystemNotificationLifecycle()
         setContent {
             NextAppRoot(
@@ -107,12 +193,12 @@ class MainActivity : ComponentActivity() {
                 smsUnreadCountFlow = notifyRepository.smsUnreadCount,
                 notifyUnreadCountFlow = notifyRepository.notifyUnreadCount,
                 imageLoader = imageLoader,
-                loginOverlayRenderer = loginOverlayRenderer.orElse(null),
-                messagesPaneRenderer = messagesPaneRenderer.orElse(null),
-                searchMinePaneRenderer = searchMinePaneRenderer.orElse(null),
-                settingsProfilePaneRenderer = settingsProfilePaneRenderer.orElse(null),
-                imageViewerRenderer = imageViewerRenderer.orElse(null),
-                attachmentDownloader = attachmentDownloader,
+                loginOverlayRenderer = remember { loginOverlayRenderer.get().orElse(null) },
+                messagesPaneRenderer = remember { messagesPaneRenderer.get().orElse(null) },
+                searchMinePaneRenderer = remember { searchMinePaneRenderer.get().orElse(null) },
+                settingsProfilePaneRenderer = remember { settingsProfilePaneRenderer.get().orElse(null) },
+                imageViewerRenderer = remember { imageViewerRenderer.get().orElse(null) },
+                attachmentDownloader = remember { attachmentDownloader.get() },
                 hostViewModel = hostViewModel,
                 forumViewModel = hiltViewModel<ForumViewModel>(),
             )
@@ -147,14 +233,14 @@ class MainActivity : ComponentActivity() {
                     when {
                         switchedOrLoggedOut -> {
                             hadUnread = totalUnread > 0
-                            notificationPoster.cancel()
+                            notificationPoster.get().cancel()
                         }
                         totalUnread > 0 -> {
                             hadUnread = true
                         }
                         hadUnread -> {
                             hadUnread = false
-                            notificationPoster.cancel()
+                            notificationPoster.get().cancel()
                         }
                     }
                 }
@@ -176,7 +262,7 @@ class MainActivity : ComponentActivity() {
                                 if (!hasNotificationPermission(this@MainActivity)) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
-                                    notificationScheduler.syncFromSettings()
+                                    notificationScheduler.get().syncFromSettings()
                                 }
                             }
                         }
@@ -230,13 +316,29 @@ internal fun LifecycleOwner.bindForegroundUnreadPolling(
     authRepository: AuthRepository,
     hostViewModel: NextAppHostViewModel,
     foregroundUnreadPoller: ForegroundUnreadPoller,
+) = bindForegroundUnreadPolling(authRepository, hostViewModel) { foregroundUnreadPoller }
+
+internal fun LifecycleOwner.bindForegroundUnreadPolling(
+    authRepository: AuthRepository,
+    hostViewModel: NextAppHostViewModel,
+    pollerProvider: () -> ForegroundUnreadPoller,
 ) {
     lifecycleScope.launch {
         repeatOnLifecycle(Lifecycle.State.RESUMED) {
             combine(
                 authRepository.currentAccount.map { it?.uid }.distinctUntilChanged(),
                 hostViewModel.state.map { it.selectedDestination to it.selectedSidebarEntry }.distinctUntilChanged(),
-            ) { _, _ -> }.collect { launch { foregroundUnreadPoller.pollIfDue() } }
+            ) { _, _ -> }.collect {
+                launch {
+                    try {
+                        pollerProvider().pollIfDue()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Foreground unread poll is best-effort; ignore transient failures.
+                    }
+                }
+            }
         }
     }
 }

@@ -1836,6 +1836,54 @@ class ThreadDetailRepositoryTest {
         assertEquals(ThreadDetailRepository::class.java, bindMethod.returnType)
     }
 
+    @Test
+    fun p1_13_invalidatePrefetchCache_ignoresInvalidNonNullTid_andClearsOnAccountOrServerChange() = runBlocking {
+        val repo = createRepository()
+        val html = syntheticThreadPageHtml(
+            tidInDom = "60001",
+            fid = 2,
+            forumName = "Discovery",
+            title = "缓存边界测试",
+            page = 1,
+            lastPage = 1,
+            floors = listOf(SyntheticFloor(pid = "61001", floor = 1, uid = "1001", author = "OP", text = "正文")),
+        )
+        server.enqueue(gbkHtmlResponse(html))
+        assertEquals(ThreadPrefetchOutcome.Prefetched, repo.prefetchPage("60001"))
+        assertTrue(repo.hasFreshPrefetch("60001"))
+
+        // Invalid non-null tid must NOT wipe the entire cache.
+        repo.invalidatePrefetchCache("")
+        repo.invalidatePrefetchCache("not-a-number")
+        assertTrue("Invalid non-null tid must not clear valid cached entries", repo.hasFreshPrefetch("60001"))
+
+        // Switching forumServer clears prefetch cache.
+        settingsRepository.setForumServer("https://other.4d4y.example")
+        kotlinx.coroutines.withTimeout(2_000L) {
+            repo.prefetchedTids.first { "60001" !in it }
+        }
+        assertFalse(repo.hasFreshPrefetch("60001"))
+
+        // Restore server, prefetch again, then switch account -> cache cleared.
+        settingsRepository.setForumServer(server.url("").toString().trimEnd('/'))
+        server.enqueue(gbkHtmlResponse(html))
+        assertEquals(ThreadPrefetchOutcome.Prefetched, repo.prefetchPage("60001"))
+        assertTrue(repo.hasFreshPrefetch("60001"))
+
+        authRepository.setCurrentAccount(
+            SavedAccount(
+                uid = "20000",
+                username = "OtherUser",
+                passwordMd5 = "0123456789abcdef0123456789abcdef",
+                lastLoginAt = 2_000L,
+            ),
+        )
+        kotlinx.coroutines.withTimeout(2_000L) {
+            repo.prefetchedTids.first { "60001" !in it }
+        }
+        assertFalse(repo.hasFreshPrefetch("60001"))
+    }
+
     // region Test Fixtures & Helpers
 
     private data class SyntheticFloor(
@@ -2019,6 +2067,68 @@ class ThreadDetailRepositoryTest {
                 </div>
             """.trimIndent(),
         )
+    }
+
+    @Test
+    fun prefetchPage_returnsSkipSingleOnSiteErrorAndAbortBatchOnNetworkError() = runBlocking {
+        val repo = createRepository()
+        // 1. 单帖被删/无权限（alert_error）→ SkipSingle，不连坐整批
+        server.enqueue(
+            gbkHtmlResponse(
+                loggedInPageHtml("""<div id="wrap"><div class="alert_error">指定的主题不存在或已被删除或正在被审核</div></div>"""),
+            ),
+        )
+        assertEquals(
+            ThreadPrefetchOutcome.SkipSingle,
+            repo.prefetchPage(tid = "9001", forumName = "Discovery", listFingerprint = "fp1"),
+        )
+
+        // 2. 服务端 503 网络故障 → AbortBatch
+        server.enqueue(MockResponse.Builder().code(503).body("Service Unavailable").build())
+        assertEquals(
+            ThreadPrefetchOutcome.AbortBatch,
+            repo.prefetchPage(tid = "9002", forumName = "Discovery", listFingerprint = "fp2"),
+        )
+    }
+
+    @Test
+    fun prefetchCache_enforces40EntryLruEvictionAndPrunesExpired() = runBlocking {
+        val repo = createRepository()
+        for (i in 1..42) {
+            val tid = (5000 + i).toString()
+            server.enqueue(
+                gbkHtmlResponse(
+                    syntheticThreadPageHtml(
+                        tidInDom = tid,
+                        fid = 2,
+                        forumName = "Discovery",
+                        title = "Thread $tid",
+                        page = 1,
+                        lastPage = 1,
+                        floors = listOf(SyntheticFloor(pid = (90000 + i).toString(), floor = 1, uid = "1001", author = "Author", text = "Body $i")),
+                    ),
+                ),
+            )
+            assertEquals(
+                ThreadPrefetchOutcome.Prefetched,
+                repo.prefetchPage(tid = tid, forumName = "Discovery", listFingerprint = "fp-$i"),
+            )
+        }
+        // 容量上限 40：最早写入的 5001、5002 应被自动淘汰，5003–5042 保留（含 previewDigests 同步）
+        assertNull(repo.peekCachedPage1("5001"))
+        assertNull(repo.peekCachedPage1("5002"))
+        assertNotNull(repo.peekCachedPage1("5003"))
+        assertNotNull(repo.peekCachedPage1("5042"))
+        assertNull(repo.previewDigests.value["5001"])
+        assertNull(repo.previewDigests.value["5002"])
+        assertNotNull(repo.previewDigests.value["5003"])
+        assertNotNull(repo.previewDigests.value["5042"])
+
+        // 推进时钟超过 5 分钟 TTL：再读取时自动清理过期项并同步 prefetchedTids 与 previewDigests
+        nowMs.addAndGet(301_000L)
+        assertNull(repo.peekCachedPage1("5042"))
+        assertTrue(repo.prefetchedTids.value.isEmpty())
+        assertTrue(repo.previewDigests.value.isEmpty())
     }
 
     private fun gbkHtmlResponse(html: String): MockResponse {

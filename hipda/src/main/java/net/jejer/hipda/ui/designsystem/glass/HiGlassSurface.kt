@@ -595,10 +595,12 @@ fun HiGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val darkTheme = HiTheme.state.darkTheme
+    val themeState = HiTheme.state
+    val darkTheme = themeState.darkTheme
+    val eInkMode = themeState.eInkMode
     val glassSuspended = LocalHiGlassSuspended.current
-    val renderTier = if (glassSuspended) GlassRenderTier.SOLID_DEGRADED else environment.renderTier
-    val styleSpec = remember(colorScheme, darkTheme, renderTier, floating, surfaceColor, style) {
+    val renderTier = if (glassSuspended || eInkMode) GlassRenderTier.SOLID_DEGRADED else environment.renderTier
+    val rawStyleSpec = remember(colorScheme, darkTheme, renderTier, floating, surfaceColor, style) {
         resolveHiGlassStyleSpec(
             colorScheme = colorScheme,
             darkTheme = darkTheme,
@@ -608,11 +610,21 @@ fun HiGlassSurface(
             style = style,
         )
     }
+    val styleSpec = if (eInkMode) {
+        rawStyleSpec.copy(
+            degradedSurfaceColor = net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite,
+            borderWidth = if (floating) 1.dp else 0.dp,
+            borderColor = if (floating) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else Color.Transparent,
+            shadowElevation = 0.dp,
+        )
+    } else {
+        rawStyleSpec
+    }
     val backdropConfig = remember(styleSpec, renderTier) {
         styleSpec.toBackdropConfig(renderTier)
     }
     val layerBackdrop = state.layerBackdrop
-    val useBackdrop = !glassSuspended && backdropConfig.backdropEnabled && layerBackdrop != null
+    val useBackdrop = !glassSuspended && !eInkMode && backdropConfig.backdropEnabled && layerBackdrop != null
 
     DisposableEffect(state, useBackdrop) {
         if (useBackdrop) {

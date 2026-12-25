@@ -198,8 +198,7 @@ class DefaultSmsRepository internal constructor(
                 return@withLock mapExceptionToSendOutcome(e)
             }
 
-            val formhash = prefetchResponse.meta.formhash
-                ?: DiscuzCommonParser.parseFormhash(prefetchResponse.parsedDocumentOrParse())
+            val formhash = DiscuzCommonParser.parseFormhash(prefetchResponse.parsedDocumentOrParse())
             if (formhash.isNullOrBlank()) {
                 return@withLock SmsSendOutcome.FormhashMissing
             }
@@ -220,6 +219,7 @@ class DefaultSmsRepository internal constructor(
                 }
             }
 
+            val epochBeforePost = authRepository.sessionEpoch
             val postResponse = try {
                 forumHttpClient.postGbkForm(
                     relativePath = postPath,
@@ -234,7 +234,51 @@ class DefaultSmsRepository internal constructor(
                 return@withLock mapExceptionToSendOutcome(e)
             }
 
-            when (val parsed = SmsParser.parseSmsSendResult(postResponse.html)) {
+            var parsed = SmsParser.parseSmsSendResult(postResponse.html)
+            if (parsed is SmsSendResult.Failed &&
+                authRepository.sessionEpoch != epochBeforePost &&
+                authRepository.currentAccount.value?.uid == activeUidAtStart
+            ) {
+                val retryPrefetch = try {
+                    forumHttpClient.getHtml(
+                        relativePath = "pm.php?daterange=1&uid=$encodedUid",
+                        priority = priority,
+                        requireAuth = true,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@withLock mapExceptionToSendOutcome(e)
+                }
+                val freshFormhash = DiscuzCommonParser.parseFormhash(retryPrefetch.parsedDocumentOrParse())
+                if (!freshFormhash.isNullOrBlank()) {
+                    val retryFields = buildList {
+                        add("formhash" to freshFormhash)
+                        add("lastdaterange" to nowMs().toString())
+                        add("handlekey" to HANDLE_KEY_PM_REPLY)
+                        add("message" to message)
+                        if (normalizedUid == null) {
+                            add("msgto" to normalizedUsername!!)
+                        }
+                    }
+                    val retryResponse = try {
+                        forumHttpClient.postGbkForm(
+                            relativePath = postPath,
+                            fields = retryFields,
+                            priority = priority,
+                            requireAuth = true,
+                            isUnauthenticated = ::isSmsAjaxUnauthenticated,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        return@withLock mapExceptionToSendOutcome(e)
+                    }
+                    parsed = SmsParser.parseSmsSendResult(retryResponse.html)
+                }
+            }
+
+            when (val result = parsed) {
                 SmsSendResult.Success -> {
                     val sentAt = nowMs()
                     synchronized(cooldownLock) {
@@ -247,7 +291,7 @@ class DefaultSmsRepository internal constructor(
                     SmsSendOutcome.Sent
                 }
 
-                is SmsSendResult.Failed -> SmsSendOutcome.Rejected(parsed.message)
+                is SmsSendResult.Failed -> SmsSendOutcome.Rejected(result.message)
             }
         }
     }

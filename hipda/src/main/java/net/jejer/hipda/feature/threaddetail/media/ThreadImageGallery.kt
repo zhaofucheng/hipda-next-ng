@@ -43,7 +43,8 @@ fun extractThreadGalleryItems(floors: List<ThreadDetailFloorItem>): List<ThreadG
             if (block !is ContentBlock.Image) continue
             val resolved = resolveImageUrls(block) ?: continue
             val safeViewerUrl = sanitizeImageUrl(resolved.viewerUrl) ?: continue
-            val safeThumbUrl = sanitizeImageUrl(resolved.displayUrl)?.takeIf { it != safeViewerUrl }
+            val safeThumbUrl = sanitizeImageUrl(block.thumbUrl)?.takeIf { it != safeViewerUrl }
+                ?: sanitizeImageUrl(resolved.displayUrl)?.takeIf { it != safeViewerUrl }
             add(
                 ThreadGalleryItem(
                     url = safeViewerUrl,

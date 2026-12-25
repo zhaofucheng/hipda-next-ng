@@ -33,13 +33,11 @@ import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.data.account.CredentialsStore
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.network.AuthCookieWriteGuard
-import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.RecoveryHttpClient
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeAbandonedException
 import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
-import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
@@ -89,21 +87,15 @@ class DefaultAuthRepository internal constructor(
         settingsRepository: SettingsRepository,
         siteAccessGateway: SiteAccessGateway,
         @RecoveryHttpClient recoveryHttpClient: OkHttpClient,
-        challengeDetector: ChallengeDetector,
-        challengeSolver: ChallengeSolver,
         loginErrorLogWriter: LoginErrorLogWriter,
     ) : this(
         credentialsStore = credentialsStore,
         siteCookieStore = siteCookieStore,
         settingsRepository = settingsRepository,
         siteAccessGateway = siteAccessGateway,
-        recoveryGateway = SiteAccessGateway(
-            client = recoveryHttpClient,
-            detector = challengeDetector,
-            solver = challengeSolver,
-        ),
+        recoveryGateway = siteAccessGateway.shareChallengeStateWith(recoveryHttpClient),
         clock = System::currentTimeMillis,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         webViewCookieAccess = webViewCookieAccess,
         cookieDispatcher = cookieDispatcher,
         loginErrorLogWriter = loginErrorLogWriter,
@@ -130,6 +122,7 @@ class DefaultAuthRepository internal constructor(
 
     private class ActiveRelogin(
         val generation: Long,
+        val startSessionEpoch: Long,
         val account: SavedAccount,
         val priority: AccessPriority,
     ) {
@@ -448,7 +441,6 @@ class DefaultAuthRepository internal constructor(
                 synchronized(cookieWriteLock) {
                     synchronized(stateLock) {
                         explicitOperationCount++
-                        authGeneration++
                     }
                 }
                 try {
@@ -536,6 +528,7 @@ class DefaultAuthRepository internal constructor(
                     } else {
                         val created = ActiveRelogin(
                             generation = authGeneration,
+                            startSessionEpoch = currentSessionEpoch,
                             account = activeAccount,
                             priority = AccessPriority.BackgroundSilent,
                         )
@@ -554,6 +547,7 @@ class DefaultAuthRepository internal constructor(
                 } else {
                     val created = ActiveRelogin(
                         generation = authGeneration,
+                        startSessionEpoch = currentSessionEpoch,
                         account = activeAccount,
                         priority = priority,
                     )
@@ -808,6 +802,8 @@ class DefaultAuthRepository internal constructor(
         flight: ActiveRelogin,
         rawOutcome: SilentReloginResult,
     ) {
+        var supersededBackground: ActiveRelogin? = null
+        var supersededResult: SilentReloginResult? = null
         val finalResult: SilentReloginResult = synchronized(stateLock) {
             if (flight.completed) {
                 return
@@ -839,14 +835,27 @@ class DefaultAuthRepository internal constructor(
                             runtimeOverlay = RuntimeOverlay.Normal
                             recomputeStateFlowsLocked()
                         }
-                        SilentReloginResult.Recovered(currentSessionEpoch)
+                        val recovered = SilentReloginResult.Recovered(currentSessionEpoch)
+                        if (flight.priority != AccessPriority.BackgroundSilent) {
+                            inFlightBackgroundRelogin?.let { stale ->
+                                inFlightBackgroundRelogin = null
+                                stale.completed = true
+                                supersededBackground = stale
+                                supersededResult = recovered
+                            }
+                        }
+                        recovered
                     }
 
                     is SilentReloginResult.Failed -> {
-                        if (rawOutcome.reason == SilentReloginFailureReason.CHALLENGE_ABANDONED) {
-                            // B2: BackgroundSilent abandoning a Cloudflare challenge does NOT mean
-                            // credentials/session failed; never set SessionExpired or clobber an
-                            // in-flight foreground Reauthenticating state.
+                        val skipGlobalFailure =
+                            rawOutcome.reason == SilentReloginFailureReason.CHALLENGE_ABANDONED ||
+                                flight.priority == AccessPriority.BackgroundSilent ||
+                                currentSessionEpoch != flight.startSessionEpoch
+                        if (skipGlobalFailure) {
+                            // B2 / P1-9: BackgroundSilent failures or stale-epoch flights must NOT
+                            // overwrite global authState with SessionExpired or clobber an active
+                            // foreground Reauthenticating state.
                             rawOutcome
                         } else {
                             if (rawOutcome.reason == SilentReloginFailureReason.INVALID_CREDENTIALS) {
@@ -870,6 +879,10 @@ class DefaultAuthRepository internal constructor(
             }
         }
         flight.deferred.complete(finalResult)
+        supersededBackground?.let { stale ->
+            stale.job?.cancel()
+            stale.deferred.complete(supersededResult ?: finalResult)
+        }
     }
 
     private data class DecodedLoginResponse(
@@ -1086,21 +1099,23 @@ class DefaultAuthRepository internal constructor(
         username: String,
     ): DecodedLoginResponse {
         gateway.execute(request = request, priority = priority).use { response ->
-            val contentType = response.header("Content-Type") ?: response.body.contentType()?.toString()
-            if (!response.isSuccessful) {
-                if (BuildConfig.DEBUG) {
-                    val previewBytes = runCatching { response.peekBody(HTTP_ERROR_PREVIEW_BYTES).bytes() }.getOrElse { ByteArray(0) }
-                    val previewBody = runCatching { decodeBody(previewBytes, contentType) }.getOrDefault("")
-                    LoginDiagnosticLogger.logWarning(stage, response.code, contentType, previewBody, secrets + username)
+            return withContext(Dispatchers.IO) {
+                val contentType = response.header("Content-Type") ?: response.body.contentType()?.toString()
+                if (!response.isSuccessful) {
+                    if (BuildConfig.DEBUG) {
+                        val previewBytes = runCatching { response.peekBody(HTTP_ERROR_PREVIEW_BYTES).bytes() }.getOrElse { ByteArray(0) }
+                        val previewBody = runCatching { decodeBody(previewBytes, contentType) }.getOrDefault("")
+                        LoginDiagnosticLogger.logWarning(stage, response.code, contentType, previewBody, secrets + username)
+                    }
+                    throw ForumHttpException(response.code, response.request.url.toString())
                 }
-                throw ForumHttpException(response.code, response.request.url.toString())
+                DecodedLoginResponse(
+                    statusCode = response.code,
+                    contentType = contentType,
+                    body = decodeBody(response.body.bytes(), contentType),
+                    cookieSecrets = collectSensitiveCookieValues(response),
+                )
             }
-            return DecodedLoginResponse(
-                statusCode = response.code,
-                contentType = contentType,
-                body = decodeBody(response.body.bytes(), contentType),
-                cookieSecrets = collectSensitiveCookieValues(response),
-            )
         }
     }
 
@@ -1181,8 +1196,10 @@ class DefaultAuthRepository internal constructor(
         if (BuildConfig.DEBUG) LoginDiagnosticLogger.logWarning(stage, resp.statusCode, resp.contentType, resp.body, secrets + username)
     }
 
-    private fun hasAuthCookiesForUrl(url: HttpUrl): Boolean =
-        synchronized(cookieWriteLock) { siteCookieStore.loadForRequest(url).any { !isPreservedCloudflareCookie(it.name) } }
+    private suspend fun hasAuthCookiesForUrl(url: HttpUrl): Boolean =
+        withContext(Dispatchers.IO) {
+            synchronized(cookieWriteLock) { siteCookieStore.loadForRequest(url).any { !isPreservedCloudflareCookie(it.name) } }
+        }
 
     private fun invalidateAuthCookieWrites() {
         synchronized(cookieWriteLock) { synchronized(stateLock) { authGeneration++ } }
@@ -1193,15 +1210,20 @@ class DefaultAuthRepository internal constructor(
         val host = forumUrl.host.lowercase(Locale.ROOT)
         val storeAuthCookieNames = LinkedHashSet<String>()
 
-        // Perform SiteCookieStore clearing under cookieWriteLock so it is strictly serialized with
+        // Perform SiteCookieStore clearing on IO under cookieWriteLock so it is strictly serialized with
         // AppCookieInterceptor's AuthCookieWriteGuard check+save critical section, while never
         // clearing concurrently persisted cf_clearance / __cf_bm cookies.
-        synchronized(cookieWriteLock) {
-            val matchingStoreCookies = siteCookieStore.snapshot().filter { it.matchesHost(host) }
-            val authStoreCookies = matchingStoreCookies.filterNot { isPreservedCloudflareCookie(it.name) }
-            authStoreCookies.mapTo(storeAuthCookieNames) { it.name }
-            if (authStoreCookies.isNotEmpty()) {
-                siteCookieStore.saveFromResponse(forumUrl, authStoreCookies.map(::buildExpiredStoreCookie))
+        withContext(Dispatchers.IO) {
+            synchronized(cookieWriteLock) {
+                val matchingStoreCookies = siteCookieStore.snapshot().filter { it.matchesHost(host) }
+                val authStoreCookies = matchingStoreCookies.filterNot { isPreservedCloudflareCookie(it.name) }
+                authStoreCookies.mapTo(storeAuthCookieNames) { it.name }
+                if (authStoreCookies.isNotEmpty()) {
+                    siteCookieStore.saveFromResponse(forumUrl, authStoreCookies.map(::buildExpiredStoreCookie))
+                }
+            }
+            if (storeAuthCookieNames.isNotEmpty()) {
+                siteCookieStore.flush()
             }
         }
 

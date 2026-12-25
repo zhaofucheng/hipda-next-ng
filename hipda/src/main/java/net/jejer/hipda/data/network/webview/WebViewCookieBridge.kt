@@ -13,6 +13,7 @@ import okhttp3.Cookie
 import okhttp3.HttpUrl
 
 const val CF_CLEARANCE_COOKIE_NAME: String = "cf_clearance"
+private const val CF_BM_COOKIE_NAME: String = "__cf_bm"
 
 private const val EPOCH_HTTP_DATE: String = "Thu, 01 Jan 1970 00:00:00 GMT"
 
@@ -138,10 +139,14 @@ class WebViewCookieBridge @Inject constructor(
      * Reads WebView cookies for [url], validates host scope, drops blank or excluded
      * `cf_clearance` values, resolves duplicate `(domain, path)` `cf_clearance` candidates by
      * latest `expiresAt`, and saves the surviving cookies into [SiteCookieStore].
+     *
+     * When [cloudflareOnly] is `true`, only `cf_clearance` and `__cf_bm` are persisted so a
+     * Cloudflare challenge sync can never resurrect stale forum session cookies.
      */
     suspend fun syncFromWebView(
         url: HttpUrl,
         excludeClearanceValues: Set<String> = emptySet(),
+        cloudflareOnly: Boolean = false,
     ): CookieSyncResult {
         val parsedCookies = withContext(cookieDispatcher) {
             readWebViewCookies(url)
@@ -152,7 +157,9 @@ class WebViewCookieBridge @Inject constructor(
 
         for (cookie in parsedCookies) {
             if (cookie.name != CF_CLEARANCE_COOKIE_NAME) {
-                otherCookies.add(cookie)
+                if (!cloudflareOnly || cookie.name.equals(CF_BM_COOKIE_NAME, ignoreCase = true)) {
+                    otherCookies.add(cookie)
+                }
                 continue
             }
             if (cookie.value.isBlank() || cookie.value in excludeClearanceValues) {

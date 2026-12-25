@@ -27,4 +27,18 @@
     <string name="forum_badge_poll">投票</string>
     <string name="forum_time_yesterday">昨天</string>
     <string name="forum_time_day_before_yesterday">前天</string>
+    <string name="forum_badge_prefetched_cd">已预加载就绪</string>
+    <string name="forum_peek_preview_action">速览帖子</string>
+    <string name="forum_peek_open_thread">进入帖子</string>
+    <string name="forum_peek_open_last_page">直达末页</string>
+    <string name="forum_peek_author_only">只看楼主</string>
+    <string name="forum_peek_pages_count">共 %1$d 页</string>
+    <string name="forum_peek_images_click_to_view">含 %1$d 张图片 · 点此查看</string>
+    <string name="forum_digest_expand_cd">展开摘要</string>
+    <string name="forum_digest_collapse_cd">收起摘要</string>
+    <string name="forum_switch_to_sidebar_cd">切换为侧边栏导航</string>
+    <string name="forum_switched_to_sidebar_msg">已切换为侧边栏</string>
+    <string name="forum_digest_tip_expanded">已展开帖子摘要 · 长按帖子也可速览全文</string>
+    <string name="forum_digest_tip_expanded_no_prefetch">已开启摘要预览 · 开启后台预加载后自动展示，长按帖子可速览</string>
+    <string name="forum_digest_tip_collapsed">已收起帖子摘要 · 长按帖子仍可速览全文</string>
 </resources>

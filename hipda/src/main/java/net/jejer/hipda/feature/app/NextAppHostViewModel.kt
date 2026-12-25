@@ -29,12 +29,16 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.DarkBackground
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PaneSplit
+import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThemeMode
+import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
+import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.data.update.UpdateController
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.ForumReselectCommand
@@ -776,20 +780,92 @@ class NextAppHostViewModel internal constructor(
         }
     }
 
-    /** 轻量后台预取单帖首页纯 HTML（在 IO 线程执行、不记历史、遇验证/失败静默放弃）。 */
-    suspend fun prefetchThread(tid: String, forumName: String?): Boolean {
-        val repo = threadDetailRepository ?: return false
-        return withContext(Dispatchers.IO) { repo.prefetchPage(tid, forumName) }
+    /** 轻量后台预取单帖首页纯 HTML（在 IO 线程执行、不记历史、按三态结果区分单帖跳过与整批中止）。 */
+    suspend fun prefetchThread(tid: String, forumName: String?, listFingerprint: String? = null): net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome {
+        val repo = threadDetailRepository ?: return net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome.SkipSingle
+        return withContext(Dispatchers.IO) { repo.prefetchPage(tid, forumName, listFingerprint) }
     }
+
+    /** 取消滑出当前可视中心 8 帖目标集合且未被前台认领的在途预加载任务。 */
+    fun syncPrefetchTargets(activeTids: Set<String>) {
+        threadDetailRepository?.cancelUnclaimedPrefetchesExcept(activeTids)
+    }
+
+    /** 非阻塞同步读取第 1 页热缓存（供长按速览 0ms 瞬出）。 */
+    fun peekCachedThreadPage1(tid: String, listFingerprint: String? = null): ThreadDetailLoadResult.Success? =
+        threadDetailRepository?.peekCachedPage1(tid, listFingerprint)?.result
+
+    /** 列表长按速览：优先 0ms 读取内存预加载缓存（含指纹校验，不污染已读历史），未命中则轻量拉取第 1 页。 */
+    suspend fun loadThreadPreview(tid: String, forumName: String?, listFingerprint: String? = null): ThreadDetailLoadResult? {
+        val repo = threadDetailRepository ?: return null
+        return withContext(Dispatchers.IO) {
+            repo.peekCachedPage1(tid, listFingerprint)?.result ?: repo.loadPageFresh(
+                tid = tid,
+                page = 1,
+                filter = ThreadDetailFilter.All,
+                recordHistory = false,
+                forumName = forumName,
+                priority = AccessPriority.UserBlocking,
+                bypassCache = false,
+                expectedFingerprint = listFingerprint,
+            )
+        }
+    }
+
+    val prefetchedTidsFlow: StateFlow<Set<String>>
+        get() = threadDetailRepository?.prefetchedTids ?: EmptyPrefetchedTidsFlow
+
+    val previewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>>
+        get() = threadDetailRepository?.previewDigests ?: EmptyPreviewDigestsFlow
 
     fun persistFontStep(step: Int) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setFontStep(step) }
     }
 
+    fun persistTitleFontSizeSp(sizeSp: Int) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setTitleFontSizeSp(sizeSp) }
+    }
+
+    fun persistBodyFontSizeSp(sizeSp: Int) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setBodyFontSizeSp(sizeSp) }
+    }
+
+    fun persistLinkTitleBodyFontSize(linked: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setLinkTitleBodyFontSize(linked) }
+    }
+
     fun persistLineSpacing(spacing: LineSpacing) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setLineSpacing(spacing) }
+    }
+
+    fun persistLineHeightMultiplier(multiplier: Float) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setLineHeightMultiplier(multiplier) }
+    }
+
+    fun persistResetTypographyDefaults() {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.resetTypographyDefaults() }
+    }
+
+    fun persistReadingFontId(fontId: String) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setReadingFontId(fontId) }
+    }
+
+    fun persistForumListPreviewExpanded(expanded: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setForumListPreviewExpanded(expanded) }
+    }
+
+    fun persistForumSwitchStyle(style: net.jejer.hipda.data.settings.ForumSwitchStyle) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setForumSwitchStyle(style) }
     }
 
     fun persistThemeMode(mode: ThemeMode) {
@@ -810,6 +886,46 @@ class NextAppHostViewModel internal constructor(
     fun persistNavBarTinted(enabled: Boolean) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setNavBarTinted(enabled) }
+    }
+
+    fun persistEInkModeEnabled(enabled: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setEInkModeEnabled(enabled) }
+    }
+
+    fun persistScreenOrientation(mode: ScreenOrientationMode) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setScreenOrientation(mode) }
+    }
+
+    fun persistLandscapeCompactThreePane(enabled: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setLandscapeCompactThreePane(enabled) }
+    }
+
+    fun persistFloatingRefreshEnabled(enabled: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setFloatingRefreshEnabled(enabled) }
+    }
+
+    fun persistFloatingPagingEnabled(enabled: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setFloatingPagingEnabled(enabled) }
+    }
+
+    fun persistVolumeKeyPagingEnabled(enabled: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setVolumeKeyPagingEnabled(enabled) }
+    }
+
+    fun persistShowAvatars(enabled: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setShowAvatars(enabled) }
+    }
+
+    fun persistHapticFeedbackLevel(level: HapticFeedbackLevel) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setHapticFeedbackLevel(level) }
     }
 
     fun persistFloatingRefreshDock(onRight: Boolean, yRatio: Float) {
@@ -837,6 +953,9 @@ class NextAppHostViewModel internal constructor(
         threadStores.values.toList().also { threadStores.clear() }.forEach(ViewModelStore::clear)
     }
 }
+
+private val EmptyPrefetchedTidsFlow: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+private val EmptyPreviewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>> = MutableStateFlow(emptyMap())
 
 private fun NextAppState.clearDetailIf(condition: Boolean): NextAppState =
     if (condition) {
