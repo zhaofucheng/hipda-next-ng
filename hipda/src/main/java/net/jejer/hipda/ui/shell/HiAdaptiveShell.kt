@@ -2,6 +2,7 @@ package net.jejer.hipda.ui.shell
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -420,8 +421,8 @@ fun HiAdaptiveShell(
                     transitionSpec = {
                         (
                             hiFadeIn(animationSpec = HiMotion.effectsFast()) togetherWith
-                                hiFadeOut(animationSpec = HiMotion.exit(HiMotion.effectsFast()))
-                            ).using(null)
+                                ExitTransition.KeepUntilTransitionsFinished
+                            ).apply { targetContentZIndex = 1f }.using(null)
                     },
                     label = "HiAdaptiveShellContent",
                 ) { destination ->
@@ -438,15 +439,14 @@ fun HiAdaptiveShell(
                         isSidebar,
                         sidebarReplacesBottomPill,
                         canShowModalSidebar,
-                        isActiveDestination,
                         destination,
                         messagesUnreadCount,
                     ) {
-                        val canOpenHere = canShowModalSidebar && isActiveDestination && (
+                        val canOpenHere = canShowModalSidebar && (
                             sidebarReplacesBottomPill || (!isSidebar && destination == ShellDestination.Forum)
                             )
                         val openDrawer: (() -> Unit)? = if (canOpenHere) {
-                            { isModalDrawerOpen = true }
+                            { if (currentSelected == destination) isModalDrawerOpen = true }
                         } else null
                         val drawerUnread = if (canOpenHere && sidebarReplacesBottomPill) messagesUnreadCount.coerceAtLeast(0) else 0
                         ShellContentScopeImpl(

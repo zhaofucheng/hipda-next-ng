@@ -76,15 +76,22 @@ internal fun SettingsSolidTopBar(
     showBack: Boolean,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
-) = HiSolidTopBar(
-    title = title,
-    isScrolled = scrolled,
-    modifier = modifier,
-    showBack = showBack,
-    onBack = onBack,
-    titleHorizontalPadding = if (showBack && onBack != null) 4.dp else 0.dp,
-    endPadding = if (showBack && onBack != null) 4.dp else 16.dp,
-)
+) {
+    val sidebarMenu = LocalRootSidebarMenuSpec.current
+    val showSidebarMenu = !showBack && sidebarMenu != null
+    HiSolidTopBar(
+        title = title,
+        isScrolled = scrolled,
+        modifier = modifier,
+        showBack = showBack,
+        onBack = onBack,
+        leadingAction = if (showSidebarMenu) {
+            { RootSidebarMenuButton(onClick = sidebarMenu.onOpenSidebar, unreadCount = sidebarMenu.unreadCount) }
+        } else null,
+        titleHorizontalPadding = if ((showBack && onBack != null) || showSidebarMenu) 4.dp else 0.dp,
+        endPadding = if (showBack && onBack != null) 4.dp else 16.dp,
+    )
+}
 
 @Composable
 internal fun HiExpandableSection(visible: Boolean, content: @Composable () -> Unit) {

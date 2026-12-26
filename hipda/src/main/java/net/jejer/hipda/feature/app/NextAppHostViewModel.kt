@@ -780,8 +780,11 @@ class NextAppHostViewModel internal constructor(
     }
 
     /** 按五级优先级处理返回事件；返回 `false` 表示应交还系统退出。 */
-    fun handleBack(layoutMode: ShellPaneLayoutMode): Boolean {
-        val action = resolveMultiPaneBackAction(_state.value, layoutMode)
+    fun handleBack(
+        layoutMode: ShellPaneLayoutMode,
+        isSidebarNav: Boolean = layoutMode == ShellPaneLayoutMode.SidebarSinglePane,
+    ): Boolean {
+        val action = resolveMultiPaneBackAction(_state.value, layoutMode, isSidebarNav)
         if (action == MultiPaneBackAction.PassToSystem) return false
         cancelDeepLinkResolve()
         hasMutatedState = true

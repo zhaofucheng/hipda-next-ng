@@ -13,10 +13,13 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.flowOf
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.LoginOverlayMode
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.ui.shell.HiShellTestTags
+import net.jejer.hipda.ui.shell.ShellDestination
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import org.junit.Assert.assertEquals
@@ -232,6 +235,123 @@ class MultiPaneBackStackTest {
         composeRule.waitForIdle()
         assertNull("第 2 次系统返回应关闭右栏帖子", harness.hostViewModel.state.value.selectedThread)
         composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
+    }
+
+    @Test
+    fun historyAndMineEntriesBack_sidebarDrawerModeReturnsToDefaultForum_whileBottomNavModeReturnsToMineMenu() {
+        val entries = listOf(
+            ShellSidebarEntry.History,
+            ShellSidebarEntry.FavoritesAndAttention,
+            ShellSidebarEntry.MyThreads,
+            ShellSidebarEntry.MyReplies,
+            ShellSidebarEntry.Settings,
+        )
+        for (entry in entries) {
+            val vm = NextAppHostViewModel()
+            vm.selectSidebarEntry(entry)
+
+            // 手机侧边栏抽屉模式：全部 5 项均从侧栏直接进入，返回直接回默认论坛（绝不得退到 MineMenuScreen / 设置）
+            assertEquals(
+                "侧边栏抽屉模式下 $entry 返回应回默认论坛",
+                MultiPaneBackAction.ReturnToDefaultForum,
+                resolveMultiPaneBackAction(vm.state.value, ShellPaneLayoutMode.SinglePane, isSidebarNav = true),
+            )
+            assertTrue(vm.handleBack(ShellPaneLayoutMode.SinglePane, isSidebarNav = true))
+            assertEquals(ShellSidebarEntry.Forum(2), vm.state.value.selectedSidebarEntry)
+            assertFalse(vm.state.value.hingeShowingMineMenu)
+
+            // 底部导航胶囊模式：全部 5 项从「我的」菜单进入，返回退回 MineMenuScreen
+            vm.selectSidebarEntry(entry)
+            assertEquals(
+                "底部导航胶囊模式下 $entry 返回应退回 MineMenuScreen",
+                MultiPaneBackAction.CloseMineSubPageToMenu,
+                resolveMultiPaneBackAction(vm.state.value, ShellPaneLayoutMode.SinglePane, isSidebarNav = false),
+            )
+            assertTrue(vm.handleBack(ShellPaneLayoutMode.SinglePane, isSidebarNav = false))
+            assertNull(vm.state.value.activeMineSubPage)
+            assertTrue(vm.state.value.hingeShowingMineMenu)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun phoneSidebarDrawer_historyAndMineEntriesBack_noCrashAndReturnsToForum() {
+        val harness = MultiPaneTestHarness(
+            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR),
+        )
+        var hostBackDispatcher: OnBackPressedDispatcher? = null
+        composeRule.setContent {
+            hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            harness.RenderRoot()
+        }
+        composeRule.waitForIdle()
+
+        val entries = listOf(
+            ShellSidebarEntry.History,
+            ShellSidebarEntry.FavoritesAndAttention,
+            ShellSidebarEntry.MyThreads,
+            ShellSidebarEntry.MyReplies,
+            ShellSidebarEntry.Settings,
+        )
+        for (entry in entries) {
+            composeRule.runOnIdle {
+                harness.hostViewModel.selectSidebarEntry(entry)
+            }
+            composeRule.waitForIdle()
+            assertEquals(entry, harness.hostViewModel.state.value.selectedSidebarEntry)
+            assertFalse(
+                "手机侧边栏抽屉模式下 $entry 应视为根页面",
+                harness.hostViewModel.state.value.isSinglePaneSecondary(isSidebarNav = true),
+            )
+
+            // 触发真实系统返回：不得闪退，不得退回 MineMenuScreen，必须直接回默认论坛
+            composeRule.runOnIdle {
+                requireNotNull(hostBackDispatcher).onBackPressed()
+            }
+            composeRule.waitForIdle()
+            val after = harness.hostViewModel.state.value
+            assertEquals("$entry 返回后应回到论坛目的地", ShellDestination.Forum, after.selectedDestination)
+            assertEquals("$entry 返回后应回到默认论坛", ShellSidebarEntry.Forum(2), after.selectedSidebarEntry)
+            assertNull("$entry 返回后不应残留 activeMineSubPage", after.activeMineSubPage)
+            assertFalse("$entry 返回后不应进入 hingeShowingMineMenu", after.hingeShowingMineMenu)
+        }
+
+        // 连续切换侧栏入口再切回并按返回，以及切 SIDEBAR <-> TABS，不得因 SaveableStateProvider 冲突闪退
+        composeRule.runOnIdle {
+            harness.hostViewModel.selectSidebarEntry(ShellSidebarEntry.History)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            harness.hostViewModel.selectSidebarEntry(ShellSidebarEntry.MyThreads)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            harness.hostViewModel.selectSidebarEntry(ShellSidebarEntry.Settings)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            requireNotNull(hostBackDispatcher).onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertEquals(ShellSidebarEntry.Forum(2), harness.hostViewModel.state.value.selectedSidebarEntry)
+
+        composeRule.runOnIdle {
+            harness.hostViewModel.selectSidebarEntry(ShellSidebarEntry.History)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            harness.hostViewModel.persistForumSwitchStyle(ForumSwitchStyle.TABS)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            harness.hostViewModel.persistForumSwitchStyle(ForumSwitchStyle.SIDEBAR)
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            requireNotNull(hostBackDispatcher).onBackPressed()
+        }
+        composeRule.waitForIdle()
+        assertEquals(ShellSidebarEntry.Forum(2), harness.hostViewModel.state.value.selectedSidebarEntry)
     }
 
     @Test

@@ -386,6 +386,8 @@ fun NextAppRoot(
         hasDetailContent = appState.hasDetailContent,
         preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
     )
+    val isSidebarNav = currentPaneLayout.isSidebar ||
+        (!currentPaneLayout.hasDetailPane && settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR)
     var latestMiddleWidthDp by remember {
         mutableStateOf(
             when {
@@ -741,7 +743,7 @@ fun NextAppRoot(
                 // 全屏看图、应用内网页或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）
                 CompositionLocalProvider(LocalHiGlassSuspended provides (isImageViewerOpen || isInAppWebOpen || editorHost.isFullScreen)) {
                 val isShellSecondaryPage = currentPaneLayout.layoutMode.isSinglePaneMode() &&
-                    resolveMultiPaneBackAction(appState, currentPaneLayout.layoutMode).supportsSinglePanePredictiveBack()
+                    resolveMultiPaneBackAction(appState, currentPaneLayout.layoutMode, isSidebarNav).supportsSinglePanePredictiveBack()
                 HiAdaptiveShell(
                     selected = appState.selectedDestination,
                     onSelect = { destination ->
@@ -771,7 +773,7 @@ fun NextAppRoot(
                     onAccountClick = { openLoginOrAccount(if (account != null) LoginOverlayMode.AccountMenu else LoginOverlayMode.Login) },
                     onManageForumsClick = openManageForums,
                     hasDetailContent = appState.hasDetailContent,
-                    hideBottomNavigation = appState.isSinglePaneSecondary,
+                    hideBottomNavigation = appState.isSinglePaneSecondary(isSidebarNav),
                     allowNarrowModalSidebar = settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR,
                     preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
                     isSecondaryPage = isShellSecondaryPage,
@@ -1026,14 +1028,14 @@ fun NextAppRoot(
                 }
 
                 val bottomPillVisible = !currentPaneLayout.isSidebar && !appState.isFullScreenReading &&
-                    (!appState.isSinglePaneSecondary || currentPaneLayout.hasDetailPane) &&
+                    (!appState.isSinglePaneSecondary(isSidebarNav) || currentPaneLayout.hasDetailPane) &&
                     (settings.forumSwitchStyle != ForumSwitchStyle.SIDEBAR || currentPaneLayout.hasDetailPane)
                 val showBottomUnreadPill = account != null &&
                     (smsUnread > 0 || notifyUnread > 0) &&
                     !currentPaneLayout.isSidebar &&
                     appState.selectedDestination != ShellDestination.Messages &&
                     !appState.hasDetailContent &&
-                    !appState.isSinglePaneSecondary &&
+                    !appState.isSinglePaneSecondary(isSidebarNav) &&
                     !isModalDrawerVisible &&
                     !hasShellOtherOverlay
                 val unreadPillBottomPadding = if (bottomPillVisible) {

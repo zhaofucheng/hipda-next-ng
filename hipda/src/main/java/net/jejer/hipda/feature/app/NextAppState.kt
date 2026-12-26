@@ -57,12 +57,16 @@ data class NextAppState(
             detailDrilldownStack.isNotEmpty() ||
             (selectedSidebarEntry == ShellSidebarEntry.Settings && !hingeShowingMineMenu)
 
-    /** 窄屏单栏当前是否位于二级页面（退场底部导航胶囊）。 */
+    /** 窄屏单栏当前是否位于二级页面（退场底部导航胶囊 / 禁用侧栏抽屉入口）。 */
     val isSinglePaneSecondary: Boolean
-        get() = selectedThread != null ||
+        get() = isSinglePaneSecondary(isSidebarNav = false)
+
+    /** 按导航模式判定窄屏单栏是否位于二级页面：侧边栏抽屉模式下 5 个直达入口（历史、收藏、我的帖子、我的回复、设置根页）均属根页面。 */
+    fun isSinglePaneSecondary(isSidebarNav: Boolean): Boolean =
+        selectedThread != null ||
             selectedSmsConversation != null ||
             detailDrilldownStack.isNotEmpty() ||
-            (selectedDestination == ShellDestination.Mine && activeMineSubPage != null) ||
+            (!isSidebarNav && selectedDestination == ShellDestination.Mine && activeMineSubPage != null) ||
             (selectedSidebarEntry == ShellSidebarEntry.Settings && isSettingsDetailOpen)
 
     /** 当前对用户可见的帖子：下钻栈顶是帖子时取栈顶，栈空时取根帖子，栈顶是资料/短消息时为 `null`。 */

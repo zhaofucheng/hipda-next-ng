@@ -371,11 +371,12 @@ fun MultiPaneReadingContainer(
         )
     }
 
+    val isSidebarNav = paneLayout.isSidebar || (!paneLayout.hasDetailPane && forumSwitchStyle == ForumSwitchStyle.SIDEBAR)
     val isSinglePane = paneLayout.layoutMode.isSinglePaneMode()
     val singlePaneMotionScope = rememberHiMotionCoroutineScope()
-    val singlePaneBackController = remember(singlePaneMotionScope) { SinglePanePredictiveBackController(singlePaneMotionScope) }
-    val singlePaneSlotTracker = remember { SinglePaneSlotTracker() }
-    LaunchedEffect(isSinglePane, paneLayout.layoutMode, isActiveDestination, reducedMotion) {
+    val singlePaneBackController = remember(singlePaneMotionScope, isSidebarNav) { SinglePanePredictiveBackController(singlePaneMotionScope) }
+    val singlePaneSlotTracker = remember(isSidebarNav) { SinglePaneSlotTracker() }
+    LaunchedEffect(isSinglePane, paneLayout.layoutMode, isActiveDestination, reducedMotion, isSidebarNav) {
         if (!isSinglePane || !isActiveDestination || reducedMotion ||
             singlePaneBackController.snapshot?.let { it.layoutMode != paneLayout.layoutMode } == true
         ) singlePaneBackController.resetImmediate()
@@ -383,18 +384,18 @@ fun MultiPaneReadingContainer(
     if (!isSinglePane || !isActiveDestination) SideEffect { singlePaneSlotTracker.clear() }
     DisposableEffect(singlePaneBackController) { onDispose { singlePaneBackController.resetImmediate() } }
 
-    val backAction = resolveMultiPaneBackAction(appState, paneLayout.layoutMode)
+    val backAction = resolveMultiPaneBackAction(appState, paneLayout.layoutMode, isSidebarNav)
     if (!isSinglePane) {
-        BackHandler(enabled = isActiveDestination && backAction != MultiPaneBackAction.PassToSystem) { hostViewModel.handleBack(paneLayout.layoutMode) }
+        BackHandler(enabled = isActiveDestination && backAction != MultiPaneBackAction.PassToSystem) { hostViewModel.handleBack(paneLayout.layoutMode, isSidebarNav) }
     } else {
         fun resolveBackTarget(state: NextAppState): Triple<String, String, NextAppState>? {
-            val action = resolveMultiPaneBackAction(state, paneLayout.layoutMode)
+            val action = resolveMultiPaneBackAction(state, paneLayout.layoutMode, isSidebarNav)
             if (state.selectedDestination != destination || !action.supportsSinglePanePredictiveBack()) return null
             val sidebar = state.selectedSidebarEntry.takeIf { it.toShellDestination() == destination } ?: branchSidebarEntry
             val nextState = applyMultiPaneBackAction(state, action)
-            val topKey = singlePaneSlotKey(state, destination, sidebar, paneLayout.isSidebar)
+            val topKey = singlePaneSlotKey(state, destination, sidebar, isSidebarNav)
             val nextSidebar = nextState.selectedSidebarEntry.takeIf { it.toShellDestination() == destination } ?: sidebar
-            val nextKey = singlePaneSlotKey(nextState, destination, nextSidebar, paneLayout.isSidebar)
+            val nextKey = singlePaneSlotKey(nextState, destination, nextSidebar, isSidebarNav)
             return if (topKey != nextKey) Triple(topKey, nextKey, nextState) else null
         }
         val scrubBaseProgress = remember(singlePaneBackController) { floatArrayOf(0f) }
@@ -417,7 +418,7 @@ fun MultiPaneReadingContainer(
                 scrubBaseProgress[0] = 0f
                 val releaseVelocity = singlePaneBackController.consumeSwipeVelocity()
                 val target = if (!reducedMotion) resolveBackTarget(hostViewModel.state.value) else null
-                val handled = hostViewModel.handleBack(paneLayout.layoutMode)
+                val handled = hostViewModel.handleBack(paneLayout.layoutMode, isSidebarNav)
                 if (handled && target != null) {
                     // U35：提交只出栈。控制器停在跟手进度（画面就是松手那一刻），落位帧由 pendingTransition 从该进度续接退场，
                     // 因此提交帧不再需要「先开 Committing、等 appState 追上」的窗口。非手势返回此处相位是 Idle，落位后从 0 起。
@@ -434,7 +435,7 @@ fun MultiPaneReadingContainer(
         if (paneLayout.layoutMode == ShellPaneLayoutMode.HingeTwoPane) PaddingValues(bottom = navBarsBottom) else contentPadding
     }
     val showForumTabs = !paneLayout.isSidebar && forumSwitchStyle == ForumSwitchStyle.TABS
-    val openSidebar = if (isActiveDestination && !paneLayout.isSidebar && forumSwitchStyle == ForumSwitchStyle.SIDEBAR) onOpenSidebarDrawer else null
+    val openSidebar = if (!paneLayout.isSidebar && forumSwitchStyle == ForumSwitchStyle.SIDEBAR) onOpenSidebarDrawer else null
     val rootSidebarMenu = remember(openSidebar, sidebarUnreadCount, paneLayout.hasDetailPane) {
         if (openSidebar != null && !paneLayout.hasDetailPane) RootSidebarMenuSpec(openSidebar, sidebarUnreadCount) else null
     }
@@ -500,9 +501,9 @@ fun MultiPaneReadingContainer(
                 is RightPaneSlot.Thread -> if (yieldThreadMovable) {
                     Box(Modifier.fillMaxSize())
                 } else {
-                    detailMovableFor(target.args.tid)(target.args, rootDetailChrome, padding) { hostViewModel.handleBack(paneLayout.layoutMode) }
+                    detailMovableFor(target.args.tid)(target.args, rootDetailChrome, padding) { hostViewModel.handleBack(paneLayout.layoutMode, isSidebarNav) }
                 }
-                is RightPaneSlot.SmsConversation -> currentSmsConversation(target.args, !paneLayout.hasDetailPane, { hostViewModel.handleBack(paneLayout.layoutMode) }, padding)
+                is RightPaneSlot.SmsConversation -> currentSmsConversation(target.args, !paneLayout.hasDetailPane, { hostViewModel.handleBack(paneLayout.layoutMode, isSidebarNav) }, padding)
                 RightPaneSlot.Settings -> currentSettingsDetail(padding)
                 is RightPaneSlot.MineSubList -> {
                     // 铰链双栏右栏副列表晋升至左栏时，退场槽即时让出 secondaryMovableFor 唯一持有权，避免同帧双占 SaveableStateProvider key（V-E3 F1）
@@ -720,8 +721,8 @@ fun MultiPaneReadingContainer(
 
     // 单栏（< 600dp、矮屏、铰链退单栏）与 2 栏图标轨单栏（600–679dp）
     if (isActiveDestination) SideEffect { onMiddlePaneWidthChanged(paneLayout.middlePaneWidthDp.dp) }
-    val currentSlotKey = singlePaneSlotKey(branchAppState, destination, branchSidebarEntry, paneLayout.isSidebar)
-    val currentSlotDepth = singlePaneSlotDepth(branchAppState, destination, branchSidebarEntry, paneLayout.isSidebar)
+    val currentSlotKey = singlePaneSlotKey(branchAppState, destination, branchSidebarEntry, isSidebarNav)
+    val currentSlotDepth = singlePaneSlotDepth(branchAppState, destination, branchSidebarEntry, isSidebarNav)
     val backPhase = singlePaneBackController.phase
     val backSnap = singlePaneBackController.snapshot
     val controllerHasValidSnap = backPhase != SinglePaneBackPhase.Idle &&
@@ -774,7 +775,7 @@ fun MultiPaneReadingContainer(
         if (isActiveDestination) singlePaneSlotTracker.update(paneLayout.layoutMode, currentSlotKey, currentSlotDepth, branchAppState) else singlePaneSlotTracker.clear()
         // U35：提交后组合原地不动、实时状态又回到这一页（如提交间隙重开同帖）时，这次提交已无退场可续接，立即收掉
         if (singlePaneBackController.pendingCommitVelocity != null &&
-            singlePaneSlotKey(hostViewModel.state.value, destination, branchSidebarEntry, paneLayout.isSidebar) == currentSlotKey
+            singlePaneSlotKey(hostViewModel.state.value, destination, branchSidebarEntry, isSidebarNav) == currentSlotKey
         ) singlePaneBackController.resetImmediate()
     }
 
@@ -801,7 +802,7 @@ fun MultiPaneReadingContainer(
             slotState.selectedThread == null &&
             slotState.selectedSmsConversation == null &&
             !(slotSidebar == ShellSidebarEntry.Settings && slotState.isSettingsDetailOpen) &&
-            !(destination == ShellDestination.Mine && slotState.activeMineSubPage != null)
+            !(destination == ShellDestination.Mine && !isSidebarNav && slotState.activeMineSubPage != null)
         // U35：根玻璃只挂在可交互层上（无论是否正在过渡），与这页静止时的挂载完全一致；二级页补非消费型 hit-test 拦截防止进入期顶页触摸穿透到底层 touchGuard
         val rootGlass = if (applyRootGlass && slotIsRoot && destination != ShellDestination.Forum) listGlassModifier else Modifier
         val hitTestBlocker = if (slotIsRoot) Modifier else Modifier.pointerInput(Unit) {}
@@ -819,7 +820,7 @@ fun MultiPaneReadingContainer(
                     destination == ShellDestination.Forum -> forumMovable(slotState.activeForumSource, forumChromeSpec, contentPadding)
                     destination == ShellDestination.Messages -> secondaryMovableFor(slotState.activeMessageEntry)(slotState.activeMessageEntry, false, null, contentPadding)
                     destination == ShellDestination.Search -> secondaryMovableFor(ShellSidebarEntry.Search)(ShellSidebarEntry.Search, false, null, contentPadding)
-                    paneLayout.isSidebar -> secondaryMovableFor(slotSidebar)(slotSidebar, false, null, contentPadding)
+                    isSidebarNav -> secondaryMovableFor(slotSidebar)(slotSidebar, false, null, contentPadding)
                     slotState.activeMineSubPage != null -> secondaryMovableFor(slotState.activeMineSubPage)(slotState.activeMineSubPage, true, onMineSubBack, contentPadding)
                     else -> saveableStateHolder.SaveableStateProvider("single:mine_menu") { currentMineMenu(contentPadding) }
                 }
@@ -857,7 +858,7 @@ fun MultiPaneReadingContainer(
         for (layer in activeLayers) {
             key(layer.slotKey) {
                 val latestLayerInteractive by rememberUpdatedState(layer.isInteractive)
-                val handleSingleBack = remember(hostViewModel, paneLayout.layoutMode) { { if (latestLayerInteractive) { hostViewModel.handleBack(paneLayout.layoutMode) } } }
+                val handleSingleBack = remember(hostViewModel, paneLayout.layoutMode, isSidebarNav) { { if (latestLayerInteractive) { hostViewModel.handleBack(paneLayout.layoutMode, isSidebarNav) } } }
                 val handleDrilldownBack = remember(hostViewModel, singlePaneBackController) {
                     {
                         if (latestLayerInteractive && hostViewModel.state.value.detailDrilldownStack.isNotEmpty()) {

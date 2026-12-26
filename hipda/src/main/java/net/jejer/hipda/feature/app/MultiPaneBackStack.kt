@@ -84,7 +84,11 @@ sealed interface MultiPaneBackAction {
 }
 
 /** 纯函数按五级优先级判定本次返回键动作。 */
-fun resolveMultiPaneBackAction(state: NextAppState, layoutMode: ShellPaneLayoutMode): MultiPaneBackAction {
+fun resolveMultiPaneBackAction(
+    state: NextAppState,
+    layoutMode: ShellPaneLayoutMode,
+    isSidebarNav: Boolean = layoutMode == ShellPaneLayoutMode.SidebarSinglePane,
+): MultiPaneBackAction {
     if (state.loginOverlayMode != null) return MultiPaneBackAction.CloseLoginOverlay
     if (state.isFullScreenReading) return MultiPaneBackAction.ExitFullScreen
     if (state.detailDrilldownStack.isNotEmpty()) return MultiPaneBackAction.PopDetailDrilldown
@@ -103,7 +107,7 @@ fun resolveMultiPaneBackAction(state: NextAppState, layoutMode: ShellPaneLayoutM
         -> {
             if (hasRootDetail) return MultiPaneBackAction.CloseDetailThread
             if (state.selectedSidebarEntry == ShellSidebarEntry.Settings && state.isSettingsDetailOpen) return MultiPaneBackAction.CloseSinglePaneSettingsDetail
-            if (layoutMode != ShellPaneLayoutMode.SidebarSinglePane && state.selectedDestination == ShellDestination.Mine && state.activeMineSubPage != null) {
+            if (!isSidebarNav && state.selectedDestination == ShellDestination.Mine && state.activeMineSubPage != null) {
                 return MultiPaneBackAction.CloseMineSubPageToMenu
             }
         }

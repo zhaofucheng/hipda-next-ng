@@ -232,7 +232,7 @@ class SidebarModeChromeTest {
             assertNoBottomPill()
             assertMenuButton48dpAndClick("展开侧栏")
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
-            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).performClick()
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify)).performClick()
             waitForIdle()
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
             assertEquals(ShellDestination.Messages, harness.hostViewModel.state.value.selectedDestination)
@@ -261,19 +261,9 @@ class SidebarModeChromeTest {
             assertEquals(ShellDestination.Mine, harness.hostViewModel.state.value.selectedDestination)
             assertEquals(ShellSidebarEntry.FavoritesAndAttention, harness.hostViewModel.state.value.activeMineSubPage)
 
-            // 二级页（收藏与关注）：显示返回按钮，不显示菜单按钮、无胶囊
+            // 侧边栏抽屉模式下「收藏与关注」属直达根页：无返回按钮、无胶囊，顶栏保留菜单按钮可直接开侧栏回论坛
             assertNoBottomPill()
-            onNodeWithContentDescription("返回").assertIsDisplayed()
-            onNodeWithContentDescription("展开侧栏").assertDoesNotExist()
-
-            // 返回到「我的」根页（MineMenuScreen）
-            onNodeWithContentDescription("返回").performClick()
-            waitForIdle()
-            assertEquals(ShellDestination.Mine, harness.hostViewModel.state.value.selectedDestination)
-            assertNull(harness.hostViewModel.state.value.activeMineSubPage)
-
-            // 4. 我的根页：无胶囊、菜单按钮 ≥ 48×48dp、可开侧栏并跳回论坛 Discovery
-            assertNoBottomPill()
+            onNodeWithContentDescription("返回").assertDoesNotExist()
             assertMenuButton48dpAndClick("展开侧栏")
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
             onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(2))).performClick()
@@ -296,7 +286,9 @@ class SidebarModeChromeTest {
             // 6. 短消息对话二级页：只有返回按钮，无菜单按钮
             onNodeWithContentDescription("展开侧栏").performClick()
             waitForIdle()
-            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).performClick()
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify)).performClick()
+            waitForIdle()
+            onNodeWithText("短消息").performClick()
             waitForIdle()
             onNodeWithText("peer_alice").performClick()
             waitForIdle()
