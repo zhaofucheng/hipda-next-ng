@@ -1387,7 +1387,7 @@ class MinePagesBehaviorTest {
     ) : SearchRepository {
         val requestedThreadPages = CopyOnWriteArrayList<Int>()
         override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
-        override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean) =
+        override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
             SearchResult.Success(1, false, SearchPage(null, 1, emptyList(), meta()))
         override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
             SearchResult.Success(1, false, SearchPage(null, 1, emptyList(), meta()))

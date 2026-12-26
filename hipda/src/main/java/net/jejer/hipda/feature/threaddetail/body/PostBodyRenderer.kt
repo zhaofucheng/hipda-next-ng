@@ -37,7 +37,10 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.LocalAttachmentDownloadHandler
 import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
+import net.jejer.hipda.feature.common.LocalSearchHighlightKeywords
 import net.jejer.hipda.feature.common.SafeLinkPolicy
+import net.jejer.hipda.feature.common.applySearchHighlight
+import net.jejer.hipda.feature.common.resolveSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.interact.QuoteBlock
 import net.jejer.hipda.feature.threaddetail.media.ExternalShareParser
 import net.jejer.hipda.feature.threaddetail.media.LocalFloorImageIndex
@@ -283,14 +286,20 @@ internal fun extractBlockVideoCards(spans: List<InlineSpan>): BlockVideoExtracti
 @Composable
 private fun PostTextBlockView(spans: List<InlineSpan>, onLinkClick: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
     val darkTheme = HiTheme.state.darkTheme
     val bodyStyle = HiTheme.typography.postBody
+    val highlightKeywords = LocalSearchHighlightKeywords.current
     val built = remember(spans, bodyStyle.fontSize, cs.background, cs.onSurface, cs.primary, cs.onSurfaceVariant, darkTheme, onLinkClick) {
         buildPostTextBlock(spans, bodyStyle.fontSize, cs.background, cs.onSurface, cs.primary, cs.onSurfaceVariant, darkTheme, onLinkClick)
     }
     if (built.annotatedString.isEmpty()) return
+    val displayAnnotated = remember(built.annotatedString, highlightKeywords, cs.primary, cs.primaryContainer, eInkMode) {
+        if (highlightKeywords.isEmpty()) built.annotatedString
+        else applySearchHighlight(built.annotatedString, highlightKeywords, resolveSearchHighlightStyle(cs, eInkMode))
+    }
     val inlineContent = remember(built.inlineSpecs, bodyStyle.fontSize) { buildInlineTextContentMap(built.inlineSpecs, bodyStyle.fontSize) }
-    Text(text = built.annotatedString, inlineContent = inlineContent, style = bodyStyle, color = cs.onSurface, modifier = Modifier.fillMaxWidth())
+    Text(text = displayAnnotated, inlineContent = inlineContent, style = bodyStyle, color = cs.onSurface, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable

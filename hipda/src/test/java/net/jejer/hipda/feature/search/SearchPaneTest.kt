@@ -72,10 +72,11 @@ class SearchPaneTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("搜索标题、正文或作者").assertIsDisplayed()
-        composeRule.onNodeWithText("版块").assertIsDisplayed()
+        composeRule.onNodeWithText("搜标题、正文，或粘贴帖子链接").assertIsDisplayed()
+        composeRule.onNodeWithText("全部版块").assertIsDisplayed()
         composeRule.onNodeWithText("标题").assertIsDisplayed()
-        composeRule.onNodeWithText("作者").assertIsDisplayed()
+        composeRule.onNodeWithText("全文").assertIsDisplayed()
+        composeRule.onNodeWithText("筛选").assertIsDisplayed()
         composeRule.onNodeWithText("最近搜索").assertDoesNotExist()
         composeRule.onNodeWithText("没有找到相关内容").assertDoesNotExist()
         composeRule.assertGlassSurfaceCountAtMost(0)
@@ -175,10 +176,12 @@ class SearchPaneTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf("咖啡", "苹果", "香蕉"), harness.historyFlow.value)
-        val yCoffee = composeRule.onNodeWithText("咖啡").fetchSemanticsNode().positionInRoot.y
-        val yApple = composeRule.onNodeWithText("苹果").fetchSemanticsNode().positionInRoot.y
-        val yBanana = composeRule.onNodeWithText("香蕉").fetchSemanticsNode().positionInRoot.y
-        assertTrue("重搜提升后的“咖啡”撤销后必须回到第 1 位（coffee=$yCoffee, apple=$yApple, banana=$yBanana）", yCoffee < yApple && yApple < yBanana)
+        val pCoffee = composeRule.onNodeWithText("咖啡").fetchSemanticsNode().positionInRoot
+        val pApple = composeRule.onNodeWithText("苹果").fetchSemanticsNode().positionInRoot
+        val pBanana = composeRule.onNodeWithText("香蕉").fetchSemanticsNode().positionInRoot
+        val coffeeBeforeApple = pCoffee.y < pApple.y || (pCoffee.y == pApple.y && pCoffee.x < pApple.x)
+        val appleBeforeBanana = pApple.y < pBanana.y || (pApple.y == pBanana.y && pApple.x < pBanana.x)
+        assertTrue("重搜提升后的“咖啡”撤销后必须回到第 1 位（coffee=$pCoffee, apple=$pApple, banana=$pBanana）", coffeeBeforeApple && appleBeforeBanana)
     }
 
     @Test
@@ -229,9 +232,9 @@ class SearchPaneTest {
             composeRule.waitForIdle()
 
             assertEquals(listOf("咖啡", "香蕉"), harness.historyFlow.value)
-            val yCoffee = composeRule.onNodeWithText("咖啡").fetchSemanticsNode().positionInRoot.y
-            val yBanana = composeRule.onNodeWithText("香蕉").fetchSemanticsNode().positionInRoot.y
-            assertTrue("重排后撤销首位“咖啡”必须回到第 1 位（coffee=$yCoffee, banana=$yBanana）", yCoffee < yBanana)
+            val pCoffee = composeRule.onNodeWithText("咖啡").fetchSemanticsNode().positionInRoot
+            val pBanana = composeRule.onNodeWithText("香蕉").fetchSemanticsNode().positionInRoot
+            assertTrue("重排后撤销首位“咖啡”必须回到第 1 位（coffee=$pCoffee, banana=$pBanana）", pCoffee.y < pBanana.y || (pCoffee.y == pBanana.y && pCoffee.x < pBanana.x))
         } finally {
             collectJob.cancel()
         }
@@ -307,7 +310,7 @@ class SearchPaneTest {
         // 关闭自动时钟，展开筛选面板并在半途打断收起，验证下方列表锚点位置连续无跳变
         composeRule.mainClock.autoAdvance = false
         val yBefore = composeRule.onNodeWithText("最近搜索").fetchSemanticsNode().positionInRoot.y
-        composeRule.onNodeWithText("版块").performClick()
+        composeRule.onNodeWithText("全部版块").performClick()
         val ys = mutableListOf(yBefore)
         repeat(4) {
             composeRule.mainClock.advanceTimeByFrame()
@@ -315,8 +318,8 @@ class SearchPaneTest {
         }
         assertTrue("展开中途列表应向下让位，实测：$ys", ys.last() > yBefore + 1f)
 
-        // 中途打断：再次点击“版块”立即反向收起
-        composeRule.onNodeWithText("版块").performClick()
+        // 中途打断：再次点击“全部版块”立即反向收起
+        composeRule.onAllNodesWithText("全部版块")[0].performClick()
         repeat(20) {
             composeRule.mainClock.advanceTimeByFrame()
             ys += composeRule.onNodeWithText("最近搜索").fetchSemanticsNode().positionInRoot.y
@@ -327,7 +330,7 @@ class SearchPaneTest {
         val maxSingleFrameJumpPx = ys.zipWithNext { a, b -> kotlin.math.abs(b - a) }.maxOrNull() ?: 0f
         val maxAllowedPx = with(composeRule.density) { 48.dp.toPx() }
         assertTrue("打断展开/收起时相邻帧位移应连续，实测 maxJump=$maxSingleFrameJumpPx px", maxSingleFrameJumpPx <= maxAllowedPx)
-        composeRule.onNodeWithText("全部").assertDoesNotExist()
+        composeRule.onNodeWithText("Discovery").assertDoesNotExist()
     }
 
     @Test
@@ -338,20 +341,19 @@ class SearchPaneTest {
 
         mainClock.autoAdvance = false
         val yInitial = onNodeWithText("最近搜索").fetchSemanticsNode().positionInRoot.y
-        onNodeWithText("版块").performClick()
+        onNodeWithText("全部版块").performClick()
         mainClock.advanceTimeByFrame() // 触发重组与 0ms 过渡启动
         mainClock.advanceTimeByFrame() // 0ms 过渡立即到位，零中间帧
-        onNodeWithText("全部").assertIsDisplayed()
         onNodeWithText("Discovery").assertIsDisplayed()
         val yExpanded = onNodeWithText("最近搜索").fetchSemanticsNode().positionInRoot.y
         assertTrue("展开后列表应让位", yExpanded > yInitial + 1f)
         mainClock.advanceTimeByFrame()
         assertEquals("减动效下应无残留中间帧", yExpanded, onNodeWithText("最近搜索").fetchSemanticsNode().positionInRoot.y, 0.5f)
 
-        onNodeWithText("版块").performClick()
+        onAllNodesWithText("全部版块")[0].performClick()
         mainClock.advanceTimeByFrame()
         mainClock.advanceTimeByFrame()
-        onNodeWithText("全部").assertDoesNotExist()
+        onNodeWithText("Discovery").assertDoesNotExist()
         assertEquals("减动效收起应立即复位", yInitial, onNodeWithText("最近搜索").fetchSemanticsNode().positionInRoot.y, 0.5f)
         mainClock.autoAdvance = true
     }
@@ -367,16 +369,22 @@ class SearchPaneTest {
         composeRule.setContent { SearchTestHost(harness.viewModel) }
         composeRule.waitForIdle()
 
-        // 1. 无筛选提交 0 条结果：显示“没有找到相关内容”，不显示“清除筛选”
-        composeRule.onNodeWithText("搜索标题、正文或作者").performTextInput("不存在的关键词")
+        // 1. 标题模式 0 条结果：显示“没有找到相关内容” + 一键“改搜全文”
+        composeRule.onNodeWithText("搜标题、正文，或粘贴帖子链接").performTextInput("不存在的关键词")
         composeRule.onNodeWithText("不存在的关键词").performImeAction()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("没有找到相关内容").assertIsDisplayed()
+        composeRule.onNodeWithText("改搜全文").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // 切到全文模式后若仍 0 条且无筛选，不显示“清除筛选”
+        assertEquals(true, harness.lastFullText)
+        composeRule.onNodeWithText("没有找到相关内容").assertIsDisplayed()
         composeRule.onNodeWithText("清除筛选").assertDoesNotExist()
 
         // 2. 开启版块筛选（Discovery）后仍 0 条：显示“没有找到相关内容” + “清除筛选”
-        composeRule.onNodeWithText("版块").performClick()
+        composeRule.onNodeWithText("全部版块").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Discovery").performClick()
         composeRule.waitForIdle()
@@ -400,7 +408,7 @@ class SearchPaneTest {
 
         composeRule.onNodeWithText("恢复后的搜索结果").assertIsDisplayed()
         assertEquals(null, harness.lastForumId)
-        assertEquals(false, harness.lastFullText)
+        assertEquals(true, harness.lastFullText)
     }
 
     @Test
@@ -425,19 +433,19 @@ class SearchPaneTest {
         // 合法站内帖子链接
         inputNode.performTextReplacement("https://www.4d4y.com/forum/viewthread.php?tid=3478055")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("打开这个链接").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("直达帖子 #3478055").assertIsDisplayed().performClick()
         assertEquals(listOf(ThreadNavArgs(tid = "3478055")), openedThreads)
 
         // 合法站内版块链接
         inputNode.performTextReplacement("http://www.hi-pda.com/forum/forumdisplay.php?fid=2")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("打开这个链接").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("直达版块 #2").assertIsDisplayed().performClick()
         assertEquals(listOf(2), openedForums)
 
         // 合法站内用户链接
         inputNode.performTextReplacement("https://www.4d4y.com/forum/space.php?uid=10000")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("打开这个链接").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("查看用户主页 #10000").assertIsDisplayed().performClick()
         assertEquals(listOf("10000" to ""), openedUsers)
 
         // 危险 scheme（含携带 4d4y.com 路径载荷）、大小写/控制字符变体与站外同路径域名一律不显示“打开这个链接”
@@ -464,7 +472,10 @@ class SearchPaneTest {
         for (bad in dangerousInputs) {
             inputNode.performTextReplacement(bad)
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("打开这个链接").assertDoesNotExist()
+            composeRule.onNodeWithText("直达帖子", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("直达版块", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("查看用户主页", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("直达指定楼层", substring = true).assertDoesNotExist()
         }
         assertEquals(1, openedThreads.size)
         assertEquals(1, openedForums.size)
@@ -508,7 +519,7 @@ class SearchPaneTest {
         composeRule.onNodeWithText("没有更多了").assertIsDisplayed()
         composeRule.onNodeWithText("第二页匹配主题").assertIsDisplayed().performClick()
         assertEquals("sid-page", harness.lastSearchId)
-        assertEquals(listOf(ThreadNavArgs("5002", "第二页匹配主题", 0, "Discovery", "bob", "88002")), opened)
+        assertEquals(listOf(ThreadNavArgs("5002", "第二页匹配主题", 0, "Discovery", "bob", "88002", highlightQuery = "折叠屏")), opened)
     }
 
     @Test
@@ -548,7 +559,7 @@ class SearchPaneTest {
         composeRule.setContent { SearchTestHost(harness.viewModel) }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("作者").performClick()
+        composeRule.onNodeWithText("筛选").performClick()
         val author = composeRule.onNode(hasSetTextAction() and hasContentDescription("作者"))
         author.performTextInput("linus_cn")
         val submit = composeRule.onNodeWithContentDescription("搜索")
@@ -560,7 +571,7 @@ class SearchPaneTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("没有找到相关内容").assertIsDisplayed()
 
-        composeRule.onNodeWithText("作者 · linus_cn").performClick()
+        composeRule.onNodeWithText("筛选 · 1").performClick()
         composeRule.onNodeWithContentDescription("清除").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("没有找到相关内容").assertDoesNotExist()
@@ -601,28 +612,87 @@ class SearchPaneTest {
         assertEquals(true, opened.last().openLastPage)
         assertEquals("6001", opened.last().tid)
 
-        // 先滚至第 14 条，点筛选胶囊「版块」不得触发滚顶
+        // 先滚至第 14 条，点筛选胶囊「全部版块」不得触发滚顶
         val lazyState = requireNotNull(listState)
         composeRule.runOnIdle { lazyState.requestScrollToItem(14, 20) }
         composeRule.waitForIdle()
         assertTrue(lazyState.firstVisibleItemIndex >= 14)
 
-        composeRule.onNodeWithText("版块").performClick()
+        composeRule.onNodeWithText("全部版块").performClick()
         composeRule.waitForIdle()
         assertTrue("点击筛选胶囊不得误触发滚顶", lazyState.firstVisibleItemIndex >= 14)
         // 收起筛选面板
-        composeRule.onNodeWithText("版块").performClick()
+        composeRule.onAllNodesWithText("全部版块")[0].performClick()
         composeRule.waitForIdle()
 
-        // 点击顶栏筛选行右侧空白区域（非输入框/非芯片）滚回顶部 (0, 0)
-        val authorChipBounds = composeRule.onNodeWithText("作者").fetchSemanticsNode().boundsInRoot
-        val rootWidthPx = composeRule.onRoot().fetchSemanticsNode().size.width.toFloat()
+        // 点击顶栏筛选行中间空白区域（全部版块与筛选芯片之间，非输入框/非芯片）滚回顶部 (0, 0)
+        val filterChipBounds = composeRule.onNodeWithText("筛选").fetchSemanticsNode().boundsInRoot
         composeRule.onRoot().performTouchInput {
-            click(androidx.compose.ui.geometry.Offset(rootWidthPx - 16f, authorChipBounds.center.y))
+            click(androidx.compose.ui.geometry.Offset((filterChipBounds.left - 16f).coerceAtLeast(1f), filterChipBounds.center.y))
         }
         composeRule.waitForIdle()
         assertEquals("点搜索顶栏非输入框空白区应滚回首项", 0, lazyState.firstVisibleItemIndex)
         assertEquals(0, lazyState.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun fullTextMode_hidesUnsupportedFiltersShowsSummaryAndOpensThreadWithBlankTidAndHighlight() {
+        val harness = SearchTestHarness(initialHistory = emptyList())
+        harness.nextSearchResult = SearchResult.Success(
+            page = 1,
+            fullText = true,
+            searchPage = SearchPage(
+                searchId = null,
+                maxPage = 20,
+                items = listOf(
+                    SearchItem(
+                        tid = null,
+                        pid = "75067271",
+                        title = "264803一个悲伤的故事",
+                        snippet = "「引用」满电恢复到 372，iPhone 3gs ~",
+                        author = "多舊魚",
+                        authorUid = "715673",
+                        avatarUrl = null,
+                        time = "2026-12-26 08:04",
+                        forumName = "Discovery",
+                        fid = 2,
+                        replyCount = 217,
+                        viewCount = 13026,
+                    ),
+                ),
+                meta = emptyMeta(),
+                totalCount = 15991,
+                isTruncatedTo1000 = true,
+            ),
+        )
+        val opened = mutableListOf<ThreadNavArgs>()
+        composeRule.setContent {
+            SearchTestHost(harness.viewModel, onOpenThread = opened::add)
+        }
+        composeRule.waitForIdle()
+
+        // 切到全文模式后，筛选卡片内不得显示服务端忽略的「排序」和「仅看精华」
+        composeRule.onNodeWithText("全文").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("筛选").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("时间").assertIsDisplayed()
+        composeRule.onNodeWithText("排序").assertDoesNotExist()
+        composeRule.onNodeWithText("仅看精华").assertDoesNotExist()
+        composeRule.onNodeWithText("筛选").performClick()
+        composeRule.waitForIdle()
+
+        val inputNode = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
+        inputNode.performTextInput("iphone")
+        inputNode.performImeAction()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("找到 15,991 条发言 · 按最新发帖倒序 · 仅展示前 1,000 条").assertIsDisplayed()
+        composeRule.onNodeWithText("264803一个悲伤的故事").performClick()
+        assertEquals(1, opened.size)
+        assertEquals("", opened[0].tid)
+        assertEquals("75067271", opened[0].targetPid)
+        assertEquals("iphone", opened[0].highlightQuery)
     }
 
     @androidx.compose.runtime.Composable
@@ -667,7 +737,7 @@ class SearchPaneTest {
 
         private val searchRepo = object : SearchRepository {
             override val searchHistory: Flow<List<String>> = historyFlow
-            override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean): SearchResult {
+            override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean): SearchResult {
                 requestedPages += page
                 lastForumId = forumId
                 lastFullText = fullText

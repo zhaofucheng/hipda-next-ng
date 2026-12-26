@@ -1209,7 +1209,7 @@ class ForumListBehaviorTest {
 
         private val searchRepo = object : SearchRepository {
             override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
-            override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean) =
+            override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
                 getNewPosts(page, searchId, priority)
             override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
                 SearchResult.Success(page, false, SearchPage("sid-1", 1, emptyList(), emptyMeta()))

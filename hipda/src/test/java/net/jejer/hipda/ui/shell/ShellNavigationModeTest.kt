@@ -171,6 +171,14 @@ class ShellNavigationModeTest {
     }
 
     @Test
+    fun resolveDefaultMessageEntry_matchesUnifiedLandingRule() {
+        assertEquals(ShellSidebarEntry.Notify, resolveDefaultMessageEntry(notifyUnreadCount = 0, smsUnreadCount = 0))
+        assertEquals(ShellSidebarEntry.Sms, resolveDefaultMessageEntry(notifyUnreadCount = 0, smsUnreadCount = 2))
+        assertEquals(ShellSidebarEntry.Notify, resolveDefaultMessageEntry(notifyUnreadCount = 3, smsUnreadCount = 0))
+        assertEquals(ShellSidebarEntry.Notify, resolveDefaultMessageEntry(notifyUnreadCount = 3, smsUnreadCount = 2))
+    }
+
+    @Test
     fun calculateShellPaneLayout_verticalHingeTwoPaneAndFallbackRules() {
         // 749dp 铰链双栏（居中 0dp 折痕：374.5 | 374.5 → leftW=375 ≥ 280, rightW=374 ≥ 360）
         val fold8Hinge = calculateShellPaneLayout(
@@ -336,9 +344,9 @@ class ShellNavigationModeTest {
     @Test
     fun forumMetadata_hasAll21UniqueBuiltInForumsAndHandlesCollisionAndUnknownFallback() {
         val builtIns = ForumMetadataRegistry.BuiltInForums
-        assertEquals("应包含全部 21 个内置版块", 21, builtIns.size)
-        assertEquals("21 个内置版块 fid 应唯一", 21, builtIns.map { it.fid }.distinct().size)
-        assertEquals("21 个内置版块矢量图标应互不撞车", 21, builtIns.mapNotNull { it.icon }.distinct().size)
+        assertEquals("应包含全部 22 个内置版块", 22, builtIns.size)
+        assertEquals("22 个内置版块 fid 应唯一", 22, builtIns.map { it.fid }.distinct().size)
+        assertEquals("22 个内置版块矢量图标应互不撞车", 22, builtIns.mapNotNull { it.icon }.distinct().size)
 
         // 21 个内置版块一起关注时全部走居中纯矢量图标（无下方字母/文字）
         val allDisplays = resolveCollapsedForumDisplays(builtIns)

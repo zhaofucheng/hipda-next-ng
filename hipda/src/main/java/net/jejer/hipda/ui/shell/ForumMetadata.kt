@@ -118,6 +118,7 @@ object ForumMetadataRegistry {
         ForumMetadata(fid = 51, fullName = "La Femme", shortLabel = "LF", icon = Icons.Rounded.Face),
         ForumMetadata(fid = 65, fullName = "改版建议", shortLabel = "议", icon = Icons.Rounded.ThumbUp),
         ForumMetadata(fid = 64, fullName = "只讨论2.0", shortLabel = "讨", icon = ForumVectorIcons.ChatBubble),
+        ForumMetadata(fid = 70, fullName = "俄乌战争", shortLabel = "乌", icon = ForumVectorIcons.Globe),
     )
 
     private val byFid: Map<Int, ForumMetadata> = BuiltInForums.associateBy { it.fid }
@@ -166,6 +167,13 @@ internal object ForumVectorIcons {
                 pathBuilder = draw,
             )
         }.build()
+
+    val Globe: ImageVector = stroked("Globe") {
+        moveTo(12f, 3f); arcToRelative(9f, 9f, 0f, true, true, 0f, 18f); arcToRelative(9f, 9f, 0f, true, true, 0f, -18f)
+        moveTo(3f, 12f); horizontalLineTo(21f)
+        moveTo(12f, 3f); curveTo(15f, 7f, 15f, 17f, 12f, 21f)
+        moveTo(12f, 3f); curveTo(9f, 7f, 9f, 17f, 12f, 21f)
+    }
 
     val Compass: ImageVector = stroked("Compass") {
         moveTo(12f, 3f)

@@ -15,6 +15,23 @@ import net.jejer.hipda.parser.simplelist.MyReplyItem
 import net.jejer.hipda.parser.simplelist.MyThreadItem
 import net.jejer.hipda.parser.simplelist.MyThreadsPage
 
+/** Sort order supported by Discuz! title search (`orderby`). */
+enum class SearchSortOrder(val paramValue: String) {
+    LAST_POST("lastpost"),
+    DATELINE("dateline"),
+    REPLIES("replies"),
+    VIEWS("views"),
+}
+
+/** Time window supported by Discuz! search (`srchfrom`). */
+enum class SearchTimeRange(val seconds: Int) {
+    ALL(0),
+    WEEK_1(604_800),
+    MONTH_1(2_592_000),
+    MONTH_6(15_552_000),
+    YEAR_1(31_536_000),
+}
+
 /**
  * Captures the removed query and its original list position so Snackbar Undo can restore it in place.
  */

@@ -217,18 +217,25 @@ fun ShellSidebarEntry.toShellDestination(): ShellDestination = when (this) {
  *
  * - 处于 [ShellDestination.Mine] 总菜单未进子页时，优先恢复本次会话最近访问的“我的”子项，未访问过默认 [ShellSidebarEntry.FavoritesAndAttention]。
  */
+/** 统一消息落页规则：无未读或有未读提醒（含两者皆未读）默认进提醒，仅有未读短消息时进短消息。 */
+fun resolveDefaultMessageEntry(
+    notifyUnreadCount: Int,
+    smsUnreadCount: Int,
+): ShellSidebarEntry =
+    if (smsUnreadCount > 0 && notifyUnreadCount == 0) ShellSidebarEntry.Sms else ShellSidebarEntry.Notify
+
 fun mapDestinationToSidebarEntry(
     destination: ShellDestination,
     activeForumFid: Int? = null,
-    activeMessageEntry: ShellSidebarEntry = ShellSidebarEntry.Sms,
+    activeMessageEntry: ShellSidebarEntry = ShellSidebarEntry.Notify,
     activeMineSubPage: ShellSidebarEntry? = null,
     lastVisitedMineEntry: ShellSidebarEntry? = null,
 ): ShellSidebarEntry = when (destination) {
     ShellDestination.Forum -> activeForumFid?.let(ShellSidebarEntry::Forum) ?: ShellSidebarEntry.TodayNew
-    ShellDestination.Messages -> if (activeMessageEntry == ShellSidebarEntry.Notify) {
-        ShellSidebarEntry.Notify
-    } else {
+    ShellDestination.Messages -> if (activeMessageEntry == ShellSidebarEntry.Sms) {
         ShellSidebarEntry.Sms
+    } else {
+        ShellSidebarEntry.Notify
     }
     ShellDestination.Search -> ShellSidebarEntry.Search
     ShellDestination.Mine -> {

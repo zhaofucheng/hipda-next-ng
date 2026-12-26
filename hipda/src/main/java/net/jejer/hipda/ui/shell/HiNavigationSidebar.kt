@@ -50,7 +50,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
@@ -59,7 +58,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -675,28 +673,28 @@ private fun SidebarColumnBody(
                     onClick = { onSelectEntry(ShellSidebarEntry.TodayNew) },
                 )
             }
-            item(key = "sms") {
+            item(key = "history") {
                 SidebarNavigationRow(
-                    label = stringResource(R.string.shell_sidebar_sms),
-                    selectedIcon = Icons.Rounded.Email,
-                    unselectedIcon = Icons.Outlined.Email,
-                    selected = state.selectedEntry == ShellSidebarEntry.Sms,
+                    label = stringResource(R.string.shell_sidebar_history),
+                    selectedIcon = SidebarHistoryVectorIcon,
+                    unselectedIcon = SidebarHistoryVectorIcon,
+                    selected = state.selectedEntry == ShellSidebarEntry.History,
                     expanded = expanded,
-                    unreadCount = state.unreadSmsCount,
-                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms),
-                    onClick = { onSelectEntry(ShellSidebarEntry.Sms) },
+                    unreadCount = 0,
+                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.History),
+                    onClick = { onSelectEntry(ShellSidebarEntry.History) },
                 )
             }
-            item(key = "notify") {
+            item(key = "messages") {
                 SidebarNavigationRow(
-                    label = stringResource(R.string.shell_sidebar_notify),
+                    label = stringResource(R.string.shell_nav_messages),
                     selectedIcon = Icons.Rounded.Notifications,
                     unselectedIcon = Icons.Outlined.Notifications,
-                    selected = state.selectedEntry == ShellSidebarEntry.Notify,
+                    selected = state.selectedEntry == ShellSidebarEntry.Notify || state.selectedEntry == ShellSidebarEntry.Sms,
                     expanded = expanded,
-                    unreadCount = state.unreadNotifyCount,
+                    unreadCount = state.unreadNotifyCount + state.unreadSmsCount,
                     tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify),
-                    onClick = { onSelectEntry(ShellSidebarEntry.Notify) },
+                    onClick = { onSelectEntry(resolveDefaultMessageEntry(state.unreadNotifyCount, state.unreadSmsCount)) },
                 )
             }
             item(key = "mine_group") {
@@ -1442,7 +1440,9 @@ private fun SidebarMineGroupItem(
 ) {
     val cs = MaterialTheme.colorScheme
     val mineLabel = stringResource(R.string.shell_sidebar_mine)
-    val childSelected = selectedEntry.isMineGroupChild
+    val childSelected = selectedEntry == ShellSidebarEntry.FavoritesAndAttention ||
+        selectedEntry == ShellSidebarEntry.MyThreads ||
+        selectedEntry == ShellSidebarEntry.MyReplies
 
     if (!expanded) {
         SidebarCollapsedSlot(
@@ -1516,7 +1516,6 @@ private fun SidebarMineGroupItem(
                     Triple(ShellSidebarEntry.FavoritesAndAttention, R.string.shell_sidebar_favorites_and_attention, Icons.Rounded.Favorite to Icons.Outlined.FavoriteBorder),
                     Triple(ShellSidebarEntry.MyThreads, R.string.shell_sidebar_my_threads, Icons.AutoMirrored.Rounded.List to Icons.AutoMirrored.Rounded.List),
                     Triple(ShellSidebarEntry.MyReplies, R.string.shell_sidebar_my_replies, Icons.AutoMirrored.Rounded.Send to Icons.AutoMirrored.Rounded.Send),
-                    Triple(ShellSidebarEntry.History, R.string.shell_sidebar_history, SidebarHistoryVectorIcon to SidebarHistoryVectorIcon),
                 )
                 children.forEach { (entry, labelRes, icons) ->
                     SidebarNavigationRow(

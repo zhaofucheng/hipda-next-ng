@@ -350,7 +350,7 @@ internal class OfflineSearchRepository : SearchRepository {
     val newPostsCalls = AtomicInteger(0)
     override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
     override suspend fun search(
-        query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean,
+        query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
     ): SearchResult = getNewPosts(page, searchId, priority)
 
     override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult {

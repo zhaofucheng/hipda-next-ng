@@ -14,6 +14,12 @@ data class SearchItem(
     val forumName: String?,
     val titleColor: String? = null,
     val isTitleBold: Boolean = false,
+    val fid: Int? = null,
+    val replyCount: Int? = null,
+    val viewCount: Int? = null,
+    val lastPostTime: String? = null,
+    val hasImage: Boolean = false,
+    val hasAttachment: Boolean = false,
 )
 
 data class SearchPage(
@@ -21,4 +27,6 @@ data class SearchPage(
     val maxPage: Int,
     val items: List<SearchItem>,
     val meta: DiscuzPageMeta,
+    val totalCount: Int? = null,
+    val isTruncatedTo1000: Boolean = false,
 )

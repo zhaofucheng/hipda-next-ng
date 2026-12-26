@@ -1025,10 +1025,12 @@ fun ThreadDetailPane(
                     DetailBodySlot.CONTENT -> {
                         SideEffect { anchorController.syncBeforeMeasure(uiState, resolvedTitle, listState, viewModel::consumePendingScroll) }
                         val threadImageGallery = remember(uiState.floors) { extractThreadGalleryItems(uiState.floors) }
+                        val highlightKeywords = remember(args.highlightQuery) { parseSearchHighlightKeywords(args.highlightQuery) }
                         CompositionLocalProvider(
                             LocalAboveViewportHeightCompensationAuthority provides scrollCompensationAuthority,
                             LocalThreadImageGallery provides threadImageGallery,
                             LocalActiveInlineVideoController provides inlineVideoController,
+                            LocalSearchHighlightKeywords provides highlightKeywords,
                         ) {
                             LazyColumn(
                                 state = listState,

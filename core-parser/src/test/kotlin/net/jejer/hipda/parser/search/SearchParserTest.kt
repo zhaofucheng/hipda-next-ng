@@ -280,6 +280,72 @@ class SearchParserTest {
         assertFalse(fullPage.items[1].isTitleBold)
     }
 
+    @Test
+    fun parseTitleAndFullTextSearch_parsesMetadataSummaryAndCleansBbcodeSnippet() {
+        val titleHtml = """
+            <html><body>
+              <div class="searchlist threadlist datatable">
+                <h1>结果: 找到 “ iphone ” 相关主题 25992 个,仅显示前1000条记录,耗时 0.012 秒</h1>
+              </div>
+              <table>
+                <tbody><tr>
+                  <th class="subject">
+                    <a href="viewthread.php?tid=3480196&amp;highlight=">出个<em style="color:red;">iphone</em> se3</a>
+                    <img src="https://img02.4d4y.com/forum/images/attachicons/image_s.gif" alt="图片附件" class="attach" />
+                  </th>
+                  <td class="forum"><a href="forumdisplay.php?fid=6">Buy &amp; Sell 交易服务区</a></td>
+                  <td class="author"><cite><a href="space.php?uid=7836">游泳的鱼</a></cite><em>2026-12-10</em></td>
+                  <td class="nums"><strong>27</strong> / <em>5696</em></td>
+                  <td class="lastpost"><cite><a href="space.php?username=AutoZero">AutoZero</a></cite><em><a href="redirect.php?tid=3480196">2026-12-23 13:25</a></em></td>
+                </tr></tbody>
+              </table>
+            </body></html>
+        """.trimIndent()
+        val titlePage = SearchParser.parseTitleSearch(titleHtml)
+        assertEquals(25992, titlePage.totalCount)
+        assertTrue(titlePage.isTruncatedTo1000)
+        val item = titlePage.items.single()
+        assertEquals(6, item.fid)
+        assertEquals(27, item.replyCount)
+        assertEquals(5696, item.viewCount)
+        assertEquals("2026-12-23 13:25", item.lastPostTime)
+        assertTrue(item.hasImage)
+        assertFalse(item.hasAttachment)
+
+        val fullTextHtml = """
+            <html><body>
+              <div class="searchlist"><h1>结果: 找到 “ iphone ” 相关主题 340724 个,仅显示前1000条记录,耗时 秒</h1></div>
+              <table class="datatable">
+                <tr><td>
+                  <div class="sp_title"><span>标题: </span><a href="gotopost.php?pid=75067271" target="_blank">RE:264803一个悲伤的故事</a></div>
+                  <div class="sp_content">[quote]满电恢复到 372，维修过可以超充。	<em style="color:red;">iPhone</em> 3gs ~
+[size=2][color=#999999]chenpei 发表于 2026-12-25 23:07[/color] [url=https://www.4d4y.com/forum/redirect.php?goto=findpost&amp;pid=75067111&amp;ptid=3467764][img]https://www.4d4y.com/forum/images/common/back.gif[/img][/url][/size ... </div>
+                  <div class="sp_theard">
+                    <span class="sp_w200">版块: <a href="forumdisplay.php?fid=2">Discovery</a></span>
+                    <span>作者: <a href="space.php?uid=715673">多舊魚</a></span>
+                    <span>查看: 13026</span>
+                    <span>回复: 217</span>
+                    <span class="sp_w200">最后发表: 2026-12-26 08:04</span>
+                  </div>
+                </td></tr>
+              </table>
+            </body></html>
+        """.trimIndent()
+        val ftPage = SearchParser.parseFullTextSearch(fullTextHtml)
+        assertEquals(340724, ftPage.totalCount)
+        assertTrue(ftPage.isTruncatedTo1000)
+        val ftItem = ftPage.items.single()
+        assertEquals("264803一个悲伤的故事", ftItem.title)
+        assertEquals(2, ftItem.fid)
+        assertEquals(13026, ftItem.viewCount)
+        assertEquals(217, ftItem.replyCount)
+        assertEquals("「引用」满电恢复到 372，维修过可以超充。 iPhone 3gs ~ ...", ftItem.snippet)
+        assertFalse(ftItem.snippet.orEmpty().contains("[quote"))
+        assertFalse(ftItem.snippet.orEmpty().contains("[size"))
+        assertFalse(ftItem.snippet.orEmpty().contains("[url"))
+        assertFalse(ftItem.snippet.orEmpty().contains("[img"))
+    }
+
     companion object {
         private const val SAMPLE_SEARCH_RESULT = "search/search_result.html"
     }

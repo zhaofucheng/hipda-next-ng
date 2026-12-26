@@ -60,7 +60,7 @@ class SearchScreenshotTest {
         themeMode = HiThemeMode.LIGHT,
         uiState = SearchUiState(
             selectedForumId = 2,
-            expandedFilterSection = SearchFilterSection.Forum,
+            expandedPanel = SearchFilterPanel.Forum,
             recentHistory = listOf("Galaxy Z Fold8", "手冲咖啡", "降噪耳机"),
         ),
     )
@@ -72,7 +72,7 @@ class SearchScreenshotTest {
         themeMode = HiThemeMode.DARK,
         uiState = SearchUiState(
             fullText = true,
-            expandedFilterSection = SearchFilterSection.Scope,
+            expandedPanel = null,
             recentHistory = listOf("Galaxy Z Fold8", "手冲咖啡"),
         ),
     )
@@ -84,7 +84,7 @@ class SearchScreenshotTest {
         themeMode = HiThemeMode.LIGHT,
         uiState = SearchUiState(
             author = "linus_cn",
-            expandedFilterSection = SearchFilterSection.Author,
+            expandedPanel = SearchFilterPanel.Filter,
             recentHistory = listOf("三栏布局", "电子书", "自驾路线"),
         ),
     )

@@ -896,6 +896,7 @@ internal fun detailSaveableKey(tid: String): String = "detail:$tid"
 
 internal fun sidebarSaveableKey(entry: ShellSidebarEntry): String = when (entry) {
     is ShellSidebarEntry.Forum -> "sidebar:forum_${entry.fid}"
+    ShellSidebarEntry.Notify, ShellSidebarEntry.Sms -> "sidebar:Messages"
     else -> "sidebar:${entry::class.simpleName}"
 }
 

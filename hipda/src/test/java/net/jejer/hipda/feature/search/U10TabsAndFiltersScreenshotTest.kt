@@ -233,7 +233,7 @@ class U10TabsAndFiltersScreenshotTest {
                 SearchScreenContent(
                     uiState = SearchUiState(
                         selectedForumId = 2,
-                        expandedFilterSection = SearchFilterSection.Forum,
+                        expandedPanel = SearchFilterPanel.Forum,
                         recentHistory = listOf("Galaxy Z Fold8 三栏", "富士直出配色", "机械键盘消音棉"),
                     ),
                 )
@@ -308,7 +308,7 @@ class U10TabsAndFiltersScreenshotTest {
         val emptyMeta = DiscuzPageMeta(DiscuzSessionInfo(true, "10000", "HiUser"), "fh", null, PromptCounts(0, 0))
         val searchRepo = object : SearchRepository {
             override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
-            override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean) =
+            override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
                 SearchResult.Success(1, fullText, SearchPage("sid", 1, emptyList(), emptyMeta))
             override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
                 SearchResult.Success(1, false, SearchPage("sid", 1, emptyList(), emptyMeta))

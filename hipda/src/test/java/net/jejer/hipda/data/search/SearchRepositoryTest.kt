@@ -300,6 +300,48 @@ class SearchRepositoryTest {
     }
 
     @Test
+    fun search_sortTimeDigestAndFullTextSafeFallbackBuildExactPaths() = runBlocking {
+        val sampleHtml = searchTestLoggedInHtml(body = """<div class="alert_info">没有找到匹配结果</div>""")
+        server.enqueue(searchTestGbkHtmlResponse(sampleHtml))
+        server.enqueue(searchTestGbkHtmlResponse(sampleHtml))
+
+        val (repo, _) = createRepository()
+        val titleRes = repo.search(
+            query = "手机",
+            forumId = 2,
+            fullText = false,
+            recordHistory = false,
+            sortOrder = net.jejer.hipda.data.search.SearchSortOrder.REPLIES,
+            timeRange = net.jejer.hipda.data.search.SearchTimeRange.MONTH_1,
+            digestOnly = true,
+        )
+        assertTrue(titleRes is SearchResult.Success)
+
+        val ftRes = repo.search(
+            query = "手机",
+            forumId = 2,
+            fullText = true,
+            recordHistory = false,
+            sortOrder = net.jejer.hipda.data.search.SearchSortOrder.VIEWS,
+            timeRange = net.jejer.hipda.data.search.SearchTimeRange.WEEK_1,
+            digestOnly = true,
+        )
+        assertTrue(ftRes is SearchResult.Success)
+
+        val encoded = URLEncoder.encode("手机", "GBK")
+        assertEquals(
+            "/forum/search.php?srchtype=title&srchtxt=$encoded&searchsubmit=true&st=on" +
+                "&srchuname=&srchfilter=digest&srchfrom=2592000&before=&orderby=replies&ascdesc=desc&srchfid%5B0%5D=2",
+            server.takeRequest().target,
+        )
+        assertEquals(
+            "/forum/search.php?srchtype=fulltext&srchtxt=$encoded&searchsubmit=true&st=on" +
+                "&srchuname=&srchfilter=all&srchfrom=604800&before=&orderby=lastpost&ascdesc=desc&srchfid%5B0%5D=2",
+            server.takeRequest().target,
+        )
+    }
+
+    @Test
     fun search_emptyResultReturnsEmptySuccessWhileRateLimitReturnsSiteError() = runBlocking {
         val (repo, historyStore) = createRepository()
 

@@ -13,13 +13,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import java.time.Instant
@@ -188,6 +193,7 @@ internal fun <T> MinePaginatedList(
     onRefresh: () -> Unit, onLoadMore: () -> Unit, onRetry: (AccessPriority) -> Unit, onOpenLogin: () -> Unit,
     modifier: Modifier = Modifier, isSignedIn: Boolean = true, emptyAction: HiStateAction? = null,
     allowAvatarLayout: Boolean = false,
+    headerContent: (@Composable () -> Unit)? = null,
     itemContent: @Composable (T, Color) -> Unit,
 ) {
     val listBottomPadding = rememberListBottomPadding(contentPadding)
@@ -249,6 +255,11 @@ internal fun <T> MinePaginatedList(
                         val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowWidth, allowAvatarLayout = allowAvatarLayout)
                         CompositionLocalProvider(LocalMineListRowContext provides MineListRowContext(rowWidth, allowAvatarLayout)) {
                             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = listBottomPadding) {
+                                if (headerContent != null) {
+                                    item("mine_header") {
+                                        headerContent()
+                                    }
+                                }
                                 itemsIndexed(items = tabState.items, key = { _, item -> itemKey(item) }) { index, item ->
                                     val rowBg = resolveThreadRowZebraBackground(MaterialTheme.colorScheme, index, pureBlack = false, zebraEnabled = themeState.threadListZebra)
                                     Column(
@@ -319,6 +330,10 @@ internal fun MineThreadRow(
     rowBackground: Color = MaterialTheme.colorScheme.background,
     avatarUrl: String? = null,
     availableWidth: Dp = LocalMineListRowContext.current.availableWidth,
+    highlightedTitle: AnnotatedString? = null,
+    trailingStats: String? = null,
+    hasImage: Boolean = false,
+    hasAttachment: Boolean = false,
     onClick: () -> Unit,
 ) {
     val allowAvatarLayout = LocalMineListRowContext.current.allowAvatarLayout
@@ -326,14 +341,16 @@ internal fun MineThreadRow(
         MineThreadRowContent(
             title, preview, forumName, author, time, dismissDesc, onDismiss,
             onLongClickLabel, onLongClick, referenceDate, enabled, titleColor,
-            isTitleBold, rowBackground, avatarUrl, allowAvatarLayout, availableWidth, onClick,
+            isTitleBold, rowBackground, avatarUrl, allowAvatarLayout, availableWidth,
+            highlightedTitle, trailingStats, hasImage, hasAttachment, onClick,
         )
     } else {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             MineThreadRowContent(
                 title, preview, forumName, author, time, dismissDesc, onDismiss,
                 onLongClickLabel, onLongClick, referenceDate, enabled, titleColor,
-                isTitleBold, rowBackground, avatarUrl, allowAvatarLayout, maxWidth, onClick,
+                isTitleBold, rowBackground, avatarUrl, allowAvatarLayout, maxWidth,
+                highlightedTitle, trailingStats, hasImage, hasAttachment, onClick,
             )
         }
     }
@@ -358,6 +375,10 @@ private fun MineThreadRowContent(
     avatarUrl: String?,
     allowAvatarLayout: Boolean,
     availableWidth: Dp,
+    highlightedTitle: AnnotatedString?,
+    trailingStats: String?,
+    hasImage: Boolean,
+    hasAttachment: Boolean,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -421,9 +442,34 @@ private fun MineThreadRowContent(
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (hasImage || hasAttachment) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (highlightedTitle != null) {
+                        Text(highlightedTitle, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    } else {
+                        Text(title, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    }
+                    Icon(
+                        imageVector = if (hasImage) MineImageBadgeIcon else MineAttachmentBadgeIcon,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            } else if (highlightedTitle != null) {
+                Text(highlightedTitle, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            } else {
+                Text(title, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             preview?.trim()?.takeIf(String::isNotEmpty)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            if (meta.isNotEmpty() || timeText.isNotEmpty() || (showInlineAvatar && trimmedAuthor.isNotEmpty())) {
+            val rightMetaText = remember(timeText, trailingStats) {
+                listOfNotNull(timeText.takeIf(String::isNotEmpty), trailingStats?.takeIf(String::isNotEmpty)).joinToString(" · ")
+            }
+            if (meta.isNotEmpty() || rightMetaText.isNotEmpty() || (showInlineAvatar && trimmedAuthor.isNotEmpty())) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (showInlineAvatar && trimmedAuthor.isNotEmpty()) {
                         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -435,7 +481,7 @@ private fun MineThreadRowContent(
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
-                    if (timeText.isNotEmpty()) {
+                    if (rightMetaText.isNotEmpty()) {
                         val reservedLeftDp = if (meta.isEmpty()) 0.dp else with(LocalDensity.current) {
                             val avatarAndGap = if (showInlineAvatar && trimmedAuthor.isNotEmpty()) THREAD_ROW_AVATAR_SIZE + 6.dp else 0.dp
                             avatarAndGap + 8.dp + (bodySmall.fontSize * 3.5f).toDp().coerceAtLeast(48.dp)
@@ -443,7 +489,7 @@ private fun MineThreadRowContent(
                         val rightColWidth = availableWidth - horizontalPadding - (if (hasDismiss) 56.dp else horizontalPadding) - (if (useAvatarLayout) THREAD_ROW_LARGE_AVATAR_SIZE + 12.dp else 0.dp)
                         val maxTimeWidth = if (reservedLeftDp > 0.dp) (rightColWidth - reservedLeftDp).coerceAtLeast(0.dp) else Dp.Unspecified
                         Text(
-                            timeText,
+                            rightMetaText,
                             modifier = if (maxTimeWidth != Dp.Unspecified) Modifier.widthIn(max = maxTimeWidth) else Modifier,
                             style = metaNumericStyle,
                             color = cs.onSurfaceVariant,
@@ -473,3 +519,32 @@ internal fun MineListSkeleton(contentPadding: PaddingValues) {
 
 internal fun formatHistoryTimestamp(timestampMs: Long): String =
     if (timestampMs <= 0L) "" else historyTimeFormat.format(Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()))
+
+private val MineImageBadgeIcon: ImageVector by lazy {
+    ImageVector.Builder("MineCommon.ImageBadge", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(5f, 3f); horizontalLineTo(19f); lineTo(21f, 5f); verticalLineTo(19f); lineTo(19f, 21f); horizontalLineTo(5f); lineTo(3f, 19f); verticalLineTo(5f); close()
+            moveTo(3f, 17f); lineTo(8f, 12f); lineTo(12f, 16f); lineTo(15f, 13f); lineTo(21f, 19f)
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(10f, 8.5f); arcToRelative(1.5f, 1.5f, 0f, true, true, -3f, 0f); arcToRelative(1.5f, 1.5f, 0f, true, true, 3f, 0f); close()
+        }
+    }.build()
+}
+
+private val MineAttachmentBadgeIcon: ImageVector by lazy {
+    ImageVector.Builder("MineCommon.AttachmentBadge", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(21.44f, 11.05f); lineTo(12.25f, 20.24f)
+            curveTo(10.0f, 22.49f, 6.35f, 22.49f, 4.1f, 20.24f)
+            curveTo(1.85f, 17.99f, 1.85f, 14.34f, 4.1f, 12.09f)
+            lineTo(13.29f, 2.9f)
+            curveTo(14.79f, 1.4f, 17.22f, 1.4f, 18.72f, 2.9f)
+            curveTo(20.22f, 4.4f, 20.22f, 6.83f, 18.72f, 8.33f)
+            lineTo(9.53f, 17.52f)
+            curveTo(8.78f, 18.27f, 7.57f, 18.27f, 6.82f, 17.52f)
+            curveTo(6.07f, 16.77f, 6.07f, 15.56f, 6.82f, 14.81f)
+            lineTo(15.3f, 6.33f)
+        }
+    }.build()
+}

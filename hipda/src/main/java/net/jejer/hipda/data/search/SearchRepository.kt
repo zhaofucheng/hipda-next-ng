@@ -28,6 +28,9 @@ interface SearchRepository {
         searchId: String? = null,
         priority: AccessPriority = AccessPriority.UserBlocking,
         recordHistory: Boolean = true,
+        sortOrder: SearchSortOrder = SearchSortOrder.LAST_POST,
+        timeRange: SearchTimeRange = SearchTimeRange.ALL,
+        digestOnly: Boolean = false,
     ): SearchResult
 
     /**

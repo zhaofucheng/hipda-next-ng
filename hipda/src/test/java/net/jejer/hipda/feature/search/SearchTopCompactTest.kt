@@ -413,7 +413,7 @@ class SearchTopCompactTest {
                     SearchScreenContent(
                         uiState = SearchUiState(
                             selectedForumId = 2,
-                            expandedFilterSection = SearchFilterSection.Forum,
+                            expandedPanel = SearchFilterPanel.Forum,
                         ),
                     )
                 }
@@ -515,7 +515,7 @@ class SearchTopCompactTest {
                     page: Int,
                     searchId: String?,
                     priority: AccessPriority,
-                    recordHistory: Boolean,
+                    recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
                 ): SearchResult {
                     submittedQuery = query
                     return SearchResult.Success(1, fullText, SearchPage("sid-u28", 1, emptyList(), emptyMeta()))

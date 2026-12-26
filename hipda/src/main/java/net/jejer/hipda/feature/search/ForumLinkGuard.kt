@@ -12,7 +12,6 @@ fun sanitizeAllowedForumUrl(rawInput: String?): String? = SafeLinkPolicy.sanitiz
 /** 结合 scheme 白名单与 [ForumLinkResolver] 识别合法站内目标。 */
 fun resolveAllowedForumLink(rawInput: String?, forumServer: String = AppSettings.DEFAULT_FORUM_SERVER): ResolvedForumLink? =
     sanitizeAllowedForumUrl(rawInput)?.let { ForumLinkResolver.resolve(it, forumServer) }
-        ?.takeUnless { it is ResolvedForumLink.Post && it.tid.isNullOrBlank() }
 
 /** 点击层二次白名单校验并路由至站内页面。 */
 fun dispatchAllowedForumLink(
@@ -24,7 +23,7 @@ fun dispatchAllowedForumLink(
         is ResolvedForumLink.Forum -> onOpenForum(t.fid)
         is ResolvedForumLink.Thread -> onOpenThread(ThreadNavArgs(t.tid))
         is ResolvedForumLink.ThreadLastPage -> onOpenThread(ThreadNavArgs(t.tid, openLastPage = true))
-        is ResolvedForumLink.Post -> onOpenThread(ThreadNavArgs(requireNotNull(t.tid), targetPid = t.pid))
+        is ResolvedForumLink.Post -> onOpenThread(ThreadNavArgs(t.tid.orEmpty(), targetPid = t.pid))
         is ResolvedForumLink.User -> onOpenUserProfile(t.uid, "")
     }
     return true

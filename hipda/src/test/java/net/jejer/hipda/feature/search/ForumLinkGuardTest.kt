@@ -112,13 +112,11 @@ class ForumLinkGuardTest {
             "https://www.4d4y.com@evil.com/forum/viewthread.php?tid=123",
             "https://evil-4d4y.com/forum/viewthread.php?tid=123",
             "https://4d4y.com.evil.com/forum/viewthread.php?tid=123",
-            "https://www.4d4y.com/forum/gotopost.php?pid=123456",
         )
 
         var callbackCount = 0
         for (raw in blockedInputs) {
-            if (raw != "https://www.4d4y.com/forum/gotopost.php?pid=123456" &&
-                raw != "https://evil-4d4y.com/forum/viewthread.php?tid=123" &&
+            if (raw != "https://evil-4d4y.com/forum/viewthread.php?tid=123" &&
                 raw != "https://4d4y.com.evil.com/forum/viewthread.php?tid=123"
             ) {
                 assertNull("sanitizeAllowedForumUrl 必须拦截 [$raw]", sanitizeAllowedForumUrl(raw))
@@ -136,6 +134,19 @@ class ForumLinkGuardTest {
             )
         }
         assertEquals("拦截输入绝不能触发任何站内路由回调", 0, callbackCount)
+
+        // gotopost.php?pid=... 已通过宿主异步解析 tid，允许通过并携带空 tid + targetPid
+        val dispatchedGotopost = mutableListOf<ThreadNavArgs>()
+        assertTrue(
+            dispatchAllowedForumLink(
+                rawInput = "https://www.4d4y.com/forum/gotopost.php?pid=123456",
+                forumServer = AppSettings.DEFAULT_FORUM_SERVER,
+                onOpenThread = dispatchedGotopost::add,
+                onOpenForum = {},
+                onOpenUserProfile = { _, _ -> },
+            ),
+        )
+        assertEquals(listOf(ThreadNavArgs(tid = "", targetPid = "123456")), dispatchedGotopost)
     }
 
     @Test

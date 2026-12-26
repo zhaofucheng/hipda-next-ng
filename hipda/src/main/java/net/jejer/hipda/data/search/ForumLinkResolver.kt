@@ -34,6 +34,7 @@ object ForumLinkResolver {
     private val PSEUDO_STATIC_THREAD_REGEX = Regex("""^thread-(\d+)-(\d+)-\d+\.html$""", RegexOption.IGNORE_CASE)
     private val DIRECT_TID_INPUT_REGEX = Regex("""^(?:(?:tid\s*[:=]\s*)|#)?(\d{4,10})$""", RegexOption.IGNORE_CASE)
     private val EMBEDDED_HTTP_URL_REGEX = Regex("""https?://[^\s"'<>\]】）)，。、~～]+""", RegexOption.IGNORE_CASE)
+    private val LEADING_SCHEME_REGEX = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*):""")
 
     /**
      * 扩展直达解析（用于搜索栏一键直达）：除完整论坛链接外，还支持：
@@ -45,8 +46,15 @@ object ForumLinkResolver {
         rawInput: String,
         forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
     ): ResolvedForumLink? {
+        if (rawInput.isEmpty() || rawInput.any { (it.code < 0x20 && it != '\n' && it != '\r' && it != '\t') || it.code == 0x7F }) {
+            return null
+        }
         resolve(rawInput, forumServer)?.let { return it }
         val trimmed = rawInput.trim()
+        val leadingScheme = LEADING_SCHEME_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
+        if (leadingScheme != null && leadingScheme != "http" && leadingScheme != "https" && leadingScheme != "tid") {
+            return null
+        }
         DIRECT_TID_INPUT_REGEX.matchEntire(trimmed)?.let { m ->
             val tid = parsePositiveNumericId(m.groupValues[1]) ?: return null
             return ResolvedForumLink.Thread(tid = tid, page = 1)

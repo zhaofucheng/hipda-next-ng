@@ -37,6 +37,9 @@ class DefaultSearchRepository @Inject constructor(
         searchId: String?,
         priority: AccessPriority,
         recordHistory: Boolean,
+        sortOrder: SearchSortOrder,
+        timeRange: SearchTimeRange,
+        digestOnly: Boolean,
     ): SearchResult {
         if (page < 1) {
             return SearchError.InvalidInput("页码必须大于等于 1")
@@ -64,6 +67,9 @@ class DefaultSearchRepository @Inject constructor(
             fullText = fullText,
             page = page,
             searchId = normalizedSearchId,
+            sortOrder = sortOrder,
+            timeRange = timeRange,
+            digestOnly = digestOnly,
         )
 
         val result = executeSearchRequest(
@@ -346,6 +352,9 @@ class DefaultSearchRepository @Inject constructor(
             fullText: Boolean,
             page: Int,
             searchId: String?,
+            sortOrder: SearchSortOrder = SearchSortOrder.LAST_POST,
+            timeRange: SearchTimeRange = SearchTimeRange.ALL,
+            digestOnly: Boolean = false,
         ): String {
             val base = if (searchId != null) {
                 "$SEARCH_BY_ID_PREFIX$searchId$SEARCH_BY_ID_SUFFIX"
@@ -354,9 +363,12 @@ class DefaultSearchRepository @Inject constructor(
                 val encodedQuery = encodeGbkQueryParam(query)
                 val encodedAuthor = encodeGbkQueryParam(author)
                 val fidParam = forumId?.toString() ?: FORUM_ALL
+                // Fulltext search on 4D4Y ignores orderby and srchfilter=digest; send safe defaults.
+                val effectiveFilter = if (!fullText && digestOnly) "digest" else "all"
+                val effectiveOrderBy = if (fullText) SearchSortOrder.LAST_POST.paramValue else sortOrder.paramValue
                 "search.php?srchtype=$srchType&srchtxt=$encodedQuery&searchsubmit=true&st=on" +
-                    "&srchuname=$encodedAuthor&srchfilter=all&srchfrom=0&before=" +
-                    "&orderby=lastpost&ascdesc=desc&srchfid%5B0%5D=$fidParam"
+                    "&srchuname=$encodedAuthor&srchfilter=$effectiveFilter&srchfrom=${timeRange.seconds}&before=" +
+                    "&orderby=$effectiveOrderBy&ascdesc=desc&srchfid%5B0%5D=$fidParam"
             }
             return if (page > 1) "$base&page=$page" else base
         }

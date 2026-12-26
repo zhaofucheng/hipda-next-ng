@@ -460,8 +460,9 @@ class MessagesScreenBehaviorTest {
 
             isSidebar = true
             waitForIdle()
+            onNodeWithText("消息").assertIsDisplayed()
             onNodeWithText("短消息").assertIsDisplayed()
-            onNodeWithText("提醒").assertDoesNotExist()
+            onNodeWithText("提醒").assertIsDisplayed()
             assertGlassSurfaceCountAtMost(0)
 
             onNodeWithContentDescription("更多").assertDoesNotExist()
@@ -487,8 +488,12 @@ class MessagesScreenBehaviorTest {
 
             authRepo.signOut()
             waitForIdle()
-            onNodeWithText("需要登录才能查看").assertIsDisplayed()
-            onNodeWithText("登录").assertIsDisplayed().performClick()
+            val promptNodes = onAllNodesWithText("需要登录才能查看")
+            val visiblePromptIdx = promptNodes.fetchSemanticsNodes().indices.single { promptNodes[it].isDisplayed() }
+            promptNodes[visiblePromptIdx].assertIsDisplayed()
+            val loginNodes = onAllNodesWithText("登录")
+            val visibleLoginIdx = loginNodes.fetchSemanticsNodes().indices.single { loginNodes[it].isDisplayed() }
+            loginNodes[visibleLoginIdx].performClick()
             assertEquals(1, loginClicks)
             assertGlassSurfaceCountAtMost(0)
         } finally {
@@ -685,11 +690,26 @@ class MessagesScreenBehaviorTest {
             notifyTab.assertIsSelected()
             smsTab.assertIsNotSelected()
 
-            // 侧栏态（isSidebar = true）不渲染标签行
+            // 合并后侧栏态（isSidebar = true）同样保留「提醒 | 短消息」双标签
             isSidebar = true
             waitForIdle()
-            onAllNodes(roleTabMatcher).assertCountEquals(0)
+            onAllNodes(roleTabMatcher).assertCountEquals(2)
             assertGlassSurfaceCountAtMost(0)
+
+            // 回归：Notify 与 Sms 共享同一 SaveableStateProvider key，防止 HorizontalPager 滑动互踢闪动
+            assertEquals(
+                net.jejer.hipda.feature.app.sidebarSaveableKey(ShellSidebarEntry.Notify),
+                net.jejer.hipda.feature.app.sidebarSaveableKey(ShellSidebarEntry.Sms),
+            )
+            // 往返切换后回调次数稳定，不得出现 ping-pong 重复回调
+            smsTab.performClick()
+            waitForIdle()
+            notifyTab.performClick()
+            waitForIdle()
+            assertEquals(
+                listOf<ShellSidebarEntry>(ShellSidebarEntry.Notify, ShellSidebarEntry.Sms, ShellSidebarEntry.Notify),
+                selectedCallbacks,
+            )
         } finally {
             scope.cancel()
         }

@@ -56,6 +56,7 @@ data class ThreadNavArgs(
     val authorOnly: Boolean = false,
     val listFingerprint: String? = null,
     val navSeq: Long = 0L,
+    val highlightQuery: String? = null,
 )
 
 @Immutable

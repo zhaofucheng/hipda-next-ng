@@ -233,4 +233,25 @@ class MultiPaneBackStackTest {
         assertNull("第 2 次系统返回应关闭右栏帖子", harness.hostViewModel.state.value.selectedThread)
         composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
     }
+
+    @Test
+    fun openThread_blankTidWithTargetPid_resolvesTidAndPreservesHighlightQuery() {
+        val repo = OfflineThreadDetailRepository()
+        val hostVm = NextAppHostViewModel(null, repo, null, null, 1)
+        hostVm.openThread(
+            ThreadNavArgs(
+                tid = "",
+                title = "264803一个悲伤的故事",
+                targetPid = "75067271",
+                forumName = "Discovery",
+                highlightQuery = "iphone",
+            ),
+        )
+        org.robolectric.shadows.ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+        val selected = hostVm.state.value.selectedThread
+        assertNotNull("纯 pid 导航应解析并打开目标帖子", selected)
+        assertEquals("1001", selected!!.tid)
+        assertEquals("75067271", selected.targetPid)
+        assertEquals("iphone", selected.highlightQuery)
+    }
 }

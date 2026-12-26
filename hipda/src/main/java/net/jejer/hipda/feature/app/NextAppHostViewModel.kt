@@ -53,6 +53,7 @@ import net.jejer.hipda.ui.shell.ShellDestination
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import net.jejer.hipda.ui.shell.mapDestinationToSidebarEntry
+import net.jejer.hipda.ui.shell.resolveDefaultMessageEntry
 import net.jejer.hipda.ui.shell.toShellDestination
 
 /** 已选中「论坛」列表态双击触发刷新的最大时间窗口（毫秒）。 */
@@ -270,7 +271,7 @@ class NextAppHostViewModel internal constructor(
         hasMutatedState = true
         updateReleasingStaleThreads { cur ->
             val changed = cur.selectedDestination != ShellDestination.Messages
-            val targetEntry = if (changed && smsUnreadCount == 0 && notifyUnreadCount > 0) ShellSidebarEntry.Notify else cur.activeMessageEntry
+            val targetEntry = if (changed) resolveDefaultMessageEntry(notifyUnreadCount, smsUnreadCount) else cur.activeMessageEntry
             cur.copy(selectedDestination = ShellDestination.Messages, selectedSidebarEntry = targetEntry, activeMessageEntry = targetEntry, hingeShowingMineMenu = false).clearDetailIf(changed)
         }
     }
@@ -403,6 +404,10 @@ class NextAppHostViewModel internal constructor(
 
     /** 中栏点击帖子只替换右栏根帖子并清空下钻栈，绝不压栈；`openLastPage == true` 复用末页解析链路。 */
     fun openThread(args: ThreadNavArgs) {
+        if (args.tid.isBlank() && !args.targetPid.isNullOrBlank()) {
+            openThreadByPostId(args, inDetail = false)
+            return
+        }
         if (args.openLastPage) {
             openThreadLastPage(args, clearOverlay = false, inDetail = false)
             return
@@ -413,12 +418,46 @@ class NextAppHostViewModel internal constructor(
 
     /** 详情内打开帖子（资料页「TA 的帖子」等）：压入右栏下钻栈，同帖截栈定位，空右栏退化为替换；`openLastPage == true` 复用末页解析链路。 */
     fun openThreadInDetail(args: ThreadNavArgs) {
+        if (args.tid.isBlank() && !args.targetPid.isNullOrBlank()) {
+            openThreadByPostId(args, inDetail = true)
+            return
+        }
         if (args.openLastPage) {
             openThreadLastPage(args, clearOverlay = false, inDetail = true)
             return
         }
         cancelDeepLinkResolve()
         commitThreadInDetail(args)
+    }
+
+    private fun openThreadByPostId(args: ThreadNavArgs, inDetail: Boolean) {
+        val pid = args.targetPid?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val repo = threadDetailRepository
+        if (repo == null) {
+            _deepLinkFeedback.tryEmit(DeepLinkFeedbackEvent.PostResolveFailed)
+            return
+        }
+        cancelDeepLinkResolve()
+        resolveThreadTargetAsync(fallbackArgs = null, inDetail = inDetail, clearOverlay = false) {
+            val res = repo.loadByPostId(
+                pid,
+                tid = null,
+                recordHistory = false,
+                forumName = args.forumName,
+                priority = AccessPriority.UserBlocking,
+            )
+            val ok = res as? ThreadDetailLoadResult.Success ?: return@resolveThreadTargetAsync null
+            val resolvedTid = ok.tid?.takeIf { it.isNotBlank() } ?: return@resolveThreadTargetAsync null
+            ThreadNavArgs(
+                tid = resolvedTid,
+                title = ok.title.ifBlank { args.title },
+                fid = if (ok.fid > 0) ok.fid else args.fid,
+                forumName = ok.forumName ?: args.forumName,
+                author = args.author,
+                targetPid = ok.targetPostId?.takeIf { it.isNotBlank() } ?: pid,
+                highlightQuery = args.highlightQuery,
+            )
+        }
     }
 
     private fun commitThread(args: ThreadNavArgs, inDetail: Boolean) {
@@ -459,6 +498,7 @@ class NextAppHostViewModel internal constructor(
                     forumName = ok.forumName ?: args.forumName,
                     author = args.author,
                     targetPid = ok.page.floors.lastOrNull()?.postId,
+                    highlightQuery = args.highlightQuery,
                 )
             }
         }

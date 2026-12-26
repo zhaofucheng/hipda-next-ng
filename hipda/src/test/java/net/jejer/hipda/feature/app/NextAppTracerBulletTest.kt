@@ -947,7 +947,7 @@ class NextAppTracerBulletTest {
             page: Int,
             searchId: String?,
             priority: AccessPriority,
-            recordHistory: Boolean,
+            recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
         ): SearchResult = getNewPosts(page, searchId, priority)
 
         override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult {

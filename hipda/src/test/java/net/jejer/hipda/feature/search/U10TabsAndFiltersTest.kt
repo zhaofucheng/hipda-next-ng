@@ -553,7 +553,7 @@ class U10TabsAndFiltersTest {
     ) : SearchRepository {
         private val history = MutableStateFlow<List<String>>(emptyList())
         override val searchHistory: Flow<List<String>> = history
-        override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean) =
+        override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
             SearchResult.Success(1, fullText, SearchPage("sid", 1, emptyList(), emptyMeta()))
         override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
             SearchResult.Success(1, false, SearchPage("sid", 1, emptyList(), emptyMeta()))

@@ -30,6 +30,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.common.LocalSearchHighlightKeywords
+import net.jejer.hipda.feature.common.applySearchHighlight
+import net.jejer.hipda.feature.common.resolveSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.body.sanitizePostUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
@@ -106,6 +109,11 @@ fun QuoteBlock(
 
     val themeState = HiTheme.state
     val eInkMode = themeState.eInkMode
+    val highlightKeywords = LocalSearchHighlightKeywords.current
+    val highlightedContent = remember(annotatedContent, highlightKeywords, cs.primary, cs.primaryContainer, eInkMode) {
+        if (highlightKeywords.isEmpty()) annotatedContent
+        else applySearchHighlight(annotatedContent, highlightKeywords, resolveSearchHighlightStyle(cs, eInkMode))
+    }
     val quoteBg = when {
         eInkMode -> HiEInkTokens.PaperWhite
         themeState.isNgClassic -> HiNgClassicTokens.QuoteBackground
@@ -174,7 +182,7 @@ fun QuoteBlock(
                 }
                 if (content.isNotEmpty()) {
                     Text(
-                        text = annotatedContent,
+                        text = highlightedContent,
                         style = HiTheme.typography.postBody,
                         color = quoteBodyColor,
                         maxLines = if (expanded) Int.MAX_VALUE else QUOTE_COLLAPSED_MAX_LINES,

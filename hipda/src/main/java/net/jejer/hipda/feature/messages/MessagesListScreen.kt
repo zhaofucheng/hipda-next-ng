@@ -6,6 +6,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -30,6 +32,9 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.time.LocalDate
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.message.NotifyEntry
 import net.jejer.hipda.data.network.access.*
@@ -79,10 +84,31 @@ fun MessagesListScreen(
         }
     }
 
-    val notifyOnlyListState = rememberLazyListState()
-    val effectiveNotifyListState = if (isSidebar) listState else notifyOnlyListState
-    val activeListState = if (activeEntry == ShellSidebarEntry.Notify) effectiveNotifyListState else listState
+    val notifyListState = rememberLazyListState()
+    val smsListState = listState
+    val activeListState = if (activeEntry == ShellSidebarEntry.Notify) notifyListState else smsListState
     val activeHasItems = if (activeEntry == ShellSidebarEntry.Notify) uiState.notify.entries.isNotEmpty() else uiState.sms.items.isNotEmpty()
+    val pagerState = rememberPagerState(initialPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0, pageCount = { 2 })
+    val coroutineScope = rememberCoroutineScope()
+    val instantSwitch = HiTheme.state.eInkMode || HiTheme.isReducedMotion
+    val targetPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0
+    var lastReportedPage by remember { mutableStateOf(targetPage) }
+    LaunchedEffect(targetPage) {
+        lastReportedPage = targetPage
+        if (pagerState.currentPage != targetPage && !pagerState.isScrollInProgress) {
+            if (instantSwitch) pagerState.scrollToPage(targetPage)
+            else pagerState.animateScrollToPage(targetPage)
+        }
+    }
+    val latestOnSelectMessageEntry by rememberUpdatedState(onSelectMessageEntry)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.distinctUntilChanged().drop(1).collect { page ->
+            if (page != lastReportedPage) {
+                lastReportedPage = page
+                latestOnSelectMessageEntry(if (page == 1) ShellSidebarEntry.Sms else ShellSidebarEntry.Notify)
+            }
+        }
+    }
 
     // 修复：进入提醒/短消息页存在未读（含异步加载完成）或刷新后顶部插入新未读时，自动滚回最顶 (0, 0)
     val firstNotifyKey = uiState.notify.entries.firstOrNull()?.key
@@ -93,13 +119,13 @@ fun MessagesListScreen(
     var lastTopNotifyKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(activeEntry, hasTopUnreadNotify, uiState.notify.isLoading, uiState.notify.entries.size) {
         if (activeEntry == ShellSidebarEntry.Notify && !didAutoScrollNotifyForVisit && hasTopUnreadNotify && !uiState.notify.isLoading) {
-            effectiveNotifyListState.scrollToItem(0, 0)
+            notifyListState.scrollToItem(0, 0)
             didAutoScrollNotifyForVisit = true
         }
     }
     LaunchedEffect(activeEntry, hasTopUnreadSms, uiState.sms.isLoading, uiState.sms.items.size) {
         if (activeEntry == ShellSidebarEntry.Sms && !didAutoScrollSmsForVisit && hasTopUnreadSms && !uiState.sms.isLoading) {
-            listState.scrollToItem(0, 0)
+            smsListState.scrollToItem(0, 0)
             didAutoScrollSmsForVisit = true
         }
     }
@@ -107,7 +133,7 @@ fun MessagesListScreen(
         val prev = lastTopNotifyKey
         lastTopNotifyKey = firstNotifyKey
         if (activeEntry == ShellSidebarEntry.Notify && firstNotifyKey != null && firstNotifyKey != prev && uiState.notify.entries.firstOrNull()?.isRead == false) {
-            effectiveNotifyListState.scrollToItem(0, 0)
+            notifyListState.scrollToItem(0, 0)
         }
     }
     val firstSmsKey = uiState.sms.items.firstOrNull()?.let { "${it.uid}:${it.time}:${it.isNew}" }
@@ -116,7 +142,7 @@ fun MessagesListScreen(
         val prev = lastTopSmsKey
         lastTopSmsKey = firstSmsKey
         if (activeEntry == ShellSidebarEntry.Sms && firstSmsKey != null && firstSmsKey != prev && uiState.sms.items.firstOrNull()?.isNew == true) {
-            listState.scrollToItem(0, 0)
+            smsListState.scrollToItem(0, 0)
         }
     }
     val isScrolled by remember(activeListState, activeHasItems) {
@@ -128,18 +154,14 @@ fun MessagesListScreen(
         PaddingValues(start = contentPadding.calculateStartPadding(layoutDir), end = contentPadding.calculateEndPadding(layoutDir), bottom = contentPadding.calculateBottomPadding())
     }
     val cs = MaterialTheme.colorScheme
-    val topTitle = when {
-        !isSidebar -> stringResource(R.string.shell_nav_messages)
-        activeEntry == ShellSidebarEntry.Notify -> stringResource(R.string.shell_sidebar_notify)
-        else -> stringResource(R.string.shell_sidebar_sms)
-    }
+    val topTitle = stringResource(R.string.shell_nav_messages)
     val showMarkAllRead = uiState.isLoggedIn && uiState.notify.error == null && uiState.notify.challengeFailure == null &&
         (uiState.notify.entries.isNotEmpty() || uiState.challengeState is ChallengeState.Idle)
     val canMarkAllRead = showMarkAllRead && !uiState.notify.isMarkingAllRead && (uiState.notifyUnreadCount > 0 || uiState.notify.entries.any { !it.isRead })
 
     val renderTab: @Composable (ShellSidebarEntry) -> Unit = { target ->
         val isNotify = target == ShellSidebarEntry.Notify
-        val tabState = if (isNotify) effectiveNotifyListState else listState
+        val tabState = if (isNotify) notifyListState else smsListState
         val isEmpty = if (isNotify) uiState.notify.entries.isEmpty() else uiState.sms.items.isEmpty()
         val isLoading = if (isNotify) uiState.notify.isLoading else uiState.sms.isLoading
         val isRefreshing = if (isNotify) uiState.notify.isRefreshing else uiState.sms.isRefreshing
@@ -222,42 +244,50 @@ fun MessagesListScreen(
                 }
             },
             belowRow = {
-                if (!isSidebar) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = HI_HIGHLIGHTER_TAB_ROW_HEIGHT).selectableGroup(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        listOf(ShellSidebarEntry.Sms, ShellSidebarEntry.Notify).forEach { tabEntry ->
-                            val isNotify = tabEntry == ShellSidebarEntry.Notify
-                            val label = stringResource(if (isNotify) R.string.shell_sidebar_notify else R.string.shell_sidebar_sms)
-                            val unreadCount = if (isNotify) uiState.notifyUnreadCount else uiState.smsUnreadCount
-                            val unreadCd = if (unreadCount > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unreadCount) else null
-                            HiHighlighterTab(
-                                text = label,
-                                selected = activeEntry == tabEntry,
-                                onClick = { onSelectMessageEntry(tabEntry) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .then(if (unreadCd != null) Modifier.semantics { contentDescription = unreadCd } else Modifier),
-                                trailingContent = {
-                                    AnimatedVisibility(
-                                        visible = unreadCount > 0, label = "TabUnreadDot",
-                                        enter = hiScaleIn(HiMotion.spatialFast()) + hiFadeIn(HiMotion.effectsFast()),
-                                        exit = hiScaleOut(HiMotion.exit(HiMotion.spatialFast())) + hiFadeOut(HiMotion.exit(HiMotion.effectsFast())),
-                                    ) { Box(Modifier.size(7.dp).clip(HiShapeTokens.Full).background(cs.error)) }
-                                },
-                            )
-                        }
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = HI_HIGHLIGHTER_TAB_ROW_HEIGHT).selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val tabs = listOf(ShellSidebarEntry.Notify, ShellSidebarEntry.Sms)
+                    tabs.forEachIndexed { pageIndex, tabEntry ->
+                        val isNotify = tabEntry == ShellSidebarEntry.Notify
+                        val label = stringResource(if (isNotify) R.string.shell_sidebar_notify else R.string.shell_sidebar_sms)
+                        val unreadCount = if (isNotify) uiState.notifyUnreadCount else uiState.smsUnreadCount
+                        val unreadCd = if (unreadCount > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unreadCount) else null
+                        HiHighlighterTab(
+                            text = label,
+                            selected = activeEntry == tabEntry,
+                            onClick = {
+                                if (lastReportedPage != pageIndex) {
+                                    lastReportedPage = pageIndex
+                                    onSelectMessageEntry(tabEntry)
+                                }
+                                coroutineScope.launch {
+                                    if (instantSwitch) pagerState.scrollToPage(pageIndex)
+                                    else pagerState.animateScrollToPage(pageIndex)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(if (unreadCd != null) Modifier.semantics { contentDescription = unreadCd } else Modifier),
+                            trailingContent = {
+                                AnimatedVisibility(
+                                    visible = unreadCount > 0, label = "TabUnreadDot",
+                                    enter = hiScaleIn(HiMotion.spatialFast()) + hiFadeIn(HiMotion.effectsFast()),
+                                    exit = hiScaleOut(HiMotion.exit(HiMotion.spatialFast())) + hiFadeOut(HiMotion.exit(HiMotion.effectsFast())),
+                                ) { Box(Modifier.size(7.dp).clip(HiShapeTokens.Full).background(cs.error)) }
+                            },
+                        )
                     }
                 }
             },
         )
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (isSidebar) renderTab(activeEntry)
-            else AnimatedContent(
-                targetState = activeEntry, modifier = Modifier.fillMaxSize(), label = "MessagesTabContent",
-                transitionSpec = { (hiFadeIn(HiMotion.effectsFast()) togetherWith hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))).using(null) },
-            ) { renderTab(it) }
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { page ->
+            renderTab(if (page == 1) ShellSidebarEntry.Sms else ShellSidebarEntry.Notify)
         }
     }
 
