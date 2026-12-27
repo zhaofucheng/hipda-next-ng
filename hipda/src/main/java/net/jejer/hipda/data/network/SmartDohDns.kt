@@ -303,7 +303,7 @@ class SmartDohDns internal constructor(
 
         private val DOH_ENDPOINTS = listOf(
             DohServer.ali.url to arrayOf("223.5.5.5", "223.6.6.6"),
-            DohServer.dnsPod.url to arrayOf("1.12.12.12", "120.53.53.53"),
+            DohServer.cloudflare.url to arrayOf(DohServer.cloudflare.host),
         )
     }
 }

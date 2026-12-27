@@ -864,7 +864,7 @@ private fun ConnectionSettings(settings: AppSettings, vm: SettingsViewModel, onE
             },
         ),
     )
-    ClickableSettingRow(stringResource(R.string.settings_forum_server_title), settings.forumServer, summaryMaxLines = 2, onClick = onEditForumServer)
+    ClickableSettingRow(stringResource(R.string.settings_forum_server_title), settings.forumServer, summaryMaxLines = 2, showChevron = true, onClick = onEditForumServer)
 }
 
 private fun LazyListScope.cacheClearRow(key: String, titleRes: Int, clearing: Boolean, idleSummary: @Composable () -> String?, onClick: () -> Unit) {
@@ -977,14 +977,17 @@ private fun <T> SegmentedSettingBlock(
 }
 
 @Composable
-internal fun SettingChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun SettingChoiceRow(label: String, selected: Boolean, summary: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         RadioButton(selected, onClick = null)
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.padding(vertical = if (summary == null) 0.dp else 10.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (summary != null) SettingSummary(summary)
+        }
     }
 }
 
@@ -1251,6 +1254,7 @@ internal fun ClickableSettingRow(
     enabled: Boolean = true,
     role: Role? = null,
     toggleChecked: Boolean? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -1259,7 +1263,7 @@ internal fun ClickableSettingRow(
         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp)
             .then(
                 when {
-                    !enabled -> Modifier
+                    !enabled -> if (role == null) Modifier else Modifier.semantics(mergeDescendants = true) { disabled(); this.role = role }
                     toggleChecked != null -> Modifier.toggleable(toggleChecked, remember { MutableInteractionSource() }, hiListItemPressIndication(), role = role) { onClick() }
                     else -> Modifier.clickable(remember { MutableInteractionSource() }, hiListItemPressIndication(), role = role, onClick = onClick)
                 },
@@ -1268,6 +1272,7 @@ internal fun ClickableSettingRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        leading?.invoke()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
             if (!summary.isNullOrBlank()) SettingSummary(summary, summaryMaxLines)

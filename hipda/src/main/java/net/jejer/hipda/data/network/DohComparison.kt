@@ -25,7 +25,11 @@ import okhttp3.Response
 
 internal enum class DohError { DNS, TLS, TIMEOUT, CONNECTION, CHANGED, CANCELLED }
 
-internal data class DohMeasurement(val millis: List<Long> = emptyList(), val error: DohError? = null)
+internal const val DOH_ROUNDS = 3
+
+internal data class DohMeasurement(val millis: List<Long> = emptyList(), val error: DohError? = null) {
+    val passed: Boolean get() = millis.size == DOH_ROUNDS && error == null
+}
 
 internal data class DohComparison(val baseline: DohMeasurement, val candidate: DohMeasurement) {
     companion object {
@@ -48,7 +52,7 @@ internal suspend fun compareConnections(
     val ipv4 = config.mode == DirectConnectMode.IPV4_ONLY
     val baseline = config.selected?.takeUnless { it == candidate.copy(name = "") }
     val results = arrayOf(DohMeasurement(), DohMeasurement())
-    repeat(3) { round ->
+    repeat(DOH_ROUNDS) { round ->
         for (index in listOf(round % 2, 1 - round % 2)) {
             if (!active()) return@withContext DohComparison.changed()
             val endpoint = if (index == 0) baseline else candidate

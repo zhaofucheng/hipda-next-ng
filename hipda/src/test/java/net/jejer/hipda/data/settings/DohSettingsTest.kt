@@ -14,7 +14,7 @@ class DohSettingsTest {
         bad.forEach { assertNull(it, DohServer.create("", it)) }
         val url = "https://DNS.Example.com:8443/custom/personal"
         val server = requireNotNull(DohServer.create("", url, "1.1.1.1， 8.8.8.8 1.1.1.1", true))
-        assertEquals("dns.example.com", server.displayName)
+        assertEquals("dns.example.com", server.host)
         assertEquals("https://dns.example.com:8443/custom/personal", server.url)
         assertEquals(listOf("1.1.1.1", "8.8.8.8"), server.bootstrapIps)
         assertFalse(server.toString().contains("personal"))
@@ -37,6 +37,42 @@ class DohSettingsTest {
         assertNull(requireNotNull(active.save(server.copy(post = true), server)).selected)
         assertEquals(DohSettings(), active.remove(server))
         assertNull(active.select(server.copy(url = "https://unknown.com/")).normalized().selected)
-        assertEquals(6, DohServer.presets.distinctBy { it.url }.size)
+    }
+
+    @Test fun onlyThreePublicProvidersUseTheSpecifiedEndpoints() {
+        assertEquals(
+            listOf(
+                "Cloudflare" to "https://1.1.1.1/dns-query",
+                "Google" to "https://dns.google/dns-query",
+                "Alibaba" to "https://dns.alidns.com/dns-query",
+            ),
+            DohServer.presets.map { it.name to it.url },
+        )
+        for (preset in DohServer.presets) {
+            assertEquals(preset, DohServer.create(preset.name, preset.url))
+        }
+    }
+
+    @Test fun upgradesNeverSilentlySwitchAnEnabledProviderOrMethod() {
+        val custom = DohServer("Home", "https://dns.example.org/profile")
+        for (old in listOf("cloudflare-dns.com", "dns.quad9.net", "doh.pub", "doh.360.cn")) {
+            val legacy = DohSettings(listOf(custom), "https://$old/dns-query")
+            assertEquals(DohSettings(listOf(custom)), legacy.normalized())
+        }
+        val same = DohServer.cloudflare.copy(name = "My DNS")
+        val migrated = DohSettings(listOf(same, custom), same.url).normalized()
+        assertEquals(listOf(custom), migrated.custom)
+        assertEquals(DohServer.cloudflare, migrated.selected)
+        val post = same.copy(post = true)
+        val legacy = DohSettings(listOf(post), same.url).normalized()
+        assertEquals(post, legacy.selected)
+        assertEquals(listOf(post), legacy.custom)
+        val presetActive = legacy.select(DohServer.cloudflare).normalized()
+        assertEquals(DohServer.cloudflare, presetActive.selected)
+        assertEquals(post, presetActive.select(post).normalized().selected)
+        assertEquals(DohServer.cloudflare, presetActive.remove(post).selected)
+        assertEquals(DohSettings(), legacy.remove(post))
+        assertNull(legacy.save(DohServer.cloudflare, post))
+        assertEquals(custom, DohSettings(listOf(custom), custom.url).normalized().selected)
     }
 }

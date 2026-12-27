@@ -385,6 +385,22 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun doh_sameUrlPresetAndCustomPostRemainDistinctAfterRestart() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        val forum = AppSettings.DEFAULT_FORUM_SERVER
+        val preset = DohServer.cloudflare
+        val post = preset.copy(name = "My profile", post = true)
+        val saved = requireNotNull(DohSettings().save(post))
+        for (choice in listOf(post, preset, post, null)) {
+            repo.setDoh(saved.select(choice), forum)
+            val restored = DataStoreSettingsRepository(store).settings.first().doh
+            assertEquals(choice, restored.selected)
+            assertEquals(listOf(post), restored.custom)
+        }
+    }
+
+    @Test
     fun doh_forumChangeClearsSelectionAndRejectsLateWritesFromOldForum() = runTest {
         val store = createDataStore(newSettingsFile(), backgroundScope)
         val repo = DataStoreSettingsRepository(store)

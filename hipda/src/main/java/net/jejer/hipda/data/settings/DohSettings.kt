@@ -13,22 +13,18 @@ data class DohServer(
     val post: Boolean = false,
 ) {
     val host: String get() = url.toHttpUrl().host
-    val displayName: String get() = name.ifBlank { host }
-    val isPreset: Boolean get() = presets.any { it.url == url }
+    val isPreset: Boolean get() = presets.any { it.url == url && it.post == post && it.bootstrapIps == bootstrapIps }
 
     // A custom endpoint path may contain a personal identifier.
     override fun toString() = "DohServer(host=" + url.toHttpUrlOrNull()?.host + ")"
 
     companion object {
-        internal val ali = DohServer("阿里公共 DNS", "https://dns.alidns.com/dns-query")
-        internal val dnsPod = DohServer("腾讯 DNSPod", "https://doh.pub/dns-query")
+        internal val cloudflare = DohServer("Cloudflare", "https://1.1.1.1/dns-query")
+        internal val ali = DohServer("Alibaba", "https://dns.alidns.com/dns-query")
         val presets = listOf(
+            cloudflare,
+            DohServer("Google", "https://dns.google/dns-query"),
             ali,
-            dnsPod,
-            DohServer("360 安全 DNS", "https://doh.360.cn/dns-query"),
-            DohServer("Cloudflare", "https://cloudflare-dns.com/dns-query"),
-            DohServer("Google Public DNS", "https://dns.google/dns-query"),
-            DohServer("Quad9", "https://dns.quad9.net/dns-query"),
         )
 
         fun create(name: String, url: String, bootstrapIps: String = "", post: Boolean = false): DohServer? {
@@ -56,9 +52,12 @@ data class DohServer(
 data class DohSettings(
     val custom: List<DohServer> = emptyList(),
     val selectedUrl: String? = null,
+    // Older versions stored only the URL. A custom POST/bootstrapped endpoint can share a preset URL.
+    private val selectedPreset: Boolean = false,
 ) {
     val selected: DohServer? get() = selectedUrl?.let { url ->
-        DohServer.presets.firstOrNull { it.url == url } ?: custom.firstOrNull { it.url == url }
+        if (!selectedPreset) custom.firstOrNull { it.url == url }?.let { return it }
+        DohServer.presets.firstOrNull { it.url == url }
     }
 
     override fun toString() = "DohSettings(count=" + custom.size + ", selected=" + selected + ")"
@@ -67,28 +66,24 @@ data class DohSettings(
         val valid = custom.take(MAX_CUSTOM).mapNotNull { server ->
             DohServer.create(server.name, server.url, server.bootstrapIps.joinToString(","), server.post)
         }.filterNot { it.isPreset }.distinctBy { it.url }
-        val cleaned = copy(custom = valid)
-        return cleaned.select(cleaned.selected)
+        return DohSettings(custom = valid).select(selected?.takeIf { it.isPreset || it in valid })
     }
 
-    fun select(server: DohServer?) = copy(selectedUrl = server?.url)
+    fun select(server: DohServer?) = copy(selectedUrl = server?.url, selectedPreset = server?.isPreset == true)
 
     fun save(server: DohServer, replacing: DohServer? = null): DohSettings? {
         if (server.isPreset || custom.any { it != replacing && it.url == server.url }) return null
         if (replacing == null) return if (custom.size < MAX_CUSTOM) copy(custom = custom + server) else null
         if (replacing !in custom) return null
-        val changed = replacing.url == selectedUrl && replacing.copy(name = server.name) != server
-        return copy(
-            custom = custom.map { if (it == replacing) server else it },
-            selectedUrl = if (changed) null else selectedUrl,
-        )
+        val changed = replacing == selected && replacing.copy(name = server.name) != server
+        val updated = copy(custom = custom.map { if (it == replacing) server else it })
+        return if (changed) updated.select(null) else updated
     }
 
-    fun remove(server: DohServer) = copy(
-        custom = custom - server,
-        selectedUrl = selectedUrl?.takeUnless { it == server.url },
-    )
-
+    fun remove(server: DohServer): DohSettings {
+        val updated = copy(custom = custom - server)
+        return if (server == selected) updated.select(null) else updated
+    }
 }
 
 private const val MAX_CUSTOM = 16
