@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 class ThreadImageRequestsTest {
     @Test
-    fun prefetch_filtersByFloorDeduplicatesAndHonorsThumbnailOnlyPolicy() {
+    fun prefetch_filtersByFloorDeduplicatesAndHonorsThumbnailOnlyPolicy() = runTest {
         fun item(index: Int, thumb: String?, pid: String = "next") = ThreadGalleryItem(
             url = "https://img.example.invalid/$index.jpg", floorPostId = pid,
             floorNumber = 2, author = "tester", thumbnailUrl = thumb,

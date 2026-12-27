@@ -53,9 +53,9 @@ internal fun previewThumbRequest(context: Context, url: String) = ImageRequest.B
     .build()
 
 /** 摘要展开时由可见行加载。仅为最靠近屏幕中心的三个候选帖预热，每帖至多一张真缩略图。 */
-internal fun warmThumbnail(index: Int, digest: ThreadPreviewDigest?, expanded: Boolean, metered: Boolean): String? {
+internal fun warmThumbnail(index: Int, digest: ThreadPreviewDigest?, expanded: Boolean, metered: Boolean): DigestThumbImage? {
     if (expanded || metered || index !in 0..2) return null
-    return digest?.thumbImages?.firstOrNull { it.hasThumbnail && it.thumbUrl != it.viewerUrl }?.thumbUrl
+    return digest?.thumbImages?.firstOrNull { it.hasThumbnail && it.thumbUrl != it.viewerUrl }
 }
 
 @Composable

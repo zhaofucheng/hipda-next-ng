@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
 import coil3.decode.DataSource
+import coil3.memory.MemoryCache
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
@@ -22,13 +23,16 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import net.jejer.hipda.data.network.HttpClientModule
 import net.jejer.hipda.data.network.InMemorySiteCookieStore
+import net.jejer.hipda.feature.common.hasCachedOriginal
 import net.jejer.hipda.feature.settings.AndroidSettingsCacheManager
+import net.jejer.hipda.feature.threaddetail.media.postImageRequest
 import okhttp3.Cache
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -76,13 +80,15 @@ class ForumImageTransferTest {
             .bodyDelay(60, TimeUnit.MILLISECONDS).build())
     }
 
-    private fun load(path: String, vararg sizes: Int): List<ImageResult> = runBlocking {
+    private fun load(path: String, vararg sizes: Int): List<ImageResult> {
         val url = server.url(path).toString()
-        val jobs = sizes.map { size ->
-            async(Dispatchers.IO) {
-                loader.execute(ImageRequest.Builder(app).data(url).size(size, size).memoryCacheKey("$url#$size").build())
-            }
-        }
+        return execute(sizes.map { size ->
+            ImageRequest.Builder(app).data(url).size(size, size).memoryCacheKey("$url#$size").build()
+        })
+    }
+
+    private fun execute(requests: List<ImageRequest>): List<ImageResult> = runBlocking {
+        val jobs = requests.map { request -> async(Dispatchers.IO) { loader.execute(request) } }
         withTimeout(10_000L) {
             while (jobs.any { !it.isCompleted }) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -95,6 +101,28 @@ class ForumImageTransferTest {
     private fun success(result: ImageResult): SuccessResult {
         if (result is ErrorResult) throw AssertionError("Image request failed", result.throwable)
         return result as SuccessResult
+    }
+
+    @Test
+    fun reenterPost_restoresSmallOriginalFromMemoryThenDiskAndNeverDownloadsOnCacheMiss() {
+        val url = server.url("/original.jpg?aid=12").toString()
+        val request = postImageRequest(app, url, 1080)
+        val localOnly = postImageRequest(app, url, 1080, cacheOnly = true)
+        fun get(req: ImageRequest) = execute(listOf(req)).single()
+        repeat(2) { respondImage() }
+        val first = success(get(request))
+        assertEquals(DataSource.NETWORK, first.dataSource)
+        assertTrue(first.image.width < 1080 && !first.isSampled)
+        assertEquals(MemoryCache.Key(url), first.memoryCacheKey)
+        assertEquals(DataSource.MEMORY_CACHE, success(get(localOnly)).dataSource)
+        loader.memoryCache!!.clear()
+        assertTrue(runBlocking { loader.hasCachedOriginal(url) })
+        assertEquals(DataSource.DISK, success(get(localOnly)).dataSource)
+        loader.memoryCache!!.clear()
+        loader.diskCache!!.clear()
+        assertFalse(runBlocking { loader.hasCachedOriginal(url) })
+        assertTrue(get(localOnly) is ErrorResult)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

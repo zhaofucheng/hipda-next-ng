@@ -174,7 +174,7 @@
     <string name="settings_post_image_quality_legacy">按网络</string>
     <string name="settings_post_image_high_summary">先显示缩略图，停止滚动后加载高清图。已缓存的高清图可直接显示</string>
     <string name="settings_post_image_thumb_summary">自动加载缩略图，没有缩略图时需点按加载。点开大图可查看原图</string>
-    <string name="settings_post_image_click_summary">点一下图片占位框即可加载图片</string>
+    <string name="settings_post_image_click_summary">已缓存的图片直接显示，其他图片点按后加载</string>
     <string name="settings_post_image_legacy_summary">沿用旧版设置，仅在非计费网络自动加载高清图。改选后无法恢复此选项</string>
     <string name="settings_thread_prefetch_title">帖子预加载</string>
     <string name="settings_thread_prefetch_summary">列表停止滚动后，预加载屏幕内最多 8 个帖子的首页。非计费网络下还会预取少量缩略图。阅读时，接近页末就会预加载下一页</string>

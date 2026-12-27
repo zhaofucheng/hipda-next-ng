@@ -31,7 +31,7 @@ class PreviewImagePolicyTest {
     @Test
     fun warmOnlyTheFirstRealThumbnailNearCenterWhenNoPreviewIsShown() {
         val digest = ThreadPreviewDigest("1", "", images)
-        assertEquals(images[1].thumbUrl, warmThumbnail(2, digest, expanded = false, metered = false))
+        assertEquals(images[1], warmThumbnail(2, digest, expanded = false, metered = false))
         assertNull(warmThumbnail(3, digest, expanded = false, metered = false))
         assertNull(warmThumbnail(0, digest, expanded = true, metered = false))
         assertNull(warmThumbnail(0, digest, expanded = false, metered = true))

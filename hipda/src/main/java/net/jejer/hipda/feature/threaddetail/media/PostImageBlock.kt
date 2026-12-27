@@ -246,44 +246,45 @@ fun PostImageBlock(
     val aspectRatioAnim = remember(displayUrl) { Animatable(initialRatio) }
     val layoutTracker = remember(displayUrl) { PostImageLayoutTracker() }
     var containerWidthPx by remember(displayUrl) { mutableIntStateOf(0) }
-    var loadToken by remember(displayUrl, initialMode) {
-        mutableIntStateOf(if (displayUrl != null && initialMode == ImageLoadMode.AutoLoad) 1 else 0)
+    fun cached(key: String, thumbnail: Boolean = key == actualThumb): PostImageLoadState.Loaded? {
+        val memoryKey = MemoryCache.Key(key)
+        val decoded = imageLoader?.memoryCache?.get(memoryKey)?.image?.takeIf { it.shareable } ?: return null
+        return PostImageLoadState.Loaded(decoded, instant = true, memoryCacheKey = memoryKey, thumbnail = thumbnail)
     }
-    var loadState by remember(displayUrl, initialMode) {
+
+    // 0 只恢复本地图片，正数允许按策略加载，负数表示已取消或失败。
+    var loadToken by remember(displayUrl, initialMode, imageLoader) {
+        mutableIntStateOf(if (initialMode == ImageLoadMode.AutoLoad) 1 else 0)
+    }
+    var loadState by remember(displayUrl, initialMode, imageLoader, actualThumb) {
         mutableStateOf<PostImageLoadState>(
-            when {
-                displayUrl == null -> PostImageLoadState.Failed(canRetry = false)
-                initialMode == ImageLoadMode.AutoLoad -> PostImageLoadState.Loading(userInitiated = false)
-                else -> PostImageLoadState.TapToLoad
-            },
+            if (displayUrl == null) PostImageLoadState.Failed(canRetry = false)
+            else cached(displayUrl) ?: PostImageLoadState.Loading(userInitiated = false),
         )
     }
 
     var loadingUrl by remember(displayUrl, loadToken) { mutableStateOf<String?>(null) }
 
-    // Capture the measurement used as the effect key. The first layout can update the state before
-    // the initial coroutine starts, otherwise both the zero-width and measured effects issue a load.
+    // 首次布局可能在协程启动前完成。使用本次组合的测量值，避免零宽和测宽后重复发起请求。
     val widthPx = containerWidthPx
     LaunchedEffect(displayUrl, fallbackUrl, preferHighRes, loadToken, imageLoader, widthPx, requests, initialMode, imageQuality) {
-        if (displayUrl == null || imageLoader == null || loadToken <= 0 || widthPx <= 0) return@LaunchedEffect
+        if (displayUrl == null || imageLoader == null || loadToken < 0 || widthPx <= 0) return@LaunchedEffect
 
-        fun cached(key: String): PostImageLoadState.Loaded? {
-            val memoryKey = MemoryCache.Key(key)
-            val decoded = imageLoader.memoryCache?.get(memoryKey)?.image?.takeIf { it.shareable } ?: return null
-            return PostImageLoadState.Loaded(decoded, instant = true, memoryCacheKey = memoryKey,
-                thumbnail = actualThumb != null && (key == actualThumb || key == previewThumbMemoryKey(actualThumb)))
-        }
-
+        val restoreOnly = loadToken == 0
         val manual = initialMode == ImageLoadMode.ClickToLoad ||
             (loadState as? PostImageLoadState.Loading)?.userInitiated == true
         var requiresTap = false
-        suspend fun executeLoad(targetUrl: String, upgrade: Boolean = false): PostImageLoadState.Loaded? {
+        suspend fun executeLoad(
+            targetUrl: String,
+            upgrade: Boolean = false,
+            cacheOnly: Boolean = false,
+        ): PostImageLoadState.Loaded? {
             val original = preferHighRes && targetUrl == displayUrl
             var deferred = false
             var started = false
             suspend fun fetch(): PostImageLoadState.Loaded? {
                 // 屏外等待、高清排队、缩略图失败回退期间可能换网，实际发起时重新检查。
-                if (!manual && (deferred || original)) {
+                if (!cacheOnly && !manual && (deferred || original)) {
                     val metered = ImageLoadingPolicy.isMeteredNetwork(context)
                     if (ImageLoadingPolicy.resolveForNetwork(context, metered) == ImageLoadMode.ClickToLoad ||
                         (original && imageQuality == PostImageQuality.WIFI_ONLY_HIGH && metered)
@@ -292,10 +293,10 @@ fun PostImageBlock(
                         return null
                     }
                 }
-                loadingUrl = targetUrl
+                if (!cacheOnly) loadingUrl = targetUrl
                 val result = try {
-                    requests.load(targetUrl, widthPx) {
-                        imageLoader.execute(postImageRequest(context, targetUrl, widthPx)) as? SuccessResult
+                    requests.load(targetUrl, widthPx, cacheOnly) {
+                        imageLoader.execute(postImageRequest(context, targetUrl, widthPx, cacheOnly)) as? SuccessResult
                     } ?: return null
                 } finally {
                     if (loadingUrl == targetUrl) loadingUrl = null
@@ -304,10 +305,10 @@ fun PostImageBlock(
                     image = result.image,
                     memoryCacheKey = result.memoryCacheKey,
                     thumbnail = targetUrl == actualThumb,
-                    instant = upgrade || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
+                    instant = upgrade || result.dataSource == DataSource.DISK || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
                 )
             }
-            if (!upgrade && manual) return fetch()
+            if (!upgrade && manual && !cacheOnly) return fetch()
 
             return snapshotFlow {
                 val position = layoutTracker.position
@@ -325,7 +326,7 @@ fun PostImageBlock(
                 }
                 // 退出范围取消排队和下载，不发结果。失败或策略拒绝发出 null，结束本次尝试。
                 if (upgrade && deferred) delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
-                emit(if (upgrade) requests.hdSlots.withPermit { fetch() } else fetch())
+                emit(if (upgrade || cacheOnly) requests.hdSlots.withPermit { fetch() } else fetch())
             }.first()
         }
 
@@ -371,21 +372,44 @@ fun PostImageBlock(
         }
 
         val full = cached(displayUrl)
-        if (full != null && full.image.coversPostImage(widthPx)) {
+        if (full != null && (restoreOnly || full.image.coversPostImage(widthPx))) {
             commitLoaded(full, displayUrl, isProgressiveUpgrade = true)
             return@LaunchedEffect
         }
 
-        // 列表的 240px 预览只做占位，不能代替正文尺寸，也不能遮住手动加载的取消按钮。
         val thumbUrl = fallbackUrl?.takeIf { preferHighRes }
+        val previewUrl = thumbUrl ?: displayUrl
+        val preview = if (full == null && !manual) {
+            thumbUrl?.let { cached(it) } ?: cached(previewThumbMemoryKey(previewUrl), thumbnail = previewUrl == actualThumb)
+        } else null
+
+        // 先确认目标图是否还在磁盘，再决定要不要画缩略图或点击提示。长楼层不提前解码屏外原图。
+        suspend fun restoreFromDisk(url: String): PostImageLoadState.Loaded? {
+            if (imageLoader.cachedImageSize(url) == null) return null
+            return executeLoad(url, cacheOnly = true)
+        }
+        if (full == null && (restoreOnly || thumbUrl != null || preview != null)) {
+            snapshotFlow { layoutTracker.position != ImagePosition.Far && !viewerVisible }.first { it }
+            val restored = restoreFromDisk(displayUrl)
+            if (restored != null) {
+                commitLoaded(restored, displayUrl, isProgressiveUpgrade = true)
+                return@LaunchedEffect
+            }
+        }
+        if (restoreOnly) {
+            val thumb = thumbUrl?.let { cached(it) ?: restoreFromDisk(it) }
+            if (thumb != null) commitLoaded(thumb, thumbUrl, isProgressiveUpgrade = true)
+            else loadState = PostImageLoadState.TapToLoad
+            return@LaunchedEffect
+        }
+
+        // 列表的 240px 预览只做占位，不能代替正文尺寸，也不能遮住手动加载的取消按钮。
         if (!manual) {
-            val preview = full ?: thumbUrl?.let(::cached) ?: cached(previewThumbMemoryKey(thumbUrl ?: displayUrl))
-            if (preview != null) loadState = preview
+            val placeholder = full ?: preview
+            if (placeholder != null) loadState = placeholder
         }
         if (thumbUrl != null) {
-            val preview = (loadState as? PostImageLoadState.Loaded)?.takeIf { it.thumbnail }
-            val skipThumb = full != null || preview != null || (layoutTracker.position == ImagePosition.Visible &&
-                imageLoader.cachedImageSize(displayUrl) != null)
+            val skipThumb = full != null || (loadState as? PostImageLoadState.Loaded)?.thumbnail == true
             val ready = CompletableDeferred<Unit>()
             val thumbnailJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 val thumb = try {

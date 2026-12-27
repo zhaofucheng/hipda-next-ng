@@ -176,7 +176,7 @@ fun ForumPane(
     val latestSelectedTid by rememberUpdatedState(selectedTid)
     val latestInteractedTid by rememberUpdatedState(lastInteractedTid)
     val latestHeaderTitle by rememberUpdatedState(headerTitle)
-    LaunchedEffect(source, listState, canPrefetch, thumbLoader, threadPrefetchConfig.onPrefetchThread) {
+    LaunchedEffect(source, listState, canPrefetch, imageQuality, thumbLoader, threadPrefetchConfig.onPrefetchThread) {
         if (!canPrefetch) {
             threadPrefetchConfig.onSyncPrefetchTargets(emptySet())
             return@LaunchedEffect
@@ -238,10 +238,12 @@ fun ForumPane(
                         if (outcome == ThreadPrefetchOutcome.AbortBatch) aborted.set(true)
                         if (outcome != ThreadPrefetchOutcome.Prefetched || aborted.get() || thumbLoader == null) return@launch
                         val digest = threadPrefetchConfig.previewDigestsFlow.value[item.tid]
-                        val url = warmThumbnail(index, digest, previewExpanded, ImageLoadingPolicy.isMeteredNetwork(context)) ?: return@launch
+                        val image = warmThumbnail(index, digest, previewExpanded, ImageLoadingPolicy.isMeteredNetwork(context)) ?: return@launch
+                        val url = image.thumbUrl
                         val cache = thumbLoader.memoryCache
                         if (warmed.add(url) && cache?.get(MemoryCache.Key(previewThumbMemoryKey(url))) == null &&
-                            cache?.get(MemoryCache.Key(url)) == null
+                            cache?.get(MemoryCache.Key(url)) == null &&
+                            (imageQuality == PostImageQuality.THUMB_ONLY || !thumbLoader.hasCachedOriginal(image.viewerUrl))
                         ) {
                             // 不占用首页预加载的信号量。collectLatest 在滚动或切换版块时取消尚未完成的图片。
                             thumbLoader.execute(previewThumbRequest(context, url))

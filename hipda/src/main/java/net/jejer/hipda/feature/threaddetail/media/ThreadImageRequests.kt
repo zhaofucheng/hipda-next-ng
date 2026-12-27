@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.Image
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -29,10 +30,12 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.sync.Semaphore
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.common.hasCachedOriginal
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.feature.threaddetail.PostMaxContentWidth
 
@@ -46,30 +49,39 @@ private fun postImageHeight(widthPx: Int) = (widthPx / ImageAspectRatioCache.MIN
 internal fun Image.coversPostImage(widthPx: Int): Boolean =
     width >= widthPx || height >= postImageHeight(widthPx)
 
-internal fun postImageRequest(context: Context, url: String, widthPx: Int): ImageRequest {
+internal fun postImageRequest(context: Context, url: String, widthPx: Int, cacheOnly: Boolean = false): ImageRequest {
     return ImageRequest.Builder(context)
         .data(url)
+        // 磁盘检查与解码之间可能被清理。缓存失效时绝不把本地读取升级为下载。
+        .apply { if (cacheOnly) networkCachePolicy(CachePolicy.DISABLED) }
         .size(widthPx, postImageHeight(widthPx))
         .scale(Scale.FIT)
         .precision(Precision.INEXACT)
         .build()
 }
 
-/** 在详情窗格的主线程协调请求。相同 URL 和显示宽度共享在途解码，最后一张图片退出时取消。 */
+/** 在详情窗格的主线程协调请求。相同 URL、宽度和网络权限共享在途解码，最后一张图片退出时取消。 */
 internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
+    private data class Key(val url: String, val widthPx: Int, val cacheOnly: Boolean)
     private class Active(val result: Deferred<SuccessResult?>) {
         var users = 0
         var claimed = false
     }
 
     val hdSlots = Semaphore(4)
-    private val active = mutableMapOf<Pair<String, Int>, Active>()
+    private val active = mutableMapOf<Key, Active>()
     private val pending = mutableMapOf<String, Disposable>()
     private var prefetchWidthPx = 0
 
-    suspend fun load(url: String, widthPx: Int, execute: suspend () -> SuccessResult?): SuccessResult? {
+    suspend fun load(
+        url: String,
+        widthPx: Int,
+        cacheOnly: Boolean = false,
+        execute: suspend () -> SuccessResult?,
+    ): SuccessResult? {
         suspend fun loadOnce(): SuccessResult? = try {
-            takePrefetch(url, widthPx) ?: execute()
+            val prefetched = if (cacheOnly) null else takePrefetch(url, widthPx)
+            prefetched ?: execute()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -77,7 +89,7 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
         }
 
         if (scope == null) return loadOnce()
-        val key = url to widthPx
+        val key = Key(url, widthPx, cacheOnly)
         val call = active.getOrPut(key) { Active(scope.async { loadOnce() }) }
         call.users++
         try {
@@ -110,7 +122,7 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
         }
         for (url in urls) {
             if (pending.size >= MAX_PREFETCH_IMAGES) break
-            if ((url to widthPx) !in active) pending.getOrPut(url) { enqueue(url) }
+            if (Key(url, widthPx, cacheOnly = false) !in active) pending.getOrPut(url) { enqueue(url) }
         }
     }
 
@@ -134,18 +146,21 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
 
 internal val LocalThreadImageRequests = staticCompositionLocalOf<ThreadImageRequests?> { null }
 
-internal fun prefetchImageUrls(
+internal suspend fun prefetchImageUrls(
     floorIds: List<String>,
     imagesByFloor: Map<String, List<ThreadGalleryItem>>,
     allowFull: Boolean,
+    skipThumbnail: suspend (String) -> Boolean = { false },
     cached: (String) -> Boolean = { false },
 ): Set<String> = buildSet {
+    // 每次窗口变化最多检查四个候选，避免多图长楼层整批扫描磁盘。
+    var candidates = 0
     for (id in floorIds) {
         for (item in imagesByFloor[id].orEmpty()) {
             val url = sanitizeImageUrl(item.thumbnailUrl) ?: if (allowFull) sanitizeImageUrl(item.url) else null
-            if (url == null || cached(url) || (allowFull && url != item.url && cached(item.url))) continue
-            add(url)
-            if (size == MAX_PREFETCH_IMAGES) return@buildSet
+            if (url == null || url in this || cached(url)) continue
+            if (url == item.url || !skipThumbnail(item.url)) add(url)
+            if (++candidates == MAX_PREFETCH_IMAGES) return@buildSet
         }
     }
 }
@@ -192,20 +207,23 @@ internal fun rememberThreadImageRequests(
                         visible.map { it.key.toString().removePrefix("floor:") },
                         floors.subList(index + 1, end).map { it.postId },
                     )
-                }.collect { (width, visible, ahead) ->
+                }.collectLatest { (width, visible, ahead) ->
                     if (ahead.none { it in imagesByFloor } && visible.none { it in imagesByFloor }) {
                         requests.cancelPrefetch()
-                        return@collect
+                        return@collectLatest
                     }
                     val metered = ImageLoadingPolicy.isMeteredNetwork(context)
                     if (ImageLoadingPolicy.resolveForNetwork(context, metered) != ImageLoadMode.AutoLoad) {
                         requests.cancelPrefetch()
-                        return@collect
+                        return@collectLatest
                     }
                     val allowFull = quality != PostImageQuality.THUMB_ONLY && !metered
-                    val urls = prefetchImageUrls(ahead, imagesByFloor, allowFull) { url ->
-                        loader.memoryCache?.get(MemoryCache.Key(url))?.image?.coversPostImage(width) == true
-                    }
+                    val preferFull = allowFull || quality == PostImageQuality.HIGH_PROGRESSIVE
+                    val urls = prefetchImageUrls(
+                        ahead, imagesByFloor, allowFull,
+                        skipThumbnail = { preferFull && loader.hasCachedOriginal(it) },
+                        cached = { loader.memoryCache?.get(MemoryCache.Key(it))?.image?.coversPostImage(width) == true },
+                    )
                     val visibleUrls = buildSet {
                         for (id in visible) for (image in imagesByFloor[id].orEmpty()) {
                             add(image.thumbnailUrl ?: if (allowFull) image.url else continue)

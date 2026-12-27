@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -82,16 +83,35 @@ class ThreadImageHandoffTest {
     }
 
     @Test
-    fun prefetch_skipsReadyFullImageOnlyWhenFullResolutionIsAllowed() {
+    fun cacheOnlyLookupDoesNotConsumePrefetchOrBlockAnExplicitDownload() = runTest {
+        val requests = ThreadImageRequests(this)
+        val pending = Pending()
+        requests.updatePrefetch(setOf(url), { pending }, widthPx = 640)
+        val lookup = CompletableDeferred<SuccessResult?>()
+        val local = async { requests.load(url, 640, cacheOnly = true) { lookup.await() } }
+        runCurrent()
+        val explicit = async { requests.load(url, 640) { error("Expected prefetch handoff") } }
+        runCurrent()
+        val downloaded = success(640)
+        pending.job.complete(downloaded)
+        lookup.complete(null)
+        assertNull(local.await())
+        assertSame(downloaded, explicit.await())
+    }
+
+    @Test
+    fun prefetch_skipsReadyFullImageOnlyWhenFullResolutionIsAllowed() = runTest {
         val thumb = "https://img.example.invalid/thumb.jpg"
         val gallery = mapOf("p" to listOf(ThreadGalleryItem(url, "p", 1, "a", thumbnailUrl = thumb)))
         val image = createSyntheticBitmap(800, 600).asImage()
-        fun urls(width: Int, allowFull: Boolean) = prefetchImageUrls(listOf("p"), gallery, allowFull) {
-            it == url && image.coversPostImage(width)
-        }
-        assertTrue(urls(640, true).isEmpty())
-        assertEquals(setOf(thumb), urls(960, true))
-        assertEquals(setOf(thumb), urls(640, false))
+        suspend fun urls(allowFull: Boolean, preferFull: Boolean = allowFull) = prefetchImageUrls(
+            listOf("p"), gallery, allowFull, skipThumbnail = { preferFull && it == url },
+        )
+        assertTrue(urls(allowFull = true).isEmpty())
+        assertTrue(urls(allowFull = false, preferFull = true).isEmpty())
+        assertEquals(setOf(thumb), urls(allowFull = false))
+        assertTrue(image.coversPostImage(640))
+        assertFalse(image.coversPostImage(960))
         assertFalse(createSyntheticBitmap(256, 1024).asImage().coversPostImage(1400))
         assertTrue(createSyntheticBitmap(256, 4096).asImage().coversPostImage(1400))
     }
