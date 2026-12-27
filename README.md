@@ -1,255 +1,70 @@
 <div align="center">
 
-<img src="hipda/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="92" height="92" alt="HiPDA NG+ 图标">
+<img src="hipda/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="84" height="84" alt="HiPDA NG+ 图标">
 
 <h1>HiPDA NG+</h1>
 
+<p><strong>为 HiPDA（4D4Y）坛友打造的非官方 Android 客户端</strong></p>
+<p>保留 NG 经典界面，支持首楼速览、长帖续读和图片断点续传。<br>
+手机上单手翻页，宽屏上并排看列表和正文。</p>
+
 <p>
-  基于 <a href="https://github.com/mailwmj/hipda-next"><strong>hipda-next</strong></a> 的 <strong>HiPDA（4d4y.com）</strong> 非官方融合改版<br>
-  <strong>NG 经典主题与交互习惯</strong> · <strong>高透悬浮阅读体验</strong> · <strong>折叠屏自适应三栏</strong> · <strong>内置自动直连</strong>
+  <a href="https://github.com/zhaofucheng/hipda-next-ng/releases/latest"><img src="https://img.shields.io/github/v/release/zhaofucheng/hipda-next-ng?style=flat-square&logo=github&label=APK" alt="最新正式版"></a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B-26835b?style=flat-square&logo=android&logoColor=white" alt="Android 7.0 及以上">
 </p>
 
 <p>
-  <a href="https://github.com/zhaofucheng/hipda-next-ng/releases">
-    <img src="https://img.shields.io/github/v/release/zhaofucheng/hipda-next-ng?style=flat-square&logo=github&label=Release" alt="Latest Release">
-  </a>
-  <a href="https://github.com/zhaofucheng/hipda-next-ng/actions/workflows/android.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/zhaofucheng/hipda-next-ng/android.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=CI" alt="CI Status">
-  </a>
-  <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
-  <img src="https://img.shields.io/badge/Jetpack%20Compose-Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Jetpack Compose & Kotlin">
+  <a href="https://github.com/zhaofucheng/hipda-next-ng/releases/latest"><strong>下载最新版 APK</strong></a>
+  &nbsp; · &nbsp; <a href="docs/README.md">安装与界面预览</a>
+  &nbsp; · &nbsp; <a href="hipda/src/main/assets/usage-help.txt">操作指南</a>
+  &nbsp; · &nbsp; <a href="hipda/src/main/assets/release-notes.txt">更新记录</a>
 </p>
-
-<p>
-  <a href="https://github.com/zhaofucheng/hipda-next-ng/releases"><strong>下载最新版 APK</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#ng-融合版核心改动">NG 融合版改动</a>
-  &nbsp;·&nbsp;
-  <a href="#核心特性">底层特性</a>
-  &nbsp;·&nbsp;
-  <a href="#界面预览">界面预览</a>
-  &nbsp;·&nbsp;
-  <a href="#下载与安装">安装与更新</a>
-  &nbsp;·&nbsp;
-  <a href="#致谢">致谢</a>
-</p>
-
-<br>
-
-<a href="docs/media/hipda-next-demo.mp4">
-  <img src="docs/media/hipda-next-demo.webp" width="92%" alt="HiPDA 25 秒演示：液态玻璃与折叠屏展开三栏">
-</a>
-<br>
-<a href="docs/media/hipda-next-demo.mp4"><strong>▶ 观看 25 秒演示视频</strong></a>
-
-<br>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-wide-3pane-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-wide-3pane-light.png">
-  <img src="docs/screenshots/hero-wide-3pane-light.png" width="92%" alt="HiPDA 宽屏完整三栏界面预览">
+  <img width="90%" src="docs/screenshots/hero-wide-3pane-light.png" alt="宽屏三栏并排显示侧边栏、帖子列表和正文">
 </picture>
-
-<br>
-<sub>宽屏完整三栏阅读界面（预览图随 GitHub 浅色 / 深色主题自动切换）</sub>
 
 </div>
 
----
+## 逛版块
 
-## NG 融合版核心改动
+- **首楼速览**　长按帖子就能在列表里读首楼。经常追更的话，可以把长按改成「直达末页」。
+- **提前读帖**　开启预加载后，停下滚动时会预读屏幕内的帖子。闪电标记表示已经预加载，点顶栏的摘要按钮就能展开已有摘要。
+- **按习惯浏览**　默认从侧边栏切换版块，也可以改用顶部标签，左右滑动切换。列表默认显示最后回复时间，可改看发帖时间，排序保持不变。
 
-本项目基于优秀的开源项目 **[hipda-next](https://github.com/mailwmj/hipda-next)** 进行定制与融合，保留其纯 Kotlin / Jetpack Compose、液态毛玻璃与折叠屏三栏底座，重点面向老 **HiPDA·NG** 用户优化日常读帖习惯：
+## 追长帖
 
-- **预置「NG 经典」浅色主题（默认开启）**：纯白通透正文底色、浅灰顶栏、清晰分割线、高亮作者名与明显的未读 / 已读标题区分；列表斑马格默认关闭，同时完整保留 20 套主题色、系统动态取色、深色与 OLED 纯黑切换。
-- **回归顺手的侧边栏导航**：窄屏默认启用侧边栏模式（支持实时毛玻璃半透明抽屉）；默认关注版块精简为 Discovery 与 Buy & Sell（其他版块可在「管理版块」按需添加）；切换版块默认自动回顶并刷新（可在设置中关闭）；侧边栏顶部提供日/月深浅切换与「调色盘」快捷弹窗（深色深灰 / 暗黑 / 纯黑三档、20 色主题色、导航栏着色）。
-- **NG 列表习惯**：帖子列表默认 NG 经典「作者在上、标题顶格」排布（可切回标题在上）；顶栏带搜索入口；黑名单支持「直接隐藏 / 明显标注」两种显示方式。
-- **进帖更快**：论坛页面与图片请求独立并发通道、预加载覆盖屏内前 5 帖并复用进行中请求、页面只解析一次；回复后自动刷新并定位到自己的新回复。
-- **高透悬浮读帖交互（吸收 LinDo 交互）**：
-  - 帖子详情底部可快速回复。点页码两侧的箭头翻页，长按直达顶楼或最新回复，带横线的箭头点一下即可到顶或到底。
-  - 帖子列表与帖子内部均提供可拖拽高透悬浮刷新球，并在顶部以不打扰的自动淡出状态胶囊提示新帖 / 新回复数量。
-  - 新增本地固定帖子（按账号隔离、侧边栏直达）与搜索栏帖子 ID / 伪静态链接直达。
-- **内置自动直连（零配置）**：新增「智能直连（IPv4 优先）」开关（默认开启），结合 IPv4 优先、加密 DNS 兜底、VPN / 旁路由自动透传与只读请求安全重试，无需额外配置即可改善部分网络环境下的直连稳定性。
-- **细节与上游问题修复**：修复关闭「显示置顶帖」后 D 版（Discovery）仍显示置顶公告的问题；优化时间显示，新增「前天」档位（今天 / 昨天 / 前天 / 当年月日 / 跨年年月日）。
+- **连续阅读**　再次打开长帖，可以从上次读到的楼层接着看。开启预加载后，进帖会预读下一页和末页。
+- **翻页与返回**　滑动即可跨页，点页码可跳页，长按下箭头直达最新回复。无论翻了多少页，在正文按一次返回就能退出当前帖子。
+- **跟上讨论**　可以只看楼主或某位坛友，点引用里的「跳楼」回到原楼层。快速回复会保留草稿，发送成功后可定位到自己的回复。
+- **找回好帖**　把常看的帖子固定到侧边栏，或按标题、作者、版块搜索浏览历史。值得留存的帖子可以导出为 PDF 或 Markdown。
 
----
+## 看多图帖
 
-## 核心特性
+可选「自动高清」「仅缩略图」和「点击加载」。自动高清会先显示可用的缩略图，停下滚动再加载高清图。再次打开帖子时，已缓存的高清图可以直接显示。
 
-### 1. 实时液态毛玻璃视觉与交互
+滑过一张还没加载完的图，下载会继续。退出帖子时，未完成的下载会停止。如果服务器支持断点续传，短时间内重进帖子可以接着下载。点开大图可查看加载进度和已知的原图大小。
 
-基于 [Kyant Backdrop](https://github.com/Kyant0/AndroidLiquidGlass) 构建的实时液态玻璃材质层，仅用于悬浮在内容之上的核心控制层，保持正文阅读纯净通透：
+## 按屏幕和阅读习惯调整界面
 
-- **悬浮玻璃交互层**：透明吸顶顶栏、窄屏悬浮底部导航胶囊、帖子详情一体化底部工具条（多页帖点页码展开跳页条），以及贴底升起的毛玻璃快速回复面板。
-- **底部胶囊跟手拖拽切页**：在窄屏底部导航胶囊上按住并左右滑动，即可实时预选并吸附切换「论坛 / 消息 / 搜索 / 我的」。
-- **三级硬件渲染 + 四路自动降级**：
-  - **Android 13+（API 33+）**：实时高斯模糊 + 色彩活色增强 + AGSL 光学边缘折射。
-  - **Android 12–12L（API 31–32）**：实时高斯模糊 + 色彩增强（自动关闭折射着色器）。
-  - **Android 8–11（API ≤ 30）或系统省电 / 降低透明度 / 高对比度模式**：自动切换为 94% 不透明纯色表面与细腻描边，确保极端场景下的文字对比度与续航表现。
-- **高刷性能约束**：全屏严格控制最多 3 块活跃实时玻璃区域、跨栏独立采样，兼顾 120Hz 滚动流畅度。
+宽屏下，版块、帖子列表和正文可以并排显示。拖动分隔线就能给正文多留一点空间，也能切到全屏专心阅读。折叠屏半开时，双栏布局会避开分隔屏幕的铰链。
 
-### 2. 折叠屏与宽屏自适应三栏布局
+- **NG 经典外观**　白底亮蓝，作者在上、标题顶格。夜间可选深色或 OLED 纯黑。阅读字体可以在线下载或从本地导入，字号与行距可单独调整。
+- **墨水屏模式**　在侧边栏一键开启高对比度显示，列表和正文的顶栏保持固定，减少滚动时的闪动。
 
-不针对单一机型写死规则，完全基于当前应用**可用窗口尺寸**与**物理铰链姿态**自适应排布，覆盖直板手机、大折叠内外屏、平板与自由分屏窗口：
+## 搜索、发帖和消息
 
-| 窗口形态 | 触发条件 | 导航与分栏结构 | 典型场景 |
-| :--- | :--- | :--- | :--- |
-| **手机单栏** | 宽度 `< 600dp` 或高度 `< 480dp` | 底部悬浮毛玻璃胶囊 + 吸顶版块标签栏（支持左右滑动切版块） | 手机竖/横屏、折叠屏外屏、窄分屏 |
-| **图标轨单栏** | 宽度 `600–679dp` | 左侧 `64dp` 常驻图标轨（可浮层展开 `240dp` 完整侧栏）+ 单栏内容 | 窄宽分屏、8.8" 小平板竖屏 |
-| **紧凑三栏** | 宽度 `680–839dp` | 左 `64dp` 图标轨 + 中栏帖子列表 + 右栏帖子正文（右栏恒 `≥ 360dp`） | **折叠屏自然展开态**（如 Galaxy Z Fold 内屏） |
-| **完整三栏** | 宽度 `≥ 840dp` | 常驻展开左侧栏（可一键收起）+ 中栏列表 + 右栏正文（正文居中上限 `680dp`） | 大折叠横展、主流平板横屏 |
-| **铰链双栏** | 竖向物理铰链半折分隔 | 自动避开物理折痕对齐铰链分栏，左栏列表 + 右栏详情 | 折叠屏半折书本态 |
+在「标题」和「全文」之间切换，全文搜索可直达匹配的楼层并高亮关键词。已有帖子链接或编号时，粘贴到搜索框，点下方的直达入口即可打开。发帖和回复支持插图、表情与草稿，多账号可快捷切换，短消息和提醒可集中查看。
 
-- **自由调宽与一键沉浸**：三栏下支持拖拽中右分隔线调节列表与正文比例，并按横竖屏分别记忆；详情顶栏提供一键「全屏阅读」切换。
-- **折叠 / 展开 / 旋转无损续读**：在内外屏切换、半折或屏幕旋转时，完整保留当前版块、帖子页码、楼层偏移与未发送的回复草稿，不刷新重载。
+## 安装与更新
 
-### 3. 为长帖打造的阅读与回帖体验
+在 [最新正式版](https://github.com/zhaofucheng/hipda-next-ng/releases/latest) 的 **Assets** 中下载以 `.apk` 结尾的文件。需要 Android 7.0 或更高版本和已有的论坛账号。独立包名 `net.jejer.hipda.ngnext`，可与 hipda-next、HiPDA·NG 共存。
 
-- **Compose 原生正文渲染**：直接解析并原生渲染富文本、三套经典论坛表情、图片、附件、投票与楼层引用高亮；深色与 OLED 纯黑模式下自动校准作者自定义文字颜色的可读性。
-- **顺手的长帖工具**：开启预加载后，进帖即可预读下一页和末页正文。上下滚动连续阅读，点页码可跳至指定页，按一次返回即可退出当前帖子。支持「只看楼主 / 只看此人」。
-- **不打断浏览的快速回复**：贴底毛玻璃快速回复面板支持自动保存草稿、插入表情与图片；在三栏模式下仅于右栏底部升起，左中两栏可继续翻阅参考。
-- **沉浸式多图查看器**：缩略图位置过渡进出、双指缩放、超长图顶对齐、下拉跟手关闭、原图进度下载与分享。
-
-### 4. 个性化主题与现代 Android 体验
-
-- **Material 3 与 OLED 纯黑**：支持 Android 12+ 跟随壁纸动态取色、20 套内置主题色、浅色 / 深色 / OLED 纯黑背景，以及 5 档字号与 3 档行距的实时排版预览。
-- **克制的弹簧动效与无障碍**：全应用采用统一的物理弹簧动效体系，遵循系统「减少动态效果」设置；支持预测性返回手势与 Android 系统主题图标。
-- **可靠的网络与账号管理**：自动处理 Discuz! GBK 编码与 Emoji 实体转码；基于 Tink 加密存储多账号凭据并支持快捷切换；内置无感衔接的 Cloudflare 安全验证通道；支持后台短消息与提醒轮询。
-
----
-
-## 界面预览
-
-> 所有主预览图均支持随 GitHub 当前主题自动切换浅色 / 深色外观；在 Android 13+ 真机上还会额外呈现边缘光学折射效果。
-
-### 折叠屏与宽屏三栏
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/foldable-compact-3pane-dark.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/foldable-compact-3pane-light.png">
-        <img src="docs/screenshots/foldable-compact-3pane-light.png" alt="折叠屏紧凑三栏布局">
-      </picture>
-      <br>
-      <sub><strong>折叠屏紧凑三栏（749×559dp）</strong><br>左 64dp 图标轨 · 中帖子列表 · 右正文与毛玻璃底栏</sub>
-    </td>
-    <td align="center" width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/foldable-quick-reply-dark.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/foldable-quick-reply-light.png">
-        <img src="docs/screenshots/foldable-quick-reply-light.png" alt="三栏右栏毛玻璃快速回复面板">
-      </picture>
-      <br>
-      <sub><strong>三栏毛玻璃快速回复</strong><br>面板仅在右栏底部升起并模糊透出引用，左中两栏可继续浏览</sub>
-    </td>
-  </tr>
-</table>
-
-### 手机单栏与液态毛玻璃
-
-<table>
-  <tr>
-    <td align="center" width="33.3%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-forum-dark.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/phone-forum-light.png">
-        <img src="docs/screenshots/phone-forum-light.png" alt="手机端论坛列表与毛玻璃底部导航胶囊">
-      </picture>
-      <br>
-      <sub><strong>论坛列表 &amp; 毛玻璃导航胶囊</strong><br>吸顶荧光笔版块标签与跟手拖拽胶囊</sub>
-    </td>
-    <td align="center" width="33.3%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-thread-dark.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/phone-thread-light.png">
-        <img src="docs/screenshots/phone-thread-light.png" alt="手机端帖子阅读与液态玻璃顶底栏">
-      </picture>
-      <br>
-      <sub><strong>原生正文 &amp; 液态玻璃顶底栏</strong><br>三套经典表情、图片附件与引用跳转</sub>
-    </td>
-    <td align="center" width="33.3%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-appearance-oled.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/phone-appearance-light.png">
-        <img src="docs/screenshots/phone-appearance-light.png" alt="外观与阅读设置">
-      </picture>
-      <br>
-      <sub><strong>外观与排版定制</strong><br>动态取色、20 套配色、OLED 纯黑与字号预览</sub>
-    </td>
-  </tr>
-</table>
-
-<details>
-<summary><strong>展开查看更多形态与深色 / OLED 纯黑预览</strong>（半折铰链双栏 · 浮层展开侧栏 · 深色与纯黑对比）</summary>
-<br>
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/foldable-hinge-2pane-light.png" alt="折叠屏半折书本态铰链双栏">
-      <br>
-      <sub><strong>半折书本态（铰链双栏）</strong><br>对齐物理折痕分栏，紧凑玻璃胶囊避开铰链居中</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/screenshots/foldable-drawer-overlay-light.png" alt="紧凑三栏浮层展开完整侧栏">
-      <br>
-      <sub><strong>紧凑三栏 · 浮层展开完整侧栏</strong><br>点击图标轨顶栏一键展开完整文字侧栏，不重排内容区</sub>
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td align="center" width="33.3%">
-      <img src="docs/screenshots/phone-forum-dark.png" alt="深色模式论坛列表">
-      <br>
-      <sub><strong>深色模式 · 论坛列表</strong></sub>
-    </td>
-    <td align="center" width="33.3%">
-      <img src="docs/screenshots/phone-thread-dark.png" alt="深色模式帖子详情">
-      <br>
-      <sub><strong>深色模式 · 帖子详情</strong></sub>
-    </td>
-    <td align="center" width="33.3%">
-      <img src="docs/screenshots/phone-appearance-oled.png" alt="OLED 纯黑模式外观设置">
-      <br>
-      <sub><strong>OLED 纯黑 · 外观设置</strong></sub>
-    </td>
-  </tr>
-</table>
-
-</details>
-
----
-
-## 下载与安装
-
-前往 **[GitHub Releases](https://github.com/zhaofucheng/hipda-next-ng/releases)** 下载最新正式签名安装包（`HiPDA-NG-Plus-v*.apk`）。
-
-- **应用内自动检查更新**：正式版内置检查更新功能（自动拉取本仓库 `releases/latest/download/update.json`），支持 SHA-256 与签名校验后直接安装；也可在「设置 → 关于 → 检查更新」手动触发。
-- **系统要求**：Android 8.0（API 26）及以上；实时模糊需要 Android 12+，液态边缘折射需要 Android 13+。
-- **独立包名（可共存）**：使用 `net.jejer.hipda.ngnext`，可与原版 **hipda-next**、**HiPDA·NG** 同机共存安装，数据与账号完全独立互不覆盖。
-- **账号说明**：本应用为论坛客户端，不提供论坛注册功能，使用前需拥有 HiPDA 账号。
-
-### 权限说明
-
-| 权限 | 是否必需 | 用途 |
-| :--- | :---: | :--- |
-| `INTERNET` | 必需 | 访问 HiPDA 论坛、加载帖子图片与提交回复 |
-| `ACCESS_NETWORK_STATE` | 必需 | 识别网络与省流状态，调整图片自动加载策略 |
-| `POST_NOTIFICATIONS` | 可选（Android 13+） | 在收到新短消息或帖子提醒时发送系统通知 |
-| `WRITE_EXTERNAL_STORAGE` | 仅 Android 9 及以下 | 保存下载的图片与附件（Android 10+ 通过 MediaStore 保存，无需此权限） |
-
----
+已安装的用户可在「设置 › 关于 › 检查更新」升级。更多说明见 [安装、权限与常见问题](docs/README.md)。
 
 ## 致谢
 
-- 特别感谢 **[hipda-next](https://github.com/mailwmj/hipda-next)** 作者的现代 Compose 底层架构、液态毛玻璃与折叠屏三栏开源实现，本项目直接基于其代码演进。
-- 特别感谢 **[HiPDA·NG](https://github.com/GreenSkinMonster/hipda)**（以及原作者 **jejer** 的 HiPDA 简洁版）多年来的开源积累与经典图标/视觉基因。
-- 感谢 **[LinDo](https://github.com/lucaslus/LinDo)** 在底部高透悬浮交互、悬浮刷新与自动直连思路上的参考启发。
-- 感谢以下优秀开源项目：
-  - [AndroidLiquidGlass (Backdrop)](https://github.com/Kyant0/AndroidLiquidGlass) &amp; [Shapes](https://github.com/Kyant0/Shapes) — 液态毛玻璃渲染引擎
-  - [kudo-android](https://github.com/woliubang256/kudo-android) — 部分悬浮栏形态与交互灵感
-  - [OkHttp](https://github.com/square/okhttp) · [Jsoup](https://jsoup.org/) · [Coil](https://github.com/coil-kt/coil) · [Telephoto](https://github.com/saket/telephoto) · [Android Jetpack &amp; Material 3](https://developer.android.com/jetpack)
+本项目基于 [hipda-next](https://github.com/mailwmj/hipda-next) 的 Kotlin 与 Jetpack Compose 实现，沿用其自适应分栏和毛玻璃界面。感谢 [HiPDA·NG](https://github.com/GreenSkinMonster/hipda) 和原作者 jejer 的 HiPDA 简洁版留下的经典设计，也感谢 [LinDo](https://github.com/lucaslus/LinDo) 与 [kudo-android](https://github.com/woliubang256/kudo-android) 带来的交互灵感。
+
+感谢 [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)、[Shapes](https://github.com/Kyant0/Shapes)、[OkHttp](https://github.com/square/okhttp)、[Jsoup](https://jsoup.org/)、[Coil](https://github.com/coil-kt/coil)、[Telephoto](https://github.com/saket/telephoto) 和 [Android Jetpack](https://developer.android.com/jetpack) 等开源项目。详见 [第三方许可](hipda/src/main/assets/license.txt)。
