@@ -30,9 +30,12 @@ import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.robolectric.shadows.ShadowLooper
 import net.jejer.hipda.data.local.ReadingFilterMode
@@ -471,6 +474,33 @@ class ReadingPositionAndBackTest {
         assertEquals(3, harness.createdDetailVms.single().uiState.value.page)
         composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
         return requireNotNull(dispatcher)
+    }
+
+    @Test
+    fun flushAfterCancellation_waitsForPreviousWriteAndSavesLatestPositionOnce() = runTest {
+        val lifecycle = Job(coroutineContext[Job])
+        val firstWrite = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val controller = ReadingPositionController(CoroutineScope(coroutineContext + lifecycle), { position ->
+            if (position.postId == "early") firstWrite.await()
+            writes += position.postId
+        })
+        controller.beginSession("8200")
+        controller.markHydrated("8200")
+        controller.onPositionObserved(ReadingPositionSnapshot("8200", 1, "early", 0))
+        controller.flushIfHydrated()
+        testScheduler.runCurrent()
+
+        controller.onPositionObserved(ReadingPositionSnapshot("8200", 2, "latest", 32))
+        lifecycle.cancel()
+        controller.flushIfHydrated()
+        controller.flushIfHydrated()
+        testScheduler.runCurrent()
+        assertTrue("前一次保存未完成时，新位置应等待写入", writes.isEmpty())
+
+        firstWrite.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("early", "latest"), writes)
     }
 
     /**

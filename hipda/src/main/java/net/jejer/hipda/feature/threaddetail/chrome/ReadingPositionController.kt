@@ -3,10 +3,12 @@ package net.jejer.hipda.feature.threaddetail.chrome
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.feature.threaddetail.ThreadDetailFilterUi
@@ -103,18 +105,16 @@ class ReadingPositionController(
         enqueueNonCancellableSave(toFlush)
     }
 
-    fun reset() {
-        debounceJob?.cancel(); debounceJob = null
-        activeTid = null; hydrated = false; pendingSnapshot = null; lastSavedSnapshot = null
-    }
-
     private fun enqueueNonCancellableSave(snapshot: ReadingPositionSnapshot): Job {
         val prev = activeSaveJob
-        val job = scope.launch(NonCancellable) {
-            runCatching {
-                prev?.join()
-                savePosition(snapshot)
-            }.onFailure { if (it is CancellationException) throw it }
+        // onCleared 可能晚于作用域取消，立即进入保存逻辑。只保护排队和写入，去抖仍可取消。
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                runCatching {
+                    prev?.join()
+                    savePosition(snapshot)
+                }.onFailure { if (it is CancellationException) throw it }
+            }
         }
         activeSaveJob = job
         return job
