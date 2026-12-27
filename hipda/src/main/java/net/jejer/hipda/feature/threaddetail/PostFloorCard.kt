@@ -295,8 +295,9 @@ internal fun PostFloorCard(
                 onLinkClick = onLinkClick,
                 onJumpToFloor = onJumpToFloor,
             )
-            if (floor.floor == 1 && floor.poll != null && pollSlot != null) {
-                pollSlot(floor.poll!!)
+            val poll = floor.poll
+            if (floor.floor == 1 && poll != null && pollSlot != null) {
+                pollSlot(poll)
             }
             floor.postStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { status ->
                 Text(status, style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = cs.onSurfaceVariant)

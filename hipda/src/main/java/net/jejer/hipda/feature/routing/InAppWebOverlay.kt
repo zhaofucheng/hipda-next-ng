@@ -1,8 +1,6 @@
 package net.jejer.hipda.feature.routing
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -63,6 +61,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
@@ -226,11 +225,9 @@ fun InAppWebOverlay(
                             text = { Text(stringResource(R.string.in_app_web_copy_link)) },
                             onClick = {
                                 menuExpanded = false
-                                runCatching {
-                                    context.getSystemService(ClipboardManager::class.java)
-                                        ?.setPrimaryClip(ClipData.newPlainText("url", currentUrl))
-                                }
-                                scope.launch { snackbar.show(copiedMsg, PaneSnackbarTarget.ContentArea) }
+                                val copied = copyPlainTextToClipboard(context, "url", currentUrl)
+                                val message = if (copied) copiedMsg else context.getString(R.string.thread_detail_copy_failed)
+                                scope.launch { snackbar.show(message, PaneSnackbarTarget.ContentArea) }
                             },
                         )
                         DropdownMenuItem(

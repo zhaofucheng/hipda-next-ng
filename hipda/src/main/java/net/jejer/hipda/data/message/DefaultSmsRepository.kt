@@ -142,8 +142,9 @@ class DefaultSmsRepository internal constructor(
         }
 
         val page = SmsParser.parseSmsList(response.parsedDocumentOrParse())
-        if (!page.hasContainer && !page.meta.errorMessage.isNullOrBlank()) {
-            return MessageResult.Error(page.meta.errorMessage!!)
+        val siteError = page.meta.errorMessage
+        if (!page.hasContainer && !siteError.isNullOrBlank()) {
+            return MessageResult.Error(siteError)
         }
 
         if (!shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
@@ -227,8 +228,9 @@ class DefaultSmsRepository internal constructor(
         }
 
         val page = SmsParser.parseSmsDetail(response.parsedDocumentOrParse(), avatarBaseUrl = avatarBaseUrl)
-        if (!page.hasContainer && !page.meta.errorMessage.isNullOrBlank()) {
-            return MessageResult.Error(page.meta.errorMessage!!)
+        val siteError = page.meta.errorMessage
+        if (!page.hasContainer && !siteError.isNullOrBlank()) {
+            return MessageResult.Error(siteError)
         }
 
         currentCoroutineContext().ensureActive()
@@ -308,21 +310,19 @@ class DefaultSmsRepository internal constructor(
                 "pm.php?action=send&pmsubmit=yes&infloat=yes&inajax=1"
             }
 
-            val fields = buildList {
-                add("formhash" to formhash)
+            fun sendFields(hash: String) = buildList {
+                add("formhash" to hash)
                 add("lastdaterange" to nowMs().toString())
                 add("handlekey" to HANDLE_KEY_PM_REPLY)
                 add("message" to message)
-                if (normalizedUid == null) {
-                    add("msgto" to normalizedUsername!!)
-                }
+                if (normalizedUid == null && normalizedUsername != null) add("msgto" to normalizedUsername)
             }
 
             val epochBeforePost = authRepository.sessionEpoch
             val postResponse = try {
                 forumHttpClient.postGbkForm(
                     relativePath = postPath,
-                    fields = fields,
+                    fields = sendFields(formhash),
                     priority = priority,
                     requireAuth = true,
                     isUnauthenticated = ::isSmsAjaxUnauthenticated,
@@ -351,19 +351,10 @@ class DefaultSmsRepository internal constructor(
                 }
                 val freshFormhash = DiscuzCommonParser.parseFormhash(retryPrefetch.parsedDocumentOrParse())
                 if (!freshFormhash.isNullOrBlank()) {
-                    val retryFields = buildList {
-                        add("formhash" to freshFormhash)
-                        add("lastdaterange" to nowMs().toString())
-                        add("handlekey" to HANDLE_KEY_PM_REPLY)
-                        add("message" to message)
-                        if (normalizedUid == null) {
-                            add("msgto" to normalizedUsername!!)
-                        }
-                    }
                     val retryResponse = try {
                         forumHttpClient.postGbkForm(
                             relativePath = postPath,
-                            fields = retryFields,
+                            fields = sendFields(freshFormhash),
                             priority = priority,
                             requireAuth = true,
                             isUnauthenticated = ::isSmsAjaxUnauthenticated,
@@ -396,8 +387,8 @@ class DefaultSmsRepository internal constructor(
                             previewStore.put(owner, listOf(preview)) {
                                 owner == authRepository.currentAccount.value?.uid && version == previewVersion.get()
                             }
-                        } else {
-                            namedSend.set(NamedSend(owner, normalizedUsername!!, preview))
+                        } else if (normalizedUsername != null) {
+                            namedSend.set(NamedSend(owner, normalizedUsername, preview))
                         }
                     }
                     SmsSendOutcome.Sent

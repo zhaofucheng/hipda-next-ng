@@ -1,7 +1,5 @@
 package net.jejer.hipda.ui.designsystem.state
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -54,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
@@ -177,12 +176,7 @@ fun HiErrorState(
                         )
                         Spacer(Modifier.height(4.dp))
                         TextButton(
-                            onClick = {
-                                runCatching {
-                                    context.getSystemService(ClipboardManager::class.java)
-                                        ?.setPrimaryClip(ClipData.newPlainText(copyLabel, details.orEmpty()))
-                                }
-                            },
+                            onClick = { copyPlainTextToClipboard(context, copyLabel, details.orEmpty()) },
                             shape = HiShapeTokens.Small,
                             modifier = Modifier.align(Alignment.End).defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) { Text(copyLabel) }

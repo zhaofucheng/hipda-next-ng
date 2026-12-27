@@ -1,8 +1,6 @@
 package net.jejer.hipda.feature.settings
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -417,10 +415,7 @@ fun SettingsDetailPane(
                         onViewLogs = { activeDialog = SettingsDialogKind.ErrorLogs; viewModel.loadErrorLogs(null) },
                         onCopyLogs = {
                             withLogs { logs ->
-                                val copied = runCatching {
-                                    val clipboard = checkNotNull(context.getSystemService(ClipboardManager::class.java))
-                                    clipboard.setPrimaryClip(ClipData.newPlainText(logsTitle, logs))
-                                }.isSuccess
+                                val copied = copyPlainTextToClipboard(context, logsTitle, logs)
                                 showContentSnackbar(context.getString(if (copied) R.string.settings_copied_content else R.string.settings_copy_failed))
                             }
                         },
