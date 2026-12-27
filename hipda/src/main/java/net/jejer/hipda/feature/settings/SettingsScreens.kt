@@ -992,39 +992,24 @@ private fun SettingSummary(text: String, maxLines: Int = Int.MAX_VALUE) {
 private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported: Boolean, onSelectSeed: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val haptics = rememberHiHaptics()
-    val themeState = HiTheme.state
-    val isWallpaperSaved = selectedSeed.equals(AppSettings.THEME_SEED_WALLPAPER, ignoreCase = true)
-    val isWallpaperActive = isDynamicColorSupported && isWallpaperSaved
-    val effectiveSelectedId = when {
-        isWallpaperActive -> null
-        isWallpaperSaved -> HiColorPresets.Brand.id
-        else -> selectedSeed
-    }
-    val swatchColors = remember(themeState.darkTheme, themeState.lightBackground) {
-        HiColorPresets.ALL.map { preset ->
-            hiColorSchemeFromSeed(
-                seedColor = preset.color,
-                darkTheme = themeState.darkTheme,
-                lightBackground = themeState.lightBackground,
-            ).primary
-        }
-    }
+    val effectiveSelectedId = HiThemeSettingsAdapter.selectedPresetId(selectedSeed, isDynamicColorSupported)
+    val isWallpaperActive = effectiveSelectedId == null
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.settings_theme_color_title), style = MaterialTheme.typography.titleMedium, color = cs.onSurface, modifier = Modifier.padding(horizontal = 16.dp))
         if (isDynamicColorSupported) {
             SwitchSettingRow(
                 stringResource(R.string.settings_theme_color_wallpaper),
                 summary = null,
-                checked = isWallpaperSaved,
+                checked = isWallpaperActive,
             ) { checked -> onSelectSeed(if (checked) AppSettings.THEME_SEED_WALLPAPER else HiColorPresets.Brand.id) }
         }
         FlowRow(
             Modifier.padding(horizontal = 16.dp).alpha(if (isWallpaperActive) 0.55f else 1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            HiColorPresets.ALL.forEachIndexed { index, preset ->
+            HiColorPresets.ALL.forEach { preset ->
                 val isSelected = effectiveSelectedId == preset.id
-                val swatchColor = swatchColors[index]
+                val swatchColor = preset.color
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier.size(48.dp).clip(HiShapeTokens.Full)
@@ -1238,7 +1223,9 @@ private fun LazyListScope.typographyItems(
 @Composable
 private fun SwitchSettingRow(title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val haptics = rememberHiHaptics()
-    ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, trailing = { Switch(checked = checked, onCheckedChange = null) }) {
+    ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, trailing = {
+        Switch(checked = checked, onCheckedChange = null, colors = HiTheme.switchColors)
+    }) {
         haptics.tap()
         onCheckedChange(!checked)
     }

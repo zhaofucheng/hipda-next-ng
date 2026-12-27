@@ -12,6 +12,7 @@ import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.HiThemeSeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,6 +82,20 @@ class HiThemeSettingsAdapterTest {
 
         assertEquals(HiColorPresets.Brand.toSeed(), HiThemeSettingsAdapter.resolveThemeSeed("unknown_seed_id"))
         assertEquals(HiColorPresets.Brand.toSeed(), HiThemeSettingsAdapter.resolveThemeSeed(""))
+    }
+
+    @Test
+    fun selectedPresetId_matchesThemeFallbackAndOnlyClearsForSupportedWallpaper() {
+        for (supported in listOf(false, true)) {
+            for (id in listOf(AppSettings().themeSeed, "", "unknown_seed_id")) {
+                assertEquals(HiColorPresets.Brand.id, HiThemeSettingsAdapter.selectedPresetId(id, supported))
+            }
+            HiColorPresets.ALL.forEach { preset ->
+                assertEquals(preset.id, HiThemeSettingsAdapter.selectedPresetId(" ${preset.id} ", supported))
+            }
+        }
+        assertNull(HiThemeSettingsAdapter.selectedPresetId(" Wallpaper ", true))
+        assertEquals(HiColorPresets.Brand.id, HiThemeSettingsAdapter.selectedPresetId(" Wallpaper ", false))
     }
 
     @Test

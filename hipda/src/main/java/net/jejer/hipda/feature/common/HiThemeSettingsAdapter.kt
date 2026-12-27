@@ -78,6 +78,12 @@ object HiThemeSettingsAdapter {
         return HiColorPresets.findById(trimmed)?.toSeed() ?: HiColorPresets.Brand.toSeed()
     }
 
+    /** 仅在系统动态取色生效时没有选中的预设。 */
+    internal fun selectedPresetId(themeSeed: String, isDynamicColorSupported: Boolean): String? {
+        val seed = resolveThemeSeed(themeSeed).effectiveSeed(isDynamicColorSupported)
+        return (seed as? HiThemeSeed.ColorSeed)?.id
+    }
+
     /** `AppSettings.fontStep` 为 0..9（默认 2），映射至 `HiFontSizeStep.level` 1..10（默认 STEP_3）。 */
     fun resolveFontSizeStep(fontStep: Int): HiFontSizeStep =
         HiFontSizeStep.fromLevel(fontStep.coerceIn(AppSettings.MIN_FONT_STEP, AppSettings.MAX_FONT_STEP) + 1)

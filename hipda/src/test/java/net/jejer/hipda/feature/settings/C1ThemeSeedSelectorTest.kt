@@ -34,6 +34,7 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.FakeSettingsRepository
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.ThemeMode
+import net.jejer.hipda.feature.app.SidebarThemePaletteDialog
 import net.jejer.hipda.feature.common.FeatureScreenshotQualifiers
 import net.jejer.hipda.feature.common.HiThemeSettingsAdapter
 import net.jejer.hipda.feature.common.SettingsGroup
@@ -42,7 +43,7 @@ import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.hiColorSchemeFromSeed
+import net.jejer.hipda.ui.designsystem.HiThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -70,7 +71,30 @@ class C1ThemeSeedSelectorTest {
     }
 
     @Test
-    fun selectedDot_usesGeneratedPrimaryWithConcentricRingAndNoWhiteCheckmark() = withAnimatorDurationScale(0f) {
+    fun ngClassic_dialogSwatchAndSolidControlsUseTheSameBrandBlue() = withAnimatorDurationScale(0f) {
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT) {
+                SidebarThemePaletteDialog(
+                    settings = AppSettings(themeMode = ThemeMode.LIGHT),
+                    onSelectThemeMode = {},
+                    onSelectDarkBackground = {},
+                    onSelectLightBackground = {},
+                    onSelectThemeSeed = {},
+                    onToggleNavBarTinted = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        val swatch = onNodeWithContentDescription(HiColorPresets.Brand.label).assertIsSelected()
+        listOf(swatch, onNodeWithText("跟随系统"), onNodeWithText("完成")).forEach { node ->
+            val bitmap = node.performScrollTo().captureToImage().asAndroidBitmap()
+            // 避开居中文字和勾选图标，在实色区域取样。
+            assertColorClose("经典蓝填色", Color(0xFF33B6EA), bitmap.getPixel(bitmap.width / 8, bitmap.height / 2))
+        }
+    }
+
+    @Test
+    fun selectedDot_keepsPresetColorOnWarmPaperWithConcentricRingAndNoWhiteCheckmark() = withAnimatorDurationScale(0f) {
         val repo = FakeSettingsRepository(
             AppSettings(
                 themeMode = ThemeMode.LIGHT,
@@ -108,17 +132,6 @@ class C1ThemeSeedSelectorTest {
         }
         waitForIdle()
 
-        val expectedBrandPrimary = hiColorSchemeFromSeed(
-            seedColor = HiColorPresets.Brand.color,
-            darkTheme = false,
-            lightBackground = HiLightBackground.WARM_PAPER,
-        ).primary
-        val expectedRedPrimary = hiColorSchemeFromSeed(
-            seedColor = HiColorPresets.Red.color,
-            darkTheme = false,
-            lightBackground = HiLightBackground.WARM_PAPER,
-        ).primary
-
         val brandNode = onNodeWithContentDescription(HiColorPresets.Brand.label).performScrollTo()
         brandNode.assertIsSelected()
         val brandBmp = brandNode.captureToImage().asAndroidBitmap()
@@ -126,25 +139,22 @@ class C1ThemeSeedSelectorTest {
         val cy = brandBmp.height / 2
         val pxPerDp = brandBmp.width / 48f
 
-        // 中心像素应为生成的 primary（绝非白勾，也非原始种子色 #33B6EA）
         val centerPixel = brandBmp.getPixel(cx, cy)
-        assertColorClose("选中圆点中心应为生成的 primary（无白勾）", expectedBrandPrimary, centerPixel)
+        assertColorClose("选中圆点中心应保留品牌蓝", Color(0xFF33B6EA), centerPixel)
         assertNotEquals("选中圆点中心不得显示白勾", Color.White.toArgb(), centerPixel)
-        assertNotEquals("选中圆点不得直接使用原始种子色", HiColorPresets.Brand.color.toArgb(), centerPixel)
 
         // 2dp 留白间隙（半径 ~13dp 处）应透出背景色
         val gapPixel = brandBmp.getPixel(cx + (13f * pxPerDp).roundToInt(), cy)
         assertColorClose("选中圆点 2dp 留白间隙应为背景色", screenBg, gapPixel)
 
-        // 同心外环（半径 ~15dp 处）应与内芯同色（生成的 primary）
+        // 同心外环（半径 ~15dp 处）应与内芯同色
         val ringPixel = brandBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy)
-        assertColorClose("选中圆点同心外环应与内芯同色", expectedBrandPrimary, ringPixel)
+        assertColorClose("选中圆点同心外环应与内芯同色", HiColorPresets.Brand.color, ringPixel)
 
-        // 未选圆点（Red）应为生成的 primary（非原始种子色 #D32F2F）且无外环
         val redNode = onNodeWithContentDescription(HiColorPresets.Red.label).performScrollTo()
         redNode.assertIsNotSelected()
         val redBmp = redNode.captureToImage().asAndroidBitmap()
-        assertColorClose("未选圆点中心应为该预设在当前护眼背景下生成的 primary", expectedRedPrimary, redBmp.getPixel(cx, cy))
+        assertColorClose("未选圆点中心应保留预设原色", HiColorPresets.Red.color, redBmp.getPixel(cx, cy))
         assertColorClose("未选圆点外圈处应为背景色（无选中外环）", screenBg, redBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy))
     }
 
@@ -205,8 +215,7 @@ class C1ThemeSeedSelectorTest {
         val cx = brandBmp.width / 2
         val cy = brandBmp.height / 2
         val pxPerDp = brandBmp.width / 48f
-        val brandPrimary = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false).primary
-        val expectedDimmed = brandPrimary.copy(alpha = 0.55f).compositeOver(screenBg)
+        val expectedDimmed = HiColorPresets.Brand.color.copy(alpha = 0.55f).compositeOver(screenBg)
         assertColorClose("跟随壁纸生效时圆点应按 alpha=0.55 混合底色", expectedDimmed, brandBmp.getPixel(cx, cy), tolerance = 6)
         assertColorClose("跟随壁纸生效时圆点外圈无选中环", screenBg, brandBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy), tolerance = 6)
 
@@ -268,7 +277,7 @@ class C1ThemeSeedSelectorTest {
         val cx = brandBmp.width / 2
         val cy = brandBmp.height / 2
         val pxPerDp = brandBmp.width / 48f
-        val expectedBrandPrimary = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false).primary
+        val expectedBrandPrimary = HiColorPresets.Brand.color
 
         // Android 11 不降透明度，且 Brand 显示同心选中环
         assertColorClose("Android 11 下 Brand 圆点应全不透明", expectedBrandPrimary, brandBmp.getPixel(cx, cy))
@@ -281,10 +290,10 @@ class C1ThemeSeedSelectorTest {
         val observed = mutableMapOf<String, HiLightBackground>()
         setContent {
             HiLightBackground.entries.forEach { bg ->
-                HiTheme(themeMode = net.jejer.hipda.ui.designsystem.HiThemeMode.LIGHT, lightBackground = bg) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = bg) {
                     observed["light/${bg.name}"] = HiTheme.state.lightBackground
                 }
-                HiTheme(themeMode = net.jejer.hipda.ui.designsystem.HiThemeMode.DARK, lightBackground = bg) {
+                HiTheme(themeMode = HiThemeMode.DARK, lightBackground = bg) {
                     observed["dark/${bg.name}"] = HiTheme.state.lightBackground
                 }
             }

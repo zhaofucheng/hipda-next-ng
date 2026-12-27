@@ -7,6 +7,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -16,6 +18,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +90,9 @@ data class HiThemeState(
 ) {
     val isNgClassic: Boolean
         get() = !eInkMode && !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC
+
+    internal val ngClassicFill: Color?
+        get() = if (isNgClassic && seed is HiThemeSeed.ColorSeed) seed.color.copy(alpha = 1f) else null
 }
 
 val LocalHiTypographyTokens = staticCompositionLocalOf { hiTypographyTokens() }
@@ -113,6 +119,21 @@ object HiTheme {
         @Composable
         @ReadOnlyComposable
         get() = LocalHiThemeState.current
+
+    /** 实色控件成对使用，浅底小字仍使用 MaterialTheme.colorScheme.primary。 */
+    val primaryFill: Color
+        @Composable
+        @ReadOnlyComposable
+        get() = state.ngClassicFill ?: MaterialTheme.colorScheme.primary
+
+    val onPrimaryFill: Color
+        @Composable
+        @ReadOnlyComposable
+        get() = state.ngClassicFill?.contrastingContent() ?: MaterialTheme.colorScheme.onPrimary
+
+    internal val switchColors: SwitchColors
+        @Composable
+        get() = SwitchDefaults.colors(checkedTrackColor = primaryFill, checkedThumbColor = onPrimaryFill)
 
     val shapes: HiShapeTokens = HiShapeTokens
 
@@ -230,7 +251,7 @@ fun HiTheme(
             themeMode = themeMode,
             darkTheme = darkTheme,
             pureBlack = effectivePureBlack,
-            seed = seed,
+            seed = seed.effectiveSeed(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
             lightBackground = effectiveLightBackground,
             darkBackground = darkBackground,
             navBarTinted = !eInkMode && navBarTinted,

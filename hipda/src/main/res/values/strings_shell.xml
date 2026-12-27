@@ -21,7 +21,7 @@
     <string name="shell_sidebar_toggle_floating_refresh">虚拟刷新</string>
     <string name="shell_sidebar_toggle_floating_paging">虚拟翻页</string>
     <string name="shell_sidebar_toggle_volume_paging">音量翻页</string>
-    <string name="shell_sidebar_toggle_avatars">显示头像</string>
+    <string name="shell_sidebar_toggle_eink">墨水屏</string>
     <string name="shell_sidebar_toggle_landscape_three_pane">横屏三栏</string>
     <string name="shell_sidebar_toggle_nav_sidebar">侧边栏</string>
     <string name="shell_sidebar_toggle_nav_tabs">标签行</string>
@@ -38,8 +38,8 @@
     <string name="shell_tip_floating_paging_off">已关闭悬浮翻屏</string>
     <string name="shell_tip_volume_paging_on">已开启音量键翻页，加键向上翻，减键向下翻</string>
     <string name="shell_tip_volume_paging_off">已关闭音量键翻页</string>
-    <string name="shell_tip_avatars_on">已显示用户头像</string>
-    <string name="shell_tip_avatars_off">已隐藏用户头像，减少图片流量消耗</string>
+    <string name="shell_tip_eink_on">已开启墨水屏模式，使用白底高对比度界面并减少动画</string>
+    <string name="shell_tip_eink_off">已关闭墨水屏模式，恢复原主题</string>
     <string name="shell_tip_haptics_off">触感反馈：已关闭</string>
     <string name="shell_tip_haptics_light">触感反馈：轻柔</string>
     <string name="shell_tip_haptics_standard">触感反馈：标准</string>

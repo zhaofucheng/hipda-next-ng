@@ -135,11 +135,11 @@ fun resolveSystemBarTintColor(colorScheme: ColorScheme, themeState: HiThemeState
     return if (themeState.darkTheme) {
         colorScheme.primary.copy(alpha = 0.24f).compositeOver(colorScheme.surfaceContainer)
     } else {
-        colorScheme.primary
+        themeState.ngClassicFill ?: colorScheme.primary
     }
 }
 
-/** 主题配色种子：Android 12+ 默认跟随壁纸，或使用预设/自定义种子色。 */
+/** 主题配色种子：默认 HiPDA 蓝，Android 12+ 可选跟随壁纸。 */
 @Immutable
 sealed interface HiThemeSeed {
     /** 跟随系统壁纸取色；Android 11 及以下或取色不可用时回退至 HiPDA 品牌色。 */
@@ -152,6 +152,14 @@ sealed interface HiThemeSeed {
         val color: Color,
     ) : HiThemeSeed
 }
+
+/** Android 11 及以下仍可保留壁纸偏好，显示时按默认预设处理。 */
+internal fun HiThemeSeed.effectiveSeed(dynamicColorSupported: Boolean): HiThemeSeed =
+    if (this == HiThemeSeed.Wallpaper && !dynamicColorSupported) HiColorPresets.Brand.toSeed() else this
+
+internal fun Color.hasWhiteTextContrast(): Boolean = 1.05f / (luminance() + 0.05f) >= 4.5f
+
+internal fun Color.contrastingContent(): Color = if (hasWhiteTextContrast()) Color.White else Color.Black
 
 /** 预设主题色条目，记录旧版主题色出处。 */
 @Immutable
@@ -180,7 +188,7 @@ object HiColorPresets {
     val Brand = HiColorPreset(
         id = "hipda",
         label = "HiPDA 蓝",
-        color = Color(0xFF33B6EA),
+        color = HiNgClassicTokens.BrandBlue,
         legacySource = "res/values/colors.xml:@color/hipda (@color/colorAccent)",
     )
 
@@ -375,8 +383,8 @@ fun hiColorSchemeFromSeed(
         darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
         darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
         !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
-            // 白底文字与主色按钮上的白字共用 4.5:1 门槛。仅调暗过亮的种子，L* 48 为量化留余量。
-            val ngPrimary = if (1.05f / (seedColor.luminance() + 0.05f) >= 4.5f) {
+            // primary 同时用作白底小字，保留 4.5:1 门槛。经典实色填充单独使用种子色。
+            val ngPrimary = if (seedColor.hasWhiteTextContrast()) {
                 seedColor.copy(alpha = 1f)
             } else {
                 oklchTone(48f, seedChroma, seedHue)

@@ -279,7 +279,7 @@ private fun TopBarActionButton(
                     .padding(top = 11.dp, end = 10.dp)
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(cs.primary),
+                    .background(HiTheme.primaryFill),
             )
         }
     }

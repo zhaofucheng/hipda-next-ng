@@ -2,12 +2,24 @@ package net.jejer.hipda.feature.app
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.test.runTest
 import net.jejer.hipda.data.settings.AppSettings
@@ -17,6 +29,7 @@ import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.settings.WarmSettingsRepository
+import net.jejer.hipda.ui.shell.HiShellTestTags
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,13 +50,62 @@ class SidebarPreferencesTest {
         val harness = MultiPaneTestHarness(AppSettings(sidebarQuickTogglesExpanded = false))
         composeRule.setContent { harness.RenderRoot() }
         composeRule.onNodeWithText("虚拟刷新").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("墨水屏模式").assertDoesNotExist()
         composeRule.onNodeWithText("快捷开关").performClick()
         composeRule.onNodeWithText("虚拟刷新").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("墨水屏模式").assertIsDisplayed()
         assertTrue(harness.settingsRepo.settingsFlow.value.sidebarQuickTogglesExpanded)
         composeRule.onNodeWithText("快捷开关").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("虚拟刷新").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("墨水屏模式").assertDoesNotExist()
         assertFalse(harness.settingsRepo.settingsFlow.value.sidebarQuickTogglesExpanded)
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h600dp-xhdpi")
+    fun quickToggles_minWidthSidebar_eInkSwitchFitsAndOnlyChangesEInk() {
+        val initial = AppSettings(themeMode = ThemeMode.DARK, showAvatars = false)
+        val harness = MultiPaneTestHarness(initial)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.25f)) {
+                harness.RenderRoot()
+            }
+        }
+        composeRule.onNodeWithText("显示头像").assertDoesNotExist()
+        val label = composeRule.onNodeWithText("墨水屏", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        label.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertFalse("176dp 侧栏放大字体后应完整显示墨水屏标签", layouts.single().isLineEllipsized(0))
+
+        val toggle = composeRule.onNodeWithContentDescription("墨水屏模式")
+        toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertIsOff().performClick()
+        toggle.assertIsOn()
+        composeRule.onNodeWithText("已开启墨水屏模式", substring = true).assertIsDisplayed()
+        assertEquals(initial.copy(eInkModeEnabled = true), harness.settingsRepo.settingsFlow.value)
+
+        toggle.performClick()
+        toggle.assertIsOff()
+        composeRule.onNodeWithText("已关闭墨水屏模式", substring = true).assertIsDisplayed()
+        assertEquals(initial, harness.settingsRepo.settingsFlow.value)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun quickToggles_modalDrawer_staysOpenAndTracksEInkPreference() {
+        val initial = AppSettings(eInkModeEnabled = true, showAvatars = true)
+        val harness = MultiPaneTestHarness(initial)
+        composeRule.setContent { harness.RenderRoot() }
+        composeRule.onNodeWithContentDescription("展开侧栏", substring = true).performClick()
+        composeRule.onNodeWithText("显示头像").assertDoesNotExist()
+        val toggle = composeRule.onNodeWithContentDescription("墨水屏模式")
+        toggle.assertIsDisplayed().assertIsOn().performClick()
+        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
+        toggle.assertIsOff()
+        assertEquals(initial.copy(eInkModeEnabled = false), harness.settingsRepo.settingsFlow.value)
+
+        composeRule.runOnIdle { harness.settingsRepo.updateSettings { it.copy(eInkModeEnabled = true) } }
+        toggle.assertIsDisplayed().assertIsOn()
     }
 
     @Test

@@ -285,6 +285,63 @@ class HiThemeTokensTest {
     }
 
     @Test
+    fun ngClassic_preservesSolidPresetFillsAndReadableText() {
+        val observed = mutableMapOf<String, Triple<Color, Color, ColorScheme>>()
+        var systemBar: Color? = null
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, navBarTinted = true) {
+                val scheme = MaterialTheme.colorScheme
+                observed["default"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, scheme)
+                systemBar = resolveSystemBarTintColor(scheme, HiTheme.state)
+            }
+            HiColorPresets.ALL.forEach { preset ->
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = preset.toSeed()) {
+                    observed[preset.id] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
+                }
+            }
+        }
+
+        val (blue, onBlue, classic) = observed.getValue("default")
+        assertEquals(Color(0xFF33B6EA), blue)
+        assertEquals(Color.Black, onBlue)
+        assertEquals(blue, systemBar)
+        assertNotEquals(blue, classic.primary)
+        HiColorPresets.ALL.forEach { preset ->
+            val (fill, onFill, scheme) = observed.getValue(preset.id)
+            assertEquals(preset.id, preset.color, fill)
+            assertContrastAtLeast(4.5f, fill, onFill, "${preset.id} 实色控件")
+            assertContrastAtLeast(4.5f, scheme.surface, scheme.primary, "${preset.id} 白底文字")
+        }
+    }
+
+    @Test
+    fun primaryFill_usesSchemeOutsideClassicPresets() {
+        val observed = mutableMapOf<String, Triple<Color, Color, ColorScheme>>()
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER) {
+                observed["warm"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
+            }
+            HiDarkBackground.entries.forEach { bg ->
+                HiTheme(themeMode = HiThemeMode.DARK, darkBackground = bg) {
+                    observed[bg.name] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
+                }
+            }
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiThemeSeed.Wallpaper) {
+                observed["wallpaper"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
+            }
+            HiTheme(eInkMode = true) {
+                observed["ink"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
+            }
+        }
+        observed.forEach { (mode, colors) ->
+            val (fill, onFill, scheme) = colors
+            assertEquals(mode, scheme.primary, fill)
+            assertEquals(mode, scheme.onPrimary, onFill)
+        }
+        assertEquals(Color.Black, observed.getValue("ink").first)
+    }
+
+    @Test
     fun shapes_matchFourTierCornerSpec() {
         assertEquals(RoundedCornerShape(8.dp), HiShapeTokens.Small)
         assertEquals(RoundedCornerShape(12.dp), HiShapeTokens.Medium)
@@ -348,6 +405,7 @@ class HiThemeTokensTest {
     @Config(sdk = [30])
     fun hiTheme_wallpaperFallbackUsesBrandColorPreAndroid12() {
         var wallpaperScheme: ColorScheme? = null
+        var wallpaperFill = Color.Unspecified
         val expectedBrand = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false, lightBackground = HiLightBackground.NG_CLASSIC)
 
         composeRule.setContent {
@@ -357,10 +415,12 @@ class HiThemeTokensTest {
                 seed = HiThemeSeed.Wallpaper,
             ) {
                 wallpaperScheme = MaterialTheme.colorScheme
+                wallpaperFill = HiTheme.primaryFill
             }
         }
 
         val resolved = requireNotNull(wallpaperScheme)
+        assertEquals(HiNgClassicTokens.BrandBlue, wallpaperFill)
         assertEquals(expectedBrand.primary, resolved.primary)
         assertEquals(expectedBrand.surface, resolved.surface)
     }
