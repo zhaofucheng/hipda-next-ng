@@ -193,7 +193,7 @@ class QuickReplyScreenshotTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("引用回复").performClick()
         } else {
-            composeRule.onNodeWithText("回复").performClick()
+            composeRule.onNodeWithContentDescription("回复主题").performClick()
         }
         composeRule.waitForIdle()
 
@@ -256,7 +256,7 @@ class QuickReplyScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("折腾折叠屏客户端", substring = true).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
 
         composeRule.assertGlassSurfaceCountAtMost(3)

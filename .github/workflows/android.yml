@@ -169,10 +169,12 @@ jobs:
           expected_url="https://github.com/${repo}/releases/download/${tag}/$(basename "$apk")"
           expected_sha=$(sha256sum "$apk" | awk '{print tolower($1)}')
           expected_size=$(stat -c %s "$apk")
+          expected_min_sdk=$(python3 -c 'import tomllib; print(tomllib.load(open("gradle/libs.versions.toml", "rb"))["versions"]["minSdk"])')
           jq -e \
             --arg expectedUrl "$expected_url" \
             --arg expectedSha "$expected_sha" \
             --argjson expectedSize "$expected_size" \
+            --argjson expectedMinSdk "$expected_min_sdk" \
             '
               (keys | sort) == ["apkUrl", "minSdk", "notes", "sha256", "size", "versionCode", "versionName"]
               and (.versionCode | type == "number" and . > 0 and . == floor)
@@ -181,7 +183,7 @@ jobs:
               and (.sha256 == $expectedSha)
               and (.sha256 | test("^[0-9a-f]{64}$"))
               and (.size == $expectedSize)
-              and (.minSdk | type == "number" and . >= 26 and . == floor)
+              and (.minSdk == $expectedMinSdk)
               and (.notes == "+ 示例更新说明一\n+ 示例更新说明二")
             ' "$out_json" > /dev/null
 

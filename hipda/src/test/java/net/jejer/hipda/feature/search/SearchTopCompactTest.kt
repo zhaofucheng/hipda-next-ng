@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,7 +19,9 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -301,7 +304,7 @@ class SearchTopCompactTest {
 
     @Test
     @Config(qualifiers = FeatureScreenshotQualifiers.NARROW_340_800, fontScale = 1.3f)
-    fun narrow340_step10_fontScale130_placeholderAndThreeChipsStaySingleLineWithoutOverflow() =
+    fun narrow340_step10_fontScale130_placeholderAndSearchControlsStaySingleLineWithoutOverflow() =
         withAnimatorDurationScale(0f) {
             var surfaceArgb = 0
             var containerHighArgb = 0
@@ -357,10 +360,11 @@ class SearchTopCompactTest {
                 0.001f,
             )
 
-            // 2. 三枚顶部芯片全部单行、无溢出、高度不超外框且均位于 340dp 屏幕内
+            // 2. 搜索范围和两个下拉筛选按钮均单行、无溢出、高度不超外框且均位于 340dp 屏幕内
             val screenWidthPx = with(density) { 340.dp.toPx() }
-            listOf("版块", "标题", "作者").forEach { label ->
-                val chipTouch = onNodeWithText(label).assertIsDisplayed().assertHeightIsAtLeast(48.dp).fetchSemanticsNode()
+            listOf("标题", "全文", "全部版块", "筛选").forEach { label ->
+                val chipTouch = onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode()
+                assertTrue("「$label」触控高度应至少 48dp", chipTouch.touchBoundsInRoot.height >= with(density) { 48.dp.toPx() } - 1f)
                 val textNode = onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
                 val textLayout = getTextLayoutResult(textNode)
                 assertEquals("芯片「$label」必须单行", 1, textLayout.lineCount)
@@ -389,6 +393,7 @@ class SearchTopCompactTest {
                 onNodeWithText(searchHint, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode(),
             )
             assertEquals("带返回按钮时占位文字仍必须单行", 1, backPlaceholder.lineCount)
+            assertFalse("带返回按钮时占位文字不得省略裁切", backPlaceholder.isLineEllipsized(0))
             assertTrue("带返回按钮时占位文字不得溢出视觉高", backPlaceholder.size.height <= inputVisualPx)
         }
 
@@ -426,9 +431,9 @@ class SearchTopCompactTest {
             val minVisual32Px = with(density) { 32.dp.toPx() } - 1f
             val borderThicknessPx = with(density) { 1.dp.roundToPx() }.coerceAtLeast(1)
 
-            // 1. 顶部未选中芯片「标题」：透明底（surface）、1dp outlineVariant 描边、文字 onSurfaceVariant + labelLarge(14sp)、视觉高 >= 32dp、触控区 >= 48dp、8dp 圆角
-            val unselectedChip = onNodeWithText("标题").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-            val unselTextLayout = getTextLayoutResult(onNodeWithText("标题", useUnmergedTree = true).fetchSemanticsNode())
+            // 1. 顶部未选中芯片「筛选」：透明底（surface）、1dp outlineVariant 描边、文字 onSurfaceVariant + labelLarge(14sp)、视觉高 >= 32dp、触控区 >= 48dp、8dp 圆角
+            val unselectedChip = onNodeWithText("筛选").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            val unselTextLayout = getTextLayoutResult(onNodeWithText("筛选", useUnmergedTree = true).fetchSemanticsNode())
             assertEquals("顶部未选中芯片字色应为 onSurfaceVariant", onSurfaceVariant, unselTextLayout.layoutInput.style.color)
             assertEquals("顶部未选中芯片字号应保持 labelLarge (14sp)", 14.sp, unselTextLayout.layoutInput.style.fontSize)
             val unselBmp = unselectedChip.captureToImage().asAndroidBitmap()
@@ -455,9 +460,13 @@ class SearchTopCompactTest {
                 colorDist(unselBmp.getPixel(0, unselBorderSpan.first), surfaceArgb) <= 12,
             )
 
-            // 2. 顶部选中芯片「版块 · Discovery」：secondaryContainer 实底、无 outlineVariant 描边、文字 onSecondaryContainer + labelLarge(14sp)、视觉高 >= 32dp、8dp 圆角
-            val selectedChip = onNodeWithText("版块 · Discovery").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-            val selTextLayout = getTextLayoutResult(onNodeWithText("版块 · Discovery", useUnmergedTree = true).fetchSemanticsNode())
+            // 2. 顶部选中芯片「Discovery」：secondaryContainer 实底、无 outlineVariant 描边、文字 onSecondaryContainer + labelLarge(14sp)、视觉高 >= 32dp、8dp 圆角
+            val dropdown = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+            val forumName = hasText("Discovery")
+            val selectedChip = onNode(forumName and dropdown).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            val selTextLayout = getTextLayoutResult(
+                onNode(forumName and hasAnyAncestor(dropdown), useUnmergedTree = true).fetchSemanticsNode(),
+            )
             assertEquals("顶部选中芯片字色应为 onSecondaryContainer", onSecondaryContainer, selTextLayout.layoutInput.style.color)
             assertEquals("顶部选中芯片字号应保持 labelLarge (14sp)", 14.sp, selTextLayout.layoutInput.style.fontSize)
             val selBmp = selectedChip.captureToImage().asAndroidBitmap()
@@ -484,15 +493,16 @@ class SearchTopCompactTest {
                 colorDist(cornerCheckPx, secondaryContainerArgb) <= 24,
             )
 
-            // 3. 展开面板内未选中胶囊「全部」保持原有 SearchFilterCapsule 样式：surfaceContainerHigh 实底、34dp 高、全圆角、无描边
-            val panelCapsule = onNodeWithText("全部").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            // 3. 展开面板内未选中胶囊「全部版块」使用 surfaceContainerHigh 实底、32dp 高、全圆角、无描边
+            val panelCapsule = onNodeWithText("全部版块").assertIsDisplayed()
+            assertTrue("版块触控高度应至少 48dp", panelCapsule.fetchSemanticsNode().touchBoundsInRoot.height >= with(density) { 48.dp.toPx() } - 1f)
             val panelBmp = panelCapsule.captureToImage().asAndroidBitmap()
             val panelSpan = requireNotNull(measureVerticalSpanOfColor(panelBmp, surfaceContainerHighArgb, surfaceContainerLowArgb)) {
                 "展开面板未选中胶囊仍应为 surfaceContainerHigh 实底"
             }
             val panelVisualHeightDp = with(density) { (panelSpan.last - panelSpan.first + 1).toDp().value }
-            assertEquals("展开面板胶囊视觉高应保持 34dp（±1）", 34f, panelVisualHeightDp, 1f)
-            // 全圆角验证：R=17dp，在 x=6dp 处圆弧距顶约 3.2dp，故 y = first + 1px 仍为面板背景 surfaceContainerLow（非 8dp 圆角）
+            assertEquals("展开面板胶囊视觉高应保持 32dp（±1）", 32f, panelVisualHeightDp, 1f)
+            // 全圆角验证：R=16dp，在 x=6dp 处圆弧距顶约 3.2dp，故 y = first + 1px 仍为面板背景 surfaceContainerLow（非 8dp 圆角）
             val xAt6dp = with(density) { 6.dp.roundToPx() }
             val panelCornerPx = panelBmp.getPixel(xAt6dp, panelSpan.first + 1)
             assertTrue(

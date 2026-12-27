@@ -74,7 +74,7 @@ class SearchPaneTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("搜标题、正文，或粘贴帖子链接").assertIsDisplayed()
+        composeRule.onNodeWithText("关键词或帖子链接").assertIsDisplayed()
         composeRule.onNodeWithText("全部版块").assertIsDisplayed()
         composeRule.onNodeWithText("标题").assertIsDisplayed()
         composeRule.onNodeWithText("全文").assertIsDisplayed()
@@ -372,7 +372,7 @@ class SearchPaneTest {
         composeRule.waitForIdle()
 
         // 1. 标题模式 0 条结果：显示“没有找到相关内容” + 一键“改搜全文”
-        composeRule.onNodeWithText("搜标题、正文，或粘贴帖子链接").performTextInput("不存在的关键词")
+        composeRule.onNodeWithText("关键词或帖子链接").performTextInput("不存在的关键词")
         composeRule.onNodeWithText("不存在的关键词").performImeAction()
         composeRule.waitForIdle()
 
@@ -732,7 +732,7 @@ class SearchPaneTest {
         inputNode.performImeAction()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("找到 15,991 条发言 · 按最新发帖倒序 · 仅展示前 1,000 条").assertIsDisplayed()
+        composeRule.onNodeWithText("找到 15,991 条相关发言 · 仅展示前 1,000 条").assertIsDisplayed()
         composeRule.onNodeWithText("264803一个悲伤的故事").performClick()
         assertEquals(1, opened.size)
         assertEquals("", opened[0].tid)
