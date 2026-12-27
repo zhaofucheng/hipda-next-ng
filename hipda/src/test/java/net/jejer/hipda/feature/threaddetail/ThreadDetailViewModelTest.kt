@@ -132,7 +132,7 @@ class ThreadDetailViewModelTest {
         composeRule.waitForIdle()
 
         // 1. 游客首次加载命中 AuthRequired，显示“需要登录才能查看”
-        assertEquals(1, detailRepo.loadCalls.size)
+        assertEquals(1, detailRepo.foregroundLoads.size)
         composeRule.onNodeWithText("需要登录才能查看").assertIsDisplayed()
 
         // 2. 登录成功后无需手动点击刷新，自动重载当前页并展示楼层正文
@@ -140,26 +140,26 @@ class ThreadDetailViewModelTest {
         authRepo.emitSignedIn(userA)
         composeRule.waitForIdle()
 
-        assertEquals("登录成功后应自动发起第 2 次重载", 2, detailRepo.loadCalls.size)
+        assertEquals("登录成功后应自动发起第 2 次重载", 2, detailRepo.foregroundLoads.size)
         composeRule.onNodeWithText("测试帖子第 1 页第 1 楼内容").assertIsDisplayed()
 
         // 3. 会话过期后翻到第 2 页命中 AuthRequired，再以同一账号重新登录（sessionEpoch 递增）自动重载第 2 页
         authRepo.emitSessionExpired(userA)
         composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
-        assertEquals(3, detailRepo.loadCalls.size)
+        assertEquals(3, detailRepo.foregroundLoads.size)
         composeRule.onNodeWithText("登录已失效").assertIsDisplayed()
 
         authRepo.emitSignedIn(userA.copy(lastLoginAt = 200L))
         composeRule.waitForIdle()
-        assertEquals("同号重新登录后应自动重载第 2 页", 4, detailRepo.loadCalls.size)
-        assertEquals(2, detailRepo.loadCalls.last().page)
+        assertEquals("同号重新登录后应自动重载第 2 页", 4, detailRepo.foregroundLoads.size)
+        assertEquals(2, detailRepo.foregroundLoads.last().page)
         composeRule.onNodeWithText("测试帖子第 2 页第 1 楼内容").assertIsDisplayed()
 
         // 4. 正常已加载状态退出登录不应误触发多余重载
         authRepo.emitSignedOut()
         composeRule.waitForIdle()
-        assertEquals("正常读帖态退登不应触发 AuthRequired 自动重载", 4, detailRepo.loadCalls.size)
+        assertEquals("正常读帖态退登不应触发 AuthRequired 自动重载", 4, detailRepo.foregroundLoads.size)
     }
 
     @Test
@@ -199,7 +199,7 @@ class ThreadDetailViewModelTest {
         firstGate.complete(Unit)
         composeRule.waitForIdle()
 
-        assertEquals(2, detailRepo.loadCalls.size)
+        assertEquals(2, detailRepo.foregroundLoads.size)
         composeRule.onNodeWithText("测试帖子第 1 页第 1 楼内容").assertIsDisplayed()
 
         // 对照：2 参次构造函数兼容 E0 调用且 NetworkError 下登录不误重载
@@ -325,7 +325,7 @@ class ThreadDetailViewModelTest {
         composeRule.onNodeWithText("只看楼主").performClick()
         composeRule.waitForIdle()
 
-        assertTrue(detailRepo.loadCalls.last().filter is ThreadDetailFilter.AuthorOnly)
+        assertTrue(detailRepo.foregroundLoads.last().filter is ThreadDetailFilter.AuthorOnly)
         composeRule.onNodeWithText("只看楼主").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("退出只看")
             .assertIsDisplayed()
@@ -336,8 +336,12 @@ class ThreadDetailViewModelTest {
         composeRule.onNodeWithContentDescription("退出只看").performClick()
         composeRule.waitForIdle()
 
-        assertEquals(ThreadDetailFilter.All, detailRepo.loadCalls.last().filter)
-        assertEquals("退出只看应恢复切换前所在第 2 页", 2, detailRepo.loadCalls.last().page)
+        assertEquals(ThreadDetailFilter.All, detailRepo.foregroundLoads.last().filter)
+        assertEquals("退出只看应恢复切换前所在第 2 页", 2, detailRepo.foregroundLoads.last().page)
+        composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed()
+        // visibleItemsInfo 还包括滚入顶栏内边距的上一楼，按正文首项索引核对楼层。
+        val firstFloor = listState.layoutInfo.visibleItemsInfo.first { it.index == listState.firstVisibleItemIndex }
+        assertEquals("floor:2602293_p2_8", firstFloor.key)
         assertEquals("退出只看应定位回原楼层索引", 7, listState.firstVisibleItemIndex)
         assertEquals("退出只看应保留原像素偏移", 36, listState.firstVisibleItemScrollOffset)
         composeRule.onNodeWithContentDescription("退出只看").assertDoesNotExist()
@@ -541,7 +545,7 @@ class ThreadDetailViewModelTest {
     private data class LoadCall(val tid: String, val page: Int, val filter: ThreadDetailFilter)
 
     private class ProgrammableThreadDetailRepository : ThreadDetailRepository {
-        val loadCalls = CopyOnWriteArrayList<LoadCall>()
+        val foregroundLoads = CopyOnWriteArrayList<LoadCall>()
         @Volatile var returnEmptyForFilter: Boolean = false
         @Volatile var suspendHook: (suspend () -> Unit)? = null
         @Volatile var nextResultProvider: ((String, Int, ThreadDetailFilter) -> ThreadDetailLoadResult)? = null
@@ -554,7 +558,8 @@ class ThreadDetailViewModelTest {
             forumName: String?,
             priority: AccessPriority,
         ): ThreadDetailLoadResult {
-            loadCalls += LoadCall(tid, page, filter)
+            // 正文恢复后还会预读后续页，后台请求不能计作用户翻页或鉴权重试。
+            if (priority != AccessPriority.BackgroundSilent) foregroundLoads += LoadCall(tid, page, filter)
             suspendHook?.invoke()
             nextResultProvider?.let { return it(tid, page, filter) }
             if (returnEmptyForFilter && filter !is ThreadDetailFilter.All) {

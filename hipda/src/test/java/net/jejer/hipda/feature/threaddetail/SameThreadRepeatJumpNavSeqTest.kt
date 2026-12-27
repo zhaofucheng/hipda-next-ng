@@ -16,7 +16,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.ViewModel
@@ -71,6 +73,7 @@ import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,10 +83,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * 覆盖 M7-P2 b 项（R-M7-G3 S1）：
- * 1. 点正文原始 `<a href="...pid=X">` 跳楼 -> Back -> 再点同一链接 -> 再次跳到该楼；
- * 2. 长按「直达末页」在末楼 pid 未变时 -> Back -> 再次长按「直达末页」 -> 再次跳到末楼；
- * 3. 旋转重建（ViewModel 保留、UI 重建以相同 `navSeq` 重入 `bindArgs`）绝不重复跳转。
+ * 同帖重复点击链接或「直达末页」应再次定位，即使目标楼层没有变化。
+ * 旋转重建时相同 navSeq 不重放跳转，系统返回一次即可关闭帖子。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
@@ -93,7 +94,7 @@ class SameThreadRepeatJumpNavSeqTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun sameThreadSameLinkAndLastPage_repeatJumpAfterBack_andRotationDoesNotRepeatJump() {
+    fun sameLinkAndLastPage_repeatAfterGoingToTop_rotationDoesNotReplay() {
         val repo = RepeatJumpThreadRepository()
         val gateway = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled })
         val vm = ThreadDetailViewModel(repo, gateway)
@@ -110,14 +111,12 @@ class SameThreadRepeatJumpNavSeqTest {
             externalLinkOpener = ExternalLinkOpener { false },
         )
 
-        var hostBackDispatcher: OnBackPressedDispatcher? = null
         var rotationGeneration by mutableIntStateOf(0)
         lateinit var listState: LazyListState
 
         composeRule.setContent {
             val appState by hostVm.state.collectAsState()
             val selected = requireNotNull(appState.selectedThread)
-            hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(LocalPostLinkDispatcher provides linkDispatcher) {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     // key(rotationGeneration) 模拟屏幕旋转后 Composable 树重建但 ViewModel 保活的场景
@@ -139,77 +138,58 @@ class SameThreadRepeatJumpNavSeqTest {
         assertTrue("初始应停留在 1 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
         assertFalse("前提：第 18 楼初始应在视口外", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
 
-        // 1. 首次点击正文原始链接 pid=1018 -> 跳至 18 楼并压 PositionStack
-        val seqBeforeFirstClick = hostVm.state.value.selectedThread!!.navSeq
-        composeRule.onNodeWithText("跳转到同帖第18楼链接").performTouchInput { click(Offset(12f, centerY)) }
-        composeRule.waitForIdle()
-        val seqAfterFirstClick = hostVm.state.value.selectedThread!!.navSeq
-        assertTrue("每次跳楼 navSeq 必须严格递增", seqAfterFirstClick > seqBeforeFirstClick)
-        assertEquals("1018", hostVm.state.value.selectedThread?.targetPid)
-        assertTrue("第 1 次点击应落位至 floor:1018", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
-        assertTrue(vm.uiState.value.canPopPositionStack)
+        fun jumpToTop() {
+            composeRule.runOnIdle { vm.jumpToFirstFloor() }
+            composeRule.waitForIdle()
+            assertEquals(1, vm.uiState.value.page)
+            assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
+            assertFalse(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
+        }
 
-        // 2. 按 Back 返回 1 楼，PositionStack 清空
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertTrue("Back 后应回到 1 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
-        assertFalse("Back 后 PositionStack 应为空", vm.uiState.value.canPopPositionStack)
+        fun clickSameThreadLink() {
+            val seq = hostVm.state.value.selectedThread!!.navSeq
+            composeRule.onNodeWithText("跳转到同帖第18楼链接").performTouchInput { click(Offset(12f, centerY)) }
+            composeRule.waitForIdle()
+            val selected = requireNotNull(hostVm.state.value.selectedThread)
+            assertTrue("每次点击同一链接 navSeq 都应递增", selected.navSeq > seq)
+            assertEquals("1018", selected.targetPid)
+            assertTrue("点击后应定位到第 18 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
+        }
 
-        // 3. 此时模拟旋转重建（selectedThread 仍带 targetPid=1018 与相同 navSeq）-> 不得重复跳回 18 楼
+        fun openLastPage() {
+            val seq = hostVm.state.value.selectedThread!!.navSeq
+            hostVm.openThread(ThreadNavArgs(tid = "88100", title = "同帖重复跳楼测试", openLastPage = true))
+            awaitCondition { hostVm.state.value.selectedThread!!.navSeq > seq }
+            composeRule.waitForIdle()
+            assertEquals("3020", hostVm.state.value.selectedThread?.targetPid)
+            assertEquals(3, vm.uiState.value.page)
+            assertTrue("末楼 pid 未变时也应定位到末楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" })
+        }
+
+        // 主动回到顶楼，不改变宿主保留的跳转参数。重建时不应重放，重新点击才跳转。
+        clickSameThreadLink()
+        jumpToTop()
+        val linkArgs = hostVm.state.value.selectedThread
         rotationGeneration += 1
         composeRule.waitForIdle()
-        assertTrue("旋转重建后必须停留在 1 楼，不得重放旧跳楼参数", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
-        assertFalse("旋转重建不得重新压入 PositionStack", vm.uiState.value.canPopPositionStack)
+        assertEquals(linkArgs, hostVm.state.value.selectedThread)
+        assertTrue("旋转后应停留在 1 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
+        clickSameThreadLink()
+        jumpToTop()
 
-        // 4. 再次点击同一条正文原始链接 pid=1018 -> 因 navSeq 递增必须再次跳至 18 楼
-        composeRule.onNodeWithText("跳转到同帖第18楼链接").performTouchInput { click(Offset(12f, centerY)) }
-        composeRule.waitForIdle()
-        val seqAfterSecondClick = hostVm.state.value.selectedThread!!.navSeq
-        assertTrue("再次点击同一链接 navSeq 必须继续递增", seqAfterSecondClick > seqAfterFirstClick)
-        assertTrue("第 2 次点击同一链接必须再次跳至 floor:1018", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
-        assertTrue("第 2 次跳楼必须再次压入 PositionStack", vm.uiState.value.canPopPositionStack)
-
-        // 返回 1 楼
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
-        assertFalse(vm.uiState.value.canPopPositionStack)
-
-        // 5. 多栏长按「直达末页」（末楼 pid=3020）-> Back -> 再次长按（末楼 pid 未变）-> 再次跳至末楼 -> Back + 旋转不重跳
-        hostVm.openThread(ThreadNavArgs(tid = "88100", title = "同帖重复跳楼测试", openLastPage = true))
-        awaitCondition { hostVm.state.value.selectedThread?.targetPid == "3020" }
-        composeRule.waitForIdle()
-        val seqAfterFirstLastPage = hostVm.state.value.selectedThread!!.navSeq
-        assertEquals(3, vm.uiState.value.page)
-        assertTrue("第 1 次直达末页应落位 floor:3020", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" })
-        assertTrue(vm.uiState.value.canPopPositionStack)
-
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertEquals(1, vm.uiState.value.page)
-        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
-        assertFalse(vm.uiState.value.canPopPositionStack)
-
-        // 再次长按直达末页（末楼 pid 仍为 3020）
-        hostVm.openThread(ThreadNavArgs(tid = "88100", title = "同帖重复跳楼测试", openLastPage = true))
-        awaitCondition { hostVm.state.value.selectedThread!!.navSeq > seqAfterFirstLastPage }
-        composeRule.waitForIdle()
-        assertEquals(3, vm.uiState.value.page)
-        assertTrue("末楼 pid 未变时再次长按直达末页必须再次跳至 floor:3020", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" })
-        assertTrue(vm.uiState.value.canPopPositionStack)
-
-        // 退回 1 楼后旋转重建 -> 不得重跳至第 3 页末楼
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertEquals(1, vm.uiState.value.page)
-        assertFalse(vm.uiState.value.canPopPositionStack)
+        openLastPage()
+        jumpToTop()
+        openLastPage()
+        jumpToTop()
 
         val loadByPidBeforeRotation = repo.loadByPidCalls.size
+        val loadLastPageBeforeRotation = repo.loadLastPageCalls
         rotationGeneration += 1
         composeRule.waitForIdle()
         assertEquals("旋转重建不得重新触发末页跳转", 1, vm.uiState.value.page)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
         assertEquals("旋转重建不得多发 loadByPostId 请求", loadByPidBeforeRotation, repo.loadByPidCalls.size)
-        assertFalse(vm.uiState.value.canPopPositionStack)
+        assertEquals(loadLastPageBeforeRotation, repo.loadLastPageCalls)
     }
 
     /** R-M7-P2 S1 ①：进程被杀从保存态重建（navSeq == 0L）且 Room 已有阅读进度时，优先恢复阅读进度，不重放 targetPid / openLastPage。 */
@@ -337,10 +317,10 @@ class SameThreadRepeatJumpNavSeqTest {
         assertTrue("navSeq > 0 的新跳转必须落位至 floor:3020", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" })
     }
 
-    /** R-M7-P2 S2：w933dp 三栏真实 NextAppRoot 链路下验证同帖跳楼 → 返回 → 再点同一链接 → 再次跳楼。 */
+    /** 通过三栏 NextAppRoot 重复点击同帖链接，验证复用详情且一次返回关闭右栏。 */
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
-    fun s2_threePaneNextAppRoot_w933dp_sameThreadLinkJumpBackAndRepeatJump() {
+    fun threePane_repeatedSameThreadLink_oneBackClosesRightPane() {
         val settingsRepo = RecordingSettingsRepository(AppSettings())
         val authRepo = OfflineAuthRepository()
         val smsUnread = MutableStateFlow(0)
@@ -394,10 +374,8 @@ class SameThreadRepeatJumpNavSeqTest {
         composeRule.onNodeWithText("跳转到同帖第18楼链接").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("第 1 页第 18 楼正文", substring = true).fetchSemanticsNodes().size)
         assertEquals(1, createdDetailVms.size)
-        val detailVm = createdDetailVms.single()
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
 
-        // 1. 首次点击正文原始链接 pid=1018 -> 经 NextAppRoot 真实链路跳至 18 楼并压 PositionStack
+        // 首次点击正文原始链接，经 NextAppRoot 跳至 18 楼。
         val seq0 = hostVm.state.value.selectedThread!!.navSeq
         composeRule.onNodeWithText("跳转到同帖第18楼链接").performTouchInput { click(Offset(12f, centerY)) }
         composeRule.waitForIdle()
@@ -405,24 +383,29 @@ class SameThreadRepeatJumpNavSeqTest {
         assertTrue("首次点击 navSeq 必须递增", seq1 > seq0)
         assertEquals("1018", hostVm.state.value.selectedThread?.targetPid)
         composeRule.onNodeWithText("第 1 页第 18 楼正文", substring = true).assertIsDisplayed()
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
         assertEquals("同帖跳楼不得重建 ThreadDetailViewModel", 1, createdDetailVms.size)
 
-        // 2. 系统返回 -> PositionStack 弹回 1 楼且右栏不关闭
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        // 点「顶楼」让原链接再次可见，保留同一个详情会话。
+        composeRule.onNodeWithContentDescription("顶楼").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("跳转到同帖第18楼链接").assertIsDisplayed()
         assertEquals("88100", hostVm.state.value.selectedThread?.tid)
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
+        composeRule.onNodeWithText("第 1 页第 18 楼正文", substring = true).assertDoesNotExist()
 
-        // 3. 再次点击同一条链接 -> 经 MultiPaneReadingContainer 槽位透传新 navSeq，再次跳至 18 楼
+        // 再点同一链接，新的 navSeq 应触发定位。
         composeRule.onNodeWithText("跳转到同帖第18楼链接").performTouchInput { click(Offset(12f, centerY)) }
         composeRule.waitForIdle()
         val seq2 = hostVm.state.value.selectedThread!!.navSeq
         assertTrue("再次点击同一链接 navSeq 必须继续递增", seq2 > seq1)
         composeRule.onNodeWithText("第 1 页第 18 楼正文", substring = true).assertIsDisplayed()
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1018", hostVm.state.value.selectedThread?.targetPid)
         assertEquals("再次跳楼仍复用同一 ThreadDetailViewModel", 1, createdDetailVms.size)
+
+        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull("同帖链接跳转后第一次返回应关闭右栏帖子", hostVm.state.value.selectedThread)
+        composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("测试帖子标题 1001").assertIsDisplayed()
     }
 
     private fun awaitCondition(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {

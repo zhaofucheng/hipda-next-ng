@@ -120,8 +120,8 @@ import org.robolectric.annotation.Config
  * U29 验收测试：
  * 1. 纯函数启用矩阵（4 种单栏模式 × 4 种二级返回动作、多栏、其他返回动作、各类浮层、设置开关）；
  * 2. 手势判定（单栏帖子详情/资料页/短消息对话/设置子页右滑过半恰好返回 1 次、30% 慢速取消、快速短甩提交、竖向与斜向不返回且列表正常滚动、左滑无反应、开关关闭无反应、子控件 Slider 消费横向拖动不触发、浮层抑制）；
- * 3. 冲突反例（根列表右滑切版块、看图右滑切图、帖子详情位置栈先回跳楼前、三栏右栏右滑不触发）；
- * 4. 逐帧跟手动画（progress=0.5 缩放 0.95±0.01 且上一层可见、取消后回 1.0 且零残留位移、减少动效时不跟手、开关关闭后系统边缘返回跟手动画照常、底层帖子位置栈不劫持下钻返回）。
+ * 3. 手势冲突（根列表右滑切版块、看图右滑切图、跳至最新回复后一次右滑退帖、三栏右栏右滑不触发）；
+ * 4. 逐帧跟手动画（半程右移半屏且上一层可见、取消后零残留位移、减少动效时不跟手、开关关闭后系统边缘返回跟手动画照常、从资料页返回保留帖子页码）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
@@ -259,7 +259,8 @@ class SinglePaneSwipeBackTest {
         )
         val defaultForumState = NextAppState()
         val loginOverlayState = threadState.copy(loginOverlayMode = LoginOverlayMode.Login)
-        val fullScreenState = threadState.copy(isFullScreenReading = true)
+        val fullScreenThread = threadState.copy(isFullScreenReading = true)
+        val fullScreenProfile = drilldownState.copy(isFullScreenReading = true)
 
         fun enabledFor(state: NextAppState, mode: ShellPaneLayoutMode): Boolean =
             isSinglePaneSwipeBackEnabled(mode, resolveMultiPaneBackAction(state, mode), swipeBackEnabled = true)
@@ -276,11 +277,14 @@ class SinglePaneSwipeBackTest {
             assertFalse(enabledFor(rootForumState, mode))
             assertFalse(enabledFor(defaultForumState, mode))
             assertFalse(enabledFor(loginOverlayState, mode))
-            assertFalse(enabledFor(fullScreenState, mode))
+            assertTrue(enabledFor(fullScreenThread, mode))
+            assertFalse(enabledFor(fullScreenProfile, mode))
         }
 
         // SidebarSinglePane 有常驻左轨，无 MineMenu 回退，但详情/下钻/设置详情均为真
         assertTrue(enabledFor(threadState, ShellPaneLayoutMode.SidebarSinglePane))
+        assertTrue(enabledFor(fullScreenThread, ShellPaneLayoutMode.SidebarSinglePane))
+        assertFalse(enabledFor(fullScreenProfile, ShellPaneLayoutMode.SidebarSinglePane))
         assertTrue(enabledFor(drilldownState, ShellPaneLayoutMode.SidebarSinglePane))
         assertTrue(enabledFor(settingsDetailState, ShellPaneLayoutMode.SidebarSinglePane))
         assertFalse(enabledFor(mineSubState, ShellPaneLayoutMode.SidebarSinglePane))
@@ -581,7 +585,7 @@ class SinglePaneSwipeBackTest {
     }
 
     // ============================================================================================
-    // 验收 3：冲突反例（根列表切版块、看图切图、位置栈先回跳楼前、三栏右栏、浮层抑制）
+    // 验收 3：手势冲突（根列表切版块、看图切图、跳页后退帖、三栏右栏、浮层抑制）
     // ============================================================================================
 
     @Test
@@ -741,41 +745,34 @@ class SinglePaneSwipeBackTest {
         assertEquals("看图右滑不得关闭底层帖子", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
     }
 
-    @Test
-    @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun conflictCounterExample_threadDetailWithPositionStack_firstSwipePopsPositionStackBeforeClosingThread() {
-        val harness = MultiPaneTestHarness()
-        composeRule.setContent { harness.RenderRoot() }
-        composeRule.waitForIdle()
-
+    private fun openThreadAtLatestReply(harness: MultiPaneTestHarness): ThreadDetailViewModel {
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
-
-        // 跳到最新回复（末页），压入位置栈
         composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()
-        assertTrue("跳到最新回复后必须存在位置栈", detailVm.uiState.value.canPopPositionStack)
         assertEquals(3, detailVm.uiState.value.page)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
+        return detailVm
+    }
 
-        // 第 1 次整屏右滑 -> 应走 OnBackPressedDispatcher 命中 ThreadDetailPane 位置栈，先回到跳楼前位置（第 1 页），不关帖
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun singlePaneThreadDetail_afterJumpToLatestReply_oneSwipeReturnsToList() {
+        val harness = MultiPaneTestHarness()
+        composeRule.setContent { harness.RenderRoot() }
+        composeRule.waitForIdle()
+        openThreadAtLatestReply(harness)
+
         composeRule.onRoot().performTouchInput {
             swipeRight(startX = width * 0.35f, endX = width * 0.92f, durationMillis = 300L)
         }
         composeRule.waitForIdle()
-        assertEquals("第 1 次右滑不得关闭帖子", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
-        assertFalse("第 1 次右滑应弹出位置栈", detailVm.uiState.value.canPopPositionStack)
-        assertEquals("第 1 次右滑应回到跳楼前的第 1 页", 1, detailVm.uiState.value.page)
-
-        // 第 2 次整屏右滑 -> 位置栈已空，关闭帖子回到列表
-        composeRule.onRoot().performTouchInput {
-            swipeRight(startX = width * 0.35f, endX = width * 0.92f, durationMillis = 300L)
-        }
-        composeRule.waitForIdle()
-        assertNull("第 2 次右滑应关闭帖子", harness.hostViewModel.state.value.selectedThread)
+        assertNull("跳到最新回复后一次右滑应关闭帖子", harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertDoesNotExist()
     }
 
     @Test
@@ -939,23 +936,38 @@ class SinglePaneSwipeBackTest {
 
     @Test
     @Config(qualifiers = "w749dp-h559dp-xhdpi")
-    fun conflictCounterExample_threePaneRightPaneSwipeRight_doesNotTriggerBack() {
+    fun threePaneAfterPageJump_rightSwipeKeepsThreadAndSystemBackClosesIt() {
         val harness = MultiPaneTestHarness()
-        composeRule.setContent { harness.RenderRoot() }
+        var dispatcher: OnBackPressedDispatcher? = null
+        composeRule.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            harness.RenderRoot()
+        }
         composeRule.waitForIdle()
+        val detailVm = openThreadAtLatestReply(harness)
+        val back = requireNotNull(dispatcher)
 
-        composeRule.onNodeWithText("测试帖子标题 1001").performClick()
-        composeRule.waitForIdle()
-        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
-
-        // 三栏右栏（338dp..749dp）中部右滑不触发返回
+        // 紧凑三栏的右滑用于拉开侧栏，不应触发单栏退帖。
         composeRule.onRoot().performTouchInput {
             val rightPaneStart = width * 0.55f
             val rightPaneEnd = width * 0.96f
             swipeRight(startX = rightPaneStart, endX = rightPaneEnd, durationMillis = 250L)
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
         assertEquals("三栏右栏右滑不得关闭帖子", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
+        assertEquals(3, detailVm.uiState.value.page)
+
+        composeRule.runOnIdle { back.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
+
+        composeRule.runOnIdle { back.onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull("三栏跳页后一次系统返回应关闭右栏帖子", harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("测试帖子标题 1001").assertIsDisplayed()
     }
 
     // ============================================================================================
@@ -1134,7 +1146,7 @@ class SinglePaneSwipeBackTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun predictiveBackAnimation_drilldownOverThreadWithPositionStack_underlayDoesNotHijackBackDispatcher() {
+    fun predictiveBackAnimation_fromProfileRestoresLastPage_nextBackClosesThread() {
         val harness = MultiPaneTestHarness()
         var dispatcher: OnBackPressedDispatcher? = null
 
@@ -1144,34 +1156,32 @@ class SinglePaneSwipeBackTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 打开帖子并压入位置栈，再下钻到用户资料页
-        composeRule.onNodeWithText("测试帖子标题 1001").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("最新回复").performClick()
-        composeRule.waitForIdle()
-        val detailVm = harness.createdDetailVms.single()
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
-
+        val detailVm = openThreadAtLatestReply(harness)
         composeRule.runOnIdle { harness.hostViewModel.pushUserProfile("42", "资料测试用户") }
         composeRule.waitForIdle()
         assertEquals(1, harness.hostViewModel.state.value.detailDrilldownStack.size)
 
-        // 2. 在资料页触发预测性返回到 0.5 -> 底层挂载帖子 1001（带位置栈），不得劫持 dispatcher
+        // 预测性返回推进到半程，资料页仍在前景。
         composeRule.runOnIdle {
             val d = requireNotNull(dispatcher)
             d.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
             d.dispatchOnBackProgressed(BackEventCompat(400f, 300f, 0.5f, BackEventCompat.EDGE_LEFT))
         }
         composeRule.waitForIdle()
+        assertEquals(1, harness.hostViewModel.state.value.detailDrilldownStack.size)
 
-        // 3. 提交返回 -> 必须先关闭资料页，且帖子 1001 仍保留其位置栈
+        // 提交只关资料页，恢复原帖末页。
         composeRule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertTrue("应弹出资料页回到帖子详情", harness.hostViewModel.state.value.detailDrilldownStack.isEmpty())
         assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
-        assertTrue("底层帖子原有位置栈不得被提前弹出", detailVm.uiState.value.canPopPositionStack)
+        assertEquals(3, detailVm.uiState.value.page)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
+
+        composeRule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull("从末页再返回一次应回到论坛列表", harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
     }
 
     @Test

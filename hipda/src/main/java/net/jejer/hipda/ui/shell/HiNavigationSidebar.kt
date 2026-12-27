@@ -411,7 +411,7 @@ internal fun HiNavigationSidebarModalOverlay(
     controller: SidebarModalDragController = rememberSidebarModalDragController(initialOpen = visible),
     glassState: HiGlassState? = null,
 ) {
-    // 仅在抽屉打开时挂载并以 visible 为 key 重新注册，确保每次展开均位于 OnBackPressedDispatcher LIFO 栈顶（浮层 > 位置栈 > 宿主返回）
+    // 仅在抽屉打开时挂载并以 visible 为 key 重新注册，确保每次展开均位于 OnBackPressedDispatcher LIFO 栈顶（浮层 > 宿主返回）
     if (visible) {
         key(visible) {
             BackHandler(enabled = true, onBack = onDismiss)

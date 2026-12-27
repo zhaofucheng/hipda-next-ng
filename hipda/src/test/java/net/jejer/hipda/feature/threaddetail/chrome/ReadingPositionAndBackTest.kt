@@ -83,17 +83,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 覆盖 E4 验收项 1 与负责人追加 #1、#3、#4：
+ * 帖子阅读进度与系统返回：
  * 1. `R-BATCH5 B4-E4 ①`：首轮恢复门闩在慢加载（`CompletableDeferred` 挂起 `loadPage(5)`）、推进虚拟时钟与中途退出期间，
  *    严格保证 `saveReadingPosition` 调用次数 `== 0`；恢复完成后滚动才触发去抖落盘；
  * 2. 打开帖子自动从 `D5.getReadingPosition(tid)` 恢复 `(page, pid, offsetPx, filterMode)` 并经单一滚动权威定位；
- * 3. `PositionStack` 在跳页 / 跳楼 / 查看新回复前压栈，系统返回逐级回位后再离开帖子；
+ * 3. 连续翻页、跳楼或查看新回复后，一次返回退出帖子，重新打开恢复最后阅读位置；
  * 4. `R-E2c S1-R2` 回归：上下预取在途时触发本页跳楼，必须同步取消在途作业并复位 `isPrepending`/`isAppending`，后续连续加载仍正常触发；
- * 5. 三栏与单栏返回优先级：`PositionStack` 仅在非空时优先于 `E3` 多栏返回栈拦截，栈空后按 `E3` 顺序退出。
+ * 5. 多栏下返回关闭右栏帖子，有模态抽屉时先关闭抽屉并保留阅读位置。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
-class ReadingPositionAndStackTest {
+class ReadingPositionAndBackTest {
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -239,22 +239,22 @@ class ReadingPositionAndStackTest {
     }
 
     @Test
-    fun positionStack_pushesBeforePageJumpQuoteFloorAndNewReply_andPopsInLifoOrder() {
+    fun pageJumpFloorJumpAndNewReply_firstBackGoesToHost() {
         val repo = PositionTestRepository(totalPages = 5)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         var hostBackDispatcher: OnBackPressedDispatcher? = null
-        var exitedCount = 0
+        var hostBackCount = 0
         lateinit var listState: LazyListState
 
         composeRule.setContent {
             hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            BackHandler(enabled = true) { exitedCount++ }
+            BackHandler { hostBackCount++ }
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 listState = rememberLazyListState()
                 ThreadDetailPane(
-                    args = ThreadNavArgs(tid = "8003", title = "位置栈多级返回测试"),
+                    args = ThreadNavArgs(tid = "8003", title = "跳页、跳楼与查看新回复"),
                     chromeSpec = DetailChromeSpec(showBack = true),
-                    onBack = { exitedCount++ },
+                    onBack = {},
                     onOpenLogin = {},
                     listState = listState,
                     viewModel = vm,
@@ -263,57 +263,86 @@ class ReadingPositionAndStackTest {
         }
         composeRule.waitForIdle()
 
-        // 起点：第 1 页第 6 楼（index=5, offset=24）
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 5, scrollOffset = 24) }
+        // 从非零偏移处跨页，再在同页内跳楼。
+        composeRule.runOnIdle { listState.requestScrollToItem(index = 6, scrollOffset = 24) }
         composeRule.waitForIdle()
-        assertFalse(vm.uiState.value.canPopPositionStack)
+        assertEquals(24, listState.firstVisibleItemScrollOffset)
+        assertEquals("floor:p1_6", listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }.key)
 
-        // 跳转 1：跳页到第 3 页（压入 1 页 p1_6 @ 24）
         composeRule.runOnIdle { vm.jumpToPage(3) }
         composeRule.waitForIdle()
         assertEquals(3, vm.uiState.value.page)
-        assertTrue(vm.uiState.value.canPopPositionStack)
-
-        // 滚到第 3 页第 7 楼（index=6, offset=16），执行跳转 2：本页跳楼至 p3_1
         composeRule.runOnIdle { listState.requestScrollToItem(index = 6, scrollOffset = 16) }
         composeRule.waitForIdle()
+        assertEquals(6, listState.firstVisibleItemIndex)
+        assertEquals(16, listState.firstVisibleItemScrollOffset)
         composeRule.runOnIdle { vm.jumpToFloor("p3_1") }
         composeRule.waitForIdle()
         assertEquals(0, listState.firstVisibleItemIndex)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:p3_1" })
 
-        // 跳转 3：查看新回复（末页第 5 页）
         composeRule.runOnIdle { vm.jumpToNewReply() }
         composeRule.waitForIdle()
         assertEquals(5, vm.uiState.value.page)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:p5_20" })
+        assertEquals(0, hostBackCount)
 
-        // 返回 1：回第 3 页 p3_1
         composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
         composeRule.waitForIdle()
-        assertEquals(0, exitedCount)
+        assertEquals("第一次系统返回应由宿主处理", 1, hostBackCount)
+        assertEquals(5, vm.uiState.value.page)
+        assertTrue("宿主处理返回时仍应停在新回复", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:p5_20" })
+    }
+
+    @Test
+    fun singlePane_repeatedPageTurns_oneBackExitsAndReopenRestoresProgress() {
+        val repo = PositionTestRepository(totalPages = 5)
+        val hostVm = NextAppHostViewModel(RecordingSettingsRepository())
+        val createdVms = mutableListOf<ThreadDetailViewModel>()
+        val clearedVms = mutableListOf<ThreadDetailViewModel>()
+        val owner = createDetailTestStoreOwner(hostVm, repo, createIdleGateway(), createdVms, clearedVms)
+        val args = ThreadNavArgs(tid = "8005", title = "连续翻页与阅读进度")
+        lateinit var listState: LazyListState
+        hostVm.openThread(args)
+        val dispatcher = showSinglePane(hostVm, owner) { listState = it }
+        val vm = createdVms.single()
+
+        // 连续追加相邻页，再翻回已加载的一页。
+        for (page in 2..4) {
+            composeRule.onNodeWithContentDescription("下一页").performClick()
+            composeRule.waitForIdle()
+            assertEquals(page, vm.uiState.value.page)
+            composeRule.onNodeWithContentDescription("第 $page / 5 页，点按展开跳页").assertIsDisplayed()
+        }
+        composeRule.onNodeWithContentDescription("上一页").performClick()
+        composeRule.waitForIdle()
         assertEquals(3, vm.uiState.value.page)
-        assertEquals(0, listState.firstVisibleItemIndex)
-
-        // 返回 2：回第 3 页 p3_7 @ 16（同页零网络原位恢复）
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        val pageStart = listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }
+        assertEquals("floor:p3_1", pageStart.key)
+        composeRule.runOnIdle { listState.requestScrollToItem(pageStart.index + 6, scrollOffset = 32) }
         composeRule.waitForIdle()
-        assertEquals(0, exitedCount)
-        assertEquals(3, vm.uiState.value.page)
-        assertEquals(6, listState.firstVisibleItemIndex)
-        assertEquals(16, listState.firstVisibleItemScrollOffset)
+        assertEquals("floor:p3_7", listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }.key)
+        assertEquals(32, listState.firstVisibleItemScrollOffset)
 
-        // 返回 3：回第 1 页 p1_6 @ 24
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
         composeRule.waitForIdle()
-        assertEquals(0, exitedCount)
-        assertEquals(1, vm.uiState.value.page)
-        assertEquals(5, listState.firstVisibleItemIndex)
-        assertEquals(24, listState.firstVisibleItemScrollOffset)
-        assertFalse("位置栈此时应已清空", vm.uiState.value.canPopPositionStack)
+        ShadowLooper.idleMainLooper()
+        assertNull("连续翻页后按一次返回应关闭帖子", hostVm.state.value.selectedThread)
+        assertTrue(clearedVms.contains(vm))
+        val saved = repo.saveCalls.last()
+        assertEquals(args.tid, saved.tid)
+        assertEquals(3, saved.page)
+        assertEquals("p3_7", saved.pid)
+        assertEquals(32, saved.offsetPx)
+        assertEquals(ReadingFilterMode.NONE, saved.filterMode)
 
-        // 返回 4：栈空，交还外层退出帖子
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        // 重新打开时列表从第 3 页开始，仍应定位到相同楼层和偏移。
+        composeRule.runOnIdle { hostVm.openThread(args) }
         composeRule.waitForIdle()
-        assertEquals("栈空后再按返回必须交还外层离开帖子", 1, exitedCount)
+        assertEquals(2, createdVms.size)
+        assertEquals(3, createdVms.last().uiState.value.page)
+        assertEquals("floor:p3_7", listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }.key)
+        assertEquals(32, listState.firstVisibleItemScrollOffset)
     }
 
     /**
@@ -387,96 +416,61 @@ class ReadingPositionAndStackTest {
         assertEquals(60, vm.uiState.value.floors.size)
     }
 
-    /** 负责人追加 #3（三栏返回优先级）：跳页/跳楼 → 返回先回原位置 → 再返回按 E3 既有顺序关闭右栏。 */
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
-    fun backPriority_threePane_popsPositionStackBeforeClosingRightPane() {
+    fun threePane_latestReply_oneBackClosesRightPane() {
         val harness = MultiPaneTestHarness()
-        var hostBackDispatcher: OnBackPressedDispatcher? = null
+        val dispatcher = openLatestReply(harness)
 
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull("直达最新回复后一次返回应关闭右栏帖子", harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
+        composeRule.onNodeWithText("测试帖子标题 1001").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h800dp-xhdpi")
+    fun modalDrawerOverlay_w600dp_backClosesDrawerThenExitsThread() {
+        val harness = MultiPaneTestHarness()
+        val dispatcher = openLatestReply(harness)
+
+        composeRule.onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
+
+        // 第一次返回只关闭抽屉，第二次返回退出帖子。
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
+        assertEquals("关闭抽屉应保持当前页", 3, harness.createdDetailVms.single().uiState.value.page)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
+
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull("抽屉关闭后再按一次返回应退出帖子", harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertDoesNotExist()
+        composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
+    }
+
+    private fun openLatestReply(harness: MultiPaneTestHarness): OnBackPressedDispatcher {
+        var dispatcher: OnBackPressedDispatcher? = null
         composeRule.setContent {
-            hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             harness.RenderRoot()
         }
         composeRule.waitForIdle()
-
-        // 1. 点击打开帖子 1001 进入右栏
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
         assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
-        // 2. 通过底部页码入口展开跳页条并跳到最新回复（压入 PositionStack）
         composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()
         assertEquals(3, harness.createdDetailVms.single().uiState.value.page)
-
-        // 3. 第一次系统返回：仅从 PositionStack 回到第 1 页，右栏帖子仍保持打开
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertEquals("PositionStack 非空时返回不得关闭右栏", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
-        assertEquals(1, harness.createdDetailVms.single().uiState.value.page)
-        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
-
-        // 4. 第二次系统返回：PositionStack 已空，按 E3 既有优先级清空右栏回到空占位
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertNull("PositionStack 栈空后应按 E3 顺序关闭右栏", harness.hostViewModel.state.value.selectedThread)
-    }
-
-    /**
-     * V-E4 probeD2 移植回归（`w600dp` 模态导航抽屉与 `PositionStack` 返回优先级）：
-     * 进帖入栈后展开 `SidebarModalDrawer`，按系统返回必须仅关闭抽屉、保持位置栈与当前页不变；
-     * 抽屉关闭后再按返回依次回退位置栈、退出帖子（浮层/模态抽屉 > 位置栈 > 宿主返回）。
-     */
-    @Test
-    @Config(qualifiers = "w600dp-h800dp-xhdpi")
-    fun modalDrawerOverlay_w600dp_backClosesDrawerWithoutPoppingPositionStack_thenPopsStack() {
-        val harness = MultiPaneTestHarness()
-        var hostBackDispatcher: OnBackPressedDispatcher? = null
-
-        composeRule.setContent {
-            hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            harness.RenderRoot()
-        }
-        composeRule.waitForIdle()
-
-        // 1. 打开帖子 1001 并经内联跳页条跳至第 3 页建立非空 PositionStack（栈底第 1 页）
-        composeRule.onNodeWithText("测试帖子标题 1001").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("最新回复").performClick()
-        composeRule.waitForIdle()
-        val detailVm = harness.createdDetailVms.single()
-        assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
-
-        // 2. 展开 600dp 模态导航抽屉（SidebarModalDrawer）覆盖在正文之上
-        composeRule.onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
-
-        // 3. 第一次系统返回：仅关闭抽屉，绝不得消费 PositionStack
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
-        assertEquals("关闭模态抽屉不得出栈 PositionStack", 3, detailVm.uiState.value.page)
-        assertTrue("关闭模态抽屉后 PositionStack 仍应保持非空", detailVm.uiState.value.canPopPositionStack)
-        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
-
-        // 4. 第二次系统返回：抽屉已关闭，此时由 PositionStack 出栈回第 1 页
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertEquals(1, detailVm.uiState.value.page)
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
-        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
-
-        // 5. 第三次系统返回：PositionStack 已空，交由宿主离开帖子
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertNull("PositionStack 栈空后应交由宿主退出帖子", harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
+        return requireNotNull(dispatcher)
     }
 
     /**
@@ -504,10 +498,44 @@ class ReadingPositionAndStackTest {
         val createdVms = mutableListOf<ThreadDetailViewModel>()
         val clearedVms = mutableListOf<ThreadDetailViewModel>()
         val parentOwner = createDetailTestStoreOwner(hostVm, repo, gateway, createdVms, clearedVms)
-        var detailListState: LazyListState? = null
-        var backDispatcher: OnBackPressedDispatcher? = null
+        lateinit var detailListState: LazyListState
 
         hostVm.openThread(ThreadNavArgs(tid = "8201", title = "B1 立即返回测试"))
+        val backDispatcher = showSinglePane(hostVm, parentOwner) { detailListState = it }
+        assertEquals(1, createdVms.size)
+        val threadVm = createdVms.single()
+
+        // 滚到第 12 楼（含标题项 index=12，offset=64），停手 < 400ms 不等去抖立即按系统返回关闭帖子
+        composeRule.runOnIdle { detailListState.requestScrollToItem(index = 12, scrollOffset = 64) }
+        composeRule.waitForIdle()
+        assertTrue("未满 400ms 去抖时不得提前落盘", repo.saveCalls.isEmpty())
+
+        composeRule.runOnIdle { backDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        ShadowLooper.idleMainLooper()
+
+        assertTrue("onDispose 必须已触发挂起的 saveReadingPosition", saveStarted.isCompleted)
+        assertTrue("同帧 MultiPaneSlotHolder 必须已清空 ViewModelStore", clearedVms.contains(threadVm))
+        assertFalse("原 threadVm.viewModelScope 必须已被取消", threadVm.viewModelScope.isActive)
+
+        // 放行模拟 Room IO 写盘门闩：即使 viewModelScope 已取消，最终阅读位置仍必须成功落盘
+        saveGate.complete(Unit)
+        composeRule.waitForIdle()
+        ShadowLooper.idleMainLooper()
+
+        val persisted = savedMap["8201"]
+        assertTrue("停手 < 400ms 立即返回后，最新位置必须在 ViewModelStore.clear 后成功落盘", persisted != null)
+        assertEquals("p1_12", persisted!!.pid)
+        assertEquals(64, persisted.offsetPx)
+        assertEquals(1, persisted.page)
+    }
+
+    private fun showSinglePane(
+        hostVm: NextAppHostViewModel,
+        parentOwner: ViewModelStoreOwner,
+        onListState: (LazyListState) -> Unit,
+    ): OnBackPressedDispatcher {
+        var backDispatcher: OnBackPressedDispatcher? = null
         composeRule.setContent {
             backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
@@ -529,7 +557,7 @@ class ReadingPositionAndStackTest {
                         onOpenSidebarDrawer = null,
                         forumContent = { _, _, _ -> },
                         detailContent = { args, chromeSpec, padding, listState, onBack ->
-                            detailListState = listState
+                            onListState(listState)
                             ThreadDetailPane(
                                 args = args,
                                 chromeSpec = chromeSpec,
@@ -544,32 +572,7 @@ class ReadingPositionAndStackTest {
             }
         }
         composeRule.waitForIdle()
-        assertEquals(1, createdVms.size)
-        val threadVm = createdVms.single()
-
-        // 滚到第 12 楼（含标题项 index=12，offset=64），停手 < 400ms 不等去抖立即按系统返回关闭帖子
-        composeRule.runOnIdle { requireNotNull(detailListState).requestScrollToItem(index = 12, scrollOffset = 64) }
-        composeRule.waitForIdle()
-        assertTrue("未满 400ms 去抖时不得提前落盘", repo.saveCalls.isEmpty())
-
-        composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        ShadowLooper.idleMainLooper()
-
-        assertTrue("onDispose 必须已触发挂起的 saveReadingPosition", saveStarted.isCompleted)
-        assertTrue("同帧 MultiPaneSlotHolder 必须已清空 ViewModelStore", clearedVms.contains(threadVm))
-        assertFalse("原 threadVm.viewModelScope 必须已被取消", threadVm.viewModelScope.isActive)
-
-        // 放行模拟 Room IO 写盘门闩：即使 viewModelScope 已取消，最终阅读位置仍必须成功落盘
-        saveGate.complete(Unit)
-        composeRule.waitForIdle()
-        ShadowLooper.idleMainLooper()
-
-        val persisted = savedMap["8201"]
-        assertTrue("停手 < 400ms 立即返回后，最新位置必须在 ViewModelStore.clear 后成功落盘", persisted != null)
-        assertEquals("p1_12", persisted!!.pid)
-        assertEquals(64, persisted.offsetPx)
-        assertEquals(1, persisted.page)
+        return requireNotNull(backDispatcher)
     }
 
     /**
@@ -763,7 +766,7 @@ class ReadingPositionAndStackTest {
                             listOf(
                                 InlineSpan.Plain(
                                     "第 $resolvedPage 页第 $idx 楼正文内容：用于确保整页高度足以自由滚动到任意中间楼层与精确像素偏移量，" +
-                                        "验证首轮恢复门闩、阅读位置记忆与位置栈逐级出栈恢复。",
+                                        "验证首轮恢复门闩、阅读位置记忆与重新打开后的楼层定位。",
                                 ),
                             ),
                         ),

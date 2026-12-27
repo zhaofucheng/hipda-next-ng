@@ -239,14 +239,7 @@ class ThreadDrilldownNavigationTest {
         }
     }
 
-    // ============================================================================================
-    // 验收 2：单栏 411dp，列表→A（滚离顶部）→帖内链接到 B→三种返回各一遍→回到 A 原楼层（按 postId）→再返回→列表
-    // ============================================================================================
-
-    @Test
-    @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun acceptance2_singlePane411_inPostLinkToB_allThreeBackWaysReturnToASamePostIdThenToList() {
-        val env = createDrilldownEnv()
+    private fun openThreadAFromForum(env: DrilldownEnv): OnBackPressedDispatcher {
         var dispatcher: OnBackPressedDispatcher? = null
 
         composeRule.setContent {
@@ -267,9 +260,47 @@ class ThreadDrilldownNavigationTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 列表 -> A(1001)，向下滚动使 1 楼离开视口，记录 A 首个可见楼层 postId
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
+        return requireNotNull(dispatcher)
+    }
+
+    private fun turnToThirdPage(tid: String) {
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
+        for (page in 2..3) {
+            composeRule.onNodeWithContentDescription("下一页").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("第 $page / 3 页，点按展开跳页").assertIsDisplayed()
+            composeRule.onNodeWithText("帖子 $tid 第 $page 页第 1 楼", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun singlePaneRootThread_afterTwoPageTurns_oneSystemBackReturnsToList() {
+        val env = createDrilldownEnv()
+        val back = openThreadAFromForum(env)
+        turnToThirdPage("1001")
+
+        composeRule.runOnIdle { back.onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull("根帖连翻两页后一次返回应关闭帖子", env.hostVm.state.value.selectedThread)
+        assertTrue(env.hostVm.state.value.detailDrilldownStack.isEmpty())
+        composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertDoesNotExist()
+    }
+
+    // ============================================================================================
+    // 验收 2：单栏 411dp，A → B，三种返回方式均恢复 A 原楼层，B 连续翻页后也只需返回一次。
+    // ============================================================================================
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun acceptance2_singlePane411_inPostLinkToB_allThreeBackWaysReturnToASamePostIdThenToList() {
+        val env = createDrilldownEnv()
+        val back = openThreadAFromForum(env)
+
+        // 1. 向下滚动使 1 楼离开视口，记录 A 首个可见楼层 postId
         val scrollable = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy)
         composeRule.onAllNodes(scrollable)[0].performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 950f) }
         composeRule.waitForIdle()
@@ -299,7 +330,7 @@ class ThreadDrilldownNavigationTest {
 
         // 2a. 系统返回键
         openBFromVisibleLink()
-        composeRule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+        composeRule.runOnIdle { back.onBackPressed() }
         composeRule.waitForIdle()
         assertReturnedToAAtOriginalFloor("系统返回键")
 
@@ -317,8 +348,15 @@ class ThreadDrilldownNavigationTest {
         composeRule.waitForIdle()
         assertReturnedToAAtOriginalFloor("右滑返回")
 
+        // 2d. 在 B 连翻两页后按一次系统返回，直接回到 A 离开时的楼层。
+        openBFromVisibleLink()
+        turnToThirdPage("1002")
+        composeRule.runOnIdle { back.onBackPressed() }
+        composeRule.waitForIdle()
+        assertReturnedToAAtOriginalFloor("B 连续翻页后按一次系统返回键")
+
         // 3. 再返回 -> 回到论坛列表
-        composeRule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+        composeRule.runOnIdle { back.onBackPressed() }
         composeRule.waitForIdle()
         assertNull("再次返回应关闭根帖回到列表", env.hostVm.state.value.selectedThread)
         assertTrue(env.hostVm.state.value.detailDrilldownStack.isEmpty())
@@ -507,35 +545,13 @@ class ThreadDrilldownNavigationTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun acceptance4_sameThreadPage3Jump_andAToBLinkBackToA_truncatesStackAndSingleBackToList() {
+    fun acceptance4_sameThreadPage3Jump_oneSystemBackReturnsToList() {
         val env = createDrilldownEnv()
-        var dispatcher: OnBackPressedDispatcher? = null
-        composeRule.setContent {
-            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
-                CompositionLocalProvider(LocalViewModelStoreOwner provides env.owner) {
-                    NextAppRoot(
-                        settingsFlow = env.harness.settingsRepo.settings,
-                        currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
-                        imageLoader = OfflineTestImageLoader,
-                        hostViewModel = env.hostVm,
-                        forumViewModel = env.harness.forumViewModel,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-        val back = requireNotNull(dispatcher)
-
-        // 1. 打开 A(1001)
-        composeRule.onNodeWithText("测试帖子标题 1001").performClick()
-        composeRule.waitForIdle()
+        val back = openThreadAFromForum(env)
         val vmA = env.createdVms.single()
         val seq0 = requireNotNull(env.hostVm.state.value.selectedThread).navSeq
 
-        // 2. 点击 A 正文内跳转到 A 第 3 页某楼的链接 -> 不新增层、定位到该楼、保留标题与 fid、VM 不重建
+        // 点击正文内同帖链接，定位到第 3 页目标楼层并保留原帖元数据和 VM。
         composeRule.onNodeWithText("跳到本帖第3页18楼").assertIsDisplayed().performTouchInput { click(Offset(12f, centerY)) }
         composeRule.waitForIdle()
         assertTrue("同帖跳楼不得新增下钻层", env.hostVm.state.value.detailDrilldownStack.isEmpty())
@@ -546,17 +562,22 @@ class ThreadDrilldownNavigationTest {
         assertTrue("navSeq 必须递增", afterJump.navSeq > seq0)
         assertEquals("3018", afterJump.targetPid)
         assertEquals(3, vmA.uiState.value.page)
-        assertTrue(vmA.uiState.value.canPopPositionStack)
         assertEquals("同帖跳楼不得重建 ThreadDetailViewModel", 1, env.createdVms.size)
         composeRule.onNodeWithText("pid=3018", substring = true).assertIsDisplayed()
 
-        // 返回弹出位置栈回第 1 页
         composeRule.runOnIdle { back.onBackPressed() }
         composeRule.waitForIdle()
-        assertEquals(1, vmA.uiState.value.page)
-        assertFalse(vmA.uiState.value.canPopPositionStack)
+        assertNull("同帖跳楼后一次系统返回应关闭根帖", env.hostVm.state.value.selectedThread)
+        assertTrue(env.hostVm.state.value.detailDrilldownStack.isEmpty())
+        composeRule.onNodeWithText("pid=3018", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
+    }
 
-        // 3. A -> 链接到 B(1002) -> B 内链接回 A(1001) -> 栈截回 A，再按一次返回直接回列表
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun acceptance4_aToBLinkBackToA_truncatesStackAndSingleBackToList() {
+        val env = createDrilldownEnv()
+        val back = openThreadAFromForum(env)
         composeRule.onAllNodesWithText("前往关联帖子1002").onFirst().performTouchInput { click(Offset(12f, centerY)) }
         composeRule.waitForIdle()
         assertEquals(1, env.hostVm.state.value.detailDrilldownStack.size)
@@ -569,6 +590,7 @@ class ThreadDrilldownNavigationTest {
         assertEquals("1001", env.hostVm.state.value.selectedThread?.tid)
         assertEquals("截回根帖 A 必须保留原非空标题", "测试帖子标题 1001", env.hostVm.state.value.selectedThread?.title)
         assertTrue("截回根帖 A 必须刷新 navSeq", env.hostVm.state.value.selectedThread!!.navSeq > seqBeforeBackToA)
+        composeRule.onNodeWithText("pid=1001_1", substring = true).assertIsDisplayed()
 
         // 一次返回即回列表
         composeRule.runOnIdle { back.onBackPressed() }

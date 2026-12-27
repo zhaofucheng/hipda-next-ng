@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -155,11 +156,11 @@ import org.robolectric.shadows.ShadowLooper
 
 /**
  * 覆盖 M7-G3 全部验收与负责人补充要求（逐项撤回即红）：
- * 1. #5 楼层长按「文字选择」：局部 `SelectionContainer` 可自由拖选并唤起系统文字工具栏、默认不全局包裹、`BackHandler` 优先于 `PositionStack`；
+ * 1. #5 楼层长按「文字选择」：局部 `SelectionContainer` 可自由拖选并唤起系统文字工具栏，返回优先关闭面板并保留当前楼层；
  * 2. #6 楼层长按「分享」：1 楼 `viewthread.php?tid=`、非 1 楼 `redirect.php?goto=findpost&ptid=&pid=`、优先 `https`、标准术语无违禁词 `"回帖"`、`SafeLinkPolicy` 危险 scheme/`rawUserInfo` 反例 0 `startActivity`；
  * 3. #7 被警告楼层标识与弹窗：`isWarned` 对比度/48dp 热区/无障碍语义、`MockWebServer`（含 GBK 解码与 500 失败重试）拉取解析 `viewwarning` HTML、危险 URL 0 请求、`BackHandler` 优先关闭；
  * 4. G1 详情顶栏滚顶接线：点击标题空白滚回 `(0, 0)`、减动效 0ms 瞬移、不误触返回/全屏/只看楼主圆钮、0 新增玻璃标记；
- * 5. R-E16 S2 + R-M7-G1 S2：同帖内点击指向同 `tid` 站内链接与多栏同帖长按「直达末页」响应新 `targetPid`/`openLastPage`，经 `PrependAnchorController` 落位并先压 `PositionStack`；
+ * 5. 同帖链接和「直达末页」应定位到目标楼层，系统返回直接交给宿主；
  * 6. #9 M7-G2 图集 Provider 端到端接线：`ThreadDetailPane` 点第 2 楼第 3 张图打开看图显示正确索引并支持左右横滑查看同帖全部图片。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -183,23 +184,25 @@ class FloorActionsAndDetailWiringTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun textSelectionDialog_wrapsFloorPlainTextInRealSelectionContainer_andBackClosesBeforePositionStack() {
+    fun textSelectionDialog_wrapsFloorPlainTextInRealSelectionContainer_andBackDismissesOnlyDialog() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val clipboard = context.getSystemService(ClipboardManager::class.java)!!
         clipboard.setPrimaryClip(ClipData.newPlainText("init", ""))
-        val repo = MultiFloorTestRepository()
+        val repo = MultiFloorTestRepository(floorCount = 14)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         var hostBackDispatcher: OnBackPressedDispatcher? = null
+        var hostBackCount = 0
         val recordingToolbar = RecordingTextToolbar()
 
         composeRule.setContent {
             hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { hostBackCount++ }
             CompositionLocalProvider(LocalTextToolbar provides recordingToolbar) {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     ThreadDetailPane(
                         args = ThreadNavArgs(tid = "2602293", title = "文字选择测试", fid = 2),
                         chromeSpec = DetailChromeSpec(showBack = true),
-                        onBack = {},
+                        onBack = { hostBackCount++ },
                         onOpenLogin = {},
                         viewModel = vm,
                     )
@@ -208,13 +211,13 @@ class FloorActionsAndDetailWiringTest {
         }
         composeRule.waitForIdle()
 
-        // 先从 1 楼跳至第 5 楼压入 PositionStack，验证文字选择面板的 BackHandler 优先级高于 PositionStack
         composeRule.runOnIdle { vm.jumpToFloor(targetPid = "9988", targetTid = "2602293") }
         composeRule.waitForIdle()
-        assertTrue("前提：PositionStack 应非空", vm.uiState.value.canPopPositionStack)
+        val floorText = composeRule.onNodeWithText("第 5 楼可选正文片段 AlphaBeta", substring = true)
+        val floorTop = floorText.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
 
         // 默认态长按楼层呼出菜单（而非 SelectionContainer 文字选择工具栏），证明非选择态不全局包裹 SelectionContainer
-        composeRule.onNodeWithText("第 5 楼可选正文片段 AlphaBeta", substring = true).performTouchInput { longClick() }
+        floorText.performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals("默认非选择态不得唤起 TextToolbar", 0, recordingToolbar.showMenuCalls)
         composeRule.onNodeWithText("文字选择").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
@@ -242,14 +245,15 @@ class FloorActionsAndDetailWiringTest {
             copied.contains("第 5 楼可选正文片段") || copied.contains("AlphaBeta"),
         )
 
-        // 系统返回优先关闭文字选择面板，不得误弹出 PositionStack
+        // 系统返回只关闭文字选择面板，正文保持原位。
         composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("关闭").fetchSemanticsNodes().size)
-        assertTrue("Back 关闭文字选择后 PositionStack 仍应保留", vm.uiState.value.canPopPositionStack)
+        assertEquals(0, hostBackCount)
+        assertEquals(floorTop, floorText.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
 
         // 再次打开并点击「关闭」按钮（≥ 48dp）正常退出
-        composeRule.onNodeWithText("第 5 楼可选正文片段 AlphaBeta", substring = true).performTouchInput { longClick() }
+        floorText.performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("文字选择").performClick()
         composeRule.waitForIdle()
@@ -398,17 +402,19 @@ class FloorActionsAndDetailWiringTest {
             val baseServerUrl = server.url("").toString().trimEnd('/')
             val settingsRepo = StaticSettingsRepository(AppSettings(forumServer = baseServerUrl))
             val gateway = SiteAccessGateway(okHttpClient, ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled })
-            val repo = MultiFloorTestRepository()
+            val repo = MultiFloorTestRepository(floorCount = 14)
             val vm = ThreadDetailViewModel(repo, gateway, StaticAuthRepository(null, AuthState.SignedOut), NoOpFavoriteRepository, settingsRepo)
             var hostBackDispatcher: OnBackPressedDispatcher? = null
+            var hostBackCount = 0
 
             composeRule.setContent {
                 hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                BackHandler { hostBackCount++ }
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     ThreadDetailPane(
                         args = ThreadNavArgs(tid = "2602293", title = "警告楼层测试", fid = 2),
                         chromeSpec = DetailChromeSpec(showBack = true),
-                        onBack = {},
+                        onBack = { hostBackCount++ },
                         onOpenLogin = {},
                         viewModel = vm,
                     )
@@ -421,16 +427,15 @@ class FloorActionsAndDetailWiringTest {
             assertFalse("isWarned == false 的楼号不得有点击语义", SemanticsActions.OnClick in normalFloor1Node.config)
             assertEquals(0, composeRule.onAllNodesWithContentDescription("1楼，查看警告记录").fetchSemanticsNodes().size)
 
-            // 先从 1 楼跳至 3 楼压入 PositionStack 以验证警告弹窗 BackHandler 优先级高于 PositionStack
             composeRule.runOnIdle { vm.jumpToFloor("5003", "2602293") }
             composeRule.waitForIdle()
-            assertTrue(vm.uiState.value.canPopPositionStack)
 
             // 被警告的 3 楼具有警示点击语义与 ≥ 48×48dp 热区
             val warnedBadge = composeRule.onNodeWithContentDescription("3楼，查看警告记录")
                 .assertIsDisplayed()
                 .assertWidthIsAtLeast(48.dp)
                 .assertHeightIsAtLeast(48.dp)
+            val badgeTop = warnedBadge.fetchSemanticsNode().boundsInRoot.top
             assertTrue("isWarned == true 的楼号必须具备点击语义", SemanticsActions.OnClick in warnedBadge.fetchSemanticsNode().config)
 
             // (b) 模拟 GBK 编码 viewwarning HTML 响应，点按 3 楼警告角标 -> 精确展示标题、每条记录与 moreconf 说明
@@ -464,17 +469,18 @@ class FloorActionsAndDetailWiringTest {
             composeRule.onNodeWithText("版主乙 2026-11-24 18:30 恶意灌水").assertIsDisplayed()
             composeRule.onNodeWithText("已被累计警告 2 次，30 天内累计 3 次将自动禁言。").assertIsDisplayed()
 
-            // Back 优先关闭警告弹窗而非弹出 PositionStack
+            // 返回只关闭警告弹窗，仍可在原处打开同一楼层的记录。
             composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
             composeRule.waitForIdle()
             assertEquals(0, composeRule.onAllNodesWithText("用户警告记录").fetchSemanticsNodes().size)
-            assertTrue("Back 关闭警告弹窗后 PositionStack 仍应保留", vm.uiState.value.canPopPositionStack)
+            assertEquals(0, hostBackCount)
+            assertEquals(badgeTop, warnedBadge.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
 
             // (c) 网络/HTTP 错误时原地显示「加载失败」+「重试」，点击重试成功后展示警告记录
             server.enqueue(MockResponse.Builder().code(500).body("Server Error").build())
             server.enqueue(gbkHtmlResponse(warningHtml))
 
-            composeRule.onNodeWithContentDescription("3楼，查看警告记录").performClick()
+            warnedBadge.performClick()
             awaitWallCondition(5_000L, { "req=${server.requestCount}" }) {
                 server.requestCount >= 2 &&
                     composeRule.onAllNodesWithText("加载失败").fetchSemanticsNodes().isNotEmpty()
@@ -654,11 +660,12 @@ class FloorActionsAndDetailWiringTest {
     }
 
     @Test
-    fun sameThreadTargetPidAndOpenLastPage_jumpsViaPrependAnchorControllerAndPushesPositionStack() {
+    fun sameThreadLinksAndLastPage_landOnTargetsAndFirstBackGoesToHost() {
         val repo = SameThreadJumpTestRepository()
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         val hostVm = NextAppHostViewModel(StaticSettingsRepository(AppSettings()), repo)
         var hostBackDispatcher: OnBackPressedDispatcher? = null
+        var hostBackCount = 0
         var navArgs by mutableStateOf(ThreadNavArgs(tid = "88100", title = "同帖跳楼与末页测试", fid = 2))
         lateinit var listState: LazyListState
 
@@ -674,6 +681,7 @@ class FloorActionsAndDetailWiringTest {
 
         composeRule.setContent {
             hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { hostBackCount++ }
             CompositionLocalProvider(LocalPostLinkDispatcher provides linkDispatcher) {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     listState = rememberLazyListState()
@@ -689,45 +697,24 @@ class FloorActionsAndDetailWiringTest {
             }
         }
         composeRule.waitForIdle()
-        assertFalse("初次打开 PositionStack 必须为空", vm.uiState.value.canPopPositionStack)
         assertTrue("初始在 1 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
         assertFalse("前提：第 18 楼初始应在视口外", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
 
-        // 1. R-E16 S2（本页同帖站内链接）：点击 1 楼正文中指向同 tid 第 18 楼（pid=1018）的站内链接
+        // 同页链接直接定位，跨页链接按 pid 加载目标楼层。
         composeRule.onNodeWithText("跳转到同帖第18楼链接").performTouchInput { click(Offset(12f, centerY)) }
         composeRule.waitForIdle()
         assertEquals("1018", navArgs.targetPid)
-        assertTrue(
-            "R-E16 S2：同帖点击指向第 18 楼的站内链接后必须经 PrependAnchorController 滚入 floor:1018",
-            listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" },
-        )
-        assertTrue("R-E16 S2：跳楼前必须先压入 PositionStack", vm.uiState.value.canPopPositionStack)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
+        assertTrue(repo.loadByPidCalls.isEmpty())
 
-        // 2. R-E16 S2（跨页同帖站内链接）：跳至第 2 页目标楼（pid=2015），再连按两次 Back 逐级弹栈回 1 楼
-        navArgs = ThreadNavArgs(tid = "88100", targetPid = "2015")
+        composeRule.onNodeWithText("跳转到同帖第35楼链接").performTouchInput { click(Offset(12f, centerY)) }
         composeRule.waitForIdle()
+        assertEquals("2015", navArgs.targetPid)
         assertEquals(listOf("2015"), repo.loadByPidCalls)
-        assertTrue(
-            "R-E16 S2：跨页同帖 targetPid 必须落位至 floor:2015",
-            listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:2015" },
-        )
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:2015" })
         assertEquals(2, vm.uiState.value.page)
 
-        // 第 1 次返回 -> 回到第 1 页第 18 楼
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertEquals(1, vm.uiState.value.page)
-        assertTrue("第 1 次 Back 应回到跳前第 18 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1018" })
-        assertTrue("PositionStack 还剩 1 级（1 楼）", vm.uiState.value.canPopPositionStack)
-
-        // 第 2 次返回 -> 回到第 1 页第 1 楼，栈清空
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertTrue("第 2 次 Back 应回到初始 1 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
-        assertFalse("两级全部弹栈后 PositionStack 应为空", vm.uiState.value.canPopPositionStack)
-
-        // 3. R-M7-G1 S2（多栏已打开同帖，经 NextAppHostViewModel 长按直达末页）：
-        // NextAppHostViewModel 解析 loadLastPage 生成 targetPid = "3020"，已挂载的 ThreadDetailPane 响应跳到末页并压 PositionStack
+        // 宿主预先解析末楼 pid，已挂载的详情应定位到该楼。
         hostVm.openThread(ThreadNavArgs(tid = "88100", title = "同帖跳楼与末页测试", openLastPage = true))
         awaitWallCondition(5_000L, { "selected=${hostVm.state.value.selectedThread}" }) {
             hostVm.state.value.selectedThread?.targetPid == "3020"
@@ -736,25 +723,24 @@ class FloorActionsAndDetailWiringTest {
         composeRule.waitForIdle()
 
         assertEquals(3, vm.uiState.value.page)
-        assertTrue(
-            "R-M7-G1 S2：多栏同帖长按直达末页后必须经 PrependAnchorController 落位至末楼 floor:3020",
-            listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" },
-        )
-        assertTrue("R-M7-G1 S2：跳末页前必须先压入 PositionStack", vm.uiState.value.canPopPositionStack)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" })
 
-        // 返回回第 1 页第 1 楼
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        // 主动回到顶楼，再验证没有预解析 pid 的直达末页请求。
+        composeRule.runOnIdle { vm.jumpToFirstFloor() }
         composeRule.waitForIdle()
         assertEquals(1, vm.uiState.value.page)
-        assertTrue("从末页按 Back 应回原 1 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
-        assertFalse(vm.uiState.value.canPopPositionStack)
-
-        // 4. R-M7-G1 S2 直接传 openLastPage = true（无预解析 targetPid）也走同一跳末页并压栈路径
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:1001" })
         navArgs = ThreadNavArgs(tid = "88100", title = "同帖跳楼与末页测试", openLastPage = true)
         composeRule.waitForIdle()
         assertEquals(3, vm.uiState.value.page)
         assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" })
-        assertTrue(vm.uiState.value.canPopPositionStack)
+
+        assertEquals(0, hostBackCount)
+        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals("同帖连续跳转后第一次返回应直接交给宿主", 1, hostBackCount)
+        assertEquals(3, vm.uiState.value.page)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3020" })
     }
 
     @Test
@@ -1002,20 +988,13 @@ class FloorActionsAndDetailWiringTest {
             val floors = (1..20).map { idx ->
                 val pid = "${basePid + idx}"
                 val floorNum = (page - 1) * 20 + idx
-                val blocks = if (page == 1 && idx == 1) {
-                    listOf(
+                val blocks = when (floorNum) {
+                    1 -> listOf(
                         ContentBlock.Text(listOf(InlineSpan.Plain("1 楼引言正文"))),
-                        ContentBlock.Text(
-                            listOf(
-                                InlineSpan.Link(
-                                    label = "跳转到同帖第18楼链接",
-                                    url = "https://www.4d4y.com/forum/redirect.php?goto=findpost&ptid=$tid&pid=1018",
-                                ),
-                            ),
-                        ),
+                        sameThreadLink(tid, 18, "1018"),
                     )
-                } else {
-                    listOf(ContentBlock.Text(listOf(InlineSpan.Plain("第 $page 页第 $floorNum 楼内容填充，保证超出首屏高度。"))))
+                    18 -> listOf(sameThreadLink(tid, 35, "2015"))
+                    else -> listOf(ContentBlock.Text(listOf(InlineSpan.Plain("第 $page 页第 $floorNum 楼内容填充，保证超出首屏高度。"))))
                 }
                 PostFloor(pid, floorNum, page, "${100 + idx}", "作者$floorNum", null, "2026-11-26 09:$idx", false, null, null, null, blocks)
             }
@@ -1026,6 +1005,15 @@ class FloorActionsAndDetailWiringTest {
                 targetPostId = targetPostId,
             )
         }
+
+        private fun sameThreadLink(tid: String, floor: Int, pid: String) = ContentBlock.Text(
+            listOf(
+                InlineSpan.Link(
+                    label = "跳转到同帖第${floor}楼链接",
+                    url = "https://www.4d4y.com/forum/redirect.php?goto=findpost&ptid=$tid&pid=$pid",
+                ),
+            ),
+        )
 
         override suspend fun getReadingPosition(tid: String): ReadingPositionEntity? = null
         override suspend fun saveReadingPosition(tid: String, page: Int, pid: String, offsetPx: Int, filterMode: ReadingFilterMode, filterUid: String?, filterUserName: String?) = Unit

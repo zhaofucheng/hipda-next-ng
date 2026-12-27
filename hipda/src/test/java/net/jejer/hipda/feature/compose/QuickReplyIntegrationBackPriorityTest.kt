@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -73,7 +74,7 @@ import org.robolectric.annotation.Config
 
 /**
  * E5 验收项 1 & 4（真实 `NextAppRoot` 全链路集成测试）：
- * 1. 验证 `ImageViewer` / `LoginOverlay` > `ModalDrawer` > `QuickReplySheet`（静默保存草稿收起）> `PositionStack` > `MultiPaneBackStack` 严格返回优先级；
+ * 1. 返回依次关闭看图或登录浮层、侧栏抽屉、快速回复并保存草稿，回到正文后再按一次退出帖子。
  * 2. 验证物理铰链双栏（`isSeparating == true`）下面板与暗罩严格位于铰链右侧不越界且守住 `≤ 3 / ≤ 2 / ≤ 5` 玻璃预算；
  * 3. 验证上方看图暂停底层玻璃（`LocalHiGlassSuspended == true`）时 `QuickReplySheet` 同步停采样、归零 `HiGlassMarker` 与 `drawBackdrop`。
  */
@@ -86,7 +87,7 @@ class QuickReplyIntegrationBackPriorityTest {
 
     @Test
     @Config(qualifiers = "w749dp-h559dp-xhdpi")
-    fun realNextAppRoot_backPriority_loginOverlayAndModalDrawerAboveQuickReplyAbovePositionStackAboveMultiPane() {
+    fun realNextAppRoot_backClosesLoginThenDrawerThenQuickReply_thenExitsThread() {
         val harness = MultiPaneTestHarness()
         val postRepo = FakePostRepository()
         val owner = ownerWithQuickReply(harness, postRepo)
@@ -131,14 +132,14 @@ class QuickReplyIntegrationBackPriorityTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 打开帖子 1001 并经底栏跳至末页建立非空 PositionStack（栈底第 1 页）
+        // 1. 打开帖子 1001，长按「下一页」跳至末页
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("下一页").performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
         // 2. 打开快速回复面板并输入草稿
         composeRule.onNodeWithContentDescription("回复主题").performClick()
@@ -155,41 +156,36 @@ class QuickReplyIntegrationBackPriorityTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("模拟登录浮层").assertIsDisplayed()
 
-        // 返回 1：仅关闭 LoginOverlay，ModalDrawer 仍展开（其 underlyingInteractionGuard 期间隐藏底层无障碍节点，收起抽屉后可验证 QuickReplySheet 未被关闭）
+        // 第一次返回只关闭登录浮层。抽屉收起后才能检查底层快速回复的无障碍节点。
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("模拟登录浮层").fetchSemanticsNodes().size)
         assertNull(harness.hostViewModel.state.value.loginOverlayMode)
         composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
 
-        // 返回 2：仅关闭 ModalDrawer，底层 QuickReplySheet 与已输入草稿与 PositionStack 均完好无损
+        // 第二次返回只关闭抽屉，快速回复仍保留输入内容
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
         composeRule.onNodeWithContentDescription("收起回复面板").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("输入回复内容").assertTextContains("待保存返回草稿")
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
-        // 返回 3：收起 QuickReplySheet 并静默保存 reply:1001 草稿，不误出 PositionStack、不误关帖子
+        // 第三次返回收起快速回复并保存草稿，仍显示原帖第 3 页
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
         assertEquals("待保存返回草稿", postRepo.draftFor(DraftKey.reply("1001"))?.content)
-        assertEquals("关闭快速回复不得出栈 PositionStack", 3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals(3, detailVm.uiState.value.page)
         assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
 
-        // 返回 4：PositionStack 出栈回到第 1 页，帖子仍打开
-        composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertEquals(1, detailVm.uiState.value.page)
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
-        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
-
-        // 返回 5：MultiPaneBackStack 清空右栏回到安静占位
+        // 第四次返回从末页直接退出帖子
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertNull(harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
     }
 
     @Test
@@ -247,7 +243,7 @@ class QuickReplyIntegrationBackPriorityTest {
         }
     }
 
-    /** 验证顶层全屏看图浮层覆盖快速回复面板时的返回优先级（`ImageViewer` > `QuickReplySheet` > `PositionStack`）与 `LocalHiGlassSuspended` 玻璃暂停恢复。 */
+    /** 连续翻页后，返回依次关闭看图、快速回复、帖子，同时验证看图期间玻璃暂停与恢复。 */
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun imageViewerOverlayAboveQuickReply_suspendsGlassAndWinsBackPriority() {
@@ -257,18 +253,22 @@ class QuickReplyIntegrationBackPriorityTest {
         val qrVm = QuickReplyViewModel(postRepo, authRepo, clockMs = { 10_000L })
         var backDispatcher: OnBackPressedDispatcher? = null
         var showViewer by mutableStateOf(false)
+        var threadOpen by mutableStateOf(true)
+        val exitThread = { threadOpen = false }
 
         composeRule.setContent {
+            if (!threadOpen) return@setContent
             backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler(onBack = exitThread)
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
                     Box(Modifier.fillMaxSize()) {
-                        // 对齐 NextAppRoot.kt:152：看图浮层覆盖期间向底层详情栏提供 LocalHiGlassSuspended = true
+                        // 与 NextAppRoot 一致，看图期间暂停底层详情栏的玻璃效果
                         CompositionLocalProvider(LocalHiGlassSuspended provides showViewer) {
                             ThreadDetailPane(
                                 args = ThreadNavArgs(tid = "2606099", title = "看图覆盖玻璃暂停测试", fid = 2, author = "linus_hi"),
                                 chromeSpec = DetailChromeSpec(showBack = true),
-                                onBack = {},
+                                onBack = exitThread,
                                 onOpenLogin = {},
                                 viewModel = detailVm,
                                 quickReplyViewModel = qrVm,
@@ -286,11 +286,14 @@ class QuickReplyIntegrationBackPriorityTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 跳至第 3 页建立非空 PositionStack，展开快速回复面板并输入草稿
+        // 1. 先翻到第 2 页，再跳至第 3 页，展开快速回复并输入草稿
+        composeRule.onNodeWithContentDescription("下一页").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("下一页").performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitForIdle()
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
@@ -316,20 +319,21 @@ class QuickReplyIntegrationBackPriorityTest {
         composeRule.onNodeWithContentDescription("收起回复面板").assertIsDisplayed()
         assertEquals(2, composeRule.onAllNodes(SemanticsMatcher.expectValue(HiGlassMarker, true), useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals("看图下方草稿", qrVm.uiState.value.text)
+        assertEquals(3, detailVm.uiState.value.page)
 
-        // 4. 按返回 2：静默保存草稿并收起快速回复面板，不误出 PositionStack
+        // 4. 第二次返回收起快速回复并保存草稿，仍停在第 3 页
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
         assertEquals("看图下方草稿", postRepo.draftFor(DraftKey.reply("2606099"))?.content)
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
 
-        // 5. 按返回 3：PositionStack 出栈回到第 1 页
+        // 5. 第三次返回直接退出帖子
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
-        assertEquals(1, detailVm.uiState.value.page)
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
+        assertFalse("正文的一次返回应交给宿主退出帖子", threadOpen)
+        composeRule.onNodeWithContentDescription("回复主题").assertDoesNotExist()
     }
 
     private fun ownerWithQuickReply(

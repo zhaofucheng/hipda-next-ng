@@ -4,6 +4,7 @@ import android.app.Application
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -454,7 +455,7 @@ class QuickReplySheetTest {
         }
     }
 
-    /** 验收项 3：未登录原地提示、入队即收起、网络失败后手动重试、非末页定位新楼并压栈回位、末页直接插楼滚底、过滤模式回复与主题切换保态。 */
+    /** 验收项 3：未登录提示、入队收起、失败重试、过滤模式回复与主题切换保态。跳至新楼或末页插楼后均可一次返回退出帖子。 */
     @Test
     fun guestPrompt_nonTailVsTailSuccess_filteredModeReply_andThemeSwitchPreservesInput() {
         var now = 10_000L
@@ -469,10 +470,14 @@ class QuickReplySheetTest {
         var themeMode by mutableStateOf(HiThemeMode.LIGHT)
         var loginClicks = 0
         var backDispatcher: OnBackPressedDispatcher? = null
+        var threadOpen by mutableStateOf(true)
+        val exitThread = { threadOpen = false }
         lateinit var listState: LazyListState
 
         composeRule.setContent {
+            if (!threadOpen) return@setContent
             backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler(onBack = exitThread)
             CompositionLocalProvider(LocalPaneSnackbarController provides snackbars, LocalFullEditorReplyResults provides replies) {
                 HiTheme(themeMode = themeMode, seed = HiColorPresets.Brand.toSeed()) {
                     PostSendFeedback(qrVm.sendQueue, snackbars, "2606005", {}, {}, { replies.tryEmit(it) }, {})
@@ -481,7 +486,7 @@ class QuickReplySheetTest {
                         ThreadDetailPane(
                             args = ThreadNavArgs(tid = "2606005", title = "提交流程与过滤模式测试", fid = 2, author = "linus_hi"),
                             chromeSpec = DetailChromeSpec(showBack = true),
-                            onBack = {},
+                            onBack = exitThread,
                             onOpenLogin = { loginClicks++ },
                             listState = listState,
                             viewModel = detailVm,
@@ -493,7 +498,16 @@ class QuickReplySheetTest {
         }
         composeRule.waitForIdle()
 
+        fun assertSingleBackExitsThread() {
+            composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed()
+            composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
+            composeRule.waitForIdle()
+            assertFalse("查看新回复后按一次返回应退出帖子", threadOpen)
+            composeRule.onNodeWithContentDescription("回复主题").assertDoesNotExist()
+        }
+
         // 1. 未登录打开快速回复：原地展示「登录后即可操作」与「登录」按钮
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("登录后即可操作").assertIsDisplayed()
@@ -522,7 +536,7 @@ class QuickReplySheetTest {
         composeRule.onNodeWithText("重新编辑").assertIsDisplayed()
         assertEquals("非末页回复内容", postRepo.draftFor(DraftKey.reply("2606005"))?.content)
 
-        // 3. 在第 1 页手动重试成功，自动跳转至第 3 页并保留返回锚点。
+        // 3. 在第 1 页手动重试成功，自动定位到第 3 页新楼
         val newFloor = PostFloor(
             postId = "311", floor = 31, page = 3, uid = "1001", author = "linus_hi",
             avatarUrl = null, timePost = "2026-11-26 12:40", isWarned = false, postStatus = null,
@@ -543,13 +557,12 @@ class QuickReplySheetTest {
         assertNull(postRepo.draftFor(DraftKey.reply("2606005")))
         assertTrue(snackbars.events.any { it.message == "回复已发送" && it.target == PaneSnackbarTarget.DetailPane })
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue("查看新楼前必须已压入 PositionStack", detailVm.uiState.value.canPopPositionStack)
+        assertTrue("重试成功后必须看到新楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:311" })
+        assertSingleBackExitsThread()
 
-        composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
+        // 4. 重新打开帖子，从「更多」开启「只看楼主」后仍可直接回复
+        threadOpen = true
         composeRule.waitForIdle()
-        assertEquals("按返回应从 PositionStack 回到原第 1 页", 1, detailVm.uiState.value.page)
-
-        // 4. 从底部「更多」菜单开启「只看楼主」过滤模式后仍可直接回复与引用
         composeRule.onNodeWithContentDescription("更多").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("只看楼主").performClick()
@@ -565,7 +578,7 @@ class QuickReplySheetTest {
         assertTrue("过滤模式下应成功提交 ReplyThread", postRepo.submitRequests.last() is PostSubmitRequest.ReplyThread)
         assertTrue("定位新回复应切回全帖", detailVm.uiState.value.filter is ThreadDetailFilterUi.All)
 
-        // 5. 末页尾部就地插楼并提示，不额外压位置栈。
+        // 5. 末页尾部就地插楼并提示，查看新楼后仍可一次返回退出
         composeRule.runOnIdle { detailVm.loadPage(3) }
         composeRule.waitForIdle()
         composeRule.runOnIdle { listState.requestScrollToItem(detailVm.uiState.value.floors.lastIndex, 0) }
@@ -575,7 +588,6 @@ class QuickReplySheetTest {
         val tailPage = redirectedLastPage.copy(floors = redirectedLastPage.floors + tailFloor)
         postRepo.submitHandler = { PostSubmitResult.Success("2606005", redirectedPage = tailPage) }
         val sentSnackCountBefore = snackbars.events.count { it.message == "回复已发送" }
-        val canPopBefore = detailVm.uiState.value.canPopPositionStack
 
         composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
@@ -585,9 +597,10 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         assertEquals("末页末尾回复成功只提示一次", sentSnackCountBefore + 1, snackbars.events.count { it.message == "回复已发送" })
-        assertEquals("末页末尾回复成功不得额外压位置栈", canPopBefore, detailVm.uiState.value.canPopPositionStack)
+        assertEquals(3, detailVm.uiState.value.page)
         assertTrue("新楼层必须已插入末页", detailVm.uiState.value.floors.any { it.postId == "312" })
         assertTrue("列表必须已滚至末页新楼附近", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:312" })
+        assertSingleBackExitsThread()
     }
 
     /** 冷却倒计时 UI 展示校验：`HiRollingNumber` + `{N} 秒后可发送` 无障碍描述 + 禁用按钮 + 输入框保持可编辑。 */

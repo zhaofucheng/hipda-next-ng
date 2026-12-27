@@ -5,6 +5,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -85,10 +86,15 @@ class MultiPaneBackStackTest {
         assertTrue(vm.handleBack(ShellPaneLayoutMode.ExpandedThreePane))
         assertNull(vm.state.value.loginOverlayMode)
 
-        // 优先级 2：退全屏阅读
+        // 当前是全屏资料页，先退出全屏，保留资料页和底层帖子。
+        assertTrue(vm.state.value.isFullScreenReading)
+        assertNull(vm.state.value.visibleThread)
+        val profiles = vm.state.value.detailDrilldownStack
         assertEquals(MultiPaneBackAction.ExitFullScreen, resolveMultiPaneBackAction(vm.state.value, ShellPaneLayoutMode.ExpandedThreePane))
         assertTrue(vm.handleBack(ShellPaneLayoutMode.ExpandedThreePane))
         assertFalse(vm.state.value.isFullScreenReading)
+        assertEquals(profiles, vm.state.value.detailDrilldownStack)
+        assertEquals("2001", vm.state.value.selectedThread?.tid)
 
         // 优先级 3：逐级弹右栏下钻栈
         assertTrue(vm.handleBack(ShellPaneLayoutMode.ExpandedThreePane))
@@ -106,6 +112,52 @@ class MultiPaneBackStackTest {
         assertTrue(vm.handleBack(ShellPaneLayoutMode.ExpandedThreePane))
         assertEquals(ShellSidebarEntry.Forum(2), vm.state.value.selectedSidebarEntry)
         assertFalse(vm.handleBack(ShellPaneLayoutMode.ExpandedThreePane))
+    }
+
+    @Test
+    @Config(qualifiers = "w933dp-h696dp-xhdpi")
+    fun fullScreenRootThread_oneSystemBackClosesThreadAndRestoresList() {
+        val harness = MultiPaneTestHarness()
+        val vm = harness.hostViewModel
+        var dispatcher: OnBackPressedDispatcher? = null
+        composeRule.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            harness.RenderRoot()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("测试帖子标题 1001").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("全屏阅读").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("显示列表").assertIsDisplayed()
+        assertTrue(vm.state.value.isFullScreenReading)
+        assertEquals("1001", vm.state.value.visibleThread?.tid)
+        assertEquals(MultiPaneBackAction.CloseDetailThread, resolveMultiPaneBackAction(vm.state.value, ShellPaneLayoutMode.ExpandedThreePane))
+
+        composeRule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull(vm.state.value.selectedThread)
+        assertFalse(vm.state.value.isFullScreenReading)
+        composeRule.onNodeWithText("测试帖子标题 1001").assertIsDisplayed()
+        composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
+    }
+
+    @Test
+    fun fullScreenThreadAToB_oneBackReturnsToThreadA() {
+        val vm = NextAppHostViewModel()
+        val mode = ShellPaneLayoutMode.ExpandedThreePane
+        vm.openThread(ThreadNavArgs("1001", "来源帖", 2))
+        vm.toggleFullScreenReading()
+        val source = requireNotNull(vm.state.value.visibleThread)
+        vm.openThreadInDetail(ThreadNavArgs("1002", "关联帖", 2))
+        assertTrue(vm.state.value.isFullScreenReading)
+        assertEquals("1002", vm.state.value.visibleThread?.tid)
+        assertEquals(MultiPaneBackAction.PopDetailDrilldown, resolveMultiPaneBackAction(vm.state.value, mode))
+
+        assertTrue(vm.handleBack(mode))
+        assertEquals(source, vm.state.value.selectedThread)
+        assertEquals(source, vm.state.value.visibleThread)
+        assertTrue(vm.state.value.detailDrilldownStack.isEmpty())
     }
 
     @Test

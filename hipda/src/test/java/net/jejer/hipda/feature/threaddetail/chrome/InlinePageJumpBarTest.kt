@@ -4,6 +4,7 @@ import android.app.Application
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,9 +92,9 @@ import org.robolectric.annotation.Config
  * 覆盖 E4 验收项 4（内联跳页条）：
  * 1. `< 480dp` 紧凑双行 / `≥ 480dp` 单行排布；
  * 2. `340dp` + `1.25×` 零挤压（滑块 `weight(1f)` 无硬编码最小宽）且全控件触控区 `≥ 48dp`；
- * 3. 滑块拖动仅更新本地预览与输入（零滚屏、零发网），`首页`/`末页` 边界禁用，动态 `关闭`/`跳转`；
+ * 3. 滑块拖动仅更新本地预览与输入（零滚屏、零发网），「顶楼」和「最新回复」在边界禁用，动态切换「关闭」和「跳转」；
  * 4. 模拟 IME 弹出仅上移跳页条，底层楼层 `LazyColumn` 偏移变化严格 `== 0dp`；
- * 5. 任何跳转先压 `PositionStack` 并自动收起；`关闭`/空白点击/系统返回收起不跳；
+ * 5. 跳转后自动收起，关闭或按返回只收起跳页条，收起后返回交给宿主；
  * 6. TalkBack 播报、减动效 0ms 及展开/收起中途反向点击时逐帧对齐。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -252,9 +253,9 @@ class InlinePageJumpBarTest {
         composeRule.onNodeWithContentDescription("跳转").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        // 跳转后自动收起并已压入 PositionStack
+        // 确认跳转后自动收起。
         assertEquals(7, vm.uiState.value.page)
-        assertTrue(vm.uiState.value.canPopPositionStack)
+        composeRule.onNodeWithContentDescription("页码").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("第 7 / 10 页，点按展开跳页").assertIsDisplayed()
 
         // 点击「最新回复」跳至末页末楼（第 10 页第 120 楼）后展开验证：顶楼可用、最新回复禁用
@@ -272,12 +273,16 @@ class InlinePageJumpBarTest {
     }
 
     @Test
-    fun singlePageThread_toolbarAndImageFloorJumpStayInPlace() {
+    fun singlePageThread_floorAndToolbarJumpsStayLocalAndFirstBackGoesToHost() {
         val repo = JumpTestRepository(totalPages = 1)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        var hostBackDispatcher: OnBackPressedDispatcher? = null
+        var hostBackCount = 0
         lateinit var listState: LazyListState
 
         composeRule.setContent {
+            hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { hostBackCount++ }
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 listState = rememberLazyListState()
                 ThreadDetailPane(
@@ -299,13 +304,19 @@ class InlinePageJumpBarTest {
         composeRule.onNodeWithContentDescription("最新回复").assertIsEnabled()
         composeRule.runOnIdle { vm.jumpToFloorNumber(9) }
         composeRule.waitForIdle()
-        assertTrue(vm.uiState.value.canPopPositionStack)
+        assertTrue(listState.canScrollBackward)
         assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:jp1_9" })
         composeRule.onNodeWithContentDescription("顶楼").performClick()
         composeRule.waitForIdle()
         assertFalse(listState.canScrollBackward)
         composeRule.onNodeWithContentDescription("最新回复").performClick()
         composeRule.waitForIdle()
+        assertFalse(listState.canScrollForward)
+
+        assertEquals(0, hostBackCount)
+        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals("单页内跳楼后第一次返回应交给宿主", 1, hostBackCount)
         assertFalse(listState.canScrollForward)
         assertEquals(listOf(1), repo.requestedPages.toList())
     }
@@ -366,13 +377,15 @@ class InlinePageJumpBarTest {
     }
 
     @Test
-    fun dismissActionsCollapseWithoutJumping_andImeGoJumpsAndCollapses() {
+    fun imeGoJumpsAndCollapses_backDismissesReopenedBarBeforeReachingHost() {
         val repo = JumpTestRepository(totalPages = 6)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         var hostBackDispatcher: OnBackPressedDispatcher? = null
+        var hostBackCount = 0
 
         composeRule.setContent {
             hostBackDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { hostBackCount++ }
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 ThreadDetailPane(
                     args = ThreadNavArgs(tid = "8103", title = "收起与回车跳页测试"),
@@ -391,18 +404,11 @@ class InlinePageJumpBarTest {
         composeRule.onNodeWithContentDescription("关闭").performClick()
         composeRule.waitForIdle()
         assertEquals(1, vm.uiState.value.page)
-        assertFalse(vm.uiState.value.canPopPositionStack)
+        composeRule.onNodeWithContentDescription("页码").assertDoesNotExist()
+        assertEquals(0, hostBackCount)
 
-        // 2. 系统返回收起不跳页
-        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").performClick()
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").assertIsDisplayed()
-        assertEquals(1, vm.uiState.value.page)
-
-        // 3. 输入页码 4 后触发键盘 Go 动作：压栈、跳至第 4 页并自动收起
-        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").performClick()
+        // 2. 输入页码 4 后触发键盘 Go 动作，跳至第 4 页并自动收起。
+        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         val input = composeRule.onNodeWithContentDescription("页码")
         input.performTextClearance()
@@ -411,8 +417,30 @@ class InlinePageJumpBarTest {
         composeRule.waitForIdle()
 
         assertEquals(4, vm.uiState.value.page)
-        assertTrue(vm.uiState.value.canPopPositionStack)
-        composeRule.onNodeWithContentDescription("第 4 / 6 页，点按展开跳页").assertIsDisplayed()
+        val pageButton = composeRule.onNodeWithContentDescription("第 4 / 6 页，点按展开跳页")
+        pageButton.assertIsDisplayed()
+        input.assertDoesNotExist()
+
+        // 3. 再展开并预览第 5 页，返回只收起跳页条，不提交预览。
+        val requestsAfterJump = repo.requestedPages.toList()
+        pageButton.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(5f) }
+        composeRule.onNodeWithText("第 5 / 6 页").assertIsDisplayed()
+        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals("跳页条展开时应优先收起", 0, hostBackCount)
+        input.assertDoesNotExist()
+        pageButton.assertIsDisplayed()
+        assertEquals(4, vm.uiState.value.page)
+        assertEquals(requestsAfterJump, repo.requestedPages.toList())
+
+        composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals("跳页条收起后一次返回应交给宿主", 1, hostBackCount)
+        assertEquals(4, vm.uiState.value.page)
+        assertEquals(requestsAfterJump, repo.requestedPages.toList())
     }
 
     @Test

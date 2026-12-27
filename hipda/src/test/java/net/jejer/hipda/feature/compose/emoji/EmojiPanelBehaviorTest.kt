@@ -71,6 +71,7 @@ import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -488,9 +489,9 @@ class EmojiPanelBehaviorTest {
         }
     }
 
-    /** 验收 4：QuickReplySheet 与 FullEditorScreen 光标中间插入/选区替换，及真实 NextAppRoot BackHandler LIFO 优先级（表情 > 面板/编辑器 > PositionStack）。 */
+    /** 验收 4：在快速回复和完整编辑器中插入表情并替换选区。返回先关表情，再关回复界面，回到正文后一次退出帖子。 */
     @Test
-    fun realNextAppRoot_cursorSelectionInsertion_andBackHandlerPriorityAboveQuickReplyFullEditorAndPositionStack() {
+    fun realNextAppRoot_cursorSelectionInsertion_backClosesEmojiBeforeQuickReplyAndEditor_thenExitsThread() {
         val harness = MultiPaneTestHarness()
         val postRepo = FakePostRepository()
         val editorVm = FullEditorViewModel(postRepo, FakeImageUploadRepository(), harness.authRepo, harness.settingsRepo) { 10_000L }
@@ -528,7 +529,7 @@ class EmojiPanelBehaviorTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 打开帖子并跳末页建立非空 PositionStack（栈底第 1 页）
+        // 1. 打开帖子，通过「最新回复」跳至末页
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
@@ -537,9 +538,9 @@ class EmojiPanelBehaviorTest {
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
-        // 2. QuickReplySheet 光标中间插入 & 选区替换，随后 Back 1 先关表情面板，Back 2 再关快速回复，均不误出 PositionStack
+        // 2. 在快速回复的光标处插入表情，再选中并替换
         composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val qrInput = composeRule.onNodeWithContentDescription("输入回复内容")
@@ -561,15 +562,15 @@ class EmojiPanelBehaviorTest {
         composeRule.waitForIdle()
         assertEquals("选区替换应精确落入 {:2_41:}", "你好{:2_41:}世界", qrVm.uiState.value.text)
 
-        // 返回 1：仅关表情面板，快速回复面板与草稿仍在，PositionStack 未动
+        // 返回只关闭表情面板，保留快速回复和输入内容
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithContentDescription("酷猴表情").fetchSemanticsNodes().size)
         composeRule.onNodeWithContentDescription("收起回复面板").assertIsDisplayed()
         assertEquals("你好{:2_41:}世界", qrVm.uiState.value.text)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals(3, detailVm.uiState.value.page)
 
-        // 展开到完整编辑器并打开表情面板 -> 中间光标与选区替换 -> Back 1 仅关表情面板 -> Back 2 关编辑器存草稿 -> Back 3 出 PositionStack
+        // 3. 展开到完整编辑器，选中并替换表情
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
         composeRule.waitForIdle()
         assertTrue(editorVm.uiState.value.isOpen)
@@ -590,28 +591,33 @@ class EmojiPanelBehaviorTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithContentDescription("呆呆表情").fetchSemanticsNodes().size)
         assertTrue("按返回 1 仅关表情面板，不得误关完整编辑器", editorVm.uiState.value.isOpen)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals(3, detailVm.uiState.value.page)
 
-        // 返回 2：关完整编辑器并保存草稿，不误出 PositionStack
+        // 返回 2：关闭完整编辑器并保存草稿，仍停在原帖第 3 页
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertFalse(editorVm.uiState.value.isOpen)
         assertEquals("你好{:3_57:}世界", postRepo.draftFor(DraftKey.reply("1001"))?.content)
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
-        // 重新打开快速回复时表情面板展开态已重置
+        // 4. 重新打开快速回复，草稿已恢复，表情面板保持收起
         composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("收起回复面板").assertIsDisplayed()
+        assertEquals("你好{:3_57:}世界", qrVm.uiState.value.text)
         assertEquals(0, composeRule.onAllNodesWithContentDescription("默认表情").fetchSemanticsNodes().size)
-        composeRule.onNodeWithContentDescription("收起回复面板").performClick()
-        composeRule.waitForIdle()
-
-        // 返回 3：PositionStack 回第 1 页
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
-        assertEquals(1, detailVm.uiState.value.page)
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
+        composeRule.onNodeWithContentDescription("收起回复面板").assertDoesNotExist()
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
+
+        // 5. 回到正文后再按一次返回，直接回到帖子列表
+        composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull(harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
     }
 
     /** B1 回归（749×559 居中模态）：逐帧 IME ↔ 表情底缘变化 ≤ 1dp、正文不塌陷，且切至同窗 QuickReplySheet 无 +24dp 缓存污染。 */

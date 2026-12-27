@@ -2302,7 +2302,7 @@ class HiAdaptiveShellTest {
         }
         waitForIdle()
 
-        // 在 HiAdaptiveShell 常驻挂载之后再挂载子页 BackHandler（模拟进帖后挂载 PositionStack）
+        // 模拟进入子页后才注册的 BackHandler，验证抽屉展开时仍优先处理返回。
         mountChild = true
         waitForIdle()
 
