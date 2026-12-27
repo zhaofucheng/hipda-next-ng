@@ -57,7 +57,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withPermit
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
@@ -72,7 +71,6 @@ import net.jejer.hipda.feature.imageviewer.ImageViewerSources
 import net.jejer.hipda.feature.imageviewer.LocalImageFloorJump
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerSources
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
-import net.jejer.hipda.feature.imageviewer.LocalViewerOpeningUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -227,7 +225,6 @@ fun PostImageBlock(
     val imageLoader = if (displayUrl != null) currentHiImageLoader() else null
     val requests = LocalThreadImageRequests.current ?: remember { ThreadImageRequests() }
     val viewerVisible by rememberUpdatedState(LocalImageViewerVisible.current)
-    val openingUrl by rememberUpdatedState(LocalViewerOpeningUrl.current)
     val boundsRegistry = LocalImageViewerBoundsRegistry.current
     val scrollAuthority by rememberUpdatedState(LocalAboveViewportHeightCompensationAuthority.current)
     val threadGallery = LocalThreadImageGallery.current
@@ -277,35 +274,50 @@ fun PostImageBlock(
         val manual = initialMode == ImageLoadMode.ClickToLoad ||
             (loadState as? PostImageLoadState.Loading)?.userInitiated == true
         var requiresTap = false
+        var thumbnailObsolete = false
         suspend fun executeLoad(
             targetUrl: String,
             upgrade: Boolean = false,
             cacheOnly: Boolean = false,
+            joinOnly: Boolean = false,
         ): PostImageLoadState.Loaded? {
             val original = preferHighRes && targetUrl == displayUrl
             val slots = when {
                 cacheOnly -> requests.diskSlots
-                upgrade -> requests.hdSlots
-                else -> null
+                manual -> null
+                original -> requests.hdSlots
+                else -> requests.thumbSlots
             }
             var deferred = false
             var inFlight = false
+            var missedWindow = false
+
+            fun canLoad(): Boolean {
+                if (manual && !cacheOnly) return true
+                if (inFlight) return true
+                if (viewerVisible || layoutTracker.position == ImagePosition.Far) return false
+                return !original || (layoutTracker.position == ImagePosition.Visible && (!upgrade || !listState.isScrollInProgress))
+            }
+
             suspend fun fetch(): PostImageLoadState.Loaded? {
-                // 屏外等待、高清排队、缩略图失败回退期间可能换网，实际发起时重新检查。
-                if (!cacheOnly && !manual && (deferred || original)) {
-                    val metered = ImageLoadingPolicy.isMeteredNetwork(context)
-                    if (ImageLoadingPolicy.resolveForNetwork(context, metered) == ImageLoadMode.ClickToLoad ||
-                        (original && imageQuality == PostImageQuality.WIFI_ONLY_HIGH && metered)
-                    ) {
-                        requiresTap = true
-                        return null
-                    }
-                }
-                // 等待停滚或高清名额时还未发起请求，不能按在途下载保留。
-                inFlight = true
                 if (!cacheOnly) loadingUrl = targetUrl
                 val result = try {
-                    requests.load(targetUrl, widthPx, cacheOnly) {
+                    requests.load(
+                        targetUrl, widthPx, cacheOnly = cacheOnly, slots = slots, joinOnly = joinOnly,
+                        canStart = {
+                            // 轮到本图时可能已经滚远或换网。只允许真正发出的请求留在帖子中。
+                            missedWindow = !canLoad()
+                            if (missedWindow) return@load false
+                            if (!cacheOnly && !manual) {
+                                val metered = ImageLoadingPolicy.isMeteredNetwork(context)
+                                requiresTap = ImageLoadingPolicy.resolveForNetwork(context, metered) == ImageLoadMode.ClickToLoad ||
+                                    (original && imageQuality == PostImageQuality.WIFI_ONLY_HIGH && metered)
+                            }
+                            inFlight = !requiresTap
+                            inFlight
+                        },
+                        keepOnDetach = { loadToken >= 0 && (targetUrl != actualThumb || !thumbnailObsolete) },
+                    ) {
                         imageLoader.execute(postImageRequest(context, targetUrl, widthPx, cacheOnly)) as? SuccessResult
                     } ?: return null
                 } finally {
@@ -320,33 +332,16 @@ fun PostImageBlock(
                 )
             }
             if (manual && !cacheOnly) return fetch()
-
-            fun canLoad(): Boolean {
-                val position = layoutTracker.position
-                if (position == ImagePosition.Far) return false
-                // 看图时只保留正交给查看器复用的在途原图。
-                if (viewerVisible) return inFlight && original && openingUrl == targetUrl
-                // 缩略图提前一屏，已发起的原图（含高清升级）可在邻屏完成。
-                if (inFlight || !original) return true
-                return position == ImagePosition.Visible && (!upgrade || !listState.isScrollInProgress)
-            }
-
-            val readiness = snapshotFlow { canLoad() }
-            suspend fun loadWhenReady(): PostImageLoadState.Loaded? {
-                if (slots == null) return fetch()
-                while (true) {
-                    if (upgrade && deferred) delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
-                    slots.withPermit {
-                        if (canLoad()) return fetch()
-                    }
-                    // 名额可能先于同帧的视口变更通知到达。先归还名额，再等待可启动状态。
+            return snapshotFlow { canLoad() }.transformLatest { ready ->
+                if (!ready) {
                     deferred = true
-                    readiness.first { it }
+                    return@transformLatest
                 }
-            }
-            return readiness.transformLatest { ready ->
-                // 退出范围取消排队和下载，不发结果。失败或策略拒绝发出 null，结束本次尝试。
-                if (ready) emit(loadWhenReady()) else deferred = true
+                if (upgrade && deferred) delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
+                missedWindow = false
+                val loaded = fetch()
+                // 同一帧内视口先于滚动通知变化时，归还名额并继续等下一次可见。
+                if (!missedWindow) emit(loaded)
             }.first()
         }
 
@@ -397,6 +392,16 @@ fun PostImageBlock(
             return@LaunchedEffect
         }
 
+        // 点击加载的楼层被回收后，接回这次点按发出的请求，不自动重试或开启新下载。
+        if (restoreOnly && requests.isLoading(displayUrl, widthPx)) {
+            loadState = PostImageLoadState.Loading(userInitiated = true)
+            val joined = executeLoad(displayUrl, joinOnly = true)
+            if (joined != null) {
+                commitLoaded(joined, displayUrl, isProgressiveUpgrade = true)
+                return@LaunchedEffect
+            }
+        }
+
         // 手动点按已明确请求目标图，直接加载并保留取消入口，避免等缩略图和额外消耗流量。
         val thumbUrl = fallbackUrl?.takeIf { preferHighRes && (!manual || restoreOnly) }
         val previewUrl = thumbUrl ?: displayUrl
@@ -409,7 +414,9 @@ fun PostImageBlock(
             if (imageLoader.cachedImageSize(url) == null) return null
             return executeLoad(url, cacheOnly = true)
         }
-        if (full == null && (restoreOnly || thumbUrl != null || preview != null)) {
+        // 只有原图的附件通常直接交给 Coil。下载名额用尽时也先查本地，避免磁盘命中被慢网阻塞。
+        val networkBusy = if (preferHighRes) requests.hdSlots.availablePermits == 0 else requests.thumbSlots.availablePermits == 0
+        if (full == null && (restoreOnly || thumbUrl != null || preview != null || networkBusy)) {
             snapshotFlow { layoutTracker.position != ImagePosition.Far && !viewerVisible }.first { it }
             val restored = restoreFromDisk(displayUrl)
             if (restored != null) {
@@ -430,7 +437,8 @@ fun PostImageBlock(
             if (placeholder != null) loadState = placeholder
         }
         if (thumbUrl != null) {
-            val skipThumb = full != null || (loadState as? PostImageLoadState.Loaded)?.thumbnail == true
+            val skipThumb = full != null || requests.isLoading(displayUrl, widthPx) ||
+                (loadState as? PostImageLoadState.Loaded)?.thumbnail == true
             val ready = CompletableDeferred<Unit>()
             val thumbnailJob = launch(start = CoroutineStart.UNDISPATCHED) {
                 val thumb = try {
@@ -448,6 +456,7 @@ fun PostImageBlock(
             } else ready.await()
             val hd = if (requiresTap) null else executeLoad(displayUrl, upgrade = true)
             if (hd != null) {
+                thumbnailObsolete = true
                 thumbnailJob.cancelAndJoin()
                 commitLoaded(hd, displayUrl, isProgressiveUpgrade = true)
                 return@LaunchedEffect
@@ -591,7 +600,7 @@ fun PostImageBlock(
                 CancellableLoadingContent(
                     url = loadingUrl,
                     onCancel = {
-                        loadToken = -abs(loadToken)
+                        loadToken = -abs(loadToken).coerceAtLeast(1)
                         loadState = PostImageLoadState.TapToLoad
                     },
                 )

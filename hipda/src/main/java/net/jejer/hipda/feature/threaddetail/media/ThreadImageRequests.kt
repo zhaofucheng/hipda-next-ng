@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -26,12 +27,14 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.currentHiImageLoader
@@ -60,7 +63,7 @@ internal fun postImageRequest(context: Context, url: String, widthPx: Int, cache
         .build()
 }
 
-/** 在详情窗格的主线程协调请求。相同 URL、宽度和网络权限共享在途解码，最后一张图片退出时取消。 */
+/** 在详情窗格主线程协调请求。已开始的下载属于当前帖子，离屏只解除观察，完成后由 Coil 缓存。 */
 internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
     private data class Key(val url: String, val widthPx: Int, val cacheOnly: Boolean)
     private class Active(val result: Deferred<SuccessResult?>) {
@@ -69,6 +72,7 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
     }
 
     val hdSlots = Semaphore(4)
+    val thumbSlots = Semaphore(4)
     // 命中磁盘的图无需排在慢网下载后面。仍限制长楼层同时解码的数量。
     val diskSlots = Semaphore(4)
     private val active = mutableMapOf<Key, Active>()
@@ -79,6 +83,10 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
         url: String,
         widthPx: Int,
         cacheOnly: Boolean = false,
+        slots: Semaphore? = null,
+        joinOnly: Boolean = false,
+        canStart: () -> Boolean = { true },
+        keepOnDetach: () -> Boolean = { true },
         execute: suspend () -> SuccessResult?,
     ): SuccessResult? {
         suspend fun loadOnce(): SuccessResult? = try {
@@ -90,19 +98,57 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
             null
         }
 
-        if (scope == null) return loadOnce()
+        suspend fun standalone(): SuccessResult? = if (canStart()) loadOnce() else null
+        if (scope == null) {
+            if (joinOnly) return null
+            return if (slots == null) standalone() else slots.withPermit { standalone() }
+        }
+
         val key = Key(url, widthPx, cacheOnly)
-        val call = active.getOrPut(key) { Active(scope.async { loadOnce() }) }
+        // 加入在途请求不占名额。先等名额再登记新请求，离屏时仍在排队的任务随组件取消。
+        var call = active[key]
+        if (joinOnly && call == null) return null
+        if (call == null) {
+            slots?.acquire()
+            var handedOff = false
+            try {
+                call = active[key]
+                if (call == null) {
+                    if (!canStart()) return null
+                    lateinit var created: Active
+                    created = Active(scope.async(start = CoroutineStart.LAZY) {
+                        try {
+                            loadOnce()
+                        } finally {
+                            active.remove(key, created)
+                        }
+                    })
+                    active[key] = created
+                    // 下载离屏后继续占用原名额，快速滑动不会累积无限后台任务。
+                    if (slots != null) created.result.invokeOnCompletion { slots.release() }
+                    handedOff = true
+                    call = created
+                }
+            } finally {
+                if (!handedOff) slots?.release()
+            }
+        }
+        val result = await(key, call, keepOnDetach) ?: return null
+        // 动图等不可共享的 Drawable 需要各自的播放实例。
+        if (!result.image.shareable && call.claimed) return if (joinOnly) null else loadOnce()
+        call.claimed = true
+        return result
+    }
+
+    fun isLoading(url: String, widthPx: Int) = Key(url, widthPx, cacheOnly = false) in active
+
+    private suspend fun await(key: Key, call: Active, keepOnDetach: () -> Boolean): SuccessResult? {
         call.users++
         try {
-            val result = call.result.await() ?: return null
-            // 动图等不可共享的 Drawable 需要各自的播放实例。
-            if (!result.image.shareable && call.claimed) return loadOnce()
-            call.claimed = true
-            return result
+            return call.result.await()
         } finally {
-            if (--call.users == 0) {
-                active.remove(key)
+            if (--call.users == 0 && (key.cacheOnly || !keepOnDetach())) {
+                active.remove(key, call)
                 call.result.cancel()
             }
         }
@@ -188,9 +234,11 @@ internal fun rememberThreadImageRequests(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val quality = LocalPostImageQuality.current
     val viewerVisible = LocalImageViewerVisible.current
-    val scope = rememberCoroutineScope()
     val loader = if (gallery.isEmpty()) null else currentHiImageLoader()
-    val requests = remember(tid, quality, loader) { ThreadImageRequests(scope) }
+    val requests = key(tid, quality, loader) {
+        val scope = rememberCoroutineScope()
+        remember { ThreadImageRequests(scope) }
+    }
     if (loader == null || quality == PostImageQuality.CLICK_TO_LOAD || viewerVisible) return requests
     LaunchedEffect(requests, listState, floors, gallery, loader, lifecycle, density) {
         val indices = floors.mapIndexed { index, item -> item.postId to index }.toMap()
@@ -235,7 +283,7 @@ internal fun rememberThreadImageRequests(
                         ahead, imagesByFloor,
                         // 滚动时继续预热真缩略图。没有缩略图的附件仅保留已开始的预取。
                         allowFull = { allowFull && (!scrolling || requests.isPrefetching(it)) },
-                        skipThumbnail = { preferFull && loader.hasCachedOriginal(it) },
+                        skipThumbnail = { preferFull && (requests.isLoading(it, width) || loader.hasCachedOriginal(it)) },
                         cached = { loader.memoryCache?.get(MemoryCache.Key(it))?.image?.coversPostImage(width) == true },
                     )
                     val visibleUrls = buildSet {

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -38,7 +39,6 @@ import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.LocalHiImageLoader
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
-import net.jejer.hipda.feature.imageviewer.LocalViewerOpeningUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.designsystem.HiColorPresets
@@ -62,7 +62,9 @@ class PostImageViewportTest {
     private lateinit var saved: SavedTestNetworkState
     private lateinit var list: LazyListState
     private val viewer = mutableStateOf(false)
-    private val openingUrl = mutableStateOf<String?>(null)
+    private val mounted = mutableStateOf(true)
+    private val floorMounted = mutableStateOf(true)
+    private val tid = mutableStateOf("t")
     private val images = List(7) { i ->
         ContentBlock.Image("https://img.example.invalid/full$i", "https://img.example.invalid/thumb$i", 0L)
     }
@@ -102,15 +104,15 @@ class PostImageViewportTest {
                 LocalHiImageLoader provides loader,
                 LocalPostImageQuality provides quality,
                 LocalImageViewerVisible provides viewer.value,
-                LocalViewerOpeningUrl provides openingUrl.value,
             ) {
+                if (!mounted.value) return@CompositionLocalProvider
                 list = rememberLazyListState()
-                val requests = rememberThreadImageRequests("t", list, floors, gallery)
+                val requests = rememberThreadImageRequests(tid.value, list, floors, gallery)
                 CompositionLocalProvider(LocalThreadImageRequests provides requests) {
                     HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                         LazyColumn(state = list, modifier = Modifier.size(width, 240.dp)) {
                             item(key = "floor:p") {
-                                Column { blocks.forEach { PostImageBlock(it, "p", list, {}) } }
+                                if (floorMounted.value) Column { blocks.forEach { PostImageBlock(it, "p", list, {}) } }
                             }
                         }
                     }
@@ -147,12 +149,12 @@ class PostImageViewportTest {
         }
         show(loader, blocks = images.take(1))
         compose.waitUntil(4000) { full in loader.requestedUrls }
-        compose.runOnIdle { openingUrl.value = full; viewer.value = true }
+        compose.runOnIdle { viewer.value = true }
         settle()
         assertEquals(0, loader.cancelledCount.get())
         gate.complete(Unit)
         settle()
-        compose.runOnIdle { openingUrl.value = null; viewer.value = false }
+        compose.runOnIdle { viewer.value = false }
         settle()
         assertEquals(1, loader.requestedUrls.count { it == full })
         compose.onNodeWithText("缩略图", substring = true).assertDoesNotExist()
@@ -258,7 +260,7 @@ class PostImageViewportTest {
     }
 
     @Test
-    fun upgrade_finishesNearbyButCancelsBeyondOneScreenAndRestartsOnlyInView() {
+    fun upgrade_keepsRunningBeyondOneScreenAndDoesNotRestartOnReturn() {
         val gate = CompletableDeferred<Unit>()
         val loader = OfflineTestImageLoader { request ->
             when (request.data) {
@@ -277,17 +279,17 @@ class PostImageViewportTest {
         scrollToImage(2)
         assertEquals(0, loader.cancelledCount.get())
         scrollToImage(3)
-        assertEquals(1, loader.cancelledCount.get())
+        assertEquals(0, loader.cancelledCount.get())
         scrollToImage(2)
         assertEquals(1, loader.requestedUrls.count { it == images[1].fullUrl })
         scrollToImage(1)
-        assertEquals(2, loader.requestedUrls.count { it == images[1].fullUrl })
+        assertEquals(1, loader.requestedUrls.count { it == images[1].fullUrl })
         scrollToImage(0)
         assertEquals(1, loader.requestedUrls.count { it == images[0].fullUrl })
     }
 
     @Test
-    fun longFloor_loadsOnlyNearbyThumbsAndRestartsOnlyCancelledOriginal() {
+    fun longFloor_loadsOnlyNearbyThumbsAndKeepsStartedOriginal() {
         val loader = OfflineTestImageLoader { request ->
             if (request.data == images.first().fullUrl) awaitCancellation()
             SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
@@ -296,15 +298,15 @@ class PostImageViewportTest {
         val expected = listOfNotNull(images[0].thumbUrl, images[1].thumbUrl, images[0].fullUrl)
         assertEquals(expected.sorted(), loader.requestedUrls.sorted())
         scrollToImage(5)
-        assertEquals(1, loader.cancelledCount.get())
+        assertEquals(0, loader.cancelledCount.get())
         assertEquals(listOf(images[0].fullUrl, images[5].fullUrl), loader.requestedUrls.filter { "/full" in it })
         scrollToImage(0)
-        assertEquals(2, loader.requestedUrls.count { it == images[0].fullUrl })
+        assertEquals(1, loader.requestedUrls.count { it == images[0].fullUrl })
         assertEquals(1, loader.requestedUrls.count { it == images[0].thumbUrl })
     }
 
     @Test
-    fun singleUrl_startsInViewAndFinishesNearbyButCancelsFarAway() {
+    fun singleUrl_startsInViewAndFinishesEvenFarAway() {
         val loader = OfflineTestImageLoader { request ->
             if (request.data == images[0].fullUrl) awaitCancellation()
             SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
@@ -314,11 +316,51 @@ class PostImageViewportTest {
         scrollToImage(1)
         assertEquals(0, loader.cancelledCount.get())
         scrollToImage(3)
-        assertEquals(1, loader.cancelledCount.get())
+        assertEquals(0, loader.cancelledCount.get())
         scrollToImage(1)
         assertEquals(1, loader.requestedUrls.count { it == images[0].fullUrl })
         scrollToImage(0)
+        assertEquals(1, loader.requestedUrls.count { it == images[0].fullUrl })
+    }
+
+    @Test
+    fun disposedFloor_rejoinsUpgradeAndSwitchingThreadsCancelsTheOldDownload() {
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data == images.first().fullUrl) awaitCancellation()
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader, blocks = images.take(1))
+        compose.runOnIdle { floorMounted.value = false }
+        settle()
+        assertEquals(0, loader.cancelledCount.get())
+        compose.runOnIdle { floorMounted.value = true }
+        settle()
+        assertEquals(listOf(images[0].thumbUrl, images[0].fullUrl), loader.requestedUrls)
+        compose.runOnIdle { tid.value = "other" }
+        settle()
+        assertEquals(1, loader.cancelledCount.get())
         assertEquals(2, loader.requestedUrls.count { it == images[0].fullUrl })
+        compose.runOnIdle { mounted.value = false }
+        settle()
+        assertEquals(2, loader.cancelledCount.get())
+    }
+
+    @Test
+    fun manualLoad_rejoinsAfterRecyclingAndCanStillBeCancelled() {
+        val loader = OfflineTestImageLoader { awaitCancellation() }
+        show(loader, PostImageQuality.CLICK_TO_LOAD, blocks = images.take(1))
+        compose.onNodeWithText("点击加载图片").performClick()
+        settle()
+        compose.runOnIdle { floorMounted.value = false }
+        settle()
+        assertEquals(0, loader.cancelledCount.get())
+        compose.runOnIdle { floorMounted.value = true }
+        settle()
+        compose.onNodeWithContentDescription("正在加载图片，点击取消").performClick()
+        settle()
+        compose.onNodeWithText("点击加载图片").assertIsDisplayed()
+        assertEquals(listOf(images[0].fullUrl), loader.requestedUrls)
+        assertEquals(1, loader.cancelledCount.get())
     }
 
     @Test

@@ -2,6 +2,7 @@ package net.jejer.hipda.data.network
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import java.io.IOException
 import java.net.ProtocolException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -11,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.After
@@ -101,10 +103,15 @@ class ImageResumeTest {
     fun invalidRangeOrWrongEntityFallsBackOnceWithoutSplicing() {
         val badResponses = listOf<Response.Builder.() -> Unit>(
             { code(416) },
+            { code(200) }, // 状态码改为 200 却仍返回分段，不能当完整图片使用。
             { header("Content-Range", "bytes 0-131071/131072") },
             { header("Content-Range", "bytes 8192-131071/200000") },
             { header("ETag", "\"other\"") },
             { header("Content-Encoding", "gzip") },
+            { header("Content-Encoding", "gzip").addHeader("Content-Encoding", "identity") },
+            { header("Vary", "Origin, *").addHeader("Vary", "Accept-Encoding") },
+            { header("Cache-Control", "public").addHeader("Cache-Control", "private") },
+            { header("Set-Cookie", "session=changed") },
             { body(byteArrayOf(1, 2).toResponseBody(JPEG)) },
         )
         for (invalid in badResponses) {
@@ -112,6 +119,30 @@ class ImageResumeTest {
             interrupt()
             get { if (requests.size == 2) invalid() }.use { assertArrayEquals(original, it.body.bytes()) }
             assertEquals(listOf(null, "bytes=8192-", null), requests.map { it.header("Range") })
+            assertNull(requests.last().header("If-Range"))
+        }
+    }
+
+    @Test
+    fun cancellationDuringRangeResponsePreventsTheFallbackGet() {
+        interrupt()
+        val call = client.newCall(Request.Builder().url(url).build())
+        respond = {
+            call.cancel()
+            code(416)
+        }
+        assertThrows(IOException::class.java) { call.execute().close() }
+        assertEquals(listOf(null, "bytes=8192-"), requests.map { it.header("Range") })
+    }
+
+    @Test
+    fun rangeErrorsDoNotRetryAuthenticationOrRateLimits() {
+        for (status in listOf(401, 403, 429)) {
+            requests.clear()
+            interrupt()
+            get { code(status).removeHeader("Content-Range") }.use { assertEquals(status, it.code) }
+            assertEquals(listOf(null, "bytes=8192-"), requests.map { it.header("Range") })
+            get().close()
             assertNull(requests.last().header("If-Range"))
         }
     }
@@ -125,11 +156,20 @@ class ImageResumeTest {
     }
 
     @Test
+    fun truncatedImageWithoutAValidatorCannotBeCopiedAsACompleteOriginal() {
+        val bytes = Buffer().write(original, 0, CHUNK.toInt())
+        get { removeHeader("ETag").body(bytes.asResponseBody(JPEG, original.size.toLong())) }.use { response ->
+            assertThrows(ProtocolException::class.java) { response.body.source().readAll(Buffer()) }
+        }
+    }
+
+    @Test
     fun unsafeOrSmallResponsesDoNotLeaveFragments() {
         val excluded = listOf<Response.Builder.() -> Unit>(
             { header("Cache-Control", "public, PRIVATE") },
             { header("Cache-Control", "no-store") },
             { header("Set-Cookie", "id=test") },
+            { header("Vary", "Origin, *").addHeader("Vary", "Accept-Encoding") },
             { header("ETag", "W/$TAG") },
             { removeHeader("ETag") },
             { header("Accept-Ranges", "none") },
@@ -155,6 +195,37 @@ class ImageResumeTest {
         assertEquals(TAG, requests[2].header("If-Range"))
         assertNull(requests.last().header("Range"))
         assertNull(requests.last().header("If-Range"))
+    }
+
+    @Test
+    fun observerUsesTheSameCanonicalUrlAsTheHttpCall() {
+        get().use {
+            val rawUrl = "https://IMAGES.example.invalid:443/full.jpg"
+            assertEquals(ImageBytes(0L, original.size.toLong()), runBlocking { ImageTransfers.observe(rawUrl).first() })
+        }
+    }
+
+    @Test
+    fun clearingDuringRangeValidationRefetchesWithoutRestoringTheOldPrefix() {
+        interrupt()
+        interrupt { if (requests.size == 2) ImageTransfers.clearPartialImages() }
+        get().close()
+        assertEquals(listOf(null, "bytes=8192-", null, null), requests.map { it.header("Range") })
+    }
+
+    @Test
+    fun clearingDuringRedirectPreventsLateFragmentsAtTheTarget() {
+        val target = "https://other.invalid/new.jpg"
+        interrupt {
+            if (requests.size == 1) {
+                ImageTransfers.clearPartialImages()
+                code(302).header("Location", target)
+            }
+        }
+        respond = {}
+        client.newCall(Request.Builder().url(target).build()).execute().close()
+        assertEquals(3, requests.size)
+        assertNull(requests.last().header("Range"))
     }
 
     @Test

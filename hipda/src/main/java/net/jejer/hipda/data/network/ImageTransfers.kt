@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import okhttp3.Call
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.asResponseBody
@@ -32,24 +34,29 @@ internal object ImageTransfers : Interceptor {
         var owners = 0
         val calls = mutableSetOf<Call>()
     }
-    private val entries = mutableMapOf<String, Entry>()
+    private val entries = mutableMapOf<HttpUrl, Entry>()
 
-    private fun acquire(url: String) = synchronized(entries) { entries.getOrPut(url) { Entry() }.also { it.users++ } }
-    private fun release(url: String, entry: Entry) = synchronized(entries) {
+    private fun acquire(url: HttpUrl, owner: Boolean = false) = synchronized(entries) {
+        entries.getOrPut(url) { Entry() }.also {
+            it.users++
+            if (owner) it.owners++
+        }
+    }
+
+    private fun release(url: HttpUrl, entry: Entry) = synchronized(entries) {
         if (--entry.users == 0) entries.remove(url)
     }
 
     // 读取响应体是阻塞操作。用无子任务的 Job 在取消时立即通知 OkHttp，不能等读取结束后才取消。
     val trackOwners = CoilInterceptor { chain ->
-        val url = chain.request.data as? String
-        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return@CoilInterceptor chain.proceed()
-        val entry = acquire(url)
-        synchronized(entries) { entry.owners++ }
+        // 仅查缓存的请求也可能在 Coil 的去重队列中等待，不能因此延长下载。
+        if (!chain.request.networkCachePolicy.readEnabled) return@CoilInterceptor chain.proceed()
+        val url = (chain.request.data as? String)?.toHttpUrlOrNull() ?: return@CoilInterceptor chain.proceed()
+        val entry = acquire(url, owner = true)
         val owner = Job(currentCoroutineContext()[Job])
-        owner.invokeOnCompletion { cause ->
+        owner.invokeOnCompletion {
             val abandoned = synchronized(entries) {
-                entry.owners--
-                if (entry.owners == 0 && cause != null) entry.calls.toList() else emptyList()
+                if (--entry.owners == 0) entry.calls.toList() else emptyList()
             }
             release(url, entry)
             abandoned.forEach(Call::cancel)
@@ -62,11 +69,12 @@ internal object ImageTransfers : Interceptor {
     }
 
     fun observe(url: String): Flow<ImageBytes?> = flow {
-        val entry = acquire(url)
+        val key = url.toHttpUrlOrNull() ?: return@flow emit(null)
+        val entry = acquire(key)
         try {
             emitAll(entry.state)
         } finally {
-            release(url, entry)
+            release(key, entry)
         }
     }
 
@@ -76,7 +84,7 @@ internal object ImageTransfers : Interceptor {
         val (response, part, prefix) = partials.open(chain)
         if (response.code != 200 && prefix == null) return response
         val call = chain.call()
-        val url = call.request().url.toString()
+        val url = call.request().url
         val body = response.body
         val total = part?.total ?: body.contentLength().takeIf { it > 0 }
         val entry = acquire(url)
@@ -94,7 +102,7 @@ internal object ImageTransfers : Interceptor {
                     if (part != null) partials.record(part, bytes, sink, count)
                     bytes += count
                 }
-                if (part != null && (bytes > part.total || (count < 0 && bytes != part.total))) {
+                if (total != null && (bytes > total || (count < 0 && bytes != total))) {
                     throw ProtocolException("Incomplete image response")
                 }
                 val now = System.nanoTime()

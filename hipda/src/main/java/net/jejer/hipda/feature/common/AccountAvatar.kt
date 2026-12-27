@@ -19,7 +19,7 @@ internal fun accountAvatarUrl(uid: String, forumServer: String): String? =
 /** 账号头像叠加层：白名单校验通过后按 [size] 像素解码并铺满占位 [BoxScope]，加载中或失败时透出下层占位。 */
 @Composable
 fun BoxScope.AccountAvatarImage(avatarUrl: String?, size: Dp) {
-    val safeUrl = SafeLinkPolicy.sanitizeHttpUrl(avatarUrl) ?: return
+    val safeUrl = remember(avatarUrl) { SafeLinkPolicy.sanitizeHttpUrl(avatarUrl) } ?: return
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
     val request = remember(context, safeUrl, sizePx) { ImageRequest.Builder(context).data(safeUrl).size(sizePx).build() }

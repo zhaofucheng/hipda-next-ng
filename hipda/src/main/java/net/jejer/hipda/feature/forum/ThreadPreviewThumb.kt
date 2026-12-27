@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.forum
 
 import android.content.Context
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.asPainter
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.size.Dimension
 import coil3.size.Precision
@@ -96,7 +99,7 @@ private val BrokenImagePlaceholderIcon: ImageVector by lazy {
 /**
  * 列表展开摘要与长按速览共用的缩略图组件：
  * - 固定 `240px`、`Precision.INEXACT`、`Scale.FIT` 与统一 `memoryCacheKey` / `diskCacheKey`，让两处复用同一份 Coil 缓存；
- * - 缩略图加载失败时自动回退至 `fallbackUrl`（原图）重试一次；最终失败时渲染柔和占位图标，避免空白方块。
+ * - 缩略图加载失败时仅在当前网络和用户设置允许时回退原图一次。
  */
 @Composable
 internal fun ThreadPreviewThumb(
@@ -109,11 +112,16 @@ internal fun ThreadPreviewThumb(
     val eInkMode = HiTheme.state.eInkMode
     val context = LocalContext.current
     val imageLoader = currentHiImageLoader()
+    val quality = LocalPostImageQuality.current
 
     var activeUrl by remember(image.thumbUrl, image.fallbackUrl) { mutableStateOf(image.thumbUrl) }
     var failed by remember(image.thumbUrl, image.fallbackUrl) { mutableStateOf(false) }
 
-    val request = remember(context, activeUrl) { previewThumbRequest(context, activeUrl) }
+    // 正文按 URL 缓存，预览用独立的小图键。只复用同址缩略图，避免列表持有正文大图。
+    val readerThumb = remember(context, imageLoader, image.thumbUrl, image.hasThumbnail) {
+        if (!image.hasThumbnail) null else imageLoader.memoryCache?.get(MemoryCache.Key(image.thumbUrl))
+            ?.image?.takeIf { it.shareable }?.asPainter(context)
+    }
 
     Box(
         modifier = modifier
@@ -124,7 +132,9 @@ internal fun ThreadPreviewThumb(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (failed) {
+        if (readerThumb != null) {
+            Image(readerThumb, contentDescription, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else if (failed) {
             Icon(
                 imageVector = BrokenImagePlaceholderIcon,
                 contentDescription = contentDescription,
@@ -133,13 +143,16 @@ internal fun ThreadPreviewThumb(
             )
         } else {
             AsyncImage(
-                model = request,
+                model = remember(context, activeUrl) { previewThumbRequest(context, activeUrl) },
                 contentDescription = contentDescription,
                 imageLoader = imageLoader,
                 contentScale = ContentScale.Crop,
                 onError = {
                     val fallback = image.fallbackUrl
-                    if (activeUrl == image.thumbUrl && fallback != null && fallback != activeUrl) {
+                    if (activeUrl == image.thumbUrl && fallback != null && fallback != activeUrl &&
+                        ImageLoadingPolicy.resolveForContext(context, quality) == ImageLoadMode.AutoLoad &&
+                        ImageLoadingPolicy.shouldLoadHighRes(context, quality)
+                    ) {
                         activeUrl = fallback
                     } else {
                         failed = true

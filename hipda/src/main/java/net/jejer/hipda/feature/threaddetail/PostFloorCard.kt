@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,11 +42,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import net.jejer.hipda.R
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
-import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.common.AccountAvatarImage
 import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.forum.formatRelativePostTime
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
@@ -427,10 +425,11 @@ private fun WarnedFloorBadge(floorNumber: Int, clickable: Boolean, onClick: () -
 @Composable
 private fun FloorAvatar(author: String, avatarUrl: String?, eInkMode: Boolean = false) {
     val cs = MaterialTheme.colorScheme
+    val size = 34.dp
     val initial = author.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(size)
             .clip(HiShapeTokens.Full)
             .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh)
             .then(if (eInkMode) Modifier.border(0.75.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Full) else Modifier),
@@ -442,8 +441,6 @@ private fun FloorAvatar(author: String, avatarUrl: String?, eInkMode: Boolean = 
             color = cs.onSurfaceVariant,
             modifier = Modifier.clearAndSetSemantics {},
         )
-        if (!avatarUrl.isNullOrBlank()) {
-            AsyncImage(model = avatarUrl, contentDescription = null, imageLoader = currentHiImageLoader(), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
+        AccountAvatarImage(avatarUrl, size)
     }
 }

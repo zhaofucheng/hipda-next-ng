@@ -214,7 +214,8 @@ fun ForumPane(
             threadPrefetchConfig.onSyncPrefetchTargets(protectedTargets)
             if (scrolling || !ready || candidateIds.isEmpty()) return@collectLatest
             delay(THREAD_PREFETCH_IDLE_DELAY_MS)
-            if (ImageLoadingPolicy.resolveForContext(context, imageQuality) == ImageLoadMode.ClickToLoad) return@collectLatest
+            val metered = ImageLoadingPolicy.isMeteredNetwork(context)
+            if (ImageLoadingPolicy.resolveForNetwork(context, metered) == ImageLoadMode.ClickToLoad) return@collectLatest
             val s = latestUiStateForPrefetch
             if (s.source != source || s.isLoading || s.isRefreshing || s.error != null || s.items.isEmpty()) return@collectLatest
             val itemByTid = s.items.associateBy { it.tid }
@@ -238,13 +239,15 @@ fun ForumPane(
                         if (outcome == ThreadPrefetchOutcome.AbortBatch) aborted.set(true)
                         if (outcome != ThreadPrefetchOutcome.Prefetched || aborted.get() || thumbLoader == null) return@launch
                         val digest = threadPrefetchConfig.previewDigestsFlow.value[item.tid]
-                        val image = warmThumbnail(index, digest, previewExpanded, ImageLoadingPolicy.isMeteredNetwork(context)) ?: return@launch
+                        val image = warmThumbnail(index, digest, previewExpanded, metered) ?: return@launch
                         val url = image.thumbUrl
                         val cache = thumbLoader.memoryCache
                         if (warmed.add(url) && cache?.get(MemoryCache.Key(previewThumbMemoryKey(url))) == null &&
                             cache?.get(MemoryCache.Key(url)) == null &&
                             (imageQuality == PostImageQuality.THUMB_ONLY || !thumbLoader.hasCachedOriginal(image.viewerUrl))
                         ) {
+                            // 首页请求或磁盘检查期间可能换网，也可能有其他帖子要求中止本批预取。
+                            if (aborted.get() || ImageLoadingPolicy.isMeteredNetwork(context)) return@launch
                             // 不占用首页预加载的信号量。collectLatest 在滚动或切换版块时取消尚未完成的图片。
                             thumbLoader.execute(previewThumbRequest(context, url))
                         }
