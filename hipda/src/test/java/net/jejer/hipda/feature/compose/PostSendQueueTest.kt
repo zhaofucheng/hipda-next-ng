@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.local.DraftEntity
 import net.jejer.hipda.data.local.DraftKey
 import net.jejer.hipda.data.post.PostSubmitRequest
@@ -38,7 +39,7 @@ class PostSendQueueTest {
 
     @Test
     fun stagesBeforeNetwork_serializesRequests_andRejectsDoubleTap() = runTest {
-        val queue = PostSendQueue(posts, auth, this)
+        val queue = PostSendQueue(posts, auth, backgroundScope)
         val gate = CompletableDeferred<PostSubmitResult>()
         posts.submitHandler = { gate.await() }
         val first = reply()
@@ -59,7 +60,7 @@ class PostSendQueueTest {
 
     @Test
     fun timeoutKeepsDraft_manualRetryOnce_refetchesFormWithoutReplaying() = runTest {
-        val queue = PostSendQueue(posts, auth, this)
+        val queue = PostSendQueue(posts, auth, backgroundScope)
         val post = reply()
         posts.submitHandler = { awaitCancellation() }
         assertNull(queue.enqueue(post, uid, null))
@@ -84,7 +85,7 @@ class PostSendQueueTest {
 
     @Test
     fun laterSaveOfIdenticalText_survivesSuccess_andInvalidatesOldFailureActions() = runTest {
-        val queue = PostSendQueue(posts, auth, this)
+        val queue = PostSendQueue(posts, auth, backgroundScope)
         val post = reply()
         val gate = CompletableDeferred<PostSubmitResult>()
         posts.submitHandler = { gate.await() }
@@ -96,7 +97,7 @@ class PostSendQueueTest {
         posts.submitHandler = { PostSubmitResult.SiteError("版块已关闭") }
         queue.enqueue(post, uid, null)
         runCurrent()
-        val failed = queue.attempts.value.single()
+        val failed = queue.attempts.value.single { it.failed }
         posts.saveDraft(post.key, content = "更新过的草稿")
         assertFalse(queue.canRecover(failed))
         assertFalse(queue.retry(failed))
@@ -106,7 +107,7 @@ class PostSendQueueTest {
 
     @Test
     fun accountSwitch_stopsWaitingPost_andBlocksOldRetry() = runTest {
-        val queue = PostSendQueue(posts, auth, this)
+        val queue = PostSendQueue(posts, auth, backgroundScope)
         val gate = CompletableDeferred<PostSubmitResult>()
         posts.submitHandler = { gate.await() }
         val waiting = reply("43")
@@ -124,8 +125,94 @@ class PostSendQueueTest {
     }
 
     @Test
+    fun sameDraftSentAgain_preservesBothUnclaimedSuccesses_eachConsumedOnce() = runTest {
+        val queue = PostSendQueue(posts, auth, backgroundScope)
+        repeat(2) {
+            assertNull(queue.enqueue(reply(), uid, null))
+            runCurrent()
+        }
+        val successes = queue.attempts.value
+        assertEquals(2, successes.size)
+        for (attempt in successes) {
+            assertTrue(attempt.result is PostSubmitResult.Success)
+            assertTrue(queue.consume(attempt))
+            assertFalse(queue.consume(attempt))
+        }
+        assertTrue(queue.attempts.value.isEmpty())
+    }
+
+    @Test
+    fun switchWithoutFeedbackHost_dropsCompletedSuccess_butLeavesFailureRecoverableForOwner() = runTest {
+        val queue = PostSendQueue(posts, auth, backgroundScope)
+        val owner = requireNotNull(auth.currentAccount.value)
+        val failedPost = reply()
+        posts.submitHandler = { request ->
+            if (request == failedPost.request) PostSubmitResult.SiteError("版块已关闭")
+            else PostSubmitResult.Success("43")
+        }
+        queue.enqueue(failedPost, uid, null)
+        queue.enqueue(reply("43"), uid, null)
+        runCurrent()
+        val (failed, success) = queue.attempts.value
+        assertTrue(success.result is PostSubmitResult.Success)
+        auth.setSignedIn(owner.copy(uid = "2002"))
+        runCurrent()
+        assertEquals(listOf(failed), queue.attempts.value)
+        assertFalse(queue.canRecover(failed))
+        auth.setSignedIn(owner)
+        runCurrent()
+        assertFalse(queue.consume(success))
+        assertTrue(queue.canRecover(failed))
+    }
+
+    @Test
+    fun oldRequestFinishesAfterSwitch_cleansItsDraft_withoutPublishingSuccessOrBlockingNewOwner() = runTest {
+        val queue = PostSendQueue(posts, auth, backgroundScope)
+        val owner = requireNotNull(auth.currentAccount.value)
+        val old = reply()
+        val gate = CompletableDeferred<PostSubmitResult>()
+        posts.submitHandler = { if (it == old.request) gate.await() else PostSubmitResult.Success("43") }
+        queue.enqueue(old, uid, null)
+        runCurrent()
+        assertEquals(listOf(old.request), posts.submitRequests.toList())
+        auth.setSignedIn(owner.copy(uid = "2002"))
+        assertNull(queue.enqueue(reply("43"), "2002", null))
+        gate.complete(PostSubmitResult.Success("42"))
+        runCurrent()
+        assertNull(posts.draftFor(old.key))
+        assertFalse(queue.isPending(old.key))
+        val fresh = queue.attempts.value.single()
+        assertEquals("2002", fresh.uid)
+        assertEquals(PostSubmitResult.Success("43"), fresh.result)
+        auth.setSignedIn(owner)
+        runCurrent()
+        assertTrue(queue.attempts.value.isEmpty())
+    }
+
+    @Test
+    fun switchBackBeforeCompletion_rejectsOldSessionEvenWhenUidMatches() = runTest {
+        val sessions = object : AuthRepository by auth {
+            override var sessionEpoch = 1L
+        }
+        val queue = PostSendQueue(posts, sessions, backgroundScope)
+        val owner = requireNotNull(auth.currentAccount.value)
+        val gate = CompletableDeferred<PostSubmitResult>()
+        posts.submitHandler = { gate.await() }
+        queue.enqueue(reply(), uid, null)
+        runCurrent()
+        assertEquals(1, posts.submitRequests.size)
+        auth.setSignedOut()
+        sessions.sessionEpoch++
+        auth.setSignedIn(owner)
+        gate.complete(PostSubmitResult.Success("42"))
+        runCurrent()
+        assertTrue(queue.attempts.value.isEmpty())
+        assertNull(posts.draftFor(reply().key))
+    }
+
+    @Test
     fun saveFailure_neverStartsNetwork_andDoesNotBlockLaterExplicitSend() = runTest {
-        val queue = PostSendQueue(posts, auth, this)
+        val queue = PostSendQueue(posts, auth, backgroundScope)
         posts.failSave = true
         assertNotNull(queue.enqueue(reply(), uid, null))
         assertTrue(posts.submitRequests.isEmpty())
