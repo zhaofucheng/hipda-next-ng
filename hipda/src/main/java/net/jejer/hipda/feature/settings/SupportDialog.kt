@@ -45,7 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.currentHiImageLoader
-import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.imageviewer.requiresLegacyStoragePermission
 import net.jejer.hipda.feature.imageviewer.savePictureToGallery
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -61,9 +61,7 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    val accent = remember(colors.primary, colors.surfaceContainerHigh) {
-        TextColorContrastAdjuster.adjustForBackground(colors.primary, colors.surfaceContainerHigh)
-    }
+    val accent = colors.readablePrimaryOn(colors.surfaceContainerHigh)
     var saving by remember { mutableStateOf(false) }
     var hint by remember { mutableIntStateOf(R.string.settings_support_hint) }
     fun save() {

@@ -196,7 +196,6 @@ fun ForumTopBar(
     onSearchClick: (() -> Unit)? = null,
     previewExpanded: Boolean = false,
     onTogglePreviewExpanded: (() -> Unit)? = null,
-    onSwitchToSidebar: (() -> Unit)? = null,
 ) {
     val showCategoryFilter = source == ForumListSource.Forum(BUY_AND_SELL_FID)
     val latestIsScrolled by rememberUpdatedState(isScrolled)
@@ -232,7 +231,6 @@ fun ForumTopBar(
                             onSearchClick = onSearchClick,
                             previewExpanded = previewExpanded,
                             onTogglePreviewExpanded = onTogglePreviewExpanded,
-                            onSwitchToSidebar = onSwitchToSidebar,
                         )
                         if (showForumTabs) BalancedForumTabRow(source, followedForums, onSelectSource, onManageForumsClick)
                     }
@@ -300,7 +298,6 @@ private fun ForumTopBarUpperRow(
     onSearchClick: (() -> Unit)?,
     previewExpanded: Boolean,
     onTogglePreviewExpanded: (() -> Unit)?,
-    onSwitchToSidebar: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
@@ -319,8 +316,6 @@ private fun ForumTopBarUpperRow(
     val haptics = rememberHiHaptics()
     val searchLabel = stringResource(R.string.shell_sidebar_search)
     val digestLabel = stringResource(if (previewExpanded) R.string.forum_digest_collapse_cd else R.string.forum_digest_expand_cd)
-    val switchToSidebarLabel = stringResource(R.string.forum_switch_to_sidebar_cd)
-    val showTabsToSidebarButton = showForumTabs && onOpenSidebar == null && onSwitchToSidebar != null
     val hideUpperRowSemantics by remember(showForumTabs, scrollState) { derivedStateOf { !showForumTabs && scrollState.collapseFraction >= 0.99f } }
     SideEffect { scrollState.isCollapsePaused = menuExpanded || categoryMenuExpanded }
     LaunchedEffect(showCategoryFilter) { if (!showCategoryFilter) categoryMenuExpanded = false }
@@ -331,7 +326,7 @@ private fun ForumTopBarUpperRow(
 
     HiCappedFontScale {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val hasLeadingButton = onOpenSidebar != null || showTabsToSidebarButton
+            val hasLeadingButton = onOpenSidebar != null
             val startPadding = if (hasLeadingButton) 4.dp else 16.dp
             val hasDigestAction = onTogglePreviewExpanded != null
             val hasRefreshAction = onRefresh != null
@@ -363,23 +358,6 @@ private fun ForumTopBarUpperRow(
             ) {
                 if (onOpenSidebar != null) {
                     RootSidebarMenuButton(onClick = onOpenSidebar, unreadCount = sidebarUnreadCount)
-                } else if (showTabsToSidebarButton) {
-                    val switchInteraction = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = {
-                            haptics.tap()
-                            onSwitchToSidebar.invoke()
-                        },
-                        interactionSource = switchInteraction,
-                        modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(switchInteraction),
-                    ) {
-                        Icon(
-                            imageVector = HiTopBarIcons.SwitchToSidebar,
-                            contentDescription = switchToSidebarLabel,
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
                 }
                 Box(
                     modifier = Modifier

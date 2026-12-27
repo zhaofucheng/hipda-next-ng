@@ -6,8 +6,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -285,60 +287,46 @@ class HiThemeTokensTest {
     }
 
     @Test
-    fun ngClassic_preservesSolidPresetFillsAndReadableText() {
-        val observed = mutableMapOf<String, Triple<Color, Color, ColorScheme>>()
+    fun ngClassic_usesBrandBlueForMaterialControlsAndSystemBars() {
+        lateinit var classic: ColorScheme
         var systemBar: Color? = null
         composeRule.setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, navBarTinted = true) {
-                val scheme = MaterialTheme.colorScheme
-                observed["default"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, scheme)
-                systemBar = resolveSystemBarTintColor(scheme, HiTheme.state)
-            }
-            HiColorPresets.ALL.forEach { preset ->
-                HiTheme(themeMode = HiThemeMode.LIGHT, seed = preset.toSeed()) {
-                    observed[preset.id] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
-                }
+                classic = MaterialTheme.colorScheme
+                systemBar = resolveSystemBarTintColor(classic, HiTheme.state)
             }
         }
-
-        val (blue, onBlue, classic) = observed.getValue("default")
-        assertEquals(Color(0xFF33B6EA), blue)
-        assertEquals(Color.Black, onBlue)
-        assertEquals(blue, systemBar)
-        assertNotEquals(blue, classic.primary)
-        HiColorPresets.ALL.forEach { preset ->
-            val (fill, onFill, scheme) = observed.getValue(preset.id)
-            assertEquals(preset.id, preset.color, fill)
-            assertContrastAtLeast(4.5f, fill, onFill, "${preset.id} 实色控件")
-            assertContrastAtLeast(4.5f, scheme.surface, scheme.primary, "${preset.id} 白底文字")
-        }
+        assertEquals(Color(0xFF33B6EA), classic.primary)
+        assertEquals(Color.Black, classic.onPrimary)
+        assertEquals(classic.primary, systemBar)
     }
 
     @Test
-    fun primaryFill_usesSchemeOutsideClassicPresets() {
-        val observed = mutableMapOf<String, Triple<Color, Color, ColorScheme>>()
+    fun systemBarTint_usesResolvedThemeAndSkipsInk() {
+        val observed = mutableMapOf<String, Pair<Color?, ColorScheme>>()
+        @Composable
+        fun record(key: String) {
+            val scheme = MaterialTheme.colorScheme
+            observed[key] = resolveSystemBarTintColor(scheme, HiTheme.state) to scheme
+        }
         composeRule.setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER) {
-                observed["warm"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
-            }
+            HiTheme(themeMode = HiThemeMode.LIGHT, navBarTinted = true, lightBackground = HiLightBackground.WARM_PAPER) { record("warm") }
             HiDarkBackground.entries.forEach { bg ->
-                HiTheme(themeMode = HiThemeMode.DARK, darkBackground = bg) {
-                    observed[bg.name] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
-                }
+                HiTheme(themeMode = HiThemeMode.DARK, navBarTinted = true, darkBackground = bg) { record(bg.name) }
             }
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiThemeSeed.Wallpaper) {
-                observed["wallpaper"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
-            }
-            HiTheme(eInkMode = true) {
-                observed["ink"] = Triple(HiTheme.primaryFill, HiTheme.onPrimaryFill, MaterialTheme.colorScheme)
-            }
+            HiTheme(themeMode = HiThemeMode.LIGHT, navBarTinted = true, seed = HiThemeSeed.Wallpaper) { record("wallpaper") }
+            HiTheme(eInkMode = true, navBarTinted = true) { record("ink") }
         }
-        observed.forEach { (mode, colors) ->
-            val (fill, onFill, scheme) = colors
-            assertEquals(mode, scheme.primary, fill)
-            assertEquals(mode, scheme.onPrimary, onFill)
+        for (key in listOf("warm", "wallpaper")) {
+            val (bar, scheme) = observed.getValue(key)
+            assertEquals(key, scheme.primary, bar)
         }
-        assertEquals(Color.Black, observed.getValue("ink").first)
+        HiDarkBackground.entries.forEach { bg ->
+            val (bar, scheme) = observed.getValue(bg.name)
+            assertEquals(bg.name, scheme.primary.copy(alpha = 0.24f).compositeOver(scheme.surfaceContainer), bar)
+        }
+        assertEquals(null, observed.getValue("ink").first)
+        assertEquals(Color.Black, observed.getValue("ink").second.primary)
     }
 
     @Test
@@ -405,7 +393,6 @@ class HiThemeTokensTest {
     @Config(sdk = [30])
     fun hiTheme_wallpaperFallbackUsesBrandColorPreAndroid12() {
         var wallpaperScheme: ColorScheme? = null
-        var wallpaperFill = Color.Unspecified
         val expectedBrand = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false, lightBackground = HiLightBackground.NG_CLASSIC)
 
         composeRule.setContent {
@@ -415,12 +402,11 @@ class HiThemeTokensTest {
                 seed = HiThemeSeed.Wallpaper,
             ) {
                 wallpaperScheme = MaterialTheme.colorScheme
-                wallpaperFill = HiTheme.primaryFill
             }
         }
 
         val resolved = requireNotNull(wallpaperScheme)
-        assertEquals(HiNgClassicTokens.BrandBlue, wallpaperFill)
+        assertEquals(HiNgClassicTokens.BrandBlue, resolved.primary)
         assertEquals(expectedBrand.primary, resolved.primary)
         assertEquals(expectedBrand.surface, resolved.surface)
     }

@@ -125,7 +125,6 @@ fun ForumPane(
     onNewThreadClick: () -> Unit = {},
     onManageForumsClick: () -> Unit = {},
     onSearchClick: (() -> Unit)? = null,
-    onSwitchToSidebar: (() -> Unit)? = null,
     onOpenImageViewer: ((ImageViewerLaunchArgs) -> Unit)? = null,
     viewModel: ForumViewModel = viewModel(),
     topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(collapsible = LocalAutoHideTopBarOnScroll.current),
@@ -647,7 +646,6 @@ fun ForumPane(
                     }
                 }
             },
-            onSwitchToSidebar = onSwitchToSidebar,
         )
         val activePeek = peekTargetArgs
         val previewLoader = threadPrefetchConfig.onLoadPreview

@@ -37,7 +37,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
-import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
@@ -96,9 +96,7 @@ fun AboutAssetDocumentDialog(
     }
 
     val colors = MaterialTheme.colorScheme
-    val accent = remember(colors.primary, colors.surfaceContainerHigh) {
-        TextColorContrastAdjuster.adjustForBackground(colors.primary, colors.surfaceContainerHigh)
-    }
+    val accent = colors.readablePrimaryOn(colors.surfaceContainerHigh)
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = HiShapeTokens.Large,

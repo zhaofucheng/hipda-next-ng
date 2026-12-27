@@ -59,7 +59,8 @@ class PinnedThreadsAndNgDefaultsTest {
             lightBackground = HiLightBackground.NG_CLASSIC,
         )
         assertEquals(HiNgClassicTokens.BrandBlue, HiColorPresets.Brand.color)
-        assertWcagContrastAtLeast(4.5f, scheme.background, scheme.primary, "NG brand primary")
+        assertEquals(HiNgClassicTokens.BrandBlue, scheme.primary)
+        assertWcagContrastAtLeast(4.5f, scheme.primary, scheme.onPrimary, "NG brand onPrimary")
         assertEquals(HiNgClassicTokens.WindowBackground, scheme.background)
         assertEquals(HiNgClassicTokens.TextPrimary, scheme.onSurface)
         assertEquals(HiNgClassicTokens.TopBarBackground, scheme.surfaceContainer)

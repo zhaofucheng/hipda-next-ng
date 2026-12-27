@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -144,6 +145,21 @@ class ThreadRowMetadataTest {
         mode = ThreadListTime.LAST_REPLY
         compose.waitForIdle()
         node("2026-01-01 17:59")
+    }
+
+    @Test
+    fun ngClassic_unreadAuthorMatchesThePresetInBothOrders() {
+        var order by mutableStateOf(HiThreadListOrder.AUTHOR_TOP)
+        compose.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, showAvatars = false, threadListOrder = order) {
+                ThreadListRow(item.copy(isVisited = false), rowIndex = 0, selected = false, compactLayout = false, onClick = {})
+            }
+        }
+        for (position in HiThreadListOrder.entries) {
+            order = position
+            val author = node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item
+            assertEquals(position.name, Color(0xFF33B6EA), author.color)
+        }
     }
 
     @Test

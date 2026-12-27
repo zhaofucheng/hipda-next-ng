@@ -70,7 +70,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.ui.designsystem.CustomFontImportResult
 import net.jejer.hipda.ui.designsystem.FontCategory
 import net.jejer.hipda.ui.designsystem.FontDownloadState
@@ -94,9 +93,7 @@ fun OnlineFontLibrarySheet(
     onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val accent = remember(cs.primary, cs.surfaceContainerHigh) {
-        TextColorContrastAdjuster.adjustForBackground(cs.primary, cs.surfaceContainerHigh)
-    }
+    val accent = cs.readablePrimaryOn(cs.surfaceContainerHigh)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalPaneSnackbarController.current

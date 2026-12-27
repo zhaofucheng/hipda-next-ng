@@ -28,11 +28,13 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.test.core.app.ApplicationProvider
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthState
@@ -84,6 +86,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(application = Application::class, sdk = [34], qualifiers = FeatureScreenshotQualifiers.PHONE_411_891)
 class SearchTopCompactTest {
 
+    private val searchHint get() = ApplicationProvider.getApplicationContext<Application>().getString(R.string.search_input_hint)
     private val editableFieldMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)
 
     @Test
@@ -182,7 +185,7 @@ class SearchTopCompactTest {
             assertEquals("30sp 下搜索框外层高度应与默认相同", defaultNode.size.height, step10Node.size.height)
             assertEquals("30sp 下搜索框视觉高度应与默认相同", defaultVisualPx, step10VisualPx)
 
-            val placeholderNode = onNodeWithText("搜索标题、正文或作者", useUnmergedTree = true).fetchSemanticsNode()
+            val placeholderNode = onNodeWithText(searchHint, useUnmergedTree = true).fetchSemanticsNode()
             val placeholderLayout = getTextLayoutResult(placeholderNode)
             assertEquals("30sp 下占位字号必须固定 15sp", 15.sp, placeholderLayout.layoutInput.style.fontSize)
             assertEquals("30sp 下占位行高必须固定 20sp", 20.sp, placeholderLayout.layoutInput.style.lineHeight)
@@ -323,14 +326,14 @@ class SearchTopCompactTest {
             waitForIdle()
 
             // 1. 占位文字在 w340 + 30sp + fontScale 1.3 下单行且不溢出 42dp 视觉高，且被 HiCappedFontScale 封顶在 1.25x
-            val placeholderNode = onNodeWithText("搜索标题、正文或作者", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+            val placeholderNode = onNodeWithText(searchHint, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
             val placeholderLayout = getTextLayoutResult(placeholderNode)
             assertEquals("占位文字必须单行", 1, placeholderLayout.lineCount)
             assertFalse("w340 + 30sp + 1.3 下占位文字不得纵向溢出", placeholderLayout.didOverflowHeight)
             assertFalse("w340 + 30sp + 1.3 下占位文字不得省略裁切", placeholderLayout.isLineEllipsized(0))
             assertEquals(
                 "w340 + 30sp + 1.3 下占位文字全部字符应完整可见",
-                "搜索标题、正文或作者".length,
+                searchHint.length,
                 placeholderLayout.getLineEnd(0, visibleEnd = true),
             )
             assertTrue(
@@ -383,7 +386,7 @@ class SearchTopCompactTest {
             showBack = true
             waitForIdle()
             val backPlaceholder = getTextLayoutResult(
-                onNodeWithText("搜索标题、正文或作者", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode(),
+                onNodeWithText(searchHint, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode(),
             )
             assertEquals("带返回按钮时占位文字仍必须单行", 1, backPlaceholder.lineCount)
             assertTrue("带返回按钮时占位文字不得溢出视觉高", backPlaceholder.size.height <= inputVisualPx)
@@ -569,7 +572,7 @@ class SearchTopCompactTest {
             // TalkBack 语义：EditableText + SetText + 合并占位提示文本
             val editableNode = onNode(editableFieldMatcher and hasSetTextAction()).assertIsDisplayed().fetchSemanticsNode()
             val mergedTexts = editableNode.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text }
-            assertTrue("空态编辑框应暴露占位提示给 TalkBack，实测=$mergedTexts", "搜索标题、正文或作者" in mergedTexts)
+            assertTrue("空态编辑框应暴露占位提示给 TalkBack，实测=$mergedTexts", searchHint in mergedTexts)
             assertTrue("编辑框应暴露 SetText 无障碍动作", SemanticsActions.SetText in editableNode.config)
 
             // 返回按钮
@@ -577,16 +580,17 @@ class SearchTopCompactTest {
             assertTrue("点击返回按钮应触发 onBack", backClicked)
 
             // 站内链接识别行 + 清除按钮
-            onNodeWithText("搜索标题、正文或作者").performTextInput("https://www.4d4y.com/forum/viewthread.php?tid=3478055")
+            val directLabel = ApplicationProvider.getApplicationContext<Application>().getString(R.string.search_open_thread_id, "3478055")
+            onNodeWithText(searchHint).performTextInput("https://www.4d4y.com/forum/viewthread.php?tid=3478055")
             waitForIdle()
-            onNodeWithText("打开这个链接").assertIsDisplayed().performClick()
+            onNodeWithText(directLabel).assertIsDisplayed().performClick()
             assertEquals("3478055", openedTid)
 
             onNodeWithContentDescription("清除").assertIsDisplayed().performClick()
             waitForIdle()
             assertEquals("", vm.uiState.value.query)
-            onNodeWithText("打开这个链接").assertDoesNotExist()
-            onNodeWithText("搜索标题、正文或作者").assertIsDisplayed()
+            onNodeWithText(directLabel).assertDoesNotExist()
+            onNodeWithText(searchHint).assertIsDisplayed()
 
             // 键盘搜索动作提交
             onNode(editableFieldMatcher).performTextInput("机械键盘")

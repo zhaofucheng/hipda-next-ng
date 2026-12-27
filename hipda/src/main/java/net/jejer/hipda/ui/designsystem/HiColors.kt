@@ -135,7 +135,7 @@ fun resolveSystemBarTintColor(colorScheme: ColorScheme, themeState: HiThemeState
     return if (themeState.darkTheme) {
         colorScheme.primary.copy(alpha = 0.24f).compositeOver(colorScheme.surfaceContainer)
     } else {
-        themeState.ngClassicFill ?: colorScheme.primary
+        colorScheme.primary
     }
 }
 
@@ -383,14 +383,11 @@ fun hiColorSchemeFromSeed(
         darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
         darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
         !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
-            // primary 同时用作白底小字，保留 4.5:1 门槛。经典实色填充单独使用种子色。
-            val ngPrimary = if (seedColor.hasWhiteTextContrast()) {
-                seedColor.copy(alpha = 1f)
-            } else {
-                oklchTone(48f, seedChroma, seedHue)
-            }
+            // 经典模式让列表、导航和 Material 控件共用色板原色。实色上的前景单独按对比度选取。
+            val ngPrimary = seedColor.copy(alpha = 1f)
             base.toLightBackground(HiLightBackground.NG_CLASSIC).copy(
                 primary = ngPrimary,
+                onPrimary = ngPrimary.contrastingContent(),
                 primaryContainer = seedColor.copy(alpha = 0.14f).compositeOver(Color.White),
                 onPrimaryContainer = p(20f),
                 surfaceTint = ngPrimary,

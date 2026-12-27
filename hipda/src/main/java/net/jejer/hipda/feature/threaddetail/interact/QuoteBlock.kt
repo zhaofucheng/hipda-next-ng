@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalSearchHighlightKeywords
 import net.jejer.hipda.feature.common.applySearchHighlight
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.common.resolveSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.body.sanitizePostUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
@@ -95,7 +96,6 @@ fun QuoteBlock(
     val quoteKey = remember(quote.targetPid, quote.authorAndTime, content) { "${quote.targetPid.orEmpty()}:${quote.authorAndTime}:${content.hashCode()}" }
     var expanded by rememberSaveable(quoteKey) { mutableStateOf(false) }
     var isTruncated by remember(quoteKey) { mutableStateOf(false) }
-    val annotatedContent = remember(content, cs.primary, resolvedLinkHandler) { buildQuoteContentAnnotatedString(content, cs.primary, resolvedLinkHandler) }
 
     val targetPid = quote.targetPid?.takeIf { it.isNotBlank() }
     val canJump = targetPid != null && onJumpToFloor != null
@@ -104,15 +104,17 @@ fun QuoteBlock(
 
     val themeState = HiTheme.state
     val eInkMode = themeState.eInkMode
-    val highlightKeywords = LocalSearchHighlightKeywords.current
-    val highlightedContent = remember(annotatedContent, highlightKeywords, cs.primary, cs.primaryContainer, eInkMode) {
-        if (highlightKeywords.isEmpty()) annotatedContent
-        else applySearchHighlight(annotatedContent, highlightKeywords, resolveSearchHighlightStyle(cs, eInkMode))
-    }
     val quoteBg = when {
         eInkMode -> HiEInkTokens.PaperWhite
         themeState.isNgClassic -> HiNgClassicTokens.QuoteBackground
         else -> cs.surfaceContainerLow
+    }
+    val linkColor = cs.readablePrimaryOn(quoteBg)
+    val annotatedContent = remember(content, linkColor, resolvedLinkHandler) { buildQuoteContentAnnotatedString(content, linkColor, resolvedLinkHandler) }
+    val highlightKeywords = LocalSearchHighlightKeywords.current
+    val highlightedContent = remember(annotatedContent, highlightKeywords, cs.primary, cs.primaryContainer, quoteBg, eInkMode) {
+        if (highlightKeywords.isEmpty()) annotatedContent
+        else applySearchHighlight(annotatedContent, highlightKeywords, resolveSearchHighlightStyle(cs, eInkMode, quoteBg))
     }
     val quoteBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
     val accentBarColor = if (eInkMode) HiEInkTokens.InkBlack else cs.primary.copy(alpha = 0.55f)
@@ -172,7 +174,7 @@ fun QuoteBlock(
                             Text(
                                 text = stringResource(R.string.thread_detail_quote_jump_label),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = cs.primary,
+                                color = linkColor,
                             )
                             Icon(
                                 imageVector = QuoteJumpArrowVectorIcon,
@@ -197,7 +199,7 @@ fun QuoteBlock(
                     Text(
                         text = stringResource(if (expanded) R.string.thread_detail_quote_collapse else R.string.thread_detail_quote_expand),
                         style = MaterialTheme.typography.labelMedium,
-                        color = cs.primary,
+                        color = linkColor,
                         modifier = Modifier.align(Alignment.End)
                             .clickable(role = Role.Button) { expanded = !expanded }
                             .padding(horizontal = 8.dp, vertical = 8.dp),

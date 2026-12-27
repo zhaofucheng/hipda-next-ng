@@ -665,14 +665,7 @@ fun NextAppRoot(
                 hostViewModel.persistLandscapeCompactThreePane(next)
                 showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_landscape_three_pane_on else R.string.shell_tip_landscape_three_pane_off))
             },
-            onToggleForumSwitchStyle = {
-                val next = if (settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR) {
-                    ForumSwitchStyle.TABS
-                } else {
-                    ForumSwitchStyle.SIDEBAR
-                }
-                hostViewModel.persistForumSwitchStyle(next)
-            },
+            onForumSwitchStyleChange = hostViewModel::persistForumSwitchStyle,
         )
     }
 
@@ -845,30 +838,6 @@ fun NextAppRoot(
                                 },
                                 onOpenImageViewer = { launchArgs ->
                                     if (imageViewerRenderer != null) activeImageViewerArgs = launchArgs
-                                },
-                                onSwitchToSidebar = {
-                                    hostViewModel.persistForumSwitchStyle(ForumSwitchStyle.SIDEBAR)
-                                    val switchedMsg = resources.getString(R.string.forum_switched_to_sidebar_msg)
-                                    val undoLabel = resources.getString(R.string.common_action_undo)
-                                    coroutineScope.launch {
-                                        val timer = launch {
-                                            kotlinx.coroutines.delay(2500L)
-                                            if (snackbarHostState.currentSnackbarData?.visuals?.message == switchedMsg) {
-                                                snackbarHostState.currentSnackbarData?.dismiss()
-                                            }
-                                        }
-                                        try {
-                                            snackbarController.show(
-                                                message = switchedMsg,
-                                                target = PaneSnackbarTarget.ContentArea,
-                                                actionLabel = undoLabel,
-                                                duration = androidx.compose.material3.SnackbarDuration.Indefinite,
-                                                onAction = { hostViewModel.persistForumSwitchStyle(ForumSwitchStyle.TABS) },
-                                            )
-                                        } finally {
-                                            timer.cancel()
-                                        }
-                                    }
                                 },
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,

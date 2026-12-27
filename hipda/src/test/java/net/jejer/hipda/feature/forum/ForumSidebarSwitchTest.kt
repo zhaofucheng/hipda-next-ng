@@ -2,6 +2,7 @@ package net.jejer.hipda.feature.forum
 
 import android.app.Application
 import android.view.View
+import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.focusable
@@ -16,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -36,6 +38,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -51,6 +54,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -93,6 +97,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import net.jejer.hipda.R
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.local.HiDatabase
 import net.jejer.hipda.data.network.ChallengeDetector
@@ -166,6 +171,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 
 /**
@@ -281,12 +287,69 @@ class ForumSidebarSwitchTest {
 
         onNodeWithText("标签行").performClick()
         waitForIdle()
+        onNode(isDialog()).assertDoesNotExist()
         assertEquals(ForumSwitchStyle.TABS, repo.settings.value.forumSwitchStyle)
         onNodeWithText("标签行").assertIsSelected()
         onNodeWithText("侧边栏").assertIsNotSelected()
     }
 
     // ---- 验收 2：真实宿主 NextAppRoot 运行期切换与布局作用域 ----
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun nextAppRoot_sidebarToggle_onlyAcknowledgementPersistsTabs() = withAnimatorDurationScale(0f) {
+        val harness = openSidebarTabsDialog()
+        val res = ApplicationProvider.getApplicationContext<Application>().resources
+        onNodeWithText("切换为顶部标签行").assertIsDisplayed()
+        // 两段说明和路径各自是独立的 Text，允许窄屏自动换行。
+        onNodeWithText(res.getString(R.string.shell_switch_to_tabs_dialog_message), useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText(res.getString(R.string.shell_switch_to_tabs_dialog_return, "侧边栏"), useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("我的 › 设置 › 阅读与交互 › 版块切换", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(ForumSwitchStyle.SIDEBAR, harness.settingsRepo.settings.value.forumSwitchStyle)
+
+        onNodeWithText("已知悉").assertIsDisplayed().performClick()
+        onNode(isDialog()).assertDoesNotExist()
+        onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
+        onNode(tabMatcher("今日新帖")).assertIsDisplayed()
+        onNodeWithContentDescription("切换为侧边栏导航", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(ForumSwitchStyle.TABS, harness.settingsRepo.settings.value.forumSwitchStyle)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun nextAppRoot_sidebarToggle_cancelThenReopenAndBackKeepsSidebar() = withAnimatorDurationScale(0f) {
+        val harness = openSidebarTabsDialog()
+        onNodeWithText("取消").assertIsDisplayed().performClick()
+        onNode(isDialog()).assertDoesNotExist()
+        assertEquals(ForumSwitchStyle.SIDEBAR, harness.settingsRepo.settings.value.forumSwitchStyle)
+
+        onNodeWithText("侧边栏").assertIsDisplayed().performClick()
+        onNodeWithText("切换为顶部标签行").assertIsDisplayed()
+        runOnIdle {
+            val dialog = ShadowDialog.getLatestDialog() as ComponentDialog
+            dialog.onBackPressedDispatcher.onBackPressed()
+        }
+        onNode(isDialog()).assertDoesNotExist()
+        onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
+        assertEquals(ForumSwitchStyle.SIDEBAR, harness.settingsRepo.settings.value.forumSwitchStyle)
+    }
+
+    @Test
+    @Config(qualifiers = "w340dp-h640dp-xhdpi")
+    fun nextAppRoot_sidebarToggle_inkWithLargeTextKeepsReturnPathReachable() = withAnimatorDurationScale(0f) {
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(eInkModeEnabled = true))
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.3f)) {
+                harness.RenderRoot()
+            }
+        }
+        onNodeWithContentDescription("展开侧栏", substring = true).performClick()
+        onNodeWithText("侧边栏").performScrollTo().performClick()
+        onNodeWithText("我的 › 设置 › 阅读与交互 › 版块切换", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        onNodeWithText("已知悉").assertIsDisplayed().performClick()
+        onNode(tabMatcher("今日新帖")).assertIsDisplayed()
+        assertTrue(harness.settingsRepo.settings.value.eInkModeEnabled)
+    }
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
@@ -1252,6 +1315,15 @@ class ForumSidebarSwitchTest {
     }
 
     // ---- 辅助方法 ----
+
+    private fun ComposeUiTest.openSidebarTabsDialog(): MultiPaneTestHarness {
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR))
+        setContent { harness.RenderRoot() }
+        onNodeWithContentDescription("展开侧栏", substring = true).performClick()
+        onNodeWithText("侧边栏").assertIsDisplayed().performClick()
+        onNode(isDialog()).assertIsDisplayed()
+        return harness
+    }
 
     private fun verticalScrollMatcher(): SemanticsMatcher =
         SemanticsMatcher("hasVerticalScrollAxisRange") { SemanticsProperties.VerticalScrollAxisRange in it.config }

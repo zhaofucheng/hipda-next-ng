@@ -31,7 +31,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.foundation.layout.Box
@@ -39,7 +38,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import org.robolectric.annotation.GraphicsMode
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -48,7 +46,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthState
@@ -66,10 +63,8 @@ import net.jejer.hipda.data.search.ResolvedForumLink
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.search.SearchResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
+import net.jejer.hipda.data.settings.FakeSettingsRepository
 import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.threadlist.ThreadListBatchResult
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.data.threadlist.ThreadListLoadResult
@@ -115,7 +110,8 @@ class ForumTopBarScrollTest {
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun scrollDownCollapsesUpperRow_keepsTabRowSticky_zeroTopPaddingDiff_andUpScrollExpands() =
         withAnimatorDurationScale(1f) {
-            val vm = createForumViewModel()
+            val settings = FakeSettingsRepository(AppSettings(refreshOnForumSwitch = false))
+            val vm = createForumViewModel(settingsRepo = settings)
             var listState: LazyListState? = null
             var touchSlop = 0f
             var activeSource by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
@@ -208,7 +204,17 @@ class ForumTopBarScrollTest {
 
             onNodeWithText("Buy & Sell").performClick()
             waitForIdle()
-            assertEquals("切换版块后上行应保持收起", expandedTabTop - titleRowHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertEquals(ForumListSource.Forum(6), activeSource)
+            assertEquals("关闭自动回顶后切换版块应保持收起", expandedTabTop - titleRowHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+
+            settings.setRefreshOnForumSwitch(true)
+            waitForIdle()
+            onNodeWithText("Discovery").performClick()
+            waitForIdle()
+            assertEquals(ForumListSource.Forum(2), activeSource)
+            assertEquals("开启自动回顶后切换版块应展开标题行", expandedTabTop, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertEquals(0, lazyState.firstVisibleItemIndex)
+            assertEquals(0, lazyState.firstVisibleItemScrollOffset)
         }
 
     /** 验收 2 (c)：减少动态效果下顶栏上行折叠吸附与展开 0ms 一帧到位，无残留中间态。 */
@@ -660,7 +666,7 @@ class ForumTopBarScrollTest {
         return false
     }
 
-    private fun createForumViewModel(itemCount: Int = 30): ForumViewModel {
+    private fun createForumViewModel(itemCount: Int = 30, settingsRepo: SettingsRepository = FakeSettingsRepository()): ForumViewModel {
         val itemsByFid = mapOf(
             2 to (1..itemCount).map { sampleSummary("20$it", "Discovery 滚动验证帖子 $it") },
             6 to (1..itemCount).map { sampleSummary("60$it", "Buy & Sell 帖子 $it") },
@@ -695,8 +701,6 @@ class ForumTopBarScrollTest {
             override suspend fun clearSearchHistory() = Unit
             override suspend fun resolveForumLink(rawInput: String): ResolvedForumLink? = null
         }
-        val settingsFlow = MutableStateFlow(AppSettings())
-        val settingsRepo = net.jejer.hipda.data.settings.FakeSettingsRepository(settingsFlow)
         val account = SavedAccount("42", "HiUser", "0".repeat(32), lastLoginAt = 1L)
         val authRepo = object : AuthRepository {
             override val currentAccount: StateFlow<SavedAccount?> = MutableStateFlow(account).asStateFlow()

@@ -2,10 +2,13 @@ package net.jejer.hipda.feature.common
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 
 private const val MAX_HIGHLIGHT_KEYWORDS = 8
 private val KEYWORD_SPLIT_REGEX = Regex("""[\s+]+""")
@@ -39,16 +42,17 @@ fun parseSearchHighlightKeywords(rawQuery: String?): List<String> {
 }
 
 /** 根据当前主题（含墨水屏模式）生成关键词高亮样式。 */
-fun resolveSearchHighlightStyle(cs: ColorScheme, eInkMode: Boolean): SpanStyle =
+fun resolveSearchHighlightStyle(cs: ColorScheme, eInkMode: Boolean, background: Color = cs.surface): SpanStyle =
     if (eInkMode) {
         SpanStyle(
             fontWeight = FontWeight.Bold,
             textDecoration = TextDecoration.Underline,
         )
     } else {
+        val highlight = cs.primaryContainer.copy(alpha = 0.55f)
         SpanStyle(
-            color = cs.primary,
-            background = cs.primaryContainer.copy(alpha = 0.55f),
+            color = TextColorContrastAdjuster.adjustForBackground(cs.primary, highlight.compositeOver(background)),
+            background = highlight,
             fontWeight = FontWeight.SemiBold,
         )
     }

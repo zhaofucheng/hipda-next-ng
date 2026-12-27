@@ -26,8 +26,10 @@
     <string name="shell_sidebar_toggle_nav_sidebar">侧边栏</string>
     <string name="shell_sidebar_toggle_nav_tabs">标签行</string>
     <string name="shell_switch_to_tabs_dialog_title">切换为顶部标签行</string>
-    <string name="shell_switch_to_tabs_dialog_message">窄屏下将改用顶部标签行切换版块。点论坛列表左上角的这个图标即可切回侧边栏。宽屏的常驻侧栏不受影响。</string>
-    <string name="shell_switch_to_tabs_dialog_confirm">切换</string>
+    <string name="shell_switch_to_tabs_dialog_message">窄屏下，点顶部标签或左右滑动帖子列表就能切换版块。宽屏常驻侧栏不变。</string>
+    <string name="shell_switch_to_tabs_dialog_return">如需切回，请在以下位置选择「%1$s」。</string>
+    <string name="shell_switch_to_tabs_dialog_path">%1$s › %2$s › %3$s › %4$s</string>
+    <string name="shell_switch_to_tabs_dialog_confirm">已知悉</string>
     <string name="shell_sidebar_toggle_haptics_fmt">触感 · %1$s</string>
     <string name="shell_sidebar_haptics_off">关</string>
     <string name="shell_sidebar_haptics_light">轻</string>

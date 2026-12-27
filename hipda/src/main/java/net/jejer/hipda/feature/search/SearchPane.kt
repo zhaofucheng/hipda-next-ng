@@ -180,7 +180,7 @@ internal fun SearchScreenContent(
     val openLastPageLabel = stringResource(R.string.common_action_open_last_page)
     val resultQuery = uiState.submittedQuery ?: uiState.query
     val highlightKeywords = remember(resultQuery) { parseSearchHighlightKeywords(resultQuery) }
-    val highlightStyle = remember(cs.primary, cs.primaryContainer, eInkMode) { resolveSearchHighlightStyle(cs, eInkMode) }
+    val highlightStyle = remember(cs.primary, cs.primaryContainer, cs.surface, eInkMode) { resolveSearchHighlightStyle(cs, eInkMode) }
     val trimmedHighlightQuery = remember(resultQuery) { resultQuery.trim().ifEmpty { null } }
     val isSearchFocusEligible: () -> Boolean = {
         val latest = vm?.uiState?.value ?: uiState
@@ -258,6 +258,7 @@ internal fun SearchScreenContent(
             if (directLink != null) {
                 Column(bodyWidthModifier) {
                     val linkInt = remember { MutableInteractionSource() }
+                    val linkBackground = if (eInkMode) HiEInkTokens.PaperWhite else cs.primaryContainer.copy(alpha = 0.28f)
                     val directLabel = when (directLink) {
                         is ResolvedForumLink.Thread -> stringResource(R.string.search_open_thread_id, directLink.tid)
                         is ResolvedForumLink.ThreadLastPage -> stringResource(R.string.search_open_thread_last_page, directLink.tid)
@@ -267,7 +268,7 @@ internal fun SearchScreenContent(
                     }
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 50.dp)
-                            .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.primaryContainer.copy(alpha = 0.28f))
+                            .background(linkBackground)
                             .clickable(linkInt, hiListItemPressIndication()) {
                                 when {
                                     uiState.resolvedLink != null -> onOpenResolvedLink()
@@ -283,7 +284,7 @@ internal fun SearchScreenContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = cs.primary, modifier = Modifier.size(18.dp))
-                        Text(directLabel, style = MaterialTheme.typography.titleSmall, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(directLabel, style = MaterialTheme.typography.titleSmall, color = cs.readablePrimaryOn(linkBackground), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     HorizontalDivider(
                         color = if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.5f),
@@ -519,7 +520,7 @@ private fun FullTextSearchRow(
                 Text(
                     text = stringResource(R.string.state_loading),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                    color = cs.readablePrimaryOn(rowBackground),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             } else if (!replyLabel.isNullOrEmpty()) {
@@ -578,7 +579,7 @@ private fun SearchCompactInput(
                             Text(
                                 text = pasteLabel,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = cs.primary,
+                                color = cs.readablePrimaryOn(cs.surfaceContainerHigh),
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier

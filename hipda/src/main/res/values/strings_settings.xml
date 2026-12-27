@@ -52,7 +52,6 @@
     <string name="settings_app_icon_confirm_message">切换为「%1$s」后，桌面图标可能需要稍等片刻才会更新。部分系统会重启应用。</string>
     <string name="settings_app_icon_switched">已切换应用图标为「%1$s」，桌面稍后自动更新</string>
     <string name="settings_app_icon_switch_failed">应用图标切换失败，请稍后重试</string>
-    <string name="settings_switched_to_tabs_tip">窄屏下使用顶部标签行。点论坛列表左上角可切回侧边栏</string>
     <string name="typography_reset_done_snackbar">已恢复默认排版</string>
     <string name="typography_retry_catalog">重试</string>
     <string name="settings_palette_dialog_light_themes">浅色主题色调</string>

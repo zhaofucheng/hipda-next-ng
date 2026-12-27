@@ -76,36 +76,6 @@ object HiTopBarIcons {
         }.build()
     }
 
-    /** 从标签行模式切换为侧边栏模式的专属图标（显著区分于 `☰` 抽屉菜单）。 */
-    val SwitchToSidebar: ImageVector by lazy {
-        ImageVector.Builder("HiTopBar.SwitchToSidebar", 24.dp, 24.dp, 24f, 24f).apply {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(5.5f, 4f); horizontalLineTo(18.5f); arcTo(2.5f, 2.5f, 0f, false, true, 21f, 6.5f)
-                verticalLineTo(17.5f); arcTo(2.5f, 2.5f, 0f, false, true, 18.5f, 20f); horizontalLineTo(5.5f)
-                arcTo(2.5f, 2.5f, 0f, false, true, 3f, 17.5f); verticalLineTo(6.5f); arcTo(2.5f, 2.5f, 0f, false, true, 5.5f, 4f); close()
-                moveTo(9f, 4f); verticalLineTo(20f)
-            }
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(5.5f, 4f); horizontalLineTo(9f); verticalLineTo(20f); horizontalLineTo(5.5f)
-                arcTo(2.5f, 2.5f, 0f, false, true, 3f, 17.5f); verticalLineTo(6.5f)
-                arcTo(2.5f, 2.5f, 0f, false, true, 5.5f, 4f); close()
-            }
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.7f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(13f, 9.5f); lineTo(15.5f, 12f); lineTo(13f, 14.5f)
-            }
-        }.build()
-    }
-
     /** 横屏三栏紧凑切换图标。 */
     val ThreePane: ImageVector by lazy {
         ImageVector.Builder("HiTopBar.ThreePane", 24.dp, 24.dp, 24f, 24f).apply {

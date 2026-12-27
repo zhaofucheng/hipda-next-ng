@@ -50,7 +50,6 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
-import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.shell.HiShellTestTags
 
@@ -256,7 +255,7 @@ internal fun resolveKeyboardTargetSplit(
 @Composable
 internal fun PaneDividerLine(active: Boolean, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    Box(modifier.width(if (active) PANE_DIVIDER_ACTIVE_LINE_WIDTH else PANE_DIVIDER_LINE_WIDTH).fillMaxHeight().background(if (active) HiTheme.primaryFill else cs.outlineVariant))
+    Box(modifier.width(if (active) PANE_DIVIDER_ACTIVE_LINE_WIDTH else PANE_DIVIDER_LINE_WIDTH).fillMaxHeight().background(if (active) cs.primary else cs.outlineVariant))
 }
 
 /** 三栏中右分隔线无障碍与键盘手柄（不挂指针输入、居中避开顶栏/底栏按钮，暴露 `CustomAccessibilityAction` 与键盘切换）。 */
@@ -313,7 +312,7 @@ fun PaneDividerHandle(
                     .width(PANE_DIVIDER_GRIP_WIDTH)
                     .height(PANE_DIVIDER_GRIP_HEIGHT)
                     .clip(HiShapeTokens.Full)
-                    .background(HiTheme.primaryFill),
+                    .background(MaterialTheme.colorScheme.primary),
             )
         }
     }
