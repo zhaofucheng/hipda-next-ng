@@ -28,8 +28,8 @@ android {
         applicationId = "net.jejer.hipda.ngnext"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1061
-        versionName = "1.6.1"
+        versionCode = 1070
+        versionName = "1.7"
     }
 
     compileOptions {
