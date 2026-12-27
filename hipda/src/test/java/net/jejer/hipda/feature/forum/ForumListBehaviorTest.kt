@@ -65,6 +65,7 @@ import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.search.SearchResult
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threadlist.ThreadListBackfillStopReason
 import net.jejer.hipda.data.threadlist.ThreadListBatchResult
 import net.jejer.hipda.data.threadlist.ThreadListError
@@ -78,6 +79,7 @@ import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
 import net.jejer.hipda.parser.common.PromptCounts
+import net.jejer.hipda.parser.search.SearchItem
 import net.jejer.hipda.parser.search.SearchPage
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 import net.jejer.hipda.ui.designsystem.HiColorPresets
@@ -262,7 +264,7 @@ class ForumListBehaviorTest {
         composeRule.waitForIdle()
 
         val compactTitleBounds = composeRule.onNodeWithText(sample.summary.title, substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val compactMetaTime = composeRule.onNodeWithText("2026-11-26 15:27", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val compactMetaTime = composeRule.onNodeWithText("5分钟前", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val compactPanePx = with(composeRule.density) { 274.dp.toPx() }
         val compactTitleLeftDp = with(composeRule.density) { compactTitleBounds.left.toDp() }
         assertEquals("274dp 窄中栏下标题起点应为 16dp，实际 left=$compactTitleLeftDp", 16f, compactTitleLeftDp.value, 0.5f)
@@ -653,6 +655,46 @@ class ForumListBehaviorTest {
     }
 
     /** 验收 4：更多排序菜单读写 SettingsRepository，今日新帖下不展示排序菜单；发新帖/管理版块回调正常触发。 */
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun listTime_switchesBothSourcesWithoutRefreshingOrChangingSort() {
+        val today = SearchItem("88", null, "测试新帖", null, "新帖作者", "7", null, "2026-11-25", "讨论",
+            replyCount = 2, viewCount = 30, lastPostTime = "2026-11-26 12:18")
+        val harness = UiHarness(initialItemCount = 1, totalBatches = 1, todayItems = listOf(today))
+        var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
+        composeRule.setContent {
+            HiTheme(showAvatars = false) {
+                ForumPane(
+                    source = source,
+                    chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = true),
+                    selectedTid = null,
+                    onSelectSource = { source = it },
+                    onOpenThread = {},
+                    onOpenLogin = {},
+                    viewModel = harness.viewModel,
+                )
+            }
+        }
+        fun assertTime(expected: String) {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(expected, useUnmergedTree = true).assertIsDisplayed()
+        }
+        fun select(mode: ThreadListTime) = composeRule.runOnIdle {
+            harness.settingsFlow.value = harness.settingsFlow.value.copy(threadListTime = mode)
+        }
+        assertTime("刚刚")
+        val queries = harness.refreshQueries.toList()
+        select(ThreadListTime.CREATED)
+        assertTime("2026-11-26")
+        assertEquals(queries, harness.refreshQueries.toList())
+        assertFalse(harness.viewModel.uiState.value.sortByPostTime)
+        source = ForumListSource.TodayNew
+        assertTime("2026-11-25")
+        select(ThreadListTime.LAST_REPLY)
+        assertTime("2026-11-26 12:18")
+        assertEquals(2, harness.viewModel.uiState.value.items.single().replyCount)
+    }
+
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun sortMenuAndActions_persistSortInForumAndHideSortInTodayNew() {
@@ -1125,6 +1167,7 @@ class ForumListBehaviorTest {
         private val stopReason: ThreadListBackfillStopReason = ThreadListBackfillStopReason.TARGET_REACHED,
         private val totalBatches: Int = 2,
         private val itemsPerLoadMore: Int = 1,
+        private val todayItems: List<SearchItem> = emptyList(),
     ) {
         val settingsFlow = MutableStateFlow(AppSettings())
         val loadMoreCalls = AtomicInteger(0)
@@ -1211,7 +1254,7 @@ class ForumListBehaviorTest {
             override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
                 getNewPosts(page, searchId, priority)
             override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
-                SearchResult.Success(page, false, SearchPage("sid-1", 1, emptyList(), emptyMeta()))
+                SearchResult.Success(page, false, SearchPage("sid-1", 1, todayItems, emptyMeta()))
             override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
             override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()
             override suspend fun recordSearchHistory(query: String) = emptyList<String>()

@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.forum
 
 import java.time.LocalDate
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -31,6 +32,18 @@ class ThreadTimeFormatterTest {
         assertEquals("2026-03-05 19:30", single.creationTime(null, refDate))
         assertEquals("2026-03-05", single.copy(lastPostAuthor = "他人").creationTime(null, refDate))
         assertEquals("2026-03-05 10:20", single.copy(timeCreate = "2026-3-5 10:20").creationTime("2026-3-5 07:00", refDate))
+    }
+
+    @Test
+    fun listTime_usesSelectedFieldAndFallsBackWhenReplyTimeIsUnavailable() {
+        val thread = ThreadSummary("1", "帖子", null, null, false, false, false, "作者", "7", null,
+            "2026-3-5", "昨天 16:32:55", "其他人", "2", "8", false, 1)
+        val first = "2026-3-5 08:10"
+        assertEquals("2026-11-27 16:32", thread.listTime(ThreadListTime.LAST_REPLY, first, refDate))
+        assertEquals("2026-03-05 08:10", thread.listTime(ThreadListTime.CREATED, first, refDate))
+        for (missing in listOf(null, " ")) {
+            assertEquals("2026-03-05", thread.copy(timeUpdate = missing).listTime(ThreadListTime.LAST_REPLY, null, refDate))
+        }
     }
 
     private val refDate = LocalDate.of(2026, 11, 28)

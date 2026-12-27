@@ -36,6 +36,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.time.LocalDate
 import net.jejer.hipda.R
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.common.SafeLinkPolicy
@@ -213,12 +214,16 @@ fun ThreadListRow(
     availableWidth: Dp = Dp.Unspecified,
     previewDigest: ThreadPreviewDigest? = null,
     firstPostTime: String? = previewDigest?.firstPostTime,
+    timeMode: ThreadListTime = ThreadListTime.LAST_REPLY,
 ) {
+    val timeText = remember(item.summary, timeMode, firstPostTime, referenceDate) {
+        AnnotatedString(item.summary.listTime(timeMode, firstPostTime, referenceDate))
+    }
     if (availableWidth != Dp.Unspecified) {
-        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest, firstPostTime)
+        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest)
     } else {
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest, firstPostTime)
+            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest)
         }
     }
 }
@@ -235,9 +240,8 @@ private fun ThreadListRowContent(
     onLongClick: (() -> Unit)?,
     onLongClickLabelRes: Int,
     isPrefetched: Boolean,
-    referenceDate: LocalDate?,
+    timeText: AnnotatedString,
     previewDigest: ThreadPreviewDigest?,
-    firstPostTime: String?,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -334,8 +338,7 @@ private fun ThreadListRowContent(
             compactLayout = compactLayout,
             isUltraNarrow = isUltraNarrow,
             isPrefetched = isPrefetched,
-            referenceDate = referenceDate,
-            firstPostTime = firstPostTime,
+            timeText = timeText,
             contentAlpha = blockedContentAlpha,
         )
         if (isAuthorTop) titleAndPreview()
@@ -374,8 +377,7 @@ private fun ThreadRowMetadata(
     compactLayout: Boolean,
     isUltraNarrow: Boolean,
     isPrefetched: Boolean,
-    referenceDate: LocalDate?,
-    firstPostTime: String?,
+    timeText: AnnotatedString,
     contentAlpha: Float,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -435,9 +437,6 @@ private fun ThreadRowMetadata(
             replies.isEmpty() -> AnnotatedString(views)
             else -> replies + AnnotatedString("/$views")
         }
-    }
-    val timeText = remember(summary, firstPostTime, referenceDate) {
-        AnnotatedString(summary.creationTime(firstPostTime, referenceDate))
     }
 
     // 先扣除左侧固定项和最小可读作者宽度，再按当前字体实测数字。空间不足依次收起装饰、查看数，时间可独占下一行。

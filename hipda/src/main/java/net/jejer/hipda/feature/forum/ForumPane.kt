@@ -46,6 +46,7 @@ import kotlinx.coroutines.sync.withPermit
 import net.jejer.hipda.R
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeState
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.settings.ThreadLongPressAction
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
@@ -461,7 +462,9 @@ fun ForumPane(
                                     )
                                     val isSelected = item.tid == selectedTid
                                     val isPrefetched = threadPrefetchConfig.enabled && item.tid in threadPrefetchConfig.prefetchedTids
-                                    val digest = previewDigests[item.tid]
+                                    val digest = if (previewExpanded || uiState.threadListTime == ThreadListTime.CREATED) {
+                                        previewDigests[item.tid]
+                                    } else null
                                     val cachedDigest = digest?.takeIf { previewExpanded && it.hasPreview }
                                     val allowReveal = if (cachedDigest == null) {
                                         false
@@ -476,6 +479,7 @@ fun ForumPane(
                                     }
                                     ThreadListRow(
                                         item = item,
+                                        timeMode = uiState.threadListTime,
                                         firstPostTime = digest?.firstPostTime,
                                         rowIndex = index,
                                         selected = isSelected,

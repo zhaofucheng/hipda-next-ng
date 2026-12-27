@@ -905,21 +905,21 @@ class U26ThreadListLayoutTest {
             // 240dp：仍有 36dp 头像
             waitForIdle()
             assertEquals("论坛 240dp 仍有 36dp 头像", 36f, findAvatarsIn("forum_narrow", "超").single().width / d, 0.5f)
-            onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("2025-12-31 15:10", useUnmergedTree = true).assertIsDisplayed()
 
             // 239dp：无 36dp 头像，退回 18dp 行内头像
             widthDp = 239.dp
             waitForIdle()
             assertEquals("论坛 239dp 退回 18dp 行内头像", 18f, findAvatarsIn("forum_narrow", "超").single().width / d, 0.5f)
-            onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("2025-12-31 15:10", useUnmergedTree = true).assertIsDisplayed()
 
             // 220dp：仍有 18dp 头像与时间
             widthDp = 220.dp
             waitForIdle()
             assertEquals("论坛 220dp 仍有 18dp 头像", 18f, findAvatarsIn("forum_narrow", "超").single().width / d, 0.5f)
-            onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("2025-12-31 15:10", useUnmergedTree = true).assertIsDisplayed()
 
-            // 219dp & 160dp：无任何头像、12dp 内边距、隐藏分类/投票，保留作者、回复数和完整发帖时间
+            // 219dp & 160dp：无任何头像、12dp 内边距、隐藏分类/投票，保留作者、回复数和完整最后回复时间
             listOf(219.dp, 160.dp).forEach { w ->
                 widthDp = w
                 waitForIdle()
@@ -927,8 +927,8 @@ class U26ThreadListLayoutTest {
                 val hostBounds = onNodeWithTag("forum_narrow").fetchSemanticsNode().boundsInRoot
                 val titleBounds = onNodeWithText("窄宽度阶梯测试", substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
                 assertEquals("论坛 ${w.value.toInt()}dp 左内边距须为 12dp", 12f, (titleBounds.left - hostBounds.left) / d, 0.5f)
-                val time = onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
-                assertFalse("论坛 ${w.value.toInt()}dp 发帖时间不得截断 " + textLayoutOf(time), textLayoutOf(time).hasVisualOverflow)
+                val time = onNodeWithText("2025-12-31 15:10", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+                assertFalse("论坛 ${w.value.toInt()}dp 最后回复时间不得截断 " + textLayoutOf(time), textLayoutOf(time).hasVisualOverflow)
                 onNodeWithText("数码", substring = true, useUnmergedTree = true).assertDoesNotExist()
                 onNodeWithText("投票", substring = true, useUnmergedTree = true).assertDoesNotExist()
                 onNodeWithText("12345", substring = true, useUnmergedTree = true).assertDoesNotExist()

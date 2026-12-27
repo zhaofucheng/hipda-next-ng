@@ -131,6 +131,14 @@ class SettingsViewModelAndScreenTest {
         waitForIdle()
         assertEquals(HiColorPresets.Brand.id, repo.state.value.themeSeed)
 
+        onNodeWithText("发帖时间").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(ThreadListTime.CREATED, repo.state.value.threadListTime)
+        onNodeWithText("预加载或打开帖子首页后才能从首楼补全时分", substring = true).performScrollTo().assertIsDisplayed()
+        onNodeWithText("最后回复时间").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(ThreadListTime.LAST_REPLY, repo.state.value.threadListTime)
+
         onNodeWithText("显示用户头像").performScrollTo().performClick()
         waitForIdle()
         assertFalse(repo.state.value.showAvatars)

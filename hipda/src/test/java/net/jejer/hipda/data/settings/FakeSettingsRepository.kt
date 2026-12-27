@@ -61,6 +61,9 @@ open class FakeSettingsRepository(
     override suspend fun setThreadListOrder(order: ThreadListOrder) =
         state.update { it.copy(threadListOrder = order) }
 
+    override suspend fun setThreadListTime(time: ThreadListTime) =
+        state.update { it.copy(threadListTime = time) }
+
     override suspend fun setThreadListZebra(enabled: Boolean) =
         state.update { it.copy(threadListZebra = enabled) }
 

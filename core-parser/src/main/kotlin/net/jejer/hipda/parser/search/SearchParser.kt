@@ -54,14 +54,14 @@ object SearchParser {
                 val author = authorLink.text()
                 val authorUid = DiscuzUrlHelper.extractQueryParam(authorLink.attr("href"), "uid")
                 val avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorUid, avatarBaseUrl)
-                val time = tbody.firstMatch("tr td.author em")?.let(DiscuzCommonParser::authorTime)
+                val time = tbody.firstMatch("tr td.author em")?.let(DiscuzCommonParser::listTime)
                 val forumCell = tbody.firstMatch("tr td.forum")
                 val forumName = forumCell?.text()
                 val fid = forumCell?.firstMatch("a")?.attr("href")
                     ?.let { DiscuzUrlHelper.extractQueryParam(it, "fid")?.toIntOrNull() }
                 val replyCount = tbody.firstMatch("tr td.nums strong")?.text()?.let(::parseNonNegativeCount)
                 val viewCount = tbody.firstMatch("tr td.nums em")?.text()?.let(::parseNonNegativeCount)
-                val lastPostTime = tbody.firstMatch("tr td.lastpost em")?.text()?.trim()?.ifEmpty { null }
+                val lastPostTime = tbody.firstMatch("tr td.lastpost em")?.let(DiscuzCommonParser::listTime)?.ifEmpty { null }
                 var hasImage = false
                 var hasAttachment = false
                 for (img in tbody.select("tr th.subject img.attach")) {

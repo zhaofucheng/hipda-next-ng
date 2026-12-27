@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.app.OfflineTestImageLoader
 import net.jejer.hipda.feature.common.LocalHiImageLoader
@@ -80,7 +81,7 @@ class ThreadRowMetadataTest {
                     Box(Modifier.width(width)) {
                         ThreadListRow(
                             item, rowIndex = 0, selected = false, compactLayout = width < FORUM_COMPACT_ROW_WIDTH_THRESHOLD,
-                            onClick = {}, availableWidth = width, isPrefetched = true, referenceDate = LocalDate.of(2026, 1, 1),
+                            onClick = {}, availableWidth = width, isPrefetched = true, timeMode = ThreadListTime.CREATED, referenceDate = LocalDate.of(2026, 1, 1),
                         )
                     }
                 }
@@ -124,18 +125,25 @@ class ThreadRowMetadataTest {
 
     @Test
     fun cachedFirstPostAddsMinutesWithoutExpandingPreviewOrUsingLastReply() {
+        var mode by mutableStateOf(ThreadListTime.LAST_REPLY)
         var first by mutableStateOf<String?>(null)
         val dateOnly = item.copy(summary = item.summary.copy(timeCreate = "2026-1-1"))
         compose.setContent {
             HiTheme(showAvatars = false) {
-                ThreadListRow(dateOnly, rowIndex = 0, selected = false, compactLayout = false, onClick = {}, firstPostTime = first)
+                ThreadListRow(dateOnly, rowIndex = 0, selected = false, compactLayout = false, onClick = {}, firstPostTime = first, timeMode = mode)
             }
         }
+        node("2026-01-01 17:59")
+        mode = ThreadListTime.CREATED
+        compose.waitForIdle()
         node("2026-01-01")
         first = "2026-1-1 08:09:55"
         compose.waitForIdle()
         node("2026-01-01 08:09")
         compose.onNodeWithText("2026-01-01 17:59", useUnmergedTree = true).assertDoesNotExist()
+        mode = ThreadListTime.LAST_REPLY
+        compose.waitForIdle()
+        node("2026-01-01 17:59")
     }
 
     @Test

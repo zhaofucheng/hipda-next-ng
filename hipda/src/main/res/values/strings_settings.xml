@@ -60,6 +60,10 @@
     <string name="settings_thread_list_order_title">列表排布</string>
     <string name="settings_thread_list_order_author_top">作者在上</string>
     <string name="settings_thread_list_order_title_top">标题在上</string>
+    <string name="settings_thread_list_time_title">列表时间</string>
+    <string name="settings_thread_list_time_last_reply">最后回复时间</string>
+    <string name="settings_thread_list_time_created">发帖时间</string>
+    <string name="settings_thread_list_time_summary">切换显示时间不影响排序。若列表只提供发帖日期，预加载或打开帖子首页后才能从首楼补全时分。</string>
     <string name="settings_light_background_title">浅色风格 / 护眼背景</string>
     <string name="settings_light_background_ng_classic">NG 经典</string>
     <string name="settings_light_background_classic_short">经典</string>

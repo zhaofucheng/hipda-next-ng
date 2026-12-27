@@ -71,7 +71,7 @@ object ThreadListParser {
         val author = Selector.evaluatorOf("td.author")
         val authorLink = Selector.evaluatorOf("cite a")
         val emphasis = Selector.evaluatorOf("em")
-        val lastPostTime = Selector.evaluatorOf("td.lastpost em a")
+        val lastPostTime = Selector.evaluatorOf("td.lastpost em")
         val counts = Selector.evaluatorOf("td.nums")
         val strong = Selector.evaluatorOf("strong")
         val lastPostAuthor = Selector.evaluatorOf("td.lastpost cite")
@@ -126,8 +126,8 @@ object ThreadListParser {
         val authorId = DiscuzUrlHelper.extractQueryParam(userLink, "uid").orEmpty()
         val avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorId, avatarBaseUrl)
 
-        val timeCreate = authorTd.selectFirst(rules.emphasis)?.let(DiscuzCommonParser::authorTime) ?: return null
-        val timeUpdate = tbody.selectFirst(rules.lastPostTime)?.text()
+        val timeCreate = authorTd.selectFirst(rules.emphasis)?.let(DiscuzCommonParser::listTime) ?: return null
+        val timeUpdate = tbody.selectFirst(rules.lastPostTime)?.let(DiscuzCommonParser::listTime)?.ifBlank { null }
 
         val numsTd = tbody.selectFirst(rules.counts) ?: return null
         val replyCountText = numsTd.selectFirst(rules.strong)?.text() ?: return null

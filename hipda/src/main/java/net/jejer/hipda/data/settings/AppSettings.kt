@@ -37,6 +37,9 @@ enum class ThreadListOrder {
     TITLE_TOP,
 }
 
+/** 列表时间仅控制显示，与各版块的排序偏好相互独立。 */
+enum class ThreadListTime { LAST_REPLY, CREATED }
+
 /**
  * Blacklist display behavior for threads and post floors.
  */
@@ -142,6 +145,7 @@ data class AppSettings(
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,
     val threadListOrder: ThreadListOrder = ThreadListOrder.AUTHOR_TOP,
+    val threadListTime: ThreadListTime = ThreadListTime.LAST_REPLY,
     val threadListZebra: Boolean = false,
     val showAvatars: Boolean = true,
     val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.HIDE,

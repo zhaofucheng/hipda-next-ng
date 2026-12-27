@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 
 private val DISCUZ_DATE_TIME_REGEX = Regex("""(?:(\d{4})-(\d{1,2})-(\d{1,2})|(今天|昨天|前天))(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?""")
@@ -31,9 +32,18 @@ private fun parseThreadDate(text: String, referenceDate: LocalDate? = null): Thr
     }
 }
 
-/** 按站点精度显示发帖时间。只有日期时不补午夜，未知格式原样保留。 */
+/** 按站点精度显示时间。只有日期时不补午夜，未知格式原样保留。 */
 fun formatFullThreadDate(raw: String, referenceDate: LocalDate? = null): String =
     parseThreadDate(raw, referenceDate)?.fullText() ?: raw.trim()
+
+internal fun ThreadSummary.listTime(mode: ThreadListTime, firstPostTime: String?, referenceDate: LocalDate?): String {
+    val last = timeUpdate
+    return if (mode == ThreadListTime.LAST_REPLY && !last.isNullOrBlank()) {
+        formatFullThreadDate(last, referenceDate)
+    } else {
+        creationTime(firstPostTime, referenceDate)
+    }
+}
 
 /** 版块只给日期时复用首楼。仅当楼主为唯一发言人且日期一致时，末帖才是首帖。 */
 internal fun ThreadSummary.creationTime(firstPostTime: String?, referenceDate: LocalDate?): String {

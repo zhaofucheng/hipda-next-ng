@@ -18,6 +18,7 @@ import net.jejer.hipda.data.network.access.*
 import net.jejer.hipda.data.search.*
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threadlist.*
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.parser.search.SearchItem
@@ -50,6 +51,7 @@ data class ForumUiState(
     val autoLoadMorePaused: Boolean = false,
     val refreshOnForumSwitch: Boolean = true,
     val scrollResetToken: Long = 0L,
+    val threadListTime: ThreadListTime = ThreadListTime.LAST_REPLY,
 )
 
 private data class TodayNewState(
@@ -127,7 +129,27 @@ class ForumViewModel internal constructor(
                     val loading = clearingForSwitch || tn.isLoading || (!tn.hasLoadedOnce && effectiveItems.isEmpty() && tn.error == null)
                     val isRefreshing = !clearingForSwitch && tn.isLoading && effectiveItems.isNotEmpty()
                     val paused = !clearingForSwitch && tn.autoLoadMorePaused && tn.hasMore && !loading && !isRefreshing && !tn.isLoadingMore && tn.error == null
-                    ForumUiState(src, s.followedForums, false, effectiveItems, loading && effectiveItems.isEmpty(), isRefreshing, tn.isLoadingMore, !clearingForSwitch && tn.hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], if (clearingForSwitch) null else tn.error, if (clearingForSwitch) null else tn.challengeFailure, ch, null, aux.referenceDate, paused, s.refreshOnForumSwitch, aux.scrollResetToken)
+                    ForumUiState(
+                        source = src,
+                        followedForums = s.followedForums,
+                        sortByPostTime = false,
+                        items = effectiveItems,
+                        isLoading = loading && effectiveItems.isEmpty(),
+                        isRefreshing = isRefreshing,
+                        isLoadingMore = tn.isLoadingMore,
+                        hasMore = !clearingForSwitch && tn.hasMore,
+                        newThreadsCount = aux.newThreadsBySource[src] ?: 0,
+                        refreshFeedback = aux.refreshFeedbackBySource[src],
+                        error = if (clearingForSwitch) null else tn.error,
+                        challengeFailure = if (clearingForSwitch) null else tn.challengeFailure,
+                        challengeState = ch,
+                        selectedTypeId = null,
+                        referenceDate = aux.referenceDate,
+                        autoLoadMorePaused = paused,
+                        refreshOnForumSwitch = s.refreshOnForumSwitch,
+                        scrollResetToken = aux.scrollResetToken,
+                        threadListTime = s.threadListTime,
+                    )
                 }
                 is ForumListSource.Forum -> {
                     val q = ThreadListQuery(fid = src.fid, sortByPostTime = s.isSortByPostTime(src.fid), typeId = typeId)
@@ -143,7 +165,27 @@ class ForumViewModel internal constructor(
                         val isLoadingMore = !clearingForSwitch && (load.isLoadingMore || q in aux.activeLoadMoreQueries)
                         val hasMore = !staleUidCache && !clearingForSwitch && load.hasMore
                         val paused = hasMore && !loading && !isRefreshing && !isLoadingMore && err == null && load.stopReason == ThreadListBackfillStopReason.SAFETY_LIMIT_REACHED
-                        ForumUiState(src, s.followedForums, load.query.sortByPostTime ?: s.isSortByPostTime(src.fid), visibleItems, loading && visibleItems.isEmpty(), isRefreshing, isLoadingMore, hasMore, aux.newThreadsBySource[src] ?: 0, aux.refreshFeedbackBySource[src], if (clearingForSwitch) null else err?.let(UiErrorMapper::map), if (clearingForSwitch) null else cf, ch, typeId, aux.referenceDate, paused, s.refreshOnForumSwitch, aux.scrollResetToken)
+                        ForumUiState(
+                            source = src,
+                            followedForums = s.followedForums,
+                            sortByPostTime = load.query.sortByPostTime ?: s.isSortByPostTime(src.fid),
+                            items = visibleItems,
+                            isLoading = loading && visibleItems.isEmpty(),
+                            isRefreshing = isRefreshing,
+                            isLoadingMore = isLoadingMore,
+                            hasMore = hasMore,
+                            newThreadsCount = aux.newThreadsBySource[src] ?: 0,
+                            refreshFeedback = aux.refreshFeedbackBySource[src],
+                            error = if (clearingForSwitch) null else err?.let(UiErrorMapper::map),
+                            challengeFailure = if (clearingForSwitch) null else cf,
+                            challengeState = ch,
+                            selectedTypeId = typeId,
+                            referenceDate = aux.referenceDate,
+                            autoLoadMorePaused = paused,
+                            refreshOnForumSwitch = s.refreshOnForumSwitch,
+                            scrollResetToken = aux.scrollResetToken,
+                            threadListTime = s.threadListTime,
+                        )
                     }
                 }
             }
@@ -476,5 +518,12 @@ internal fun computeTopNewThreadsCount(previousItems: List<ThreadListItem>, upda
 }
 
 private fun SearchItem.toThreadSummary(): ThreadSummary? = tid?.takeIf(String::isNotBlank)?.let {
-    ThreadSummary(it, title, titleColor, forumName, false, false, false, author.orEmpty(), authorUid.orEmpty(), avatarUrl, time.orEmpty(), time, "", "", "", false, 1, isTitleBold)
+    ThreadSummary(
+        tid = it, title = title, titleColor = titleColor, typeName = forumName,
+        isSticky = false, isNew = false, isPoll = false,
+        author = author.orEmpty(), authorId = authorUid.orEmpty(), avatarUrl = avatarUrl,
+        timeCreate = time.orEmpty(), timeUpdate = lastPostTime, lastPostAuthor = "",
+        replyCountText = replyCount?.toString().orEmpty(), viewCountText = viewCount?.toString().orEmpty(),
+        withPic = hasImage, maxPage = 1, isTitleBold = isTitleBold,
+    )
 }

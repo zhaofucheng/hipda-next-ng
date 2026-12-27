@@ -505,6 +505,15 @@ private fun LazyListScope.appearanceItems(
                 settings.threadListOrder, vm::setThreadListOrder,
             )
             SegmentedSettingBlock(
+                stringResource(R.string.settings_thread_list_time_title),
+                listOf(
+                    ThreadListTime.LAST_REPLY to stringResource(R.string.settings_thread_list_time_last_reply),
+                    ThreadListTime.CREATED to stringResource(R.string.settings_thread_list_time_created),
+                ),
+                settings.threadListTime, vm::setThreadListTime,
+                summary = stringResource(R.string.settings_thread_list_time_summary),
+            )
+            SegmentedSettingBlock(
                 stringResource(R.string.settings_thread_list_layout_title),
                 listOf(
                     ThreadListLayout.STANDARD to stringResource(R.string.settings_thread_list_layout_standard),

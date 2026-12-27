@@ -11,8 +11,8 @@ import org.jsoup.nodes.Element
 object DiscuzCommonParser {
     private val postTimestamp = Regex("""\d{4}-\d{1,2}-\d{1,2}\s+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?""")
 
-    /** 部分模板只显示日期或相对时间，完整时间放在作者栏的 title 中。 */
-    internal fun authorTime(em: Element): String {
+    /** 部分模板只显示日期或相对时间，完整时间放在对应时间栏的 title 中。 */
+    internal fun listTime(em: Element): String {
         val visible = em.text()
         if (postTimestamp.matches(visible)) return visible
         val title = em.attr("title").ifBlank {

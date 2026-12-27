@@ -11,6 +11,21 @@ import org.junit.jupiter.api.Test
 class ThreadListParserTest {
 
     @Test
+    fun lastReply_readsTimestampFromLinkOrPlainTextIndependentlyOfCreation() {
+        val doc = SampleFixtures.parseSampleDocument(SAMPLE_FORUM2_P1_DATELINE)
+        val em = requireNotNull(doc.selectFirst("#normalthread_3478053 td.lastpost em"))
+        fun row() = ThreadListParser.parse(doc).threads.single { it.tid == "3478053" }
+        val created = row().timeCreate
+        em.html("""<a title="2026-11-25 17:08">今天</a>""")
+        assertEquals("2026-11-25 17:08", row().timeUpdate)
+        assertEquals(created, row().timeCreate)
+        em.text("昨天 10:36")
+        assertEquals("昨天 10:36", row().timeUpdate)
+        em.empty()
+        assertNull(row().timeUpdate)
+    }
+
+    @Test
     fun authorTime_readsPreciseTitleButDoesNotSubstituteLastReply() {
         val doc = SampleFixtures.parseSampleDocument(SAMPLE_FORUM2_P1_DATELINE)
         val em = requireNotNull(doc.selectFirst("#normalthread_3478053 td.author em"))
