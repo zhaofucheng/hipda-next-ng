@@ -34,7 +34,7 @@ import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.feature.common.imageBytes
-import net.jejer.hipda.feature.common.imageProgressPercent
+import net.jejer.hipda.feature.common.imageProgressLabel
 import net.jejer.hipda.feature.threaddetail.media.ImageSizeFormatter
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
@@ -212,9 +212,7 @@ private fun OriginalFileAction(
     val label = when {
         ready -> stringResource(R.string.image_original)
         decoding -> stringResource(R.string.image_original_decoding)
-        active?.progress != null -> imageProgressPercent(active.progress)
-        active != null -> ImageSizeFormatter.formatOrNull(active.bytesRead)?.let { stringResource(R.string.image_downloaded, it) }
-            ?: stringResource(R.string.image_loading)
+        active != null -> imageProgressLabel(active.progress, active.bytesRead)
         state == OriginalDownloadState.Failed -> stringResource(R.string.image_original_retry)
         else -> stringResource(R.string.image_viewer_action_view_original)
     }

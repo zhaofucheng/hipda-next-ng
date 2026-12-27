@@ -7,7 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +57,7 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.FeatureScreenshotQualifiers
+import net.jejer.hipda.feature.common.LocalAutoHideTopBarOnScroll
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
@@ -231,9 +239,7 @@ class ThreadDetailFullTitleTest {
         assertEquals("标题完全被顶栏遮住后顶栏标题透明度必须为 1", 1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
 
         // ③ 从 index = 1（1 楼顶部，标题被遮）点底栏「顶楼」→ 落位 (0, 0)、标题完整可见、顶栏透明度为 0、「顶楼」禁用
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("顶楼").assertIsEnabled().performClick()
+        composeRule.onNodeWithContentDescription("顶楼").assertIsEnabled().performClick()
         composeRule.waitForIdle()
 
         assertEquals("点底栏「顶楼」必须落位 index=0 露出完整标题", 0, listState.firstVisibleItemIndex)
@@ -244,13 +250,99 @@ class ThreadDetailFullTitleTest {
         assertEquals("落回顶部后顶栏标题透明度必须回到 0", 0f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
         assertEquals(1, composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("顶楼").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("顶楼").assertIsNotEnabled()
     }
 
     @Test
-    fun floorIndicator_shows1AtTopWithTitleVisible_and5WhenFloor5AtTop() {
+    fun eInkTopBar_titleStaysVisibleAcrossHeaderBoundary_andRestoresOnModeChange() {
+        val eInk = mutableStateOf(false)
+        val listState = showTopBarThread(eInk, autoHide = mutableStateOf(false))
+        assertEquals(0f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
+
+        onFirstFrameAfterSwitch(eInk, enabled = true) {
+            assertEquals(1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
+        }
+        val header = listState.layoutInfo.visibleItemsInfo.first { it.key == EXPECTED_TITLE_KEY }
+        val titles = composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes()
+        assertEquals("墨水屏保留完整正文标题和单行顶栏标题", 2, titles.size)
+        composeRule.runOnIdle { listState.requestScrollToItem(0, header.size / 2) }
+        composeRule.waitForIdle()
+        assertEquals(1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
+        composeRule.runOnIdle { listState.requestScrollToItem(5) }
+        composeRule.waitForIdle()
+        assertEquals(5, listState.firstVisibleItemIndex)
+        composeRule.onNodeWithText(LONG_TITLE_88_CHARS).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertEquals(0, listState.firstVisibleItemScrollOffset)
+        assertEquals(1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
+        onFirstFrameAfterSwitch(eInk, enabled = false) {
+            assertEquals(0f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
+        }
+    }
+
+    @Test
+    fun eInkTopBar_restoresHiddenBar_ignoresDragReversals_andRespectsAutoHideOnExit() {
+        val eInk = mutableStateOf(false)
+        val autoHide = mutableStateOf(true)
+        val listState = showTopBarThread(eInk, autoHide)
+        composeRule.runOnIdle { listState.requestScrollToItem(5) }
+        composeRule.waitForIdle()
+        val back = composeRule.onNodeWithContentDescription("返回")
+        val initialY = back.fetchSemanticsNode().positionInRoot.y
+        val dragPx = with(composeRule.density) { 96.dp.toPx() }
+
+        fun assertPinned() {
+            val y = back.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().positionInRoot.y
+            assertEquals("顶栏不应偏移", initialY, y, 0.5f)
+            composeRule.onNodeWithText(LONG_TITLE_88_CHARS).assertIsDisplayed()
+        }
+
+        fun finishDrag() {
+            composeRule.onRoot().performTouchInput {
+                advanceEventTime(200L)
+                moveBy(Offset.Zero)
+                up()
+            }
+            composeRule.waitForIdle()
+        }
+
+        fun dragUp() {
+            composeRule.onRoot().performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -dragPx))
+            }
+            finishDrag()
+        }
+
+        // 普通模式即使关闭动效也仍能按设置隐藏。
+        dragUp()
+        back.assertDoesNotExist()
+        onFirstFrameAfterSwitch(eInk, enabled = true) { assertPinned() }
+
+        fun position() = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        composeRule.onRoot().performTouchInput { down(center) }
+        for (dy in listOf(-dragPx, 8f, -8f, 8f, -8f)) {
+            val before = position()
+            composeRule.onRoot().performTouchInput { moveBy(Offset(0f, dy)) }
+            composeRule.waitForIdle()
+            assertTrue("反向拖动应实际滚动正文", before != position())
+            assertPinned()
+        }
+        finishDrag()
+        onFirstFrameAfterSwitch(eInk, enabled = false) { assertPinned() }
+        dragUp()
+        back.assertDoesNotExist()
+
+        composeRule.runOnIdle { eInk.value = true }
+        composeRule.runOnIdle { autoHide.value = false }
+        composeRule.runOnIdle { eInk.value = false }
+        dragUp()
+        assertPinned()
+    }
+
+    @Test
+    fun pageIndicator_staysOnFirstPageAcrossTitleAndFifthFloor() {
         val repo = FullTitleTestRepository(title = "楼层指示对齐测试标题", totalPages = 2)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         lateinit var listState: LazyListState
@@ -271,7 +363,7 @@ class ThreadDetailFullTitleTest {
         composeRule.waitForIdle()
 
         assertNotNull(listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == EXPECTED_TITLE_KEY })
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 1 / 2 页，点按展开跳页").assertIsDisplayed()
 
         // 第 5 楼位于 index = 1（标题项）+ 4 = 5
         composeRule.runOnIdle { listState.requestScrollToItem(index = 5, scrollOffset = 0) }
@@ -279,7 +371,7 @@ class ThreadDetailFullTitleTest {
         val floor5Item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "floor:3804_p1_5" }
         assertNotNull("第 5 楼应位于视口顶部", floor5Item)
         assertEquals("第 5 楼顶部偏移应为 0", 0, floor5Item!!.offset)
-        composeRule.onNodeWithContentDescription("第 5 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 1 / 2 页，点按展开跳页").assertIsDisplayed()
     }
 
     @Test
@@ -579,6 +671,43 @@ class ThreadDetailFullTitleTest {
     }
 
     // region Helpers
+
+    private fun onFirstFrameAfterSwitch(eInk: MutableState<Boolean>, enabled: Boolean, check: () -> Unit) {
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle {
+                eInk.value = enabled
+                Snapshot.sendApplyNotifications()
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+            check()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    private fun showTopBarThread(eInk: State<Boolean>, autoHide: State<Boolean>): LazyListState {
+        val repo = FullTitleTestRepository(title = LONG_TITLE_88_CHARS, totalPages = 1)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        val listState = LazyListState()
+        val reducedMotion = object : MotionDurationScale { override val scaleFactor = 0f }
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, eInkMode = eInk.value, motionDurationScale = reducedMotion) {
+                CompositionLocalProvider(LocalAutoHideTopBarOnScroll provides autoHide.value) {
+                    ThreadDetailPane(
+                        args = ThreadNavArgs(tid = "3810", title = LONG_TITLE_88_CHARS, fid = 2),
+                        chromeSpec = DetailChromeSpec(showBack = true),
+                        onBack = {},
+                        onOpenLogin = {},
+                        listState = listState,
+                        viewModel = vm,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        return listState
+    }
 
     private fun findTopBarTitleAlpha(expectedTitle: String): Float {
         val rootLayout = composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode().layoutInfo

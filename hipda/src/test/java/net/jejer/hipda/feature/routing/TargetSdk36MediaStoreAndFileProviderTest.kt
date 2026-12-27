@@ -25,6 +25,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import net.jejer.hipda.R
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.app.NextAppRoot
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
@@ -61,6 +63,7 @@ import net.jejer.hipda.feature.settings.SettingsCacheManager
 import net.jejer.hipda.feature.settings.SettingsDetailPane
 import net.jejer.hipda.feature.settings.SettingsErrorLogStore
 import net.jejer.hipda.feature.settings.SettingsViewModel
+import net.jejer.hipda.feature.settings.SupportDialog
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.service.NotificationScheduler
@@ -497,10 +500,17 @@ class TargetSdk36MediaStoreAndFileProviderTest {
             attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
         }
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
-        val expected = app.resources.openRawResource(net.jejer.hipda.R.drawable.wechat_support).use { it.readBytes() }
-        assertTrue(runBlocking { net.jejer.hipda.feature.settings.saveSupportCode(app) })
+        val expected = app.resources.openRawResource(R.drawable.wechat_support).use { it.readBytes() }
+        composeRule.setContent { HiTheme { SupportDialog {} } }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText(app.getString(R.string.settings_support_hint)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(app.getString(R.string.settings_support_save)).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText(app.getString(R.string.settings_support_saved)).fetchSemanticsNodes().isNotEmpty()
+        }
         assertEquals(1, provider.updates.size)
-        assertArrayEquals(expected, provider.backingFileFor(provider.updates.single().first).readBytes())
+        assertTrue(expected.contentEquals(provider.backingFileFor(provider.updates.single().first).readBytes()))
     }
 
     private class RecordingMediaStoreProvider(private val backingDir: File) : ContentProvider() {

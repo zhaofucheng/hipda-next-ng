@@ -12,11 +12,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -35,6 +37,7 @@ import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import net.jejer.hipda.data.network.ImageTransfers
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.LocalHiImageLoader
@@ -44,6 +47,14 @@ import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttp
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -53,6 +64,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34], qualifiers = "w411dp-h840dp-xhdpi")
@@ -92,6 +104,7 @@ class PostImageViewportTest {
         quality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
         blocks: List<ContentBlock.Image> = images,
         width: Dp = 320.dp,
+        eInk: Boolean = false,
     ) {
         val floor = PostFloor(
             postId = "p", floor = 1, page = 1, uid = "1", author = "a", avatarUrl = null,
@@ -109,7 +122,7 @@ class PostImageViewportTest {
                 list = rememberLazyListState()
                 val requests = rememberThreadImageRequests(tid.value, list, floors, gallery)
                 CompositionLocalProvider(LocalThreadImageRequests provides requests) {
-                    HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed(), eInkMode = eInk) {
                         LazyColumn(state = list, modifier = Modifier.size(width, 240.dp)) {
                             item(key = "floor:p") {
                                 if (floorMounted.value) Column { blocks.forEach { PostImageBlock(it, "p", list, {}) } }
@@ -137,6 +150,77 @@ class PostImageViewportTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(300)
         compose.waitForIdle()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun loadingHintIsActuallyPaintedAndStaysInViewOnATallImage() {
+        val image = images.first().copy(thumbUrl = null)
+        ImageAspectRatioCache.Default.put(image.fullUrl, 320, 1280)
+        show(OfflineTestImageLoader { awaitCancellation() }, blocks = listOf(image))
+        // 仅检查语义树无法发现占位层遮住进度文字的问题。
+        val hint = compose.onNodeWithText("加载中").assertIsDisplayed()
+        val pixels = hint.captureToImage().toPixelMap()
+        assertTrue((0 until pixels.height).any { y -> (0 until pixels.width).any { x -> pixels[x, y].red < 0.6f } })
+        scrollToImage(4)
+        hint.assertIsDisplayed()
+    }
+
+    @Test
+    fun tallImage_tapAndRetryHintsStayReachableAtEitherEnd() {
+        val image = images.first().copy(thumbUrl = null)
+        ImageAspectRatioCache.Default.put(image.fullUrl, 320, 1280)
+        val loader = OfflineTestImageLoader.failure()
+        show(loader, PostImageQuality.CLICK_TO_LOAD, listOf(image))
+        compose.onNodeWithText("点击加载图片", useUnmergedTree = true).assertIsDisplayed().performClick()
+        settle()
+        compose.onNodeWithText("重试").assertIsDisplayed()
+        scrollToImage(4)
+        compose.onNodeWithText("重试").assertIsDisplayed().performClick()
+        settle()
+        assertEquals(2, loader.requestCount)
+    }
+
+    @Test
+    fun visibleHintUsesActualBytesAndDoesNotCarryProgressToNextImage() {
+        val pair = images.take(2).map { it.copy(thumbUrl = null) }
+        OkHttp.initialize(context)
+        val client = OkHttpClient.Builder().addInterceptor(ImageTransfers).addInterceptor { chain ->
+            val request = chain.request()
+            val resumed = request.header("Range") != null
+            val length = when {
+                resumed -> 65536L
+                request.url.toString() == pair.first().fullUrl -> 131072L
+                else -> -1L
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test")
+                .code(if (resumed) 206 else 200).header("ETag", "\"photo\"")
+                .apply { if (resumed) header("Content-Range", "bytes 65536-131071/131072") }
+                .body(Buffer().write(ByteArray(if (length < 0) 16384 else length.toInt()))
+                    .asResponseBody("image/jpeg".toMediaType(), length)).build()
+        }.build()
+        fun open(index: Int) = client.newCall(Request.Builder().url(pair[index].fullUrl).build()).execute()
+        // 首次中断后使用续传起点作为确定的 50%，不依赖网络进度合并时钟。
+        open(0).use { it.body.source().readByteArray(65536) }
+        open(0).use { known ->
+            show(OfflineTestImageLoader { awaitCancellation() }, blocks = pair)
+            compose.onNodeWithText("50%").assertIsDisplayed()
+            scrollToImage(1)
+            compose.onNodeWithText("50%").assertDoesNotExist()
+            compose.onNodeWithText("加载中").assertIsDisplayed()
+            open(1).use { unknown ->
+                unknown.body.source().readByteArray()
+                settle()
+                compose.onNodeWithText("已下载 16 KB").assertIsDisplayed()
+            }
+            known.body.source().readByteArray()
+        }
+    }
+
+    @Test
+    fun eInkSlowThumbnailHasTextBeforeHeadersArrive() {
+        show(OfflineTestImageLoader { awaitCancellation() }, PostImageQuality.THUMB_ONLY, images.take(1), eInk = true)
+        compose.onNodeWithText("缩略图 · 加载中").assertIsDisplayed()
     }
 
     @Test

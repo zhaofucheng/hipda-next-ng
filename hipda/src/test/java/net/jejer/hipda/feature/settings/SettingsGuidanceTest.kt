@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.settings
 
 import android.app.Application
+import android.content.res.Resources
 import androidx.test.core.app.ApplicationProvider
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
 import net.jejer.hipda.data.settings.DirectConnectMode
@@ -11,22 +12,31 @@ import net.jejer.hipda.ui.designsystem.HiThemeMode
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import java.io.IOException
+import java.io.InputStream
+import kotlinx.coroutines.runBlocking
+import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.FakeSettingsRepository
 import net.jejer.hipda.data.settings.PostImageQuality
@@ -50,12 +60,60 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsGuidanceTest {
     @Test
+    fun supportCodeAcceptsOnlyTheCompleteBundledJpeg() = runBlocking {
+        val resources = ApplicationProvider.getApplicationContext<Application>().resources
+        val original = resources.openRawResource(R.drawable.wechat_support).use { it.readBytes() }
+        val caller = Thread.currentThread()
+        val verified = readVerifiedSupportCode {
+            assertTrue(Thread.currentThread() !== caller)
+            resources.openRawResource(R.drawable.wechat_support)
+        }
+        assertTrue(original.contentEquals(verified))
+
+        val replaced = original.copyOf()
+        val index = replaced.size / 2
+        replaced[index] = (replaced[index].toInt() xor 1).toByte()
+        assertNull(readVerifiedSupportCode { replaced.inputStream() })
+        assertNull(readVerifiedSupportCode { original.inputStream(0, original.size - 1) })
+        assertNull(readVerifiedSupportCode { (original + 0.toByte()).inputStream() })
+        assertNull(readVerifiedSupportCode { byteArrayOf().inputStream() })
+        assertNull(readVerifiedSupportCode { throw Resources.NotFoundException() })
+        assertNull(readVerifiedSupportCode { throw IOException() })
+    }
+
+    @Test
+    fun replacedSupportCodeHidesImageAndDisablesSave() = withAnimatorDurationScale(0f) {
+        val base = ApplicationProvider.getApplicationContext<Application>().resources
+        @Suppress("DEPRECATION")
+        val resources = object : Resources(base.assets, base.displayMetrics, base.configuration) {
+            override fun openRawResource(id: Int): InputStream =
+                if (id == R.drawable.wechat_support) byteArrayOf(1, 2, 3).inputStream() else super.openRawResource(id)
+        }
+        setContent {
+            CompositionLocalProvider(LocalResources provides resources) { HiTheme { SupportDialog {} } }
+        }
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodes(hasText(base.getString(R.string.image_viewer_load_failed))).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithContentDescription("微信赞赏码").assertDoesNotExist()
+        onNodeWithText("保存赞赏码").assertIsNotEnabled()
+        onNodeWithText("关闭").assertIsEnabled()
+    }
+
+    private suspend fun ComposeUiTest.waitForSupportCode() {
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithContentDescription("微信赞赏码").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("保存赞赏码").assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test
     fun supportAppearsOnlyOnDemandAndClosesBackToAbout() = withAnimatorDurationScale(0f) {
         showGroup(SettingsGroup.About, AppSettings())
         onNodeWithContentDescription("微信赞赏码").assertDoesNotExist()
         onNodeWithText("支持开发").performScrollTo().performClick()
         onNodeWithText("Token", substring = true).assertIsDisplayed()
-        onNodeWithText("保存赞赏码").assertIsDisplayed()
+        waitForSupportCode()
         onNodeWithContentDescription("微信赞赏码").assertIsDisplayed()
         waitUntil(timeoutMillis = 5000) {
             val code = onNodeWithContentDescription("微信赞赏码").captureToImage().asAndroidBitmap()
@@ -71,7 +129,7 @@ class SettingsGuidanceTest {
     @Config(qualifiers = "w760dp-h340dp-xhdpi")
     fun landscapeDarkSupportScrollsWithoutHidingSaveOrClose() = withAnimatorDurationScale(0f) {
         setContent { HiTheme(themeMode = HiThemeMode.DARK) { SupportDialog {} } }
-        onNodeWithText("保存赞赏码").assertIsDisplayed()
+        waitForSupportCode()
         onNodeWithText("关闭").assertIsDisplayed()
         onNodeWithContentDescription("微信赞赏码").performScrollTo().assertIsDisplayed()
         onNodeWithText("微信扫一扫", substring = true).performScrollTo().assertIsDisplayed()

@@ -44,7 +44,7 @@
     <string name="settings_video_card_title">视频与第三方分享卡片</string>
     <string name="settings_video_card_summary">在可识别的视频和分享链接下方显示快捷卡片，保留正文中的原链接</string>
     <string name="settings_auto_hide_top_bar_title">滑动时自动隐藏顶栏</string>
-    <string name="settings_auto_hide_top_bar_summary">往下读时收起列表或帖子的标题栏，往回滚动时重新显示</string>
+    <string name="settings_auto_hide_top_bar_summary">向下阅读时收起顶栏，往回滚动时显示。墨水屏模式下帖子顶栏始终显示</string>
     <string name="settings_app_icon_title">应用图标</string>
     <string name="settings_app_icon_classic">NG 经典</string>
     <string name="settings_app_icon_mascot">极客掌机</string>
