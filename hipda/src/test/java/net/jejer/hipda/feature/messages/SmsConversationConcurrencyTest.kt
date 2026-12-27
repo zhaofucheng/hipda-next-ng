@@ -61,6 +61,31 @@ class SmsConversationConcurrencyTest {
     private fun idleGateway(clock: () -> Long): SiteAccessGateway =
         SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled }, clock = clock, gatewayScope = gatewayScope)
 
+    @Test
+    fun serverHtmlIsParsedOffMainAndReusedForDisplayCopyAndRefresh() = runTest(mainDispatcher) {
+        val clock = virtualClock()
+        val parser = StandardTestDispatcher(kotlinx.coroutines.test.TestCoroutineScheduler())
+        val message = SmsMessageItem("20000", "Alice", null, "10:00", "<b>早安</b><br>你好", false, false)
+        val repo = FakeSmsRepository(clock = clock, onLoadDetail = {
+            MessageResult.Success(SmsDetailPage("10000", "HiUser", "fh", listOf(message), fakePageMeta(), true))
+        })
+        val vm = SmsConversationViewModel(repo, FakeAuthRepository(signedIn = true), idleGateway(clock), parser, clock)
+        vm.bindConversation(SmsConversationArgs("20000", "Alice"))
+        runCurrent()
+        assertTrue(vm.uiState.value.isLoading)
+        parser.scheduler.runCurrent()
+        runCurrent()
+        val content = vm.uiState.value.messages.single().content
+        assertEquals("早安\n你好", content.copyText)
+        assertEquals("早安 你好", content.compareText)
+        vm.refresh()
+        runCurrent()
+        parser.scheduler.runCurrent()
+        runCurrent()
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertTrue(content === vm.uiState.value.messages.single().content)
+    }
+
     /** B1（加载与发送交错）：慢网首屏加载期间禁止发送且保留草稿，首屏完成后才允许发送并落列。 */
     @Test
     fun b1_slowInitialLoadInterleavedWithSend_blocksSendUntilLoadedAndPreservesDraft() = runTest(mainDispatcher) {
@@ -71,7 +96,7 @@ class SmsConversationConcurrencyTest {
             onLoadDetail = { initialLoadGate.await() },
             onSend = { _, _, _ -> SmsSendOutcome.Sent },
         )
-        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), clock)
+        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), mainDispatcher, clock)
         val job = backgroundScope.launch { vm.uiState.collect {} }
 
         vm.bindConversation(SmsConversationArgs(uid = "20000", username = "Alice"))
@@ -130,7 +155,7 @@ class SmsConversationConcurrencyTest {
                 gate.await()
             },
         )
-        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), clock)
+        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), mainDispatcher, clock)
         val job = backgroundScope.launch { vm.uiState.collect {} }
 
         // 0. 首屏完成（历史中已有一条 "ok"）
@@ -227,7 +252,7 @@ class SmsConversationConcurrencyTest {
                 }
             },
         )
-        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), clock)
+        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), mainDispatcher, clock)
         val job = backgroundScope.launch { vm.uiState.collect {} }
 
         vm.bindConversation(SmsConversationArgs("20000", "Alice"))
@@ -274,7 +299,7 @@ class SmsConversationConcurrencyTest {
             initialMessages = emptyList(),
             onSend = { _, _, msg -> if (msg == "M1") SmsSendOutcome.Error("500") else SmsSendOutcome.Sent },
         )
-        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), clock)
+        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), mainDispatcher, clock)
         val events = mutableListOf<SmsConversationEvent>()
         val stateJob = backgroundScope.launch { vm.uiState.collect {} }
         val eventJob = backgroundScope.launch { vm.events.collect { events += it } }
@@ -314,7 +339,7 @@ class SmsConversationConcurrencyTest {
             onLoadDetail = { MessageResult.Success(SmsDetailPage("10000", "HiUser", "fh", serverList, fakePageMeta(), true)) },
             onSend = { _, _, _ -> SmsSendOutcome.Error("offline") },
         )
-        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), clock)
+        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), mainDispatcher, clock)
         val job = backgroundScope.launch { vm.uiState.collect {} }
 
         vm.bindConversation(SmsConversationArgs("20000", "Alice"))
@@ -349,7 +374,7 @@ class SmsConversationConcurrencyTest {
             initialMessages = listOf(SmsMessageItem("20000", "Alice", null, "10:00", "历史消息", false, false)),
             onSend = { _, _, msg -> if (msg == "尾条成功") SmsSendOutcome.Sent else SmsSendOutcome.Error("500") },
         )
-        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), clock)
+        val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(clock), mainDispatcher, clock)
         val job = backgroundScope.launch { vm.uiState.collect {} }
 
         vm.bindConversation(SmsConversationArgs("20000", "Alice"))
@@ -424,7 +449,7 @@ class SmsConversationConcurrencyTest {
                 }
             },
         )
-        val vm = SmsConversationViewModel(smsRepo, authRepo, idleGateway(clock), clock)
+        val vm = SmsConversationViewModel(smsRepo, authRepo, idleGateway(clock), mainDispatcher, clock)
         val job = backgroundScope.launch { vm.uiState.collect {} }
 
         // 1. 纯 uid 进入（username 留空）-> 加载后应自动回填对端 author "PeerAlice"

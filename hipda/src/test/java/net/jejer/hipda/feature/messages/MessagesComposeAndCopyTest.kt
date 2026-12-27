@@ -13,7 +13,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -44,6 +43,7 @@ import net.jejer.hipda.parser.message.SmsMessageItem
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.feedback.HiSnackbarHost
 import net.jejer.hipda.ui.designsystem.glass.assertGlassSurfaceCountAtMost
@@ -300,7 +300,7 @@ class MessagesComposeAndCopyTest {
             <div>看 <a href="https://www.4d4y.com/forum/viewthread.php?tid=1">主帖链接</a> <a href="javascript:alert(1)">纯标签</a></div>
             <script>alert('xss')</script>
         """.trimIndent()
-        val extracted = extractSmsBubblePlainText(html, isPlainText = false)
+        val extracted = parseSmsBubbleContent(html).copyText
         assertFalse("不得残留 HTML 标签：$extracted", extracted.contains("<") || extracted.contains(">"))
         assertFalse("不得残留 script 内容：$extracted", extracted.contains("xss"))
         assertFalse("不得泄露 javascript: 协议：$extracted", extracted.contains("javascript:"))
@@ -309,10 +309,10 @@ class MessagesComposeAndCopyTest {
         assertTrue("呆呆表情应转回规范代码 {:3_64:}：$extracted", extracted.contains("{:3_64:}"))
         assertTrue("链接应提取可见文本：$extracted", extracted.contains("看 主帖链接 纯标签"))
 
-        assertEquals("本地纯文本 :)\n第二行", extractSmsBubblePlainText("本地纯文本 :)\n第二行", isPlainText = true))
-        assertEquals("", extractSmsBubblePlainText("", isPlainText = false))
-        assertEquals("", extractSmsBubblePlainText("   <br/>  ", isPlainText = false))
-        assertEquals("", extractSmsBubblePlainText("<img src=\"https://img.example.invalid/only.jpg\" />", isPlainText = false))
+        assertEquals("本地纯文本 :)\n第二行", parseSmsBubblePlainText("本地纯文本 :)\n第二行").copyText)
+        assertEquals("", parseSmsBubbleContent("").copyText)
+        assertEquals("", parseSmsBubbleContent("   <br/>  ").copyText)
+        assertEquals("", parseSmsBubbleContent("<img src=\"https://img.example.invalid/only.jpg\" />").copyText)
     }
 
     @Test
@@ -365,7 +365,7 @@ class MessagesComposeAndCopyTest {
                 },
             )
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(scope)) { clock.get() }
+            val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(scope), parserDispatcher = Dispatchers.Main.immediate) { clock.get() }
             try {
                 setContent {
                     CompositionLocalProvider(
@@ -395,6 +395,7 @@ class MessagesComposeAndCopyTest {
                     }
                 }
                 waitForIdle()
+                assertTrue(vm.uiState.value.hasLoadedOnce)
 
                 // 1. 先验证原气泡内链接单击仍然正常打开，与长按复制零冲突
                 onNodeWithText("安全帖子链接", substring = true)
@@ -459,7 +460,7 @@ class MessagesComposeAndCopyTest {
 
                 // 5. 空内容气泡安全复制测试（不崩溃、不篡改剪贴板）
                 val beforeEmpty = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
-                assertFalse(copySmsBubblePlainTextToClipboard(context, "复制", "   <br/>  ", isPlainText = false))
+                assertFalse(copyPlainTextToClipboard(context, "复制", parseSmsBubbleContent("   <br/>  ").copyText))
                 assertEquals(beforeEmpty, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
                 assertGlassSurfaceCountAtMost(0)
             } finally {
@@ -506,7 +507,7 @@ class MessagesComposeAndCopyTest {
                 ),
             )
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(scope)) { clock.get() }
+            val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(scope), parserDispatcher = Dispatchers.Main.immediate) { clock.get() }
             try {
                 setContent {
                     CompositionLocalProvider(
@@ -530,6 +531,7 @@ class MessagesComposeAndCopyTest {
                     }
                 }
                 waitForIdle()
+                assertTrue(vm.uiState.value.hasLoadedOnce)
 
                 // 仅 2 条带文字/表情的气泡暴露长按「复制」语义；纯图气泡（11:01）不得暴露长按复制动作
                 val copyableNodes = onAllNodes(

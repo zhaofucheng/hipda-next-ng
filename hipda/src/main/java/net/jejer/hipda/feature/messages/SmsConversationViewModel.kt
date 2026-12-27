@@ -6,7 +6,11 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -26,7 +30,7 @@ enum class SmsBubbleDeliveryStatus { Delivered, Sending, Failed }
 @Immutable
 data class SmsBubbleUiItem(
     val id: String, val author: String, val avatarUrl: String?, val time: String,
-    val contentHtml: String, val rawMessage: String? = null, val isMine: Boolean,
+    val contentHtml: String, val content: SmsBubbleContent, val rawMessage: String? = null, val isMine: Boolean,
     val deliveryStatus: SmsBubbleDeliveryStatus = SmsBubbleDeliveryStatus.Delivered,
 )
 
@@ -57,12 +61,13 @@ class SmsConversationViewModel internal constructor(
     private val smsRepository: SmsRepository,
     private val authRepository: AuthRepository,
     private val siteAccessGateway: SiteAccessGateway,
+    private val parserDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clockMs: () -> Long,
 ) : ViewModel() {
 
     @Inject
     constructor(smsRepository: SmsRepository, authRepository: AuthRepository, siteAccessGateway: SiteAccessGateway) :
-        this(smsRepository, authRepository, siteAccessGateway, System::currentTimeMillis)
+        this(smsRepository, authRepository, siteAccessGateway, clockMs = System::currentTimeMillis)
 
     private val localIdSeq = AtomicLong(0L)
     private val scrollEventSeq = AtomicLong(0L)
@@ -137,7 +142,7 @@ class SmsConversationViewModel internal constructor(
         val text = snap.inputText.trim().ifEmpty { return }
         if (checkCooldownBlocked(snap.cooldownSeconds)) return
         val localId = "$LOCAL_ID_PREFIX${localIdSeq.incrementAndGet()}"
-        val bubble = SmsBubbleUiItem(localId, authRepository.currentAccount.value?.username.orEmpty(), null, "", text, text, isMine = true, deliveryStatus = SmsBubbleDeliveryStatus.Sending)
+        val bubble = SmsBubbleUiItem(localId, authRepository.currentAccount.value?.username.orEmpty(), null, "", text, parseSmsBubblePlainText(text), text, isMine = true, deliveryStatus = SmsBubbleDeliveryStatus.Sending)
         _uiState.update { it.copy(inputText = "", messages = it.messages + bubble, scrollToBottomEventId = scrollEventSeq.incrementAndGet()) }
         dispatchSend(localId, text, conversationGeneration)
     }
@@ -189,8 +194,9 @@ class SmsConversationViewModel internal constructor(
             val outcome = smsRepository.clearConversation(cur.peerUid, AccessPriority.UserBlocking)
             if (conversationGeneration != gen) return@launch
             if (outcome == SmsClearOutcome.Cleared) {
+                loadJob?.cancel()
                 reconciledLocalIds.clear(); activeUndoTokenId = null
-                _uiState.update { it.copy(messages = emptyList(), isClearing = false) }
+                _uiState.update { it.copy(messages = emptyList(), isClearing = false, isRefreshing = false, isLoading = false) }
             } else {
                 _uiState.update { it.copy(isClearing = false) }
                 mapClearFailure(outcome)?.let { _events.tryEmit(SmsConversationEvent.ShowError(it)) }
@@ -268,7 +274,17 @@ class SmsConversationViewModel internal constructor(
             val res = smsRepository.getConversationDetail(peerUid, priority)
             if (conversationGeneration != gen) return@launch
             if (res is MessageResult.Success) {
-                val serverBubbles = res.data.messages.mapIndexed { idx, m -> m.toBubble(idx) }
+                val previous = _uiState.value.messages
+                val serverBubbles = withContext(parserDispatcher) {
+                    // 仅复用本次会话的服务端 HTML，本地输入始终按纯文本处理。
+                    val parsed = previous.filter { it.rawMessage == null }.associateTo(HashMap()) { it.contentHtml to it.content }
+                    res.data.messages.mapIndexed { index, message ->
+                        ensureActive()
+                        val content = parsed.getOrPut(message.contentHtml) { parseSmsBubbleContent(message.contentHtml) }
+                        message.toBubble(index, content)
+                    }
+                }
+                if (conversationGeneration != gen) return@launch
                 val backfilledPeer = res.data.messages.firstOrNull { !it.isMine && it.author.isNotBlank() }?.author.orEmpty()
                 _uiState.update { cur ->
                     val merged = reconcileServerAndLocalBubbles(cur.messages, serverBubbles, reconciledLocalIds)
@@ -289,7 +305,8 @@ class SmsConversationViewModel internal constructor(
 
     private companion object {
         const val LOCAL_ID_PREFIX = "local:"
-        fun SmsMessageItem.toBubble(index: Int) = SmsBubbleUiItem("server:$index:$uid:$time:${contentHtml.hashCode()}", author, avatarUrl, time, contentHtml, isMine = isMine)
+        fun SmsMessageItem.toBubble(index: Int, content: SmsBubbleContent) =
+            SmsBubbleUiItem("server:$index:$uid:$time:${contentHtml.hashCode()}", author, avatarUrl, time, contentHtml, content, isMine = isMine)
         fun nextCooldownTickDelayMs(untilMs: Long, nowMs: Long): Long =
             (untilMs - nowMs).let { raw -> if (raw !in 1L..30_000L) 250L else (raw % 1_000L).let { if (it == 0L) 1_000L else it } }
 
@@ -301,15 +318,15 @@ class SmsConversationViewModel internal constructor(
             val server = if (newKeys.size < prevKeys.size && prevKeys.take(newKeys.size) == newKeys) prevServer else incoming
             val serverKeys = if (server === prevServer) prevKeys else newKeys
             val overlap = (minOf(prevKeys.size, serverKeys.size) downTo 1).firstOrNull { len -> prevKeys.subList(prevKeys.size - len, prevKeys.size) == serverKeys.subList(0, len) } ?: 0
-            val newMine = server.drop(overlap).filter { it.isMine }.map { normalizeSmsCompareText(it.contentHtml, false) }.toMutableList()
+            val newMine = server.drop(overlap).filter { it.isMine }.map { it.content.compareText }.toMutableList()
             val kept = cur.filter { it.id.startsWith(LOCAL_ID_PREFIX) }.filter { local ->
                 if (local.deliveryStatus == SmsBubbleDeliveryStatus.Failed) return@filter true
-                val idx = newMine.indexOf(normalizeSmsCompareText(local.rawMessage ?: local.contentHtml, local.rawMessage != null))
+                val idx = newMine.indexOf(local.content.compareText)
                 if (idx >= 0) { newMine.removeAt(idx); if (local.deliveryStatus == SmsBubbleDeliveryStatus.Sending) reconciled += local.id; false } else true
             }
             return server + kept
         }
 
-        fun watermarkKey(item: SmsBubbleUiItem) = Triple(item.isMine, item.time, normalizeSmsCompareText(item.contentHtml, false))
+        fun watermarkKey(item: SmsBubbleUiItem) = Triple(item.isMine, item.time, item.content.compareText)
     }
 }
