@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,7 +54,10 @@ import net.jejer.hipda.data.network.*
 import net.jejer.hipda.data.network.access.*
 import net.jejer.hipda.data.search.*
 import net.jejer.hipda.data.settings.*
+import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
+import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
+import net.jejer.hipda.feature.common.ThreadPrefetchConfig
 import net.jejer.hipda.feature.common.SingleHostPaneSnackbarController
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.parser.common.DiscuzPageMeta
@@ -667,26 +671,31 @@ class MinePagesBehaviorTest {
     fun myPosts_singlePaneShowsDualTabsAndReplyCarriesTargetPid_sidebarHidesDuplicateTabs() {
         val authRepo = MutableAuthRepo(testAccount)
         val searchRepo = FakeMyPostsSearchRepo(
-            threads = listOf(MyThreadItem("9001", "我发布的主题", "2026-11-26", "Discovery")),
-            replies = listOf(MyReplyItem("9002", "778899", "我回复的讨论帖", "这是我的回复预览", "2026-11-26", "Geek Talks")),
+            threads = listOf(MyThreadItem("9001", "我发布的主题", "2026-11-26 11:26", "Discovery")),
+            replies = listOf(MyReplyItem("9002", "778899", "我回复的讨论帖", "这是我的回复预览", "2026-11-26 8:05", "Geek Talks")),
         )
         val gateway = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled })
         val singleVm = MyPostsViewModel(searchRepo, authRepo, gateway)
         val switchedEntries = mutableListOf<ShellSidebarEntry>()
         val opened = mutableListOf<ThreadNavArgs>()
 
+        val digests = MutableStateFlow<Map<String, ThreadPreviewDigest>>(emptyMap())
+        val config = ThreadPrefetchConfig(previewDigestsFlow = digests)
         composeRule.setContent {
             MineTestHost {
-                MyPostsPane(
-                    viewModel = singleVm,
-                    entry = ShellSidebarEntry.MyThreads,
-                    isSidebar = false,
-                    showBack = true,
-                    onBack = {},
-                    onSelectMineEntry = switchedEntries::add,
-                    onOpenThread = opened::add,
-                    onOpenLogin = {},
-                )
+                CompositionLocalProvider(LocalThreadPrefetchConfig provides config) {
+                    MyPostsPane(
+                        viewModel = singleVm,
+                        modifier = Modifier.width(220.dp),
+                        entry = ShellSidebarEntry.MyThreads,
+                        isSidebar = false,
+                        showBack = true,
+                        onBack = {},
+                        onSelectMineEntry = switchedEntries::add,
+                        onOpenThread = opened::add,
+                        onOpenLogin = {},
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
@@ -695,12 +704,24 @@ class MinePagesBehaviorTest {
         composeRule.onNodeWithText("主题").assertIsDisplayed()
         composeRule.onNodeWithText("回复").assertIsDisplayed()
         composeRule.onNodeWithText("我发布的主题").assertIsDisplayed()
+        val updated = composeRule.onNodeWithText("更新 2026-11-26 11:26", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        updated.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        assertEquals("更新 2026-11-26 11:26".length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+        assertFalse(layout.isLineEllipsized(layout.lineCount - 1))
+        digests.value = mapOf("9001" to ThreadPreviewDigest("9001", "", emptyList(), "2026-11-25 9:15"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2026-11-25 09:15").assertIsDisplayed()
+        composeRule.onNodeWithText("更新 2026-11-26 11:26").assertDoesNotExist()
         composeRule.assertGlassSurfaceCountAtMost(0)
 
         // 切到“回复”标签并点击回复项，验证携带 targetPid
         composeRule.onNodeWithText("回复").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(ShellSidebarEntry.MyReplies), switchedEntries)
+        composeRule.onNodeWithText("2026-11-26 08:05").assertIsDisplayed()
         composeRule.onNodeWithText("我回复的讨论帖").assertIsDisplayed().performClick()
         assertEquals(listOf(ThreadNavArgs("9002", "我回复的讨论帖", forumName = "Geek Talks", targetPid = "778899")), opened)
     }

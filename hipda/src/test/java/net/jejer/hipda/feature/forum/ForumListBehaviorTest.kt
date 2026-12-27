@@ -91,6 +91,7 @@ import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
 import net.jejer.hipda.ui.designsystem.glass.resolveHiGlassStyleSpec
 import net.jejer.hipda.ui.designsystem.glass.wcagContrastRatio
 import net.jejer.hipda.ui.designsystem.hiColorSchemeFromSeed
+import net.jejer.hipda.ui.designsystem.resolveTabHighlighterColors
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -233,7 +234,7 @@ class ForumListBehaviorTest {
                 author = "超长用户名测试用户ABCDE",
                 authorId = "1",
                 avatarUrl = null,
-                timeCreate = "2026-11-26",
+                timeCreate = "2026-11-26 15:27",
                 timeUpdate = "5分钟前",
                 lastPostAuthor = "回复者",
                 replyCountText = "42",
@@ -261,7 +262,7 @@ class ForumListBehaviorTest {
         composeRule.waitForIdle()
 
         val compactTitleBounds = composeRule.onNodeWithText(sample.summary.title, substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val compactMetaTime = composeRule.onNodeWithText("2026-11-26", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val compactMetaTime = composeRule.onNodeWithText("2026-11-26 15:27", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val compactPanePx = with(composeRule.density) { 274.dp.toPx() }
         val compactTitleLeftDp = with(composeRule.density) { compactTitleBounds.left.toDp() }
         assertEquals("274dp 窄中栏下标题起点应为 16dp，实际 left=$compactTitleLeftDp", 16f, compactTitleLeftDp.value, 0.5f)
@@ -350,7 +351,7 @@ class ForumListBehaviorTest {
         }
         composeRule.waitForIdle()
 
-        // 1. withPic=true 不渲染「图」；isSticky=true 内联图钉且无独立「置顶」文本；isNew=true 不渲染「新」标签；isPoll + typeName 合入元信息行；绝对时间今日输出 HH:mm
+        // 1. withPic=true 不渲染「图」；isSticky=true 内联图钉且无独立「置顶」文本；isNew=true 不渲染「新」标签；isPoll + typeName 合入元信息行；今日发帖也显示完整日期和时分
         composeRule.onNodeWithText("图", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("置顶", useUnmergedTree = true).assertDoesNotExist()
         val pinNode = composeRule.onNodeWithContentDescription("置顶", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
@@ -360,7 +361,7 @@ class ForumListBehaviorTest {
         assertFalse("已取消列表「新」标签，短标题末尾不得附加「新」：$shortTitleText", shortTitleText.endsWith("新"))
         composeRule.onNodeWithText("新", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("long_author_1 · 投票 · 手机", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2026-11-28 09:05", useUnmergedTree = true).assertIsDisplayed()
 
         // 2. 超长 2 行截断标题 + isNew=true：不渲染「新」标签；作者名不因 Spacer 被腰斩
         currentItem = longOverflowNewItem
@@ -419,11 +420,11 @@ class ForumListBehaviorTest {
         )
     }
 
-    /** U5a 验收 4：回复数前 14dp 气泡图标 + 2dp 间距、无「·」且与时间间距 8dp、今日新帖空回复数不显示图标、窄栏 < 300dp 只显示回复数带图标无截断。 */
+    /** U5a 验收 4：回复数前 13dp 气泡图标 + 2dp 间距、无「·」且与时间间距 8dp、今日新帖空回复数不显示图标、窄栏 < 300dp 只显示回复数带图标无截断。 */
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun u5a_threadListRow_replyCountHas14dpBubbleIcon_noDotBeforeTime_hidesIconWhenEmpty_andNarrowPaneNoClip() {
+    fun u5a_threadListRow_replyCountHas13dpBubbleIcon_noDotBeforeTime_hidesIconWhenEmpty_andNarrowPaneNoClip() {
         val refDate = LocalDate.of(2026, 11, 28)
         val normalItem = ThreadListItem(
             summary = ThreadSummary(
@@ -491,24 +492,24 @@ class ForumListBehaviorTest {
             return false
         }
 
-        // 1. 常规宽 411dp：有回复数 → 左侧 14dp 气泡图标 + 2dp 间距，无「·」文本节点，与时间间距 8dp，作者行顺序为「作者 · 投票 · 分类」
+        // 1. 常规宽 411dp：有回复数 → 左侧 13dp 气泡图标 + 2dp 间距，无「·」文本节点，与时间间距 8dp，作者行顺序为「作者 · 投票 · 分类」
         composeRule.onNodeWithText("linus_hi · 投票 · 讨论", useUnmergedTree = true).assertIsDisplayed()
         assertEquals("回复数与时间之间不得存在「·」文本节点", 0, composeRule.onAllNodesWithText("·", useUnmergedTree = true).fetchSemanticsNodes().size)
         val countBounds = composeRule.onNodeWithText("42/1280", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val timeBounds = composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val timeBounds = composeRule.onNodeWithText("2026-11-28 09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val countToTimeGapDp = with(density) { (timeBounds.left - countBounds.right).toDp().value }
         assertEquals("回复数与时间之间间距必须为 8dp", 8f, countToTimeGapDp, 1.0f)
 
         val bmpNormal = composeRule.onRoot().captureToImage().asAndroidBitmap()
         val surfaceBg = bmpNormal.getPixel(2, 2)
-        val iconWidthPx = with(density) { 14.dp.toPx() }
+        val iconWidthPx = with(density) { 13.dp.toPx() }
         val iconGapPx = with(density) { 2.dp.toPx() }
         val iconRightPx = (countBounds.left - iconGapPx).roundToInt()
         val iconLeftPx = (iconRightPx - iconWidthPx).roundToInt()
         val iconTopPx = (countBounds.center.y - iconWidthPx / 2f).roundToInt()
         val iconBottomPx = (countBounds.center.y + iconWidthPx / 2f).roundToInt()
         assertTrue(
-            "回复数左侧 14dp 区域必须渲染气泡图标像素",
+            "回复数左侧 13dp 区域必须渲染气泡图标像素",
             hasNonBgPixels(bmpNormal, iconLeftPx, iconTopPx, iconRightPx, iconBottomPx, surfaceBg),
         )
 
@@ -516,7 +517,7 @@ class ForumListBehaviorTest {
         currentItem = todayNewItem
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("·", useUnmergedTree = true).fetchSemanticsNodes().size)
-        val todayTimeBounds = composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val todayTimeBounds = composeRule.onNodeWithText("2026-11-28 09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val bmpToday = composeRule.onRoot().captureToImage().asAndroidBitmap()
         val todayBg = bmpToday.getPixel(2, 2)
         val emptyLeftCheckRight = (todayTimeBounds.left - iconGapPx).roundToInt()
@@ -526,14 +527,14 @@ class ForumListBehaviorTest {
             hasNonBgPixels(bmpToday, emptyLeftCheckLeft, iconTopPx, emptyLeftCheckRight, iconBottomPx, todayBg),
         )
 
-        // 3. 窄栏 274dp (< 300dp)：只显示回复数「42」+ 14dp 气泡图标 + 8dp 间距 + 时间，不截断不溢出
+        // 3. 窄栏 274dp (< 300dp)：只显示回复数「42」+ 13dp 气泡图标 + 8dp 间距 + 时间，不截断不溢出
         currentItem = normalItem
         paneWidthDp = 274.dp
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("·", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithText("42/1280", useUnmergedTree = true).assertDoesNotExist()
         val narrowCountBounds = composeRule.onNodeWithText("42", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val narrowTimeBounds = composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val narrowTimeBounds = composeRule.onNodeWithText("2026-11-28 09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(8f, with(density) { (narrowTimeBounds.left - narrowCountBounds.right).toDp().value }, 1.0f)
         assertTrue("窄栏下时间不得溢出 274dp 右边界", narrowTimeBounds.right <= with(density) { 274.dp.toPx() } + 1f)
         val bmpNarrow = composeRule.onRoot().captureToImage().asAndroidBitmap()
@@ -543,7 +544,7 @@ class ForumListBehaviorTest {
         val nIconTop = (narrowCountBounds.center.y - iconWidthPx / 2f).roundToInt()
         val nIconBottom = (narrowCountBounds.center.y + iconWidthPx / 2f).roundToInt()
         assertTrue(
-            "窄栏 274dp 下回复数左侧仍必须渲染 14dp 气泡图标",
+            "窄栏 274dp 下回复数左侧仍必须渲染 13dp 气泡图标",
             hasNonBgPixels(bmpNarrow, nIconLeft, nIconTop, nIconRight, nIconBottom, narrowBg),
         )
     }

@@ -6,6 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.atan2
@@ -374,15 +375,16 @@ fun hiColorSchemeFromSeed(
         darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
         darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
         !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
-            val ngPrimary = seedColor
-            val ngOnPrimary = if (ngPrimary.cieLightness() > 74f) Color(0xFF1A1A1A) else Color.White
-            val ngPrimaryContainer = ngPrimary.copy(alpha = 0.14f).compositeOver(Color.White)
-            val ngOnPrimaryContainer = p(20f)
+            // 白底文字与主色按钮上的白字共用 4.5:1 门槛。仅调暗过亮的种子，L* 48 为量化留余量。
+            val ngPrimary = if (1.05f / (seedColor.luminance() + 0.05f) >= 4.5f) {
+                seedColor.copy(alpha = 1f)
+            } else {
+                oklchTone(48f, seedChroma, seedHue)
+            }
             base.toLightBackground(HiLightBackground.NG_CLASSIC).copy(
                 primary = ngPrimary,
-                onPrimary = ngOnPrimary,
-                primaryContainer = ngPrimaryContainer,
-                onPrimaryContainer = ngOnPrimaryContainer,
+                primaryContainer = seedColor.copy(alpha = 0.14f).compositeOver(Color.White),
+                onPrimaryContainer = p(20f),
                 surfaceTint = ngPrimary,
             )
         }

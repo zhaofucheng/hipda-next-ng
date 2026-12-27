@@ -461,7 +461,8 @@ fun ForumPane(
                                     )
                                     val isSelected = item.tid == selectedTid
                                     val isPrefetched = threadPrefetchConfig.enabled && item.tid in threadPrefetchConfig.prefetchedTids
-                                    val cachedDigest = if (previewExpanded) previewDigests[item.tid] else null
+                                    val digest = previewDigests[item.tid]
+                                    val cachedDigest = digest?.takeIf { previewExpanded && it.hasPreview }
                                     val allowReveal = if (cachedDigest == null) {
                                         false
                                     } else if (item.tid in revealedDigestTids) {
@@ -475,6 +476,7 @@ fun ForumPane(
                                     }
                                     ThreadListRow(
                                         item = item,
+                                        firstPostTime = digest?.firstPostTime,
                                         rowIndex = index,
                                         selected = isSelected,
                                         compactLayout = compactRow,

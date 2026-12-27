@@ -22,7 +22,10 @@ data class ThreadPreviewDigest(
     val tid: String,
     val snippet: String,
     val thumbImages: List<DigestThumbImage>,
-)
+    val firstPostTime: String? = null,
+) {
+    val hasPreview: Boolean get() = snippet.isNotEmpty() || thumbImages.isNotEmpty()
+}
 
 private const val MAX_DIGEST_SNIPPET_CHARS = 160
 const val MAX_DIGEST_THUMBS = 3
@@ -75,7 +78,7 @@ fun extractDigestThumbImages(
 /** 纯函数提取帖子第 1 楼文本摘要（≤160 字）与前 3 张合法缩略图。 */
 fun extractThreadPreviewDigest(page: ThreadDetailPage): ThreadPreviewDigest? {
     val tid = page.tid?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val firstFloor = page.floors.firstOrNull() ?: return null
+    val firstFloor = page.floors.firstOrNull { it.floor == 1 } ?: return null
     val snippetBuilder = StringBuilder()
 
     for (block in firstFloor.blocks) {
@@ -97,10 +100,10 @@ fun extractThreadPreviewDigest(page: ThreadDetailPage): ThreadPreviewDigest? {
     } else {
         rawSnippet
     }
-    if (finalSnippet.isEmpty() && thumbImages.isEmpty()) return null
     return ThreadPreviewDigest(
         tid = tid,
         snippet = finalSnippet,
         thumbImages = thumbImages,
-    )
+        firstPostTime = firstFloor.timePost.takeIf(String::isNotBlank),
+    ).takeIf { it.hasPreview || it.firstPostTime != null }
 }

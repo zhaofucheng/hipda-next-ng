@@ -17,7 +17,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
+import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.forum.formatFullThreadDate
 import net.jejer.hipda.ui.designsystem.HI_HIGHLIGHTER_TAB_ROW_HEIGHT
 import net.jejer.hipda.ui.designsystem.HiHighlighterTab
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
@@ -79,6 +81,7 @@ fun MyPostsPane(
             modifier = Modifier.weight(1f),
         ) { tab ->
             val threads = tab == MyPostsTab.Threads
+            val digests = if (threads) LocalThreadPrefetchConfig.current.previewDigestsFlow.collectAsStateWithLifecycle() else null
             MinePaginatedList(
                 uiState.tabState(tab), uiState.challengeState,
                 stringResource(if (threads) R.string.mine_empty_my_threads else R.string.mine_empty_my_replies),
@@ -87,11 +90,16 @@ fun MyPostsPane(
                 isSignedIn = uiState.isSignedIn, autoLoadMoreEnabled = tab == activeTab,
             ) { item, _ ->
                 val navArgs = ThreadNavArgs(item.tid, item.title, forumName = item.forumName, targetPid = item.pid)
+                // “我的主题”页只提供最后发表时间，已有首楼时才可展示发帖时间。
+                val firstPost = digests?.value?.get(item.tid)?.firstPostTime
+                val time = remember(firstPost, item.time) { formatFullThreadDate(firstPost ?: item.time) }
                 MineThreadRow(
                     title = item.title,
                     preview = item.preview,
                     forumName = item.forumName,
-                    time = item.time,
+                    trailingStats = if (threads && firstPost == null && time.isNotBlank()) {
+                        stringResource(R.string.mine_last_activity, time)
+                    } else time,
                     onLongClickLabel = openLastPageLabel,
                     onLongClick = { onOpenThread(navArgs.copy(openLastPage = true)) },
                 ) {

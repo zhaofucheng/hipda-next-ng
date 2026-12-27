@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -70,6 +69,10 @@ private const val THREAD_ROW_SELECTED_DARK_ALPHA: Float = 0.14f
 private const val STICKY_PIN_INLINE_ID: String = "sticky_pin"
 internal val THREAD_ROW_AVATAR_SIZE: Dp = 18.dp
 internal val THREAD_ROW_LARGE_AVATAR_SIZE: Dp = 36.dp
+private val ReplyIconSize = 13.dp
+private val ReplyIconGap = 2.dp
+private val PictureIconSize = 14.dp
+private val PrefetchedIconSize = 11.dp
 internal const val THREAD_AVATAR_PLACEHOLDER_LIGHT_ALPHA: Float = 0.16f
 internal const val THREAD_AVATAR_PLACEHOLDER_DARK_ALPHA: Float = 0.22f
 private const val THREAD_AVATAR_INITIAL_FONT_RATIO: Float = 0.55f
@@ -209,12 +212,13 @@ fun ThreadListRow(
     referenceDate: LocalDate? = null,
     availableWidth: Dp = Dp.Unspecified,
     previewDigest: ThreadPreviewDigest? = null,
+    firstPostTime: String? = previewDigest?.firstPostTime,
 ) {
     if (availableWidth != Dp.Unspecified) {
-        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest)
+        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest, firstPostTime)
     } else {
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest)
+            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, referenceDate, previewDigest, firstPostTime)
         }
     }
 }
@@ -233,6 +237,7 @@ private fun ThreadListRowContent(
     isPrefetched: Boolean,
     referenceDate: LocalDate?,
     previewDigest: ThreadPreviewDigest?,
+    firstPostTime: String?,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -241,14 +246,18 @@ private fun ThreadListRowContent(
     val showAvatars = themeState.showAvatars
     val isUltraNarrow = availableWidth < THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD
     val useAvatarLayout = showAvatars && themeState.threadListLayout == HiThreadListLayout.AVATAR && availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH
-    val showInlineAvatar = showAvatars && !isUltraNarrow && !useAvatarLayout
+    val isAuthorTop = themeState.threadListOrder == HiThreadListOrder.AUTHOR_TOP
+    val largeAvatarColumn = useAvatarLayout && !isAuthorTop
+    val inlineAvatarSize = when {
+        !showAvatars || isUltraNarrow || largeAvatarColumn -> 0.dp
+        !isAuthorTop -> THREAD_ROW_AVATAR_SIZE
+        useAvatarLayout -> 28.dp
+        else -> 20.dp
+    }
     val horizontalPadding = if (isUltraNarrow) 12.dp else 16.dp
-    val effectiveCompactCount = compactLayout || isUltraNarrow
     val interaction = remember { MutableInteractionSource() }
     val longClickLabel = if (onLongClick != null) stringResource(onLongClickLabelRes) else null
-    val prefetchedLabel = stringResource(R.string.forum_badge_prefetched_cd)
     val stickyLabel = stringResource(R.string.forum_badge_sticky)
-    val pollLabel = stringResource(R.string.forum_badge_poll)
     val summary = item.summary
     val rowBg = if (selected) {
         resolveThreadRowSelectedBackground(cs, darkTheme)
@@ -272,9 +281,6 @@ private fun ThreadListRowContent(
     val titleStyle = remember(baseTitleStyle, titleWeight) {
         if (baseTitleStyle.fontWeight == titleWeight) baseTitleStyle else baseTitleStyle.copy(fontWeight = titleWeight)
     }
-    val bodySmall = MaterialTheme.typography.bodySmall
-    val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
-
     val inlineContent = remember(summary.isSticky, stickyLabel, cs.onSurfaceVariant, cs.primary, isNgClassic) {
         if (!summary.isSticky) emptyMap()
         else mapOf(
@@ -290,37 +296,6 @@ private fun ThreadListRowContent(
         }
     }
     val trimmedAuthor = remember(summary.author) { summary.author.trim() }
-    val authorMetaText = remember(summary.isPoll, summary.typeName, trimmedAuthor, pollLabel, isUltraNarrow) {
-        if (isUltraNarrow) {
-            trimmedAuthor
-        } else {
-            buildList(3) {
-                if (trimmedAuthor.isNotEmpty()) add(trimmedAuthor)
-                if (summary.isPoll) add(pollLabel)
-                summary.typeName?.trim()?.takeIf { it.isNotEmpty() && (!summary.isPoll || it != pollLabel) }?.let(::add)
-            }.joinToString(" · ")
-        }
-    }
-    val delta = item.newReplies
-    val countText = remember(summary.replyCountText, summary.viewCountText, effectiveCompactCount, delta, cs, eInkMode) {
-        buildAnnotatedString {
-            append(summary.replyCountText.trim())
-            if (delta > 0) {
-                withStyle(SpanStyle(
-                    color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
-                    fontWeight = if (eInkMode) FontWeight.Bold else FontWeight.SemiBold,
-                )) { append(" +$delta") }
-            }
-            if (!effectiveCompactCount && summary.viewCountText.isNotBlank()) {
-                if (length > 0) append("/")
-                append(summary.viewCountText.trim())
-            }
-        }
-    }
-    val timeText = remember(summary.timeCreate, referenceDate, isUltraNarrow) {
-        if (isUltraNarrow) "" else formatFullThreadDate(summary.timeCreate, referenceDate)
-    }
-
     val rowModifier = modifier
         .fillMaxWidth()
         .background(rowBg)
@@ -333,7 +308,10 @@ private fun ThreadListRowContent(
         )
         .padding(horizontal = horizontalPadding, vertical = 12.dp)
 
-    val textContent: @Composable ColumnScope.() -> Unit = {
+    val avatarColumnGap = 12.dp
+    val contentWidth = availableWidth - horizontalPadding * 2 -
+        (if (largeAvatarColumn) THREAD_ROW_LARGE_AVATAR_SIZE + avatarColumnGap else 0.dp)
+    val titleAndPreview: @Composable () -> Unit = {
         Text(
             text = titleAnnotated,
             inlineContent = inlineContent,
@@ -341,177 +319,31 @@ private fun ThreadListRowContent(
             color = titleColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = if (isAuthorTop) Modifier.fillMaxWidth() else Modifier,
         )
-        if (previewDigest != null && !isBlockedAuthor) {
-            ThreadListDigestPreview(previewDigest)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (showInlineAvatar && trimmedAuthor.isNotEmpty()) {
-                    Box(Modifier.alpha(blockedContentAlpha)) {
-                        ThreadAuthorAvatar(summary.avatarUrl, trimmedAuthor, THREAD_ROW_AVATAR_SIZE, rowBg)
-                    }
-                }
-                if (isBlockedAuthor) {
-                    ThreadBlacklistBadge()
-                }
-                if (isNgClassic && trimmedAuthor.isNotEmpty()) {
-                    val authorPrimaryColor = if (item.isVisited) cs.primary.copy(alpha = 0.72f) else cs.primary
-                    val ngAuthorAnnotated = remember(authorMetaText, trimmedAuthor, authorPrimaryColor, cs.onSurfaceVariant) {
-                        buildAnnotatedString {
-                            withStyle(SpanStyle(color = authorPrimaryColor, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
-                            val suffix = authorMetaText.removePrefix(trimmedAuthor)
-                            if (suffix.isNotEmpty()) {
-                                withStyle(SpanStyle(color = cs.onSurfaceVariant)) { append(suffix) }
-                            }
-                        }
-                    }
-                    Text(ngAuthorAnnotated, style = bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
-                } else {
-                    Text(authorMetaText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
-                }
-            }
-            if (countText.isNotEmpty() || timeText.isNotEmpty()) {
-                val reservedLeftPx = if (authorMetaText.isEmpty()) 0 else with(LocalDensity.current) {
-                    val avatarAndGap = if (showInlineAvatar && trimmedAuthor.isNotEmpty()) THREAD_ROW_AVATAR_SIZE + 6.dp else 0.dp
-                    (avatarAndGap + 8.dp + (bodySmall.fontSize * 3.5f).toDp().coerceAtLeast(48.dp)).roundToPx()
-                }
-                Row(
-                    modifier = Modifier.alpha(blockedContentAlpha).layout { measurable, constraints ->
-                        val maxW = if (constraints.hasBoundedWidth && reservedLeftPx > 0) (constraints.maxWidth - reservedLeftPx).coerceAtLeast(0) else constraints.maxWidth
-                        val placeable = measurable.measure(constraints.copy(maxWidth = maxW))
-                        layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isPrefetched && !isUltraNarrow) {
-                        Icon(
-                            imageVector = PrefetchedBoltVectorIcon,
-                            contentDescription = prefetchedLabel,
-                            modifier = Modifier.size(11.dp),
-                            tint = if (eInkMode) HiEInkTokens.InkSecondary else cs.primary.copy(alpha = 0.65f),
-                        )
-                    }
-                    if (countText.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(ForumVectorIcons.ChatBubble, contentDescription = null, modifier = Modifier.size(14.dp), tint = cs.onSurfaceVariant)
-                            Text(countText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    if (timeText.isNotEmpty()) Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                }
-            }
-        }
+        if (previewDigest != null && !isBlockedAuthor) ThreadListDigestPreview(previewDigest)
     }
-
-    val isAuthorTop = themeState.threadListOrder == HiThreadListOrder.AUTHOR_TOP
-    if (isAuthorTop) {
-        val topAvatarSize = when {
-            !showAvatars || isUltraNarrow -> 0.dp
-            useAvatarLayout -> 28.dp
-            else -> 20.dp
-        }
-        val authorRowStyle = MaterialTheme.typography.bodyMedium
-        val authorAccentColor = when {
-            eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
-            item.isVisited -> cs.primary.copy(alpha = if (darkTheme) 0.70f else 0.72f)
-            else -> cs.primary
-        }
-        Column(
-            modifier = rowModifier,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (topAvatarSize > 0.dp && trimmedAuthor.isNotEmpty()) {
-                        Box(Modifier.alpha(blockedContentAlpha)) {
-                            ThreadAuthorAvatar(summary.avatarUrl, trimmedAuthor, topAvatarSize, rowBg)
-                        }
-                    }
-                    if (isBlockedAuthor) {
-                        ThreadBlacklistBadge()
-                    }
-                    if (trimmedAuthor.isNotEmpty()) {
-                        val authorAnnotated = remember(authorMetaText, trimmedAuthor, authorAccentColor, cs.onSurfaceVariant) {
-                            buildAnnotatedString {
-                                withStyle(SpanStyle(color = authorAccentColor, fontWeight = FontWeight.Medium)) { append(trimmedAuthor) }
-                                val suffix = authorMetaText.removePrefix(trimmedAuthor)
-                                if (suffix.isNotEmpty()) {
-                                    withStyle(SpanStyle(color = cs.onSurfaceVariant)) { append(suffix) }
-                                }
-                            }
-                        }
-                        Text(authorAnnotated, style = authorRowStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
-                    } else if (authorMetaText.isNotEmpty()) {
-                        Text(authorMetaText, style = authorRowStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(blockedContentAlpha))
-                    }
-                }
-                if (isPrefetched || summary.withPic || countText.isNotEmpty() || timeText.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.alpha(blockedContentAlpha),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (isPrefetched && !isUltraNarrow) {
-                            Icon(
-                                imageVector = PrefetchedBoltVectorIcon,
-                                contentDescription = prefetchedLabel,
-                                modifier = Modifier.size(11.dp),
-                                tint = if (eInkMode) HiEInkTokens.InkSecondary else cs.primary.copy(alpha = 0.65f),
-                            )
-                        }
-                        if (summary.withPic && !isUltraNarrow) {
-                            Icon(
-                                imageVector = ThreadPicVectorIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = cs.primary,
-                            )
-                        }
-                        if (countText.isNotEmpty()) {
-                            Text(countText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (timeText.isNotEmpty()) {
-                            Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-            // NG 经典排布：帖子标题顶格左对齐（与头像左边缘对齐，完整占用整行宽度）
-            Text(
-                text = titleAnnotated,
-                inlineContent = inlineContent,
-                style = titleStyle,
-                color = titleColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (previewDigest != null && !isBlockedAuthor) {
-                ThreadListDigestPreview(previewDigest)
-            }
-        }
-    } else if (useAvatarLayout) {
+    val textContent: @Composable ColumnScope.() -> Unit = {
+        if (!isAuthorTop) titleAndPreview()
+        ThreadRowMetadata(
+            item = item,
+            author = trimmedAuthor,
+            rowBg = rowBg,
+            contentWidth = contentWidth,
+            avatarSize = inlineAvatarSize,
+            compactLayout = compactLayout,
+            isUltraNarrow = isUltraNarrow,
+            isPrefetched = isPrefetched,
+            referenceDate = referenceDate,
+            firstPostTime = firstPostTime,
+            contentAlpha = blockedContentAlpha,
+        )
+        if (isAuthorTop) titleAndPreview()
+    }
+    if (largeAvatarColumn) {
         Row(
             modifier = rowModifier,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(avatarColumnGap),
             verticalAlignment = Alignment.Top,
         ) {
             Box(Modifier.padding(top = resolveLargeAvatarTopOffset(with(LocalDensity.current) { titleStyle.lineHeight.toDp() })).alpha(blockedContentAlpha)) {
@@ -526,9 +358,161 @@ private fun ThreadListRowContent(
     } else {
         Column(
             modifier = rowModifier,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isAuthorTop) 8.dp else 6.dp),
             content = textContent,
         )
+    }
+}
+
+@Composable
+private fun ThreadRowMetadata(
+    item: ThreadListItem,
+    author: String,
+    rowBg: Color,
+    contentWidth: Dp,
+    avatarSize: Dp,
+    compactLayout: Boolean,
+    isUltraNarrow: Boolean,
+    isPrefetched: Boolean,
+    referenceDate: LocalDate?,
+    firstPostTime: String?,
+    contentAlpha: Float,
+) {
+    val cs = MaterialTheme.colorScheme
+    val theme = HiTheme.state
+    val eInkMode = theme.eInkMode
+    val isAuthorTop = theme.threadListOrder == HiThreadListOrder.AUTHOR_TOP
+    val summary = item.summary
+    val authorStyle = if (isAuthorTop) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
+    val bodySmall = MaterialTheme.typography.bodySmall
+    val numericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
+    val authorGap = if (isAuthorTop) 8.dp else 6.dp
+    val metaGap = if (isAuthorTop) 6.dp else 8.dp
+    val showAvatar = avatarSize > 0.dp && author.isNotEmpty()
+    val pollLabel = stringResource(R.string.forum_badge_poll)
+    val authorMetaText = remember(summary.isPoll, summary.typeName, author, pollLabel, isUltraNarrow) {
+        if (isUltraNarrow) {
+            author
+        } else {
+            buildList(3) {
+                if (author.isNotEmpty()) add(author)
+                if (summary.isPoll) add(pollLabel)
+                summary.typeName?.trim()?.takeIf { it.isNotEmpty() && (!summary.isPoll || it != pollLabel) }?.let(::add)
+            }.joinToString(" · ")
+        }
+    }
+    val accentAuthor = isAuthorTop || theme.isNgClassic
+    val authorColor = when {
+        eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
+        item.isVisited || !accentAuthor -> cs.onSurfaceVariant
+        else -> cs.primary
+    }
+    val authorText = remember(authorMetaText, author, authorColor, accentAuthor) {
+        buildAnnotatedString {
+            append(authorMetaText)
+            if (author.isNotEmpty()) {
+                val weight = if (accentAuthor) FontWeight.Medium else null
+                addStyle(SpanStyle(color = authorColor, fontWeight = weight), 0, author.length)
+            }
+        }
+    }
+    val delta = item.newReplies
+    val replies = remember(summary.replyCountText, delta, cs.primary, rowBg, eInkMode) {
+        buildAnnotatedString {
+            append(summary.replyCountText.trim())
+            if (delta > 0) {
+                withStyle(SpanStyle(
+                    color = if (eInkMode) HiEInkTokens.InkBlack else TextColorContrastAdjuster.adjustForBackground(cs.primary, rowBg),
+                    fontWeight = if (eInkMode) FontWeight.Bold else FontWeight.SemiBold,
+                )) { append(" +$delta") }
+            }
+        }
+    }
+    val fullCount = remember(replies, summary.viewCountText, compactLayout, isUltraNarrow) {
+        val views = summary.viewCountText.trim()
+        when {
+            compactLayout || isUltraNarrow || views.isEmpty() -> replies
+            replies.isEmpty() -> AnnotatedString(views)
+            else -> replies + AnnotatedString("/$views")
+        }
+    }
+    val timeText = remember(summary, firstPostTime, referenceDate) {
+        AnnotatedString(summary.creationTime(firstPostTime, referenceDate))
+    }
+
+    // 先扣除左侧固定项和最小可读作者宽度，再按当前字体实测数字。空间不足依次收起装饰、查看数，时间可独占下一行。
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer(cacheSize = 4)
+    fun textWidth(text: AnnotatedString, style: TextStyle = numericStyle): Dp = with(density) {
+        if (text.isEmpty()) 0.dp else measurer.measure(text, style, maxLines = 1).size.width.toDp()
+    }
+    val authorMin = if (authorMetaText.isEmpty()) 0.dp else with(density) {
+        (authorStyle.fontSize.toDp() * 4).coerceAtLeast(48.dp)
+    }
+    val badgeWidth = if (item.isAuthorBlocked) {
+        val label = AnnotatedString(stringResource(R.string.common_blacklist_badge))
+        val style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+        textWidth(label, style) + 12.dp + authorGap
+    } else 0.dp
+    val leftWidth = authorMin + badgeWidth + (if (showAvatar) avatarSize + authorGap else 0.dp)
+    // 行内控件各自按像素取整，为间距和两段数字的舍入预留余量。
+    val rightWidth = (contentWidth - leftWidth - 8.dp).coerceAtLeast(0.dp)
+    val timeGap = if (fullCount.isNotEmpty() && timeText.isNotEmpty()) metaGap else 0.dp
+    val timeWidth = textWidth(timeText) + timeGap
+    val fullCountWidth = textWidth(fullCount)
+    val numericWidth = (rightWidth - 2.dp).coerceAtLeast(0.dp)
+    val spareWidth = numericWidth - fullCountWidth - timeWidth
+    val foldViews = spareWidth < 0.dp && replies.isNotEmpty() && fullCount != replies
+    val count = if (foldViews) replies else fullCount
+    val countWidth = if (foldViews) textWidth(replies) else fullCountWidth
+    val countBelow = countWidth > numericWidth
+    val timeBelow = timeText.isNotEmpty() && countWidth + timeWidth > numericWidth
+    val bubbleWidth = if (replies.isNotEmpty()) ReplyIconSize + ReplyIconGap else 0.dp
+    val showBubble = !isUltraNarrow && !(isAuthorTop && compactLayout) && replies.isNotEmpty() && spareWidth >= bubbleWidth
+    val extraWidth = (if (isPrefetched) PrefetchedIconSize + metaGap else 0.dp) +
+        (if (summary.withPic) PictureIconSize + metaGap else 0.dp)
+    val showExtras = !isUltraNarrow && !compactLayout && spareWidth >= bubbleWidth + extraWidth
+    val iconTint = if (eInkMode) HiEInkTokens.InkSecondary else cs.onSurfaceVariant.copy(alpha = 0.80f)
+
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(authorGap), verticalAlignment = Alignment.CenterVertically) {
+                if (showAvatar) {
+                    Box(Modifier.alpha(contentAlpha)) { ThreadAuthorAvatar(summary.avatarUrl, author, avatarSize, rowBg) }
+                }
+                if (item.isAuthorBlocked) ThreadBlacklistBadge()
+                if (authorText.isNotEmpty()) {
+                    Text(authorText, style = authorStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(contentAlpha))
+                }
+            }
+            Row(
+                modifier = Modifier.widthIn(max = rightWidth).alpha(contentAlpha),
+                horizontalArrangement = Arrangement.spacedBy(metaGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showExtras && isPrefetched) {
+                    Icon(
+                        PrefetchedBoltVectorIcon, contentDescription = stringResource(R.string.forum_badge_prefetched_cd),
+                        modifier = Modifier.size(PrefetchedIconSize),
+                        tint = if (eInkMode) HiEInkTokens.InkSecondary else cs.primary.copy(alpha = 0.65f),
+                    )
+                }
+                if (showExtras && summary.withPic) {
+                    Icon(ThreadPicVectorIcon, contentDescription = null, modifier = Modifier.size(PictureIconSize), tint = iconTint)
+                }
+                if (count.isNotEmpty() && !countBelow) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(ReplyIconGap), verticalAlignment = Alignment.CenterVertically) {
+                        if (showBubble) {
+                            Icon(ForumVectorIcons.ChatBubble, contentDescription = null, modifier = Modifier.size(ReplyIconSize), tint = iconTint)
+                        }
+                        Text(count, style = numericStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+                if (timeText.isNotEmpty() && !timeBelow) Text(timeText, style = numericStyle, color = cs.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        if (countBelow) Text(count, style = numericStyle, color = cs.onSurfaceVariant, modifier = Modifier.alpha(contentAlpha))
+        if (timeBelow) Text(timeText, style = numericStyle, color = cs.onSurfaceVariant, modifier = Modifier.alpha(contentAlpha))
     }
 }
 

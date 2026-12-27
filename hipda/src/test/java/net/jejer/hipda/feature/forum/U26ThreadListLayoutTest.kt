@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,7 +26,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -149,7 +147,7 @@ import net.jejer.hipda.ui.designsystem.state.HiLoadState
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -885,7 +883,7 @@ class U26ThreadListLayoutTest {
     @Test
     fun acceptance5_narrowWidthRules_forumAndSearch_and160dp30spStress() {
         val forumItem = ThreadListItem(
-            ThreadSummary("n1", "窄宽度阶梯测试帖子标题验证截断与防重叠", null, "数码", false, false, true, "超长作者用户名测试", "1", null, "2025-12-31", "2025-12-31", "超长作者用户名测试", "999", "12345", false, 5),
+            ThreadSummary("n1", "窄宽度阶梯测试帖子标题验证截断与防重叠", null, "数码", false, false, true, "超长作者用户名测试", "1", null, "2025-12-31 09:05", "2025-12-31 15:10", "超长作者用户名测试", "999", "12345", false, 5),
             isVisited = false,
         )
         val searchItem = SearchItem("sn1", null, "搜索窄宽度阶梯测试标题验证防重叠", null, "超长作者用户名测试", "1", null, "2025-12-31 18:00", "Discovery")
@@ -907,21 +905,21 @@ class U26ThreadListLayoutTest {
             // 240dp：仍有 36dp 头像
             waitForIdle()
             assertEquals("论坛 240dp 仍有 36dp 头像", 36f, findAvatarsIn("forum_narrow", "超").single().width / d, 0.5f)
-            onNodeWithText("2025-12-31", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed()
 
             // 239dp：无 36dp 头像，退回 18dp 行内头像
             widthDp = 239.dp
             waitForIdle()
             assertEquals("论坛 239dp 退回 18dp 行内头像", 18f, findAvatarsIn("forum_narrow", "超").single().width / d, 0.5f)
-            onNodeWithText("2025-12-31", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed()
 
             // 220dp：仍有 18dp 头像与时间
             widthDp = 220.dp
             waitForIdle()
             assertEquals("论坛 220dp 仍有 18dp 头像", 18f, findAvatarsIn("forum_narrow", "超").single().width / d, 0.5f)
-            onNodeWithText("2025-12-31", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed()
 
-            // 219dp & 160dp：无任何头像、12dp 内边距、无时间与分类/投票、作者与回复数可见
+            // 219dp & 160dp：无任何头像、12dp 内边距、隐藏分类/投票，保留作者、回复数和完整发帖时间
             listOf(219.dp, 160.dp).forEach { w ->
                 widthDp = w
                 waitForIdle()
@@ -929,7 +927,8 @@ class U26ThreadListLayoutTest {
                 val hostBounds = onNodeWithTag("forum_narrow").fetchSemanticsNode().boundsInRoot
                 val titleBounds = onNodeWithText("窄宽度阶梯测试", substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
                 assertEquals("论坛 ${w.value.toInt()}dp 左内边距须为 12dp", 12f, (titleBounds.left - hostBounds.left) / d, 0.5f)
-                onNodeWithText("2025-12-31", useUnmergedTree = true).assertDoesNotExist()
+                val time = onNodeWithText("2025-12-31 09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+                assertFalse("论坛 ${w.value.toInt()}dp 发帖时间不得截断 " + textLayoutOf(time), textLayoutOf(time).hasVisualOverflow)
                 onNodeWithText("数码", substring = true, useUnmergedTree = true).assertDoesNotExist()
                 onNodeWithText("投票", substring = true, useUnmergedTree = true).assertDoesNotExist()
                 onNodeWithText("12345", substring = true, useUnmergedTree = true).assertDoesNotExist()

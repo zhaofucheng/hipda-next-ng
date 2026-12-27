@@ -54,7 +54,7 @@ object SearchParser {
                 val author = authorLink.text()
                 val authorUid = DiscuzUrlHelper.extractQueryParam(authorLink.attr("href"), "uid")
                 val avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorUid, avatarBaseUrl)
-                val time = tbody.firstMatch("tr td.author em")?.text()
+                val time = tbody.firstMatch("tr td.author em")?.let(DiscuzCommonParser::authorTime)
                 val forumCell = tbody.firstMatch("tr td.forum")
                 val forumName = forumCell?.text()
                 val fid = forumCell?.firstMatch("a")?.attr("href")

@@ -348,7 +348,7 @@ class HiThemeTokensTest {
     @Config(sdk = [30])
     fun hiTheme_wallpaperFallbackUsesBrandColorPreAndroid12() {
         var wallpaperScheme: ColorScheme? = null
-        val expectedBrand = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false)
+        val expectedBrand = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false, lightBackground = HiLightBackground.NG_CLASSIC)
 
         composeRule.setContent {
             HiTheme(
@@ -592,15 +592,20 @@ class HiThemeTokensTest {
         HiLightBackground.entries.forEach { bg ->
             val wLight = requireNotNull(wallpaperLight[bg])
             val pLight = requireNotNull(presetLight[bg])
-            // 浅色双路径均精确应用一次 toLightBackground 映射；STANDARD/PURE_WHITE 保持 primary 原样，护眼档保持 L* 并做限幅调和
+            // 壁纸只映射表面色和护眼档，预设在经典浅色下另有种子色校准。
             assertColorSchemeEquals("Wallpaper light path $bg", baseWallpaperLight.toLightBackground(bg), wLight)
             if (bg == HiLightBackground.STANDARD || bg == HiLightBackground.PURE_WHITE) {
                 assertEquals("Wallpaper light primary $bg", baseWallpaperLight.primary, wLight.primary)
             } else {
                 assertEquals("Wallpaper light primary L* $bg", baseWallpaperLight.primary.cieLightness(), wLight.primary.cieLightness(), 1.0f)
             }
-            assertColorSchemeEquals("Preset light path $bg", basePresetLight.toLightBackground(bg), pLight)
-            if (bg == HiLightBackground.STANDARD || bg == HiLightBackground.PURE_WHITE) {
+            val expectedPreset = if (bg == HiLightBackground.NG_CLASSIC) {
+                hiColorSchemeFromSeed(HiColorPresets.Red.color, darkTheme = false, lightBackground = bg)
+            } else basePresetLight.toLightBackground(bg)
+            assertColorSchemeEquals("Preset light path $bg", expectedPreset, pLight)
+            if (bg == HiLightBackground.NG_CLASSIC) {
+                assertEquals(HiColorPresets.Red.color, pLight.primary)
+            } else if (bg == HiLightBackground.STANDARD || bg == HiLightBackground.PURE_WHITE) {
                 assertEquals("Preset light primary $bg", basePresetLight.primary, pLight.primary)
             } else {
                 assertEquals("Preset light primary L* $bg", basePresetLight.primary.cieLightness(), pLight.primary.cieLightness(), 1.0f)

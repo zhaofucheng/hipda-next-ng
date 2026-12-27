@@ -126,7 +126,7 @@ object ThreadListParser {
         val authorId = DiscuzUrlHelper.extractQueryParam(userLink, "uid").orEmpty()
         val avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorId, avatarBaseUrl)
 
-        val timeCreate = authorTd.selectFirst(rules.emphasis)?.text() ?: return null
+        val timeCreate = authorTd.selectFirst(rules.emphasis)?.let(DiscuzCommonParser::authorTime) ?: return null
         val timeUpdate = tbody.selectFirst(rules.lastPostTime)?.text()
 
         val numsTd = tbody.selectFirst(rules.counts) ?: return null

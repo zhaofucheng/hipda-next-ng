@@ -37,7 +37,7 @@ object SimpleListParser {
 
                 val lastpost = row.firstMatch("td.lastpost") ?: continue
                 val title = DiscuzTextDecoder.decodeDoubleEscapedEntities(link.text())
-                val time = lastpost.text()
+                val time = lastpost.firstMatch("em")?.text()?.takeIf(String::isNotBlank) ?: lastpost.text()
                 val forumName = row.firstMatch("td.forum")?.text()
 
                 add(

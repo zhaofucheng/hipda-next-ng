@@ -46,10 +46,6 @@ internal val FORUM_TAB_ROW_HEIGHT: Dp = HI_HIGHLIGHTER_TAB_ROW_HEIGHT
 @Immutable
 internal data class ForumTabEntry(val source: ForumListSource, val label: String)
 
-/** 版块标签荧光笔渐变色：复用设计系统 [net.jejer.hipda.ui.designsystem.resolveTabHighlighterColors]。 */
-fun resolveTabHighlighterColors(colorScheme: ColorScheme, darkTheme: Boolean): List<Color> =
-    net.jejer.hipda.ui.designsystem.resolveTabHighlighterColors(colorScheme, darkTheme)
-
 /** 自适应吸顶版块标签行：首位固定「今日新帖」+ 关注版块全名 + 右侧固定「管理版块」48dp 钮，放得下等分、放不下横滑，荧光笔选中高光。 */
 @Composable
 fun BalancedForumTabRow(

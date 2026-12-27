@@ -7,14 +7,12 @@ import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -157,7 +155,7 @@ class FontSize30SpLayoutTest {
         val rowBounds = onNodeWithTag("thread_row").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val titleNode = onNodeWithText("【置顶长标题测试】", substring = true, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val titleLayout = getTextLayoutResult(titleNode)
-        assertEquals("列表标题字号应为 30sp", 30.sp, titleLayout.layoutInput.style.fontSize)
+        assertEquals("最高档应按当前标题上限显示", net.jejer.hipda.data.settings.AppSettings.MAX_TITLE_FONT_SIZE_SP.sp, titleLayout.layoutInput.style.fontSize)
         assertEquals("超长标题应最多 2 行省略", 2, titleLayout.lineCount)
         assertTrue("第 2 行应正常省略", titleLayout.isLineEllipsized(1))
         assertRenderedLinesUnclipped("列表标题", titleNode, titleLayout)

@@ -1,19 +1,37 @@
 package net.jejer.hipda.feature.forum
 
 import java.time.LocalDate
+import net.jejer.hipda.parser.threadlist.ThreadSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ThreadTimeFormatterTest {
     @Test
     fun fullCreationDate_keepsYearPadsFieldsAndPreservesUnknownValues() {
-        assertEquals("2026-03-05", formatFullThreadDate("2026-3-5 07:06"))
+        assertEquals("2026-03-05 07:06", formatFullThreadDate("2026-3-5 07:06"))
         assertEquals("2024-02-29", formatFullThreadDate(" 2024-2-29 "))
         assertEquals("2025-2-29", formatFullThreadDate("2025-2-29"))
         assertEquals("昨天", formatFullThreadDate("昨天"))
-        assertEquals("2025-12-31", formatFullThreadDate("昨天 18:00", LocalDate.of(2026, 1, 1)))
+        assertEquals("2025-12-31 18:00", formatFullThreadDate("昨天 18:00", LocalDate.of(2026, 1, 1)))
+        assertEquals("2026-11-28 08:05", formatFullThreadDate("今天 8:05:32", refDate))
+        assertEquals("2026-1-1 27:00", formatFullThreadDate("2026-1-1 27:00"))
+        assertEquals("前天 25:10", formatFullThreadDate("前天 25:10", refDate))
     }
 
+    @Test
+    fun creationTime_usesFirstPostWithoutConfusingLastReplyWithPublication() {
+        val thread = ThreadSummary("1", "帖子", null, null, false, false, false, "作者", "7", null,
+            "2026-3-5", "2026-3-5 19:30", "作者", "2", "8", false, 1)
+        assertEquals("2026-03-05 07:06", thread.creationTime("2026-3-5 7:06:20", refDate))
+        assertEquals("2026-03-05", thread.creationTime(null, refDate))
+        assertEquals("2026-03-05", thread.creationTime("2026-03-04 22:30", refDate))
+        assertEquals("2026-03-05", thread.creationTime("2026-03-05 25:00", refDate))
+        assertEquals("2026-03-05 00:00", thread.creationTime("2026-03-05 0:00", refDate))
+        val single = thread.copy(replyCountText = "0")
+        assertEquals("2026-03-05 19:30", single.creationTime(null, refDate))
+        assertEquals("2026-03-05", single.copy(lastPostAuthor = "他人").creationTime(null, refDate))
+        assertEquals("2026-03-05 10:20", single.copy(timeCreate = "2026-3-5 10:20").creationTime("2026-3-5 07:00", refDate))
+    }
 
     private val refDate = LocalDate.of(2026, 11, 28)
 

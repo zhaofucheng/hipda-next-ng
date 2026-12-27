@@ -543,13 +543,15 @@ private fun MineThreadRowContent(
                         }
                         val rightColWidth = availableWidth - horizontalPadding - (if (hasDismiss) 56.dp else horizontalPadding) - (if (useAvatarLayout) THREAD_ROW_LARGE_AVATAR_SIZE + 12.dp else 0.dp)
                         val maxTimeWidth = if (reservedLeftDp > 0.dp) (rightColWidth - reservedLeftDp).coerceAtLeast(0.dp) else Dp.Unspecified
+                        // 单独的右侧信息（如“我的主题”的完整时间）在窄分栏内允许换行。
+                        val wrapTrailing = time == null && trailingStats != null
                         Text(
                             rightMetaText,
                             modifier = if (maxTimeWidth != Dp.Unspecified) Modifier.widthIn(max = maxTimeWidth) else Modifier,
                             style = metaNumericStyle,
                             color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = if (wrapTrailing) 2 else 1,
+                            softWrap = wrapTrailing,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

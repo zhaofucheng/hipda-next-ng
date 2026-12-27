@@ -11,6 +11,19 @@ import org.junit.jupiter.api.Test
 class ThreadListParserTest {
 
     @Test
+    fun authorTime_readsPreciseTitleButDoesNotSubstituteLastReply() {
+        val doc = SampleFixtures.parseSampleDocument(SAMPLE_FORUM2_P1_DATELINE)
+        val em = requireNotNull(doc.selectFirst("#normalthread_3478053 td.author em"))
+        em.html("""<span title="2026-11-25 09:04:30">今天</span>""")
+        fun created() = ThreadListParser.parse(doc).threads.single { it.tid == "3478053" }.timeCreate
+        assertEquals("2026-11-25 09:04:30", created())
+        em.text("2026-11-25").attr("title", "查看资料")
+        assertEquals("2026-11-25", created())
+        em.attr("title", "2026-11-25 11:31")
+        assertEquals("2026-11-25 11:31", created())
+    }
+
+    @Test
     fun parse_realSamplesParseAllThreadsEmojisPaginationAndDoNotMutateDom() {
         // 1. forum_2_p1_lastpost.html：第 1 页、含双重转义 Emoji 🍎、彩色标题、附图、多页 threadpages、folder_new/lock
         val p1Doc = SampleFixtures.parseSampleDocument(SAMPLE_FORUM2_P1_LASTPOST)
