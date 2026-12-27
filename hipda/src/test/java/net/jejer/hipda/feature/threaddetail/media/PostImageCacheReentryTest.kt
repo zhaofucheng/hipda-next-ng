@@ -35,6 +35,7 @@ import net.jejer.hipda.feature.common.LocalHiImageLoader
 import net.jejer.hipda.feature.common.imageViewerBoundsKey
 import net.jejer.hipda.feature.imageviewer.ImageViewerSources
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerSources
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.feature.imageviewer.createPngBytes
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.ui.designsystem.HiColorPresets
@@ -61,6 +62,8 @@ class PostImageCacheReentryTest {
     private val full = "https://img.example.invalid/full.jpg"
     private val thumb = "https://img.example.invalid/thumb.jpg"
     private val visible = mutableStateOf(true)
+    private val viewerOpen = mutableStateOf(false)
+    private val requests = ThreadImageRequests()
     private val sources = ImageViewerSources()
     private val image = hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Image)
     private val cacheCheck = CompletableDeferred<Unit>()
@@ -111,6 +114,18 @@ class PostImageCacheReentryTest {
     }
 
     @Test
+    fun progressive_diskHitDoesNotQueueBehindFourSlowNetworkUpgrades() {
+        repeat(4) { check(requests.hdSlots.tryAcquire()) }
+        cache[MemoryCache.Key(full)] = MemoryCache.Value(createSyntheticBitmap(160, 120).asImage())
+        moveOriginalToDisk()
+        cacheCheck.complete(Unit)
+        val loader = show(PostImageQuality.HIGH_PROGRESSIVE, fullWidth = 960, thumbUrl = thumb)
+        compose.waitUntil(4_000) { loader.requestCount > 0 }
+        assertOriginalDisplayed()
+        assertEquals(CachePolicy.DISABLED, loader.requests.single().networkCachePolicy)
+    }
+
+    @Test
     fun progressive_diskOriginalBeatsMemoryThumbnailEvenWhileDecodeIsPending() {
         val loader = show(PostImageQuality.HIGH_PROGRESSIVE, fullWidth = 960, thumbUrl = thumb)
         compose.waitUntil(4_000) { full in loader.requestedUrls }
@@ -155,6 +170,20 @@ class PostImageCacheReentryTest {
     }
 
     @Test
+    fun clickToLoad_returnFromViewerRestoresNewlyCachedOriginalWithoutReopeningThread() {
+        cache[MemoryCache.Key(thumb)] = MemoryCache.Value(createSyntheticBitmap(120, 90).asImage())
+        val loader = show(PostImageQuality.CLICK_TO_LOAD, fullWidth = 960, thumbUrl = thumb)
+        compose.waitUntil(4_000) { compose.onAllNodesWithText("缩略图").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { viewerOpen.value = true }
+        compose.runOnIdle {
+            cache[MemoryCache.Key(full)] = MemoryCache.Value(createSyntheticBitmap(960, 720).asImage())
+            viewerOpen.value = false
+        }
+        assertOriginalDisplayed()
+        assertEquals(0, loader.requestCount)
+    }
+
+    @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun realLoader_manualLoadThenDiskReentryAndProgressiveReentry_makeNoExtraGets() {
         MockWebServer().use { server ->
@@ -181,7 +210,8 @@ class PostImageCacheReentryTest {
                     compose.onNodeWithText("缩略图", substring = true).assertDoesNotExist()
                 }
                 awaitOriginal()
-                assertEquals(2, server.requestCount)
+                assertEquals(1, server.requestCount)
+                assertEquals("/photo.png?aid=7", server.takeRequest().target)
                 loader.memoryCache!!.clear()
                 reenter()
                 awaitOriginal()
@@ -190,7 +220,7 @@ class PostImageCacheReentryTest {
                 compose.runOnIdle { visible.value = false; quality.value = PostImageQuality.HIGH_PROGRESSIVE }
                 reenter()
                 awaitOriginal()
-                assertEquals(2, server.requestCount)
+                assertEquals(1, server.requestCount)
             } finally {
                 loader.shutdown()
             }
@@ -237,6 +267,8 @@ class PostImageCacheReentryTest {
                 LocalHiImageLoader provides loader,
                 LocalPostImageQuality provides quality(),
                 LocalImageViewerSources provides sources,
+                LocalImageViewerVisible provides viewerOpen.value,
+                LocalThreadImageRequests provides requests,
                 LocalFloorImageIndex provides 0,
             ) {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {

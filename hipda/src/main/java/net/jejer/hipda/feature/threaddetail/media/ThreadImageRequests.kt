@@ -69,6 +69,8 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
     }
 
     val hdSlots = Semaphore(4)
+    // 命中磁盘的图无需排在慢网下载后面。仍限制长楼层同时解码的数量。
+    val diskSlots = Semaphore(4)
     private val active = mutableMapOf<Key, Active>()
     private val pending = mutableMapOf<String, Disposable>()
     private var prefetchWidthPx = 0
@@ -122,7 +124,7 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
         }
         for (url in urls) {
             if (pending.size >= MAX_PREFETCH_IMAGES) break
-            if (Key(url, widthPx, cacheOnly = false) !in active) pending.getOrPut(url) { enqueue(url) }
+            if (url !in visibleUrls && Key(url, widthPx, cacheOnly = false) !in active) pending.getOrPut(url) { enqueue(url) }
         }
     }
 
@@ -142,6 +144,8 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
         pending.values.forEach { it.dispose() }
         pending.clear()
     }
+
+    fun isPrefetching(url: String): Boolean = url in pending
 }
 
 internal val LocalThreadImageRequests = staticCompositionLocalOf<ThreadImageRequests?> { null }
@@ -149,7 +153,7 @@ internal val LocalThreadImageRequests = staticCompositionLocalOf<ThreadImageRequ
 internal suspend fun prefetchImageUrls(
     floorIds: List<String>,
     imagesByFloor: Map<String, List<ThreadGalleryItem>>,
-    allowFull: Boolean,
+    allowFull: (String) -> Boolean,
     skipThumbnail: suspend (String) -> Boolean = { false },
     cached: (String) -> Boolean = { false },
 ): Set<String> = buildSet {
@@ -157,13 +161,20 @@ internal suspend fun prefetchImageUrls(
     var candidates = 0
     for (id in floorIds) {
         for (item in imagesByFloor[id].orEmpty()) {
-            val url = sanitizeImageUrl(item.thumbnailUrl) ?: if (allowFull) sanitizeImageUrl(item.url) else null
+            val url = sanitizeImageUrl(item.thumbnailUrl) ?: if (allowFull(item.url)) sanitizeImageUrl(item.url) else null
             if (url == null || url in this || cached(url)) continue
             if (url == item.url || !skipThumbnail(item.url)) add(url)
             if (++candidates == MAX_PREFETCH_IMAGES) return@buildSet
         }
     }
 }
+
+private data class PrefetchWindow(
+    val width: Int,
+    val visible: List<String>,
+    val ahead: List<String>,
+    val scrolling: Boolean,
+)
 
 @Composable
 internal fun rememberThreadImageRequests(
@@ -195,19 +206,20 @@ internal fun rememberThreadImageRequests(
                     val last = visible.lastOrNull()
                     val index = last?.let { indices[it.key.toString().removePrefix("floor:")] }
                     if (last == null || index == null || width <= 0) {
-                        return@snapshotFlow Triple(width, emptyList<String>(), emptyList<String>())
+                        return@snapshotFlow PrefetchWindow(width, emptyList(), emptyList(), false)
                     }
                     // 下一批楼层还没有实测高度。用当前楼层均高估算约 1.5 屏，扣掉末楼尚未滚出的部分。
                     val meanHeight = visible.sumOf { it.size }.coerceAtLeast(1) / visible.size.toFloat()
                     val ahead = layout.viewportSize.height * 1.5f - (last.offset + last.size - layout.viewportEndOffset).coerceAtLeast(0)
                     val count = ceil(ahead / meanHeight).toInt().coerceIn(0, 12)
                     val end = minOf(index + 1 + count, floors.size)
-                    Triple(
+                    PrefetchWindow(
                         width,
                         visible.map { it.key.toString().removePrefix("floor:") },
                         floors.subList(index + 1, end).map { it.postId },
+                        listState.isScrollInProgress,
                     )
-                }.collectLatest { (width, visible, ahead) ->
+                }.collectLatest { (width, visible, ahead, scrolling) ->
                     if (ahead.none { it in imagesByFloor } && visible.none { it in imagesByFloor }) {
                         requests.cancelPrefetch()
                         return@collectLatest
@@ -220,7 +232,9 @@ internal fun rememberThreadImageRequests(
                     val allowFull = quality != PostImageQuality.THUMB_ONLY && !metered
                     val preferFull = allowFull || quality == PostImageQuality.HIGH_PROGRESSIVE
                     val urls = prefetchImageUrls(
-                        ahead, imagesByFloor, allowFull,
+                        ahead, imagesByFloor,
+                        // 滚动时继续预热真缩略图。没有缩略图的附件仅保留已开始的预取。
+                        allowFull = { allowFull && (!scrolling || requests.isPrefetching(it)) },
                         skipThumbnail = { preferFull && loader.hasCachedOriginal(it) },
                         cached = { loader.memoryCache?.get(MemoryCache.Key(it))?.image?.coversPostImage(width) == true },
                     )

@@ -268,8 +268,10 @@ fun PostImageBlock(
 
     // 首次布局可能在协程启动前完成。使用本次组合的测量值，避免零宽和测宽后重复发起请求。
     val widthPx = containerWidthPx
-    LaunchedEffect(displayUrl, fallbackUrl, preferHighRes, loadToken, imageLoader, widthPx, requests, initialMode, imageQuality) {
-        if (displayUrl == null || imageLoader == null || loadToken < 0 || widthPx <= 0) return@LaunchedEffect
+    // 看图页横滑也可能缓存本楼的其他原图。返回时只刷新等待点按的本地读取，不打断在途下载。
+    val pauseRestore = loadToken == 0 && viewerVisible && (loadState as? PostImageLoadState.Loaded)?.thumbnail != false
+    LaunchedEffect(displayUrl, fallbackUrl, preferHighRes, loadToken, imageLoader, widthPx, requests, initialMode, imageQuality, pauseRestore) {
+        if (displayUrl == null || imageLoader == null || loadToken < 0 || widthPx <= 0 || pauseRestore) return@LaunchedEffect
 
         val restoreOnly = loadToken == 0
         val manual = initialMode == ImageLoadMode.ClickToLoad ||
@@ -281,7 +283,11 @@ fun PostImageBlock(
             cacheOnly: Boolean = false,
         ): PostImageLoadState.Loaded? {
             val original = preferHighRes && targetUrl == displayUrl
-            val needsSlot = upgrade || cacheOnly
+            val slots = when {
+                cacheOnly -> requests.diskSlots
+                upgrade -> requests.hdSlots
+                else -> null
+            }
             var deferred = false
             var inFlight = false
             suspend fun fetch(): PostImageLoadState.Loaded? {
@@ -313,7 +319,7 @@ fun PostImageBlock(
                     instant = upgrade || result.dataSource == DataSource.DISK || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
                 )
             }
-            if (manual && !needsSlot) return fetch()
+            if (manual && !cacheOnly) return fetch()
 
             fun canLoad(): Boolean {
                 val position = layoutTracker.position
@@ -327,10 +333,10 @@ fun PostImageBlock(
 
             val readiness = snapshotFlow { canLoad() }
             suspend fun loadWhenReady(): PostImageLoadState.Loaded? {
-                if (!needsSlot) return fetch()
+                if (slots == null) return fetch()
                 while (true) {
                     if (upgrade && deferred) delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
-                    requests.hdSlots.withPermit {
+                    slots.withPermit {
                         if (canLoad()) return fetch()
                     }
                     // 名额可能先于同帧的视口变更通知到达。先归还名额，再等待可启动状态。
@@ -391,7 +397,8 @@ fun PostImageBlock(
             return@LaunchedEffect
         }
 
-        val thumbUrl = fallbackUrl?.takeIf { preferHighRes }
+        // 手动点按已明确请求目标图，直接加载并保留取消入口，避免等缩略图和额外消耗流量。
+        val thumbUrl = fallbackUrl?.takeIf { preferHighRes && (!manual || restoreOnly) }
         val previewUrl = thumbUrl ?: displayUrl
         val preview = if (full == null && !manual) {
             thumbUrl?.let { cached(it) } ?: cached(previewThumbMemoryKey(previewUrl), thumbnail = previewUrl == actualThumb)
@@ -434,7 +441,7 @@ fun PostImageBlock(
                 if (thumb != null) commitLoaded(thumb, thumbUrl)
             }
             // 非计费网络上允许已可见的高清图越过迟迟不返回的缩略图。屏外和滚动仍由 executeLoad 限制。
-            if (!ready.isCompleted && !manual && imageQuality == PostImageQuality.HIGH_PROGRESSIVE &&
+            if (!ready.isCompleted && imageQuality == PostImageQuality.HIGH_PROGRESSIVE &&
                 !ImageLoadingPolicy.isMeteredNetwork(context)
             ) {
                 withTimeoutOrNull(160L) { ready.await() }

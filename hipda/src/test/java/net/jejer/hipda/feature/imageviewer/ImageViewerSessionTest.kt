@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.imageviewer
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,8 +15,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.test.core.app.ApplicationProvider
+import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DataSource
+import coil3.disk.DiskCache
+import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.request.SuccessResult
 import java.io.File
@@ -134,6 +139,42 @@ class ImageViewerSessionTest {
         composeRule.runOnIdle { args = ImageViewerLaunchArgs(listOf("https://img.example.invalid/b.jpg")) }
         composeRule.waitForIdle()
         assertTrue(cancelled.isCompleted)
+    }
+
+    @Test
+    fun diskOriginal_skipsThumbnailRequestWhileDecodingAndFallsBackIfUnreadable() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val url = "https://img.example.invalid/photo.jpg"
+        val thumb = "https://img.example.invalid/thumb.jpg"
+        val disk = DiskCache.Builder().directory(File(context.cacheDir, "viewer-disk")).maxSizeBytes(1_000_000).build()
+        try {
+            val editor = requireNotNull(disk.openEditor(url))
+            editor.data.toFile().writeText("unreadable")
+            editor.commit()
+            val gate = CompletableDeferred<Unit>()
+            val delegate = ViewerTestImageLoader { request ->
+                if (request.data == url) {
+                    gate.await()
+                    throw java.io.IOException("bad cached file")
+                }
+                SuccessResult(createViewerPhotoBitmap(160, 120).asImage(), request, DataSource.NETWORK)
+            }
+            val loader = object : ImageLoader by delegate { override val diskCache = disk }
+            val args = ImageViewerLaunchArgs(listOf(url), thumbnailUrls = listOf(thumb))
+            composeRule.setContent {
+                CompositionLocalProvider(LocalHiImageLoader provides loader) {
+                    HiTheme { ImageViewerOverlay(args, {}, FakeOriginalImageDownloader(), FakeImageViewerMediaActions()) }
+                }
+            }
+            composeRule.waitForIdle()
+            assertEquals(listOf(url), delegate.requestedUrls)
+            gate.complete(Unit)
+            composeRule.waitUntil(4_000) { thumb in delegate.requestedUrls }
+            composeRule.onNodeWithText("缩略图").assertIsDisplayed()
+            assertEquals(listOf(url, thumb), delegate.requestedUrls)
+        } finally {
+            disk.shutdown()
+        }
     }
 
     @Test

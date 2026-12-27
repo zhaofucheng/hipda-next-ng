@@ -105,7 +105,7 @@ class ThreadImageHandoffTest {
         val gallery = mapOf("p" to listOf(ThreadGalleryItem(url, "p", 1, "a", thumbnailUrl = thumb)))
         val image = createSyntheticBitmap(800, 600).asImage()
         suspend fun urls(allowFull: Boolean, preferFull: Boolean = allowFull) = prefetchImageUrls(
-            listOf("p"), gallery, allowFull, skipThumbnail = { preferFull && it == url },
+            listOf("p"), gallery, allowFull = { allowFull }, skipThumbnail = { preferFull && it == url },
         )
         assertTrue(urls(allowFull = true).isEmpty())
         assertTrue(urls(allowFull = false, preferFull = true).isEmpty())

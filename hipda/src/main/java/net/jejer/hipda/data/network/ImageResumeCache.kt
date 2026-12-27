@@ -25,6 +25,7 @@ internal class ImageResumeCache(
 
     private val parts = LinkedHashMap<HttpUrl, Part>(16, 0.75f, true)
     private var used = 0L
+    @Volatile private var generation = 0L
 
     fun open(chain: Interceptor.Chain): Download {
         val request = chain.request()
@@ -34,6 +35,7 @@ internal class ImageResumeCache(
         val eligible = !policy.noStore && !policy.noCache &&
             request.header("Authorization") == null && request.header("If-Range") == null &&
             request.header("If-None-Match") == null && request.header("If-Modified-Since") == null
+        val startedIn = generation
         val saved = if (eligible) lookup(request) else null
         val response = if (saved == null) {
             chain.proceed(request)
@@ -62,11 +64,11 @@ internal class ImageResumeCache(
             response.close()
             throw ProtocolException("Unexpected partial image response")
         }
-        val part = if (eligible && response.code == 200) start(request, response) else null
+        val part = if (eligible && response.code == 200) start(request, response, startedIn) else null
         return Download(response, part)
     }
 
-    private fun start(request: Request, response: Response): Part? {
+    private fun start(request: Request, response: Response, startedIn: Long): Part? {
         val size = response.body.contentLength()
         if (size < MIN_IMAGE_BYTES || response.request.url != request.url ||
             response.header("Accept-Ranges").equals("none", true)
@@ -75,6 +77,8 @@ internal class ImageResumeCache(
         val type = response.resumableType() ?: return null
         val part = Part(request.url, request.cookieKey(), tag, size, type)
         synchronized(this) {
+            // 清理时也可能仍在等响应头，旧请求不能在清理后重新建立断点。
+            if (startedIn != generation) return null
             parts[part.url]?.let(::discard)
             if (parts.size >= MAX_ENTRIES) discard(parts.values.first())
             part.updated = now()
@@ -143,6 +147,7 @@ internal class ImageResumeCache(
 
     @Synchronized
     fun clear() {
+        generation++
         parts.values.forEach { it.data.clear() }
         parts.clear()
         used = 0L

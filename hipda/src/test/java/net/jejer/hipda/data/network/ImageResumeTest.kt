@@ -158,6 +158,16 @@ class ImageResumeTest {
     }
 
     @Test
+    fun clearingWhileWaitingForResponseHeadersPreventsLateFragments() {
+        interrupt { ImageTransfers.clearPartialImages() }
+        get().close()
+        assertNull(requests.last().header("Range"))
+        interrupt()
+        get().close()
+        assertEquals("bytes=8192-", requests.last().header("Range"))
+    }
+
+    @Test
     fun clearingDuringTransferPreventsLaterReadsFromRestoringFragments() {
         get().use {
             it.body.source().skip(CHUNK)

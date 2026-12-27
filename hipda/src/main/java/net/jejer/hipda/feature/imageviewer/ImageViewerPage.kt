@@ -42,6 +42,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.*
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.cachedImageSize
@@ -154,11 +155,11 @@ internal fun ImageViewerPage(
         // execute() 没有 Target，需同步取一次占位图来绘制转场首帧。保留列表速览的固定缩略图键。
         mutableStateOf(if (safeUrl == null || cache == null) null else {
             val thumbKey = safeThumbUrl?.takeIf { it != safeUrl }?.let { MemoryCache.Key(it) }
-            val previewKey = thumbKey?.let { MemoryCache.Key(previewThumbMemoryKey(it.key)) }
-            val cachedImage = listOfNotNull(sourceKey, MemoryCache.Key(safeUrl), thumbKey, previewKey).firstNotNullOfOrNull { key ->
+            val previewKey = MemoryCache.Key(previewThumbMemoryKey(thumbKey?.key ?: safeUrl))
+            val cachedImage = listOfNotNull(MemoryCache.Key(safeUrl), sourceKey, thumbKey, previewKey).firstNotNullOfOrNull { key ->
                 cache[key]?.let { key to it.image }
             }
-            cachedImage?.let { (key, image) -> image to (key == thumbKey || key == previewKey) }
+            cachedImage?.let { (key, image) -> image to (key.key == thumbKey?.key || key.key == previewKey.key) }
         })
     }
     val thumbImage = placeholder?.first
@@ -193,6 +194,10 @@ internal fun ImageViewerPage(
 
     LaunchedEffect(safeThumbUrl, safeUrl, imageLoader, hdImage != null || originalImage != null) {
         if (safeUrl == null || safeThumbUrl == null || safeThumbUrl == safeUrl || placeholder != null || hdImage != null || originalImage != null) return@LaunchedEffect
+        // 只让占位图等磁盘检查，原图可并行解码。原图解码失败时仍允许用缩略图兜底。
+        if (imageLoader.cachedImageSize(safeUrl) != null) {
+            if (snapshotFlow { loadStatus }.first { it != PageLoadStatus.Loading } != PageLoadStatus.Failed) return@LaunchedEffect
+        }
         val thumbBounds = computeOriginalDecodeBounds(viewportW, viewportH, widthMultiplier = 1, heightMultiplier = 1)
         val res = executeBoundedImage(context, imageLoader, safeThumbUrl, thumbBounds.width, thumbBounds.height) ?: return@LaunchedEffect
         if (hdImage != null || originalImage != null) return@LaunchedEffect
