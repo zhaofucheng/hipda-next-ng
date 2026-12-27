@@ -14,7 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -177,11 +177,11 @@ fun BlacklistScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val removedFmt = stringResource(R.string.settings_blacklist_removed_snackbar)
     val undoLabel = stringResource(R.string.settings_action_undo)
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
-    fun showErr(err: UiError) { activeSnackbarJob?.cancel(); activeSnackbarJob = scope.launch { snackbar.show(context.getString(err.messageRes), PaneSnackbarTarget.ContentArea) } }
+    fun showErr(err: UiError) { activeSnackbarJob?.cancel(); activeSnackbarJob = scope.launch { snackbar.show(resources.getString(err.messageRes, *err.formatArgs.toTypedArray()), PaneSnackbarTarget.ContentArea) } }
 
     BlacklistScreenContent(
         uiState, onBack, onOpenLogin, viewModel::sync,
@@ -218,15 +218,7 @@ fun BlacklistScreenContent(
     Column(modifier.fillMaxSize().background(cs.surface)) {
         SettingsSolidTopBar(stringResource(R.string.settings_blacklist_title), scrolled, showBack = true, onBack = onBack)
         if (blacklistDisplayMode != null && onSelectBlacklistDisplayMode != null) {
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_blacklist_mode_title),
-                listOf(
-                    BlacklistDisplayMode.HIDE to stringResource(R.string.settings_blacklist_mode_hide),
-                    BlacklistDisplayMode.MARK to stringResource(R.string.settings_blacklist_mode_mark),
-                ),
-                blacklistDisplayMode,
-                onSelectBlacklistDisplayMode,
-            )
+            BlacklistModeSetting(blacklistDisplayMode, onSelectBlacklistDisplayMode)
             HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
         }
         if (!uiState.isLoggedIn) {

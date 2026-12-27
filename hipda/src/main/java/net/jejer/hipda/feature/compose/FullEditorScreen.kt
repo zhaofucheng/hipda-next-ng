@@ -264,6 +264,10 @@ internal fun FullEditorScreenContent(
                     hasEmojiSlot, isEmojiPanelOpen, isModalCard,
                     if (isModalCard || bottomSlotHeightDp > 0.dp || isEmojiPanelOpen) 0.dp else navBarBottomDp,
                     launchImagePicker,
+                    onFormat = { format ->
+                        viewModel.onFormat(format)
+                        activeBodyFocusRequester?.requestFocus()
+                    },
                 ) { if (hasEmojiSlot) emojiController.toggle() }
             }
         }
@@ -614,7 +618,7 @@ private fun EditorInlineErrorRow(error: FullEditorInlineError, onRetry: () -> Un
 }
 
 @Composable
-private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boolean, isModalCard: Boolean, bottomInset: Dp, onInsertImageClick: () -> Unit, onToggleEmojiClick: () -> Unit) = HiCappedFontScale {
+private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boolean, isModalCard: Boolean, bottomInset: Dp, onInsertImageClick: () -> Unit, onFormat: (BBCode) -> Unit, onToggleEmojiClick: () -> Unit) = HiCappedFontScale {
     val cs = MaterialTheme.colorScheme
     val barBg = if (isModalCard) cs.surfaceContainerHigh else cs.surfaceContainerLow
     Row(Modifier.fillMaxWidth().background(barBg).padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = bottomInset + 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -627,6 +631,21 @@ private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boo
             val emojiInt = remember { MutableInteractionSource() }
             IconButton(onToggleEmojiClick, Modifier.defaultMinSize(48.dp, 48.dp).hiPressScale(emojiInt), interactionSource = emojiInt) {
                 HiIconSwitch(target = if (isEmojiPanelOpen) ComposeVectorIcons.Keyboard else Icons.Rounded.Face, contentDescription = emojiCd, tint = cs.onSurface, iconSize = 22.dp)
+            }
+        }
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
+            BBCode.entries.forEach { format ->
+                val (icon, label) = when (format) {
+                    BBCode.Bold -> ComposeVectorIcons.Bold to R.string.post_format_bold
+                    BBCode.Strike -> ComposeVectorIcons.Strike to R.string.post_format_strike
+                    BBCode.Quote -> ComposeVectorIcons.Quote to R.string.post_format_quote
+                    BBCode.Code -> ComposeVectorIcons.Code to R.string.post_format_code
+                    BBCode.Link -> ComposeVectorIcons.Link to R.string.post_format_link
+                }
+                val interaction = remember { MutableInteractionSource() }
+                IconButton({ onFormat(format) }, Modifier.size(48.dp).hiPressScale(interaction), interactionSource = interaction) {
+                    Icon(icon, stringResource(label), tint = cs.onSurface, modifier = Modifier.size(22.dp))
+                }
             }
         }
     }

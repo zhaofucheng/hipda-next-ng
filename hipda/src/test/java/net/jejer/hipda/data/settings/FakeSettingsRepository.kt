@@ -198,8 +198,8 @@ open class FakeSettingsRepository(
     override suspend fun setForumServer(server: String) =
         state.update { it.copy(forumServer = server) }
 
-    override suspend fun setAutoDirectConnectEnabled(enabled: Boolean) =
-        state.update { it.copy(autoDirectConnectEnabled = enabled) }
+    override suspend fun setDirectConnectMode(mode: DirectConnectMode) =
+        state.update { it.copy(directConnectMode = mode) }
 
     override suspend fun setPostImageQuality(quality: PostImageQuality) =
         state.update { it.copy(postImageQuality = quality) }
@@ -243,4 +243,7 @@ open class FakeSettingsRepository(
 
     override suspend fun setSidebarCollapsedLandscape(collapsed: Boolean) =
         state.update { it.copy(sidebarCollapsedLandscape = collapsed) }
+
+    override suspend fun setSidebarQuickTogglesExpanded(expanded: Boolean) =
+        state.update { it.copy(sidebarQuickTogglesExpanded = expanded) }
 }

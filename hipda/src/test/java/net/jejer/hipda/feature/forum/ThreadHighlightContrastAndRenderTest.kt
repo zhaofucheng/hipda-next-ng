@@ -12,7 +12,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -36,6 +35,7 @@ import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.search.SearchResult
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.threadlist.ThreadListBatchResult
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.data.threadlist.ThreadListLoadResult
@@ -84,11 +84,11 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * M3 验收 2 & 3：
- * - 20 主题预设 × 6 主题态（浅标准/纯白/暖纸/淡绿/深色/OLED 纯黑）× 3 行底色（偶/奇/选中合成底）× 13 种 Discuz 高亮色对比度与已读保留彩度矩阵；
+ * - 20 主题预设 × 7 主题态（经典/浅标准/纯白/暖纸/淡绿/深色/OLED 纯黑）× 3 行底色（偶/奇/选中合成底）× 13 种 Discuz 高亮色对比度与已读保留彩度矩阵；
  * - 畸形颜色回退、半透明底色前置校验、字重映射；
  * - 经真实 `ForumViewModel` 的「今日新帖」端到端渲染；
  * - `SearchScreenContent` 与 `UserProfileScreenContent` 奇数斑马行实渲对比度（相对 `cs.surfaceContainer` ≥ 4.5:1）与 Bold 字重；
- * - 选中行合成底实渲对比度与 U23 30sp 字号兼容。
+ * - 选中行合成底实渲对比度与 最大标题字号兼容。
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -97,9 +97,9 @@ import org.robolectric.annotation.GraphicsMode
 class ThreadHighlightContrastAndRenderTest {
 
     @Test
-    fun all20Presets_sixModes_threeRowBackgrounds_allDiscuzColors_meetWcag4_5AndVisitedChromaInvariants() {
+    fun all20Presets_sevenModes_threeRowBackgrounds_allDiscuzColors_meetWcag4_5AndVisitedChromaInvariants() {
         assertEquals(20, HiColorPresets.ALL.size)
-        assertEquals(4, HiLightBackground.entries.size)
+        assertEquals(5, HiLightBackground.entries.size)
 
         val chromaticColors = listOf(
             "#EE1B2E",
@@ -119,7 +119,7 @@ class ThreadHighlightContrastAndRenderTest {
 
         var totalChecked = 0
         HiColorPresets.ALL.forEach { preset ->
-            val sixModes = HiLightBackground.entries.map { lightBg ->
+            val sevenModes = HiLightBackground.entries.map { lightBg ->
                 Triple(
                     "light/${lightBg.name}",
                     hiColorSchemeFromSeed(preset.color, darkTheme = false, pureBlack = false, lightBackground = lightBg),
@@ -130,7 +130,7 @@ class ThreadHighlightContrastAndRenderTest {
                 Triple("pureBlack", hiColorSchemeFromSeed(preset.color, darkTheme = true, pureBlack = true), true),
             )
 
-            sixModes.forEach { (mode, scheme, darkTheme) ->
+            sevenModes.forEach { (mode, scheme, darkTheme) ->
                 val normalReadGray = resolveThreadTitleColor(scheme, isVisited = true, darkTheme = darkTheme)
                 val rowBackgrounds = listOf(
                     "evenBg" to scheme.background,
@@ -182,7 +182,7 @@ class ThreadHighlightContrastAndRenderTest {
                 }
             }
         }
-        assertEquals(20 * 6 * 3 * 13, totalChecked)
+        assertEquals(20 * 7 * 3 * 13, totalChecked)
     }
 
     @Test
@@ -262,7 +262,7 @@ class ThreadHighlightContrastAndRenderTest {
         var observedScheme: ColorScheme? = null
 
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER, seed = HiColorPresets.Brand.toSeed(), threadListZebra = true) {
                 observedScheme = MaterialTheme.colorScheme
                 CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -303,7 +303,7 @@ class ThreadHighlightContrastAndRenderTest {
     }
 
     @Test
-    fun threadListRow_selectedHighlightedRow_calibratesAgainstCompositedSelectedBgAndKeeps30spFontSize() = withAnimatorDurationScale(0f) {
+    fun threadListRow_selectedHighlightedRow_calibratesAgainstCompositedSelectedBgAndKeepsMaxTitleFontSize() = withAnimatorDurationScale(0f) {
         val unreadGreen = ThreadListItem(
             ThreadSummary("8101", "选中未读绿字加粗行", "#3C9D40", "讨论", false, false, false, "alice", "1", null, "2026-11-30", "10:00", "alice", "12", "200", false, 1, isTitleBold = true),
             isVisited = false,
@@ -344,8 +344,8 @@ class ThreadHighlightContrastAndRenderTest {
         assertNotEquals(unreadStyle.color, visitedStyle.color)
         assertEquals(FontWeight.Bold, unreadStyle.fontWeight)
         assertEquals(FontWeight.SemiBold, visitedStyle.fontWeight)
-        assertEquals("U23 30sp 适老化字号必须保留", 30.sp, unreadStyle.fontSize)
-        assertEquals("U23 30sp 适老化字号必须保留", 30.sp, visitedStyle.fontSize)
+        assertEquals("最大标题字号必须保留", AppSettings.MAX_TITLE_FONT_SIZE_SP.sp, unreadStyle.fontSize)
+        assertEquals("最大标题字号必须保留", AppSettings.MAX_TITLE_FONT_SIZE_SP.sp, visitedStyle.fontSize)
     }
 
     @Test
@@ -372,7 +372,7 @@ class ThreadHighlightContrastAndRenderTest {
         withAnimatorDurationScale(0f) {
             var observedScheme: ColorScheme? = null
             setContent {
-                HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER, seed = HiColorPresets.Brand.toSeed()) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER, seed = HiColorPresets.Brand.toSeed(), threadListZebra = true) {
                     observedScheme = MaterialTheme.colorScheme
                     SearchScreenContent(
                         uiState = SearchUiState(
@@ -410,7 +410,7 @@ class ThreadHighlightContrastAndRenderTest {
         withAnimatorDurationScale(0f) {
             var observedScheme: ColorScheme? = null
             setContent {
-                HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER, seed = HiColorPresets.Brand.toSeed()) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.WARM_PAPER, seed = HiColorPresets.Brand.toSeed(), threadListZebra = true) {
                     observedScheme = MaterialTheme.colorScheme
                     CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
                         UserProfileScreenContent(

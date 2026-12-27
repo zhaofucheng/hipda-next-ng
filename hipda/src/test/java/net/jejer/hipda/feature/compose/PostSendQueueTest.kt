@@ -1,0 +1,138 @@
+package net.jejer.hipda.feature.compose
+
+import java.net.SocketTimeoutException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import net.jejer.hipda.data.local.DraftEntity
+import net.jejer.hipda.data.local.DraftKey
+import net.jejer.hipda.data.post.PostSubmitRequest
+import net.jejer.hipda.data.post.PostSubmitResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PostSendQueueTest {
+    private val auth = FakeQuickReplyAuthRepository()
+    private val posts = FakePostRepository()
+    private val uid = requireNotNull(auth.currentAccount.value).uid
+
+    private fun reply(tid: String = "42"): PendingPost {
+        val key = DraftKey.reply(tid)
+        val text = "测试回复内容"
+        val images = listOf("123")
+        return PendingPost(
+            request = PostSubmitRequest.QuotePost(tid, "81", text, newAttachments = images, prePostInfo = defaultSamplePrePostInfo()),
+            key = key,
+            draft = DraftEntity(key.value, content = text, quotePid = "81", attachments = images, updatedAt = 0L),
+            editor = FullEditorRequest.Reply(FullEditorHandoff(tid, 2, text, 0, 0, quotePid = "81")),
+        )
+    }
+
+    @Test
+    fun stagesBeforeNetwork_serializesRequests_andRejectsDoubleTap() = runTest {
+        val queue = PostSendQueue(posts, auth, this)
+        val gate = CompletableDeferred<PostSubmitResult>()
+        posts.submitHandler = { gate.await() }
+        val first = reply()
+        val second = reply("43")
+        assertNull(queue.enqueue(first, uid, null))
+        assertNotNull(queue.enqueue(first, uid, null))
+        assertNull(queue.enqueue(second, uid, null))
+        runCurrent()
+        assertEquals(listOf(first.request), posts.submitRequests.toList())
+        assertEquals("81", posts.draftFor(first.key)?.quotePid)
+        assertEquals(listOf("123"), posts.draftFor(second.key)?.attachments)
+        gate.complete(PostSubmitResult.Success("42"))
+        runCurrent()
+        assertEquals(listOf(first.request, second.request), posts.submitRequests.toList())
+        assertNull(posts.draftFor(first.key))
+        assertNull(posts.draftFor(second.key))
+    }
+
+    @Test
+    fun timeoutKeepsDraft_manualRetryOnce_refetchesFormWithoutReplaying() = runTest {
+        val queue = PostSendQueue(posts, auth, this)
+        val post = reply()
+        posts.submitHandler = { awaitCancellation() }
+        assertNull(queue.enqueue(post, uid, null))
+        advanceTimeBy(17_999L)
+        assertNull(queue.attempts.value.single().result)
+        advanceTimeBy(1L)
+        runCurrent()
+        val failed = queue.attempts.value.single()
+        assertTrue((failed.result as PostSubmitResult.NetworkError).cause is SocketTimeoutException)
+        assertEquals(posts.draftFor(post.key), failed.post.draft)
+        advanceTimeBy(90_000L)
+        assertEquals(1, posts.submitRequests.size)
+        posts.submitHandler = { PostSubmitResult.Success("42") }
+        assertTrue(queue.retry(failed))
+        assertFalse(queue.retry(failed))
+        runCurrent()
+        assertEquals(2, posts.submitRequests.size)
+        assertNull(posts.submitRequests.last().prePostInfo)
+        assertEquals(listOf("123"), posts.submitRequests.last().newAttachments)
+        assertNull(posts.draftFor(post.key))
+    }
+
+    @Test
+    fun laterSaveOfIdenticalText_survivesSuccess_andInvalidatesOldFailureActions() = runTest {
+        val queue = PostSendQueue(posts, auth, this)
+        val post = reply()
+        val gate = CompletableDeferred<PostSubmitResult>()
+        posts.submitHandler = { gate.await() }
+        queue.enqueue(post, uid, null)
+        val newer = posts.stageDraft(post.key, post.draft)
+        gate.complete(PostSubmitResult.Success("42"))
+        runCurrent()
+        assertEquals(newer, posts.draftFor(post.key))
+        posts.submitHandler = { PostSubmitResult.SiteError("版块已关闭") }
+        queue.enqueue(post, uid, null)
+        runCurrent()
+        val failed = queue.attempts.value.single()
+        posts.saveDraft(post.key, content = "更新过的草稿")
+        assertFalse(queue.canRecover(failed))
+        assertFalse(queue.retry(failed))
+        assertEquals(2, posts.submitRequests.size)
+        assertEquals("更新过的草稿", posts.draftFor(post.key)?.content)
+    }
+
+    @Test
+    fun accountSwitch_stopsWaitingPost_andBlocksOldRetry() = runTest {
+        val queue = PostSendQueue(posts, auth, this)
+        val gate = CompletableDeferred<PostSubmitResult>()
+        posts.submitHandler = { gate.await() }
+        val waiting = reply("43")
+        queue.enqueue(reply(), uid, null)
+        queue.enqueue(waiting, uid, null)
+        auth.setSignedIn(requireNotNull(auth.currentAccount.value).copy(uid = "2002"))
+        gate.complete(PostSubmitResult.NetworkError("断开连接"))
+        runCurrent()
+        val failed = queue.attempts.value.last()
+        assertTrue(failed.result is PostSubmitResult.AuthRequired)
+        assertFalse(queue.retry(failed))
+        assertNotNull(queue.enqueue(reply("44"), uid, null))
+        assertEquals(1, posts.submitRequests.size)
+        assertEquals(waiting.draft.content, posts.draftFor(waiting.key)?.content)
+    }
+
+    @Test
+    fun saveFailure_neverStartsNetwork_andDoesNotBlockLaterExplicitSend() = runTest {
+        val queue = PostSendQueue(posts, auth, this)
+        posts.failSave = true
+        assertNotNull(queue.enqueue(reply(), uid, null))
+        assertTrue(posts.submitRequests.isEmpty())
+        assertTrue(queue.attempts.value.isEmpty())
+        posts.failSave = false
+        assertNull(queue.enqueue(reply(), uid, null))
+        runCurrent()
+        assertEquals(1, posts.submitRequests.size)
+    }
+}

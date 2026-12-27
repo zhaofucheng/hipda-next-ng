@@ -25,7 +25,11 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import coil3.memory.MemoryCache
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -43,6 +47,8 @@ import net.jejer.hipda.R
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.settings.ThreadLongPressAction
+import net.jejer.hipda.data.settings.PostImageQuality
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome
 import net.jejer.hipda.feature.threaddetail.media.ImageLoadMode
@@ -160,15 +166,18 @@ fun ForumPane(
     val digestTipNoPrefetchMsg = stringResource(R.string.forum_digest_tip_expanded_no_prefetch)
     val digestTipCollapsedMsg = stringResource(R.string.forum_digest_tip_collapsed)
     val imageQuality = LocalPostImageQuality.current
-    val latestImageQuality by rememberUpdatedState(imageQuality)
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val canPrefetch = threadPrefetchConfig.enabled && imageQuality != PostImageQuality.CLICK_TO_LOAD &&
+        lifecycle.isAtLeast(Lifecycle.State.STARTED) && !LocalImageViewerVisible.current
+    val thumbLoader = if (canPrefetch && !previewExpanded) currentHiImageLoader() else null
     var peekTargetArgs by remember { mutableStateOf<ThreadNavArgs?>(null) }
     var lastInteractedTid by remember(source) { mutableStateOf<String?>(null) }
     val latestUiStateForPrefetch by rememberUpdatedState(uiState)
     val latestSelectedTid by rememberUpdatedState(selectedTid)
     val latestInteractedTid by rememberUpdatedState(lastInteractedTid)
     val latestHeaderTitle by rememberUpdatedState(headerTitle)
-    LaunchedEffect(source, listState, threadPrefetchConfig.enabled, threadPrefetchConfig.onPrefetchThread) {
-        if (!threadPrefetchConfig.enabled) {
+    LaunchedEffect(source, listState, canPrefetch, thumbLoader, threadPrefetchConfig.onPrefetchThread) {
+        if (!canPrefetch) {
             threadPrefetchConfig.onSyncPrefetchTargets(emptySet())
             return@LaunchedEffect
         }
@@ -205,7 +214,7 @@ fun ForumPane(
             threadPrefetchConfig.onSyncPrefetchTargets(protectedTargets)
             if (scrolling || !ready || candidateIds.isEmpty()) return@collectLatest
             delay(THREAD_PREFETCH_IDLE_DELAY_MS)
-            if (ImageLoadingPolicy.resolveForContext(context, latestImageQuality) == ImageLoadMode.ClickToLoad) return@collectLatest
+            if (ImageLoadingPolicy.resolveForContext(context, imageQuality) == ImageLoadMode.ClickToLoad) return@collectLatest
             val s = latestUiStateForPrefetch
             if (s.source != source || s.isLoading || s.isRefreshing || s.error != null || s.items.isEmpty()) return@collectLatest
             val itemByTid = s.items.associateBy { it.tid }
@@ -213,6 +222,7 @@ fun ForumPane(
             if (candidates.isEmpty()) return@collectLatest
             val semaphore = Semaphore(THREAD_PREFETCH_CONCURRENCY)
             val aborted = AtomicBoolean(false)
+            val warmed = mutableSetOf<String>()
             coroutineScope {
                 for (index in candidates.indices) {
                     if (aborted.get()) break
@@ -221,10 +231,20 @@ fun ForumPane(
                     val forumName = if (source is ForumListSource.Forum) latestHeaderTitle else item.summary.typeName
                     val fingerprint = threadListFingerprint(item)
                     launch {
-                        semaphore.withPermit {
-                            if (aborted.get()) return@withPermit
-                            val outcome = threadPrefetchConfig.onPrefetchThread(item.tid, forumName, fingerprint)
-                            if (outcome == ThreadPrefetchOutcome.AbortBatch) aborted.set(true)
+                        val outcome = semaphore.withPermit {
+                            if (aborted.get()) return@launch
+                            threadPrefetchConfig.onPrefetchThread(item.tid, forumName, fingerprint)
+                        }
+                        if (outcome == ThreadPrefetchOutcome.AbortBatch) aborted.set(true)
+                        if (outcome != ThreadPrefetchOutcome.Prefetched || aborted.get() || thumbLoader == null) return@launch
+                        val digest = threadPrefetchConfig.previewDigestsFlow.value[item.tid]
+                        val url = warmThumbnail(index, digest, previewExpanded, ImageLoadingPolicy.isMeteredNetwork(context)) ?: return@launch
+                        val cache = thumbLoader.memoryCache
+                        if (warmed.add(url) && cache?.get(MemoryCache.Key(previewThumbMemoryKey(url))) == null &&
+                            cache?.get(MemoryCache.Key(url)) == null
+                        ) {
+                            // 不占用首页预加载的信号量。collectLatest 在滚动或切换版块时取消尚未完成的图片。
+                            thumbLoader.execute(previewThumbRequest(context, url))
                         }
                     }
                 }
@@ -435,6 +455,7 @@ fun ForumPane(
                                         forumName = if (fid > 0) headerTitle else item.summary.typeName,
                                         author = item.summary.author,
                                         listFingerprint = threadListFingerprint(item),
+                                        replyCountAtOpen = item.replyCount,
                                     )
                                     val isSelected = item.tid == selectedTid
                                     val isPrefetched = threadPrefetchConfig.enabled && item.tid in threadPrefetchConfig.prefetchedTids

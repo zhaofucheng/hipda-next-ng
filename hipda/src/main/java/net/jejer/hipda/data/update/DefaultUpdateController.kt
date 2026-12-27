@@ -18,7 +18,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import net.jejer.hipda.BuildConfig
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.di.UpdateHttpClient
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -41,8 +41,11 @@ class DefaultUpdateController internal constructor(
 ) : UpdateController {
 
     @Inject
-    constructor(@ApplicationContext context: Context, @UpdateHttpClient httpClient: OkHttpClient) :
-        this(context, httpClient, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    constructor(
+        @ApplicationContext context: Context,
+        @UpdateHttpClient httpClient: OkHttpClient,
+        @ApplicationScope scope: CoroutineScope,
+    ) : this(context, httpClient, System::currentTimeMillis, scope)
 
     private class Task(val call: AtomicReference<Call?> = AtomicReference()) {
         lateinit var job: Job

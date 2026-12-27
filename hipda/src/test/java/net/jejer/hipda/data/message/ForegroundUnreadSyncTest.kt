@@ -892,6 +892,7 @@ class ForegroundUnreadSyncTest {
             browseHistoryDao = database.browseHistoryDao(),
             readingPositionDao = database.readingPositionDao(),
             notifyRepository = notifyRepo,
+            prefetchScope = scope,
             clock = { 1_700_000_000_000L },
             maxBrowseHistory = DefaultThreadDetailRepository.DEFAULT_MAX_BROWSE_HISTORY,
         )

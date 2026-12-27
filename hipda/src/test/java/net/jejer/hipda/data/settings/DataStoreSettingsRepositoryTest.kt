@@ -102,6 +102,7 @@ class DataStoreSettingsRepositoryTest {
             assertEquals(PaneSplit.DEFAULT, settings.paneSplitLandscape)
             assertFalse(settings.sidebarCollapsedPortrait)
             assertFalse(settings.sidebarCollapsedLandscape)
+            assertTrue(settings.sidebarQuickTogglesExpanded)
 
             cancelAndIgnoreRemainingEvents()
         }
@@ -250,6 +251,26 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun legacyDirectConnectSwitchMigratesUntilUserChoosesANewMode() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        val previous = net.jejer.hipda.data.network.DirectConnectConfig.mode
+        try {
+            assertEquals(DirectConnectMode.IPV4_ONLY, repo.settings.first().directConnectMode)
+            store.edit { it[SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED] = true }
+            assertEquals(DirectConnectMode.SMART, repo.settings.first().directConnectMode)
+            store.edit { it[SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED] = false }
+            assertEquals(DirectConnectMode.SYSTEM, repo.settings.first().directConnectMode)
+            for (mode in DirectConnectMode.entries) {
+                repo.setDirectConnectMode(mode)
+                assertEquals(mode, DataStoreSettingsRepository(store).settings.first().directConnectMode)
+            }
+        } finally {
+            net.jejer.hipda.data.network.DirectConnectConfig.mode = previous
+        }
+    }
+
+    @Test
     fun recreatingRepository_persistsAllModifiedValues() = runTest {
         val file = newSettingsFile()
         val scope1 = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
@@ -284,6 +305,7 @@ class DataStoreSettingsRepositoryTest {
             repo1.setPaneSplitLandscape(PaneSplit.BALANCED)
             repo1.setSidebarCollapsedPortrait(true)
             repo1.setSidebarCollapsedLandscape(true)
+            repo1.setSidebarQuickTogglesExpanded(false)
 
             repo1.settings.first()
         } finally {
@@ -311,6 +333,7 @@ class DataStoreSettingsRepositoryTest {
             assertFalse(restored.threadPrefetchEnabled)
             assertTrue(restored.sidebarCollapsedPortrait)
             assertTrue(restored.sidebarCollapsedLandscape)
+            assertFalse(restored.sidebarQuickTogglesExpanded)
         } finally {
             scope2.cancel()
             advanceUntilIdle()
@@ -417,6 +440,7 @@ class DataStoreSettingsRepositoryTest {
             prefs[intPreferencesKey(SettingsPreferenceKeys.LIGHT_BACKGROUND.name)] = 42
             prefs[stringPreferencesKey(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_PORTRAIT.name)] = "yes"
             prefs[intPreferencesKey(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_LANDSCAPE.name)] = 1
+            prefs[stringPreferencesKey(SettingsPreferenceKeys.SIDEBAR_QUICK_TOGGLES_EXPANDED.name)] = "no"
         }
 
         val repository: SettingsRepository = DataStoreSettingsRepository(dataStore)

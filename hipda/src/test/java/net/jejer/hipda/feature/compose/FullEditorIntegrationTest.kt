@@ -43,8 +43,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
@@ -203,7 +203,7 @@ class FullEditorIntegrationTest {
         composeRule.onNodeWithText("放弃").assertIsDisplayed()
 
         // Snackbar 抬高至底部工具条上方，无需等待消失即可直接点击「回复」
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val beforePickCount = pickerLaunchCount
         composeRule.onNodeWithContentDescription("插入图片").performClick()
@@ -219,14 +219,18 @@ class FullEditorIntegrationTest {
         val attachTagNodes = composeRule.onAllNodesWithText("[attachimg]", substring = true).fetchSemanticsNodes()
         assertEquals("编辑器 UI 严禁向用户暴露原始 [attachimg] 标签文本", 0, attachTagNodes.size)
 
-        // 发送回复 -> 关闭编辑器并弹「回复已发送 | 查看」（先推进时钟让前序「已保存草稿」自然退场）
+        // 在当前帖发送成功后自动跳至新回复，保留返回原阅读位置的入口。
         composeRule.onNodeWithContentDescription("发送").performClick()
         composeRule.waitForIdle()
         assertFalse(editorVm.uiState.value.isOpen)
         composeRule.mainClock.advanceTimeBy(11_000L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("回复已发送").assertIsDisplayed()
-        composeRule.onNodeWithText("查看").assertIsDisplayed()
+        composeRule.onNodeWithText("查看").assertDoesNotExist()
+        val detail = harness.createdDetailVms.single().uiState.value
+        assertEquals(3, detail.page)
+        assertTrue(detail.canPopPositionStack)
+        assertEquals(1, postRepo.submitRequests.size)
     }
 
     @Test
@@ -374,9 +378,7 @@ class FullEditorIntegrationTest {
         // 1. 打开帖子并建立 PositionStack（第 1 页 -> 末页）
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("最新回复").performClick()
+        composeRule.onNodeWithContentDescription("最新回复").performClick()
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
         assertTrue(detailVm.uiState.value.canPopPositionStack)
@@ -539,7 +541,7 @@ class FullEditorIntegrationTest {
 
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
         composeRule.waitForIdle()
@@ -548,7 +550,7 @@ class FullEditorIntegrationTest {
         composeRule.runOnIdle { editorVm.onPickImages(listOf(Uri.parse("content://probe.test/img/1"))) }
         composeRule.waitForIdle()
 
-        val bodyField = composeRule.onNodeWithContentDescription("回复")
+        val bodyField = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
         bodyField.assertIsFocused()
         bodyField.performTextInput("前段后段")
         composeRule.waitForIdle()
@@ -694,7 +696,7 @@ class FullEditorIntegrationTest {
         composeRule.waitForIdle()
         composeRule.runOnIdle { harness.settingsRepo.updateSettings { it.copy(paneSplitLandscape = PaneSplit.COLLAPSED) } }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
         composeRule.waitForIdle()
@@ -760,7 +762,7 @@ class FullEditorIntegrationTest {
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         val snackbarBounds = composeRule.onNodeWithText("已保存草稿").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val replyBounds = composeRule.onNodeWithText("回复").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val replyBounds = composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertFalse(
             "「已保存草稿」Snackbar ($snackbarBounds) 不得遮挡底部「回复」按钮 ($replyBounds)",
             snackbarBounds.overlaps(replyBounds),
@@ -771,9 +773,34 @@ class FullEditorIntegrationTest {
         )
 
         // 立即点「回复」应直接打开快速回复面板，无需等待 Snackbar 消失
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("插入图片").assertIsDisplayed()
+    }
+
+    @Test
+    fun bbcodeToolbar_wrapsSelectedText_andRestoresBodyCursor() {
+        val vm = FullEditorViewModel(FakePostRepository(), FakeImageUploadRepository(), FakeQuickReplyAuthRepository(), FakeComposeSettingsRepository())
+        vm.open(FullEditorRequest.Reply(FullEditorHandoff("261", 2, "前中后", 1, 2)))
+        composeRule.setContent {
+            net.jejer.hipda.ui.designsystem.HiTheme(
+                themeMode = net.jejer.hipda.ui.designsystem.HiThemeMode.LIGHT,
+                seed = net.jejer.hipda.ui.designsystem.HiColorPresets.Brand.toSeed(),
+            ) {
+                Box(Modifier.requiredSize(280.dp, 520.dp)) {
+                    FullEditorScreen(viewModel = vm, onOpenLogin = {}, isModalCard = false)
+                }
+            }
+        }
+        val field = composeRule.onNodeWithContentDescription("回复")
+        field.performTextInputSelection(TextRange(1, 2))
+        composeRule.onNodeWithContentDescription("加粗").performClick()
+        composeRule.waitForIdle()
+        assertEquals("前[b]中[/b]后", vm.uiState.value.body.serialize())
+        composeRule.onNodeWithContentDescription("链接").performScrollTo().assertIsDisplayed().performClick()
+        field.performTextInput("link")
+        composeRule.waitForIdle()
+        assertEquals("前[b]中[/b][url]link[/url]后", vm.uiState.value.body.serialize())
     }
 
     /** U3 验收项 2：单行标题去重、回复态正文无重复视觉占位（保留无障碍语义）、空态无底发送钮可点触发 ContentTooShort、32dp 视觉胶囊 + 48dp 触控区、模态关闭图标 vs 全屏返回图标。 */

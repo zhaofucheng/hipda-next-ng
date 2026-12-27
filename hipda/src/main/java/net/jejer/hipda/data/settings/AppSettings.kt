@@ -70,9 +70,20 @@ enum class ForumSwitchStyle {
     SIDEBAR,
 }
 
-/**
- * Post inline image quality preference.
- */
+enum class DirectConnectMode {
+    SMART, IPV4_ONLY, SYSTEM;
+
+    companion object {
+        val Default = IPV4_ONLY
+
+        fun fromLegacy(enabled: Boolean?): DirectConnectMode = when (enabled) {
+            true -> SMART
+            false -> SYSTEM
+            null -> Default
+        }
+    }
+}
+
 enum class PostImageQuality {
     HIGH_PROGRESSIVE,
     WIFI_ONLY_HIGH,
@@ -169,7 +180,7 @@ data class AppSettings(
     val silentEndMinutes: Int = DEFAULT_SILENT_END_MINUTES,
     // 网络与缓存
     val forumServer: String = DEFAULT_FORUM_SERVER,
-    val autoDirectConnectEnabled: Boolean = true,
+    val directConnectMode: DirectConnectMode = DirectConnectMode.Default,
     val postImageQuality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
     val threadPrefetchEnabled: Boolean = true,
     val openLinksInApp: Boolean = true,
@@ -182,6 +193,7 @@ data class AppSettings(
     val paneMiddleWidthLandscapeDp: Int? = null,
     val sidebarCollapsedPortrait: Boolean = false,
     val sidebarCollapsedLandscape: Boolean = false,
+    val sidebarQuickTogglesExpanded: Boolean = true,
 ) {
     fun isSortByPostTime(fid: Int): Boolean = sortByPostTime[fid] == true
 

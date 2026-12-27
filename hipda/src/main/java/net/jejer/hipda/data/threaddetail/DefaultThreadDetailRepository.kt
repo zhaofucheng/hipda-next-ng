@@ -2,6 +2,7 @@ package net.jejer.hipda.data.threaddetail
 
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -10,7 +11,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -38,9 +38,10 @@ import net.jejer.hipda.data.local.ReadingPositionDao
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.data.message.NotifyRepository
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.user.BlacklistRepository
-import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
@@ -64,13 +65,24 @@ class DefaultThreadDetailRepository internal constructor(
     private val notifyRepository: NotifyRepository,
     private val clock: () -> Long,
     private val maxBrowseHistory: Int,
+    private val prefetchScope: CoroutineScope,
 ) : ThreadDetailRepository {
 
     private data class PrefetchCacheKey(
         val accountUid: String?,
+        val forumServer: String?,
         val tid: String,
         val page: Int,
     )
+
+    private val liveSettings = settingsRepository.settings as? StateFlow<AppSettings>
+
+    private fun prefetchKey(tid: String, page: Int = 1) = PrefetchCacheKey(
+        authRepository.currentAccount.value?.uid, liveSettings?.value?.forumServer?.trim(), tid, page,
+    )
+
+    private fun PrefetchCacheKey.isCurrent() =
+        accountUid == authRepository.currentAccount.value?.uid && forumServer == liveSettings?.value?.forumServer?.trim()
 
     private data class PrefetchCacheEntry(
         val result: ThreadDetailLoadResult.Success,
@@ -94,7 +106,6 @@ class DefaultThreadDetailRepository internal constructor(
             size > MAX_READING_POSITION_CACHE_ENTRIES
     }
     private val prefetchCacheLock = Any()
-    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlightPrefetches = ConcurrentHashMap<PrefetchCacheKey, InFlightPrefetch>()
     private val _prefetchedTids = MutableStateFlow<Set<String>>(emptySet())
     override val prefetchedTids: StateFlow<Set<String>> = _prefetchedTids.asStateFlow()
@@ -116,11 +127,10 @@ class DefaultThreadDetailRepository internal constructor(
     }
 
     private fun syncPrefetchedTidsLocked(nowMs: Long = clock()) {
-        val activeUid = authRepository.currentAccount.value?.uid
         val tids = HashSet<String>(prefetchCache.size)
         val digests = HashMap<String, ThreadPreviewDigest>(prefetchCache.size)
         for ((k, v) in prefetchCache.entries) {
-            if (k.accountUid == activeUid && nowMs - v.cachedAtMs <= PREFETCH_CACHE_MAX_AGE_MS) {
+            if (k.isCurrent() && nowMs - v.cachedAtMs <= PREFETCH_CACHE_MAX_AGE_MS) {
                 tids.add(k.tid)
                 v.digest?.let { digests[k.tid] = it }
             }
@@ -142,6 +152,7 @@ class DefaultThreadDetailRepository internal constructor(
         fromPrefetch: Boolean,
         pruneExpired: Boolean = true,
     ) {
+        if (!key.isCurrent()) return
         val storedAt = clock()
         if (pruneExpired) pruneExpiredPrefetchEntriesLocked(storedAt)
         val resolvedFingerprint = listFingerprint ?: prefetchCache[key]?.listFingerprint
@@ -156,14 +167,11 @@ class DefaultThreadDetailRepository internal constructor(
     }
 
     private fun storePage1Cache(
-        accountUid: String?,
-        tid: String,
+        key: PrefetchCacheKey,
         result: ThreadDetailLoadResult.Success,
         listFingerprint: String?,
         fromPrefetch: Boolean = false,
     ) {
-        if (authRepository.currentAccount.value?.uid != accountUid) return
-        val key = PrefetchCacheKey(accountUid = accountUid, tid = tid, page = 1)
         // 在锁外完成摘要提取，确保 prefetchCacheLock 持有时间维持亚毫秒级
         val computedDigest = extractThreadPreviewDigest(result.page)
         synchronized(prefetchCacheLock) {
@@ -177,11 +185,12 @@ class DefaultThreadDetailRepository internal constructor(
         }
     }
 
-    override fun scheduleRecordBrowseHistory(result: ThreadDetailLoadResult.Success, forumName: String?) {
+    override fun scheduleRecordBrowseHistory(result: ThreadDetailLoadResult.Success, forumName: String?, replyCountAtOpen: Int?) {
         val resolvedForumName = forumName?.trim().orEmpty().ifEmpty { result.forumName.orEmpty() }
         scheduleBrowseHistoryRecord(
             parsed = result.page,
-            filter = ThreadDetailFilter.All,
+            filter = result.filter,
+            replyCountAtOpen = replyCountAtOpen,
             forumName = resolvedForumName,
             fallbackOpAuthor = null,
         )
@@ -192,6 +201,7 @@ class DefaultThreadDetailRepository internal constructor(
         filter: ThreadDetailFilter,
         forumName: String,
         fallbackOpAuthor: String?,
+        replyCountAtOpen: Int? = null,
     ) {
         prefetchScope.launch {
             runCatching {
@@ -200,6 +210,7 @@ class DefaultThreadDetailRepository internal constructor(
                     filter = filter,
                     forumName = forumName,
                     fallbackOpAuthor = fallbackOpAuthor,
+                    replyCountAtOpen = replyCountAtOpen,
                 )
             }
         }
@@ -207,19 +218,23 @@ class DefaultThreadDetailRepository internal constructor(
 
     init {
         require(maxBrowseHistory >= 1) { "maxBrowseHistory must be >= 1" }
-        prefetchScope.launch {
+        prefetchScope.launch(start = CoroutineStart.UNDISPATCHED) {
             authRepository.currentAccount
                 .map { it?.uid }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect { invalidatePrefetchCache(null) }
+                .collect { invalidateMatching { !it.isCurrent() } }
         }
-        prefetchScope.launch {
+        prefetchScope.launch(start = CoroutineStart.UNDISPATCHED) {
             settingsRepository.settings
                 .map { it.forumServer.trim() }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect { invalidatePrefetchCache(null) }
+                .collect {
+                    // A delayed change notification must not cancel work started for the new site.
+                    // Cold flows have no synchronous server snapshot, so invalidate all in that case.
+                    invalidateMatching { liveSettings == null || !it.isCurrent() }
+                }
         }
     }
 
@@ -232,6 +247,7 @@ class DefaultThreadDetailRepository internal constructor(
         browseHistoryDao: BrowseHistoryDao,
         readingPositionDao: ReadingPositionDao,
         notifyRepository: NotifyRepository,
+        @ApplicationScope prefetchScope: CoroutineScope,
     ) : this(
         forumHttpClient = forumHttpClient,
         authRepository = authRepository,
@@ -242,6 +258,7 @@ class DefaultThreadDetailRepository internal constructor(
         notifyRepository = notifyRepository,
         clock = System::currentTimeMillis,
         maxBrowseHistory = DEFAULT_MAX_BROWSE_HISTORY,
+        prefetchScope = prefetchScope,
     )
 
     override suspend fun loadPage(
@@ -278,7 +295,7 @@ class DefaultThreadDetailRepository internal constructor(
             return ThreadDetailError.InvalidInput("页码必须大于等于 1")
         }
 
-        val accountUidAtStart = authRepository.currentAccount.value?.uid
+        val pageKey = prefetchKey(normalizedTid, page)
         if (filter == ThreadDetailFilter.All && page == 1 && !bypassCache) {
             // loadPage 仅消费尚未打开过的预取结果（消费后保留在缓存供 bindArgs 秒开与预取去重，但后续直接调用 loadPage 会走权威网络）
             val unconsumedPrefetch = consumePrefetchFlagIfPresent(normalizedTid, expectedFingerprint)
@@ -355,7 +372,7 @@ class DefaultThreadDetailRepository internal constructor(
             priority = priority,
         )
         if (loaded is ThreadDetailLoadResult.Success && resolvedFilter == ThreadDetailFilter.All && page == 1) {
-            storePage1Cache(accountUidAtStart, normalizedTid, loaded, expectedFingerprint)
+            storePage1Cache(pageKey, loaded, expectedFingerprint)
         }
         return loaded
     }
@@ -384,6 +401,27 @@ class DefaultThreadDetailRepository internal constructor(
         )
     }
 
+    // gotopost 已经跟随重定向并解析了目标页。只保留最近一次解析，供详情页按 tid + pid 认领一次。
+    private class ResolvedPostPage(
+        val result: ThreadDetailLoadResult.Success,
+        val accountUid: String?,
+        val sessionEpoch: Long,
+        val forumServer: String,
+        val resolvedAtMs: Long,
+    )
+
+    private val resolvedPostPage = AtomicReference<ResolvedPostPage?>()
+
+    private suspend fun takeResolvedPostPage(tid: String, pid: String): ThreadDetailLoadResult.Success? {
+        val pending = resolvedPostPage.get() ?: return null
+        if (pending.result.tid != tid || pending.result.targetPostId != pid) return null
+        if (!resolvedPostPage.compareAndSet(pending, null)) return null
+        if (pending.forumServer != settingsRepository.settings.first().forumServer) return null
+        if (pending.accountUid != authRepository.currentAccount.value?.uid || pending.sessionEpoch != authRepository.sessionEpoch) return null
+        if (clock() - pending.resolvedAtMs !in 0L..POST_RESOLVE_MAX_AGE_MS) return null
+        return pending.result
+    }
+
     override suspend fun loadByPostId(
         pid: String,
         tid: String?,
@@ -399,7 +437,10 @@ class DefaultThreadDetailRepository internal constructor(
             validatePositiveId(tid)
                 ?: return ThreadDetailError.InvalidInput("主题 ID 无效")
         }
-        if (normalizedTid != null) invalidatePrefetchCache(normalizedTid)
+        if (normalizedTid != null) {
+            invalidatePrefetchCache(normalizedTid)
+            if (!recordHistory) takeResolvedPostPage(normalizedTid, normalizedPid)?.let { return it }
+        }
 
         val relativePath = if (normalizedTid != null) {
             "redirect.php?goto=findpost&pid=$normalizedPid&ptid=$normalizedTid"
@@ -407,7 +448,14 @@ class DefaultThreadDetailRepository internal constructor(
             "gotopost.php?pid=$normalizedPid"
         }
 
-        return fetchAndParseThreadPage(
+        val resolveServer = if (normalizedTid == null && !recordHistory) {
+            settingsRepository.settings.first().forumServer
+        } else {
+            null
+        }
+        val accountUid = authRepository.currentAccount.value?.uid
+        val epoch = authRepository.sessionEpoch
+        val result = fetchAndParseThreadPage(
             relativePath = relativePath,
             tidHint = normalizedTid,
             filter = ThreadDetailFilter.All,
@@ -419,6 +467,12 @@ class DefaultThreadDetailRepository internal constructor(
             requireAuth = isSignedIn(),
             priority = priority,
         )
+        if (resolveServer != null && result is ThreadDetailLoadResult.Success && !result.tid.isNullOrBlank() &&
+            result.page.floors.any { it.postId == normalizedPid } && currentCoroutineContext().isActive
+        ) {
+            resolvedPostPage.set(ResolvedPostPage(result, accountUid, epoch, resolveServer, clock()))
+        }
+        return result
     }
 
     override suspend fun prefetchPage(
@@ -427,8 +481,7 @@ class DefaultThreadDetailRepository internal constructor(
         listFingerprint: String?,
     ): ThreadPrefetchOutcome {
         val normalizedTid = validatePositiveId(tid) ?: return ThreadPrefetchOutcome.SkipSingle
-        val accountUid = authRepository.currentAccount.value?.uid
-        val key = PrefetchCacheKey(accountUid = accountUid, tid = normalizedTid, page = 1)
+        val key = prefetchKey(normalizedTid)
         val now = clock()
         synchronized(prefetchCacheLock) {
             pruneExpiredPrefetchEntriesLocked(now)
@@ -507,7 +560,7 @@ class DefaultThreadDetailRepository internal constructor(
         }
         if (result !is ThreadDetailLoadResult.Success) return classifyPrefetchResult(result)
         // 仅当账号未在请求期间切换且本次请求未被并发失效时入缓存（即使已被前台认领也保留缓存供二次返回秒开）
-        if (authRepository.currentAccount.value?.uid != accountUid) return ThreadPrefetchOutcome.AbortBatch
+        if (!key.isCurrent()) return ThreadPrefetchOutcome.AbortBatch
         val computedDigest = extractThreadPreviewDigest(result.page)
         synchronized(prefetchCacheLock) {
             if (!activeFlight.invalidated) {
@@ -556,8 +609,7 @@ class DefaultThreadDetailRepository internal constructor(
     override fun hasFreshPrefetch(tid: String): Boolean {
         if (peekPrefetchedPage(tid) != null) return true
         val normalizedTid = validatePositiveId(tid) ?: return false
-        val accountUid = authRepository.currentAccount.value?.uid
-        val key = PrefetchCacheKey(accountUid = accountUid, tid = normalizedTid, page = 1)
+        val key = prefetchKey(normalizedTid)
         return inFlightPrefetches[key]?.let { !it.invalidated } == true
     }
 
@@ -566,8 +618,7 @@ class DefaultThreadDetailRepository internal constructor(
 
     override fun peekCachedPage1(tid: String, expectedFingerprint: String?): CachedPage1Snapshot? {
         val normalizedTid = validatePositiveId(tid) ?: return null
-        val accountUid = authRepository.currentAccount.value?.uid
-        val key = PrefetchCacheKey(accountUid = accountUid, tid = normalizedTid, page = 1)
+        val key = prefetchKey(normalizedTid)
         val now = clock()
         synchronized(prefetchCacheLock) {
             pruneExpiredPrefetchEntriesLocked(now)
@@ -590,21 +641,18 @@ class DefaultThreadDetailRepository internal constructor(
 
     override fun invalidatePrefetchCache(tid: String?) {
         val normalizedTid = if (tid == null) null else validatePositiveId(tid) ?: return
+        invalidateMatching { normalizedTid == null || it.tid == normalizedTid }
+    }
+
+    private fun invalidateMatching(matches: (PrefetchCacheKey) -> Boolean) {
         val toCancel = ArrayList<Deferred<ThreadDetailLoadResult>>()
         synchronized(prefetchCacheLock) {
-            if (normalizedTid == null) {
-                prefetchCache.clear()
-            } else {
-                val it = prefetchCache.entries.iterator()
-                while (it.hasNext()) {
-                    if (it.next().key.tid == normalizedTid) it.remove()
-                }
-            }
+            prefetchCache.keys.removeAll(matches)
             syncPrefetchedTidsLocked()
             val flightIt = inFlightPrefetches.entries.iterator()
             while (flightIt.hasNext()) {
                 val entry = flightIt.next()
-                if (normalizedTid == null || entry.key.tid == normalizedTid) {
+                if (matches(entry.key)) {
                     entry.value.invalidated = true
                     if (inFlightPrefetches.remove(entry.key, entry.value)) {
                         toCancel.add(entry.value.deferred)
@@ -620,8 +668,7 @@ class DefaultThreadDetailRepository internal constructor(
         page: Int,
         expectedFingerprint: String?,
     ): ThreadDetailLoadResult.Success? {
-        val accountUid = authRepository.currentAccount.value?.uid
-        val key = PrefetchCacheKey(accountUid = accountUid, tid = tid, page = page)
+        val key = prefetchKey(tid, page)
         val flight = inFlightPrefetches[key] ?: return null
         if (flight.invalidated || !isFingerprintCompatible(flight.listFingerprint, expectedFingerprint)) return null
         // 标记已被前台认领，避免列表滑出取消在途请求
@@ -633,7 +680,7 @@ class DefaultThreadDetailRepository internal constructor(
             return null
         }
         if (result !is ThreadDetailLoadResult.Success) return null
-        if (authRepository.currentAccount.value?.uid != accountUid) return null
+        if (!key.isCurrent() || flight.invalidated) return null
         val computedDigest = extractThreadPreviewDigest(result.page)
         synchronized(prefetchCacheLock) {
             if (!flight.invalidated) {
@@ -651,8 +698,7 @@ class DefaultThreadDetailRepository internal constructor(
     }
 
     private fun consumePrefetchFlagIfPresent(tid: String, expectedFingerprint: String?): ThreadDetailLoadResult.Success? {
-        val accountUid = authRepository.currentAccount.value?.uid
-        val key = PrefetchCacheKey(accountUid = accountUid, tid = tid, page = 1)
+        val key = prefetchKey(tid)
         val now = clock()
         synchronized(prefetchCacheLock) {
             val entry = prefetchCache[key] ?: return null
@@ -819,21 +865,19 @@ class DefaultThreadDetailRepository internal constructor(
             return mapThreadDetailIoException(e)
         }
 
-        return when (val outcome = classifyPollVoteResponse(response)) {
+        val outcome = withContext(Dispatchers.Default) { classifyPollVoteResponse(response) }
+        return when (outcome) {
             is PollVotePostOutcome.Failed -> outcome.error
 
             is PollVotePostOutcome.Succeeded -> {
                 invalidatePrefetchCache(normalizedTid)
                 val landedDoc = outcome.landedPageDoc
                 if (landedDoc != null) {
-                    val forumBaseUrl = deriveForumBaseUrl(forumServer)
-                    val avatarBaseUrl = deriveAvatarBaseUrl(forumBaseUrl)
-                    val landedPage = ThreadDetailParser.parse(
-                        doc = landedDoc,
-                        tid = normalizedTid,
-                        avatarBaseUrl = avatarBaseUrl,
-                        forumBaseUrl = forumBaseUrl,
-                    )
+                    val forumBaseUrl = DiscuzUrlHelper.forumBaseUrl(forumServer)
+                    val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
+                    val landedPage = withContext(Dispatchers.Default) {
+                        ThreadDetailParser.parse(landedDoc, normalizedTid, avatarBaseUrl, forumBaseUrl, response.meta)
+                    }
                     if (landedPage.hasPostList &&
                         landedPage.page == 1 &&
                         landedPage.meta.session.isLoggedIn &&
@@ -928,10 +972,9 @@ class DefaultThreadDetailRepository internal constructor(
             return mapThreadDetailIoException(e)
         }
 
-        val (parsed, failure, resolvedForumName) = withContext(Dispatchers.Default) {
-            val doc = response.parsedDocumentOrParse()
-            val forumBaseUrl = deriveForumBaseUrl(forumServer)
-            val avatarBaseUrl = deriveAvatarBaseUrl(forumBaseUrl)
+        val (parsed, failure, resolvedForumName) = response.parseDocument { doc, meta ->
+            val forumBaseUrl = DiscuzUrlHelper.forumBaseUrl(forumServer)
+            val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
             val effectiveTidHint = tidHint
                 ?: extractTidFromUrl(response.url)
                 ?: extractTidFromHeadScript(doc)
@@ -940,6 +983,7 @@ class DefaultThreadDetailRepository internal constructor(
                 tid = effectiveTidHint,
                 avatarBaseUrl = avatarBaseUrl,
                 forumBaseUrl = forumBaseUrl,
+                meta = meta,
             )
             val pageFailure = inspectPageFailure(
                 doc = doc,
@@ -980,12 +1024,15 @@ class DefaultThreadDetailRepository internal constructor(
         )
     }
 
+    private val historyMutex = Mutex()
+
     private suspend fun recordBrowseHistoryIfValid(
         parsed: ThreadDetailPage,
         filter: ThreadDetailFilter,
         forumName: String,
         fallbackOpAuthor: String?,
-    ) {
+        replyCountAtOpen: Int? = null,
+    ): Unit = historyMutex.withLock {
         val validTid = parsed.tid?.let(::validatePositiveId) ?: return
         val normalizedTitle = parsed.title.trim()
         if (normalizedTitle.isEmpty()) return
@@ -1002,12 +1049,12 @@ class DefaultThreadDetailRepository internal constructor(
                 null
             }
 
-        val existing = if (verifiedOpAuthor == null || forumName.isEmpty()) {
-            browseHistoryDao.get(validTid)
-        } else {
-            null
-        }
-
+        val existing = browseHistoryDao.get(validTid)
+        // Only an unfiltered last page reveals a total. Never infer it from a partial page.
+        val atEnd = if (filter == ThreadDetailFilter.All && parsed.page == parsed.lastPage) {
+            parsed.floors.maxOfOrNull { it.floor }?.takeIf { it > 0 }?.minus(1)
+        } else null
+        val replies = listOfNotNull(replyCountAtOpen, atEnd).maxOrNull() ?: existing?.lastReadReplies
         val author = verifiedOpAuthor ?: existing?.author?.trim().orEmpty()
         val effectiveForumName = forumName.ifEmpty { existing?.forumName.orEmpty() }
         val fidString = if (parsed.fid > 0) parsed.fid.toString() else existing?.fid.orEmpty()
@@ -1020,6 +1067,7 @@ class DefaultThreadDetailRepository internal constructor(
                 forumName = effectiveForumName,
                 author = author,
                 lastVisitedAt = clock(),
+                lastReadReplies = replies,
             ),
         )
         browseHistoryDao.trimTo(maxBrowseHistory)
@@ -1094,7 +1142,7 @@ class DefaultThreadDetailRepository internal constructor(
 
         val doc = response.parsedDocumentOrParse()
         val checkLoginForm = !response.meta.session.isLoggedIn
-        val alertError = DiscuzCommonParser.parseErrorMessage(doc)?.trim()?.takeIf { it.isNotEmpty() }
+        val alertError = response.meta.errorMessage?.trim()?.takeIf { it.isNotEmpty() }
         if (alertError != null) {
             return classifyPollErrorMessage(alertError, doc, checkLoginForm)
         }
@@ -1231,6 +1279,7 @@ class DefaultThreadDetailRepository internal constructor(
     }
 
     companion object {
+        private const val POST_RESOLVE_MAX_AGE_MS = 10_000L
         const val DEFAULT_MAX_BROWSE_HISTORY: Int = 500
         private const val MAX_PREFETCH_CACHE_ENTRIES: Int = 40
         private const val MAX_READING_POSITION_CACHE_ENTRIES: Int = 200
@@ -1240,7 +1289,6 @@ class DefaultThreadDetailRepository internal constructor(
 
         private const val POST_LIST_SELECTOR = "div#wrap div#postlist"
         private const val LAST_POST_PATH_PREFIX = "redirect.php?goto=lastpost&from=fastpost&tid="
-        private const val AVATAR_PATH = "uc_server/data/avatar/"
         private const val FIELD_FORMHASH = "formhash"
         private const val FIELD_POLL_ANSWERS = "pollanswers[]"
 
@@ -1303,19 +1351,6 @@ class DefaultThreadDetailRepository internal constructor(
 
         internal fun buildVotePollPath(fid: Int, tid: String): String =
             "misc.php?action=votepoll&fid=$fid&tid=$tid&pollsubmit=yes&quickforward=yes&inajax=1"
-
-        internal fun deriveForumBaseUrl(forumServer: String): String? {
-            val trimmed = forumServer.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return null
-            return if (trimmed.endsWith("/forum", ignoreCase = true)) {
-                "$trimmed/"
-            } else {
-                "$trimmed/forum/"
-            }
-        }
-
-        internal fun deriveAvatarBaseUrl(forumBaseUrl: String?): String? =
-            forumBaseUrl?.let { "$it$AVATAR_PATH" }
 
         internal fun extractTidFromUrl(url: String?): String? {
             if (url.isNullOrBlank()) return null

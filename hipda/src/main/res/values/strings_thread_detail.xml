@@ -14,6 +14,15 @@
     <string name="thread_detail_quote_expand">展开</string>
     <string name="thread_detail_quote_collapse">收起</string>
     <string name="thread_detail_quote_jump">跳转到引用楼层</string>
+    <string name="thread_detail_quote_jump_label">跳楼</string>
+    <string name="thread_detail_reply_preview">预览被回复楼层</string>
+    <string name="thread_detail_reply_preview_jump">跳到该楼</string>
+    <string name="thread_detail_reply_preview_failed">暂时无法预览该楼层</string>
+    <string name="thread_detail_reply_preview_no_text">该楼层没有文字内容</string>
+    <string name="thread_detail_code">代码</string>
+    <string name="thread_detail_copy_failed">复制失败</string>
+    <string name="thread_detail_check_replies">已到末页 · 点击检查新回复</string>
+    <string name="thread_detail_checking_replies">正在检查新回复…</string>
     <string name="thread_detail_floor_highlighted">已定位到此楼层</string>
 
     <!-- 楼层长按菜单与复制反馈 -->
@@ -43,7 +52,7 @@
     <string name="thread_detail_poll_submitting">正在投票…</string>
 
     <!-- 底部一整条液态玻璃工具条与帖子“更多”菜单 -->
-    <string name="thread_detail_toolbar_reply">回复</string>
+    <string name="thread_detail_toolbar_reply">回复主题</string>
     <string name="thread_detail_toolbar_favorite">收藏</string>
     <string name="thread_detail_toolbar_unfavorite">取消收藏</string>
     <string name="thread_detail_toolbar_more">更多</string>
@@ -81,7 +90,7 @@
     <string name="thread_detail_snackbar_pinned">已固定到本地列表</string>
     <string name="thread_detail_snackbar_unpinned">已取消本地固定</string>
     <string name="thread_detail_snackbar_link_copied">链接已复制</string>
-    <string name="thread_detail_refresh_new_replies">新增 %1$d 条回复</string>
+    <string name="thread_detail_refresh_new_replies">+%1$d 条新回复</string>
     <string name="thread_detail_refresh_has_later_pages">后面有新回复</string>
     <string name="thread_detail_refresh_no_new_replies">暂无新回复</string>
 

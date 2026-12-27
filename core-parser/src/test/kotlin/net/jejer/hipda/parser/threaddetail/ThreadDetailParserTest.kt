@@ -13,6 +13,39 @@ import org.junit.jupiter.api.Test
 class ThreadDetailParserTest {
 
     @Test
+    fun blockcode_listPreservesIndentationEmptyLinesAndDomWithoutCopyControls() {
+        val body = Jsoup.parseBodyFragment(
+            """前文<div class="blockcode"><div><ol>
+              <li>if (x &lt; 3) {</li>
+              <li>&nbsp;&nbsp;<span>println(&quot;复制代码&quot;)</span></li>
+              <li><br></li>
+              <li>}</li>
+            </ol></div><em onclick="copycode(this)">复制代码</em></div>后文""",
+        ).body()
+        val before = body.outerHtml()
+        assertEquals(
+            listOf(
+                ContentBlock.Text(listOf(InlineSpan.Plain("前文"))),
+                ContentBlock.Code("if (x < 3) {\n  println(\"复制代码\")\n\n}"),
+                ContentBlock.Text(listOf(InlineSpan.Plain("后文"))),
+            ),
+            ThreadDetailParser.parseContentBlocks(body),
+        )
+        assertEquals(before, body.outerHtml())
+    }
+
+    @Test
+    fun blockcode_prePreservesTabsLineBreaksLiteralEntitiesAndTrailingSpaces() {
+        val body = Jsoup.parseBodyFragment(
+            "<div class='blockcode'><pre>\t&lt;b&gt;\n  &amp;lt;<br>  end  <button>复制代码</button></pre></div>",
+        ).body()
+        assertEquals(
+            listOf(ContentBlock.Code("\t<b>\n  &lt;\n  end  ")),
+            ThreadDetailParser.parseContentBlocks(body),
+        )
+    }
+
+    @Test
     fun parse_realSampleThreadP1_extractsPageFloorsAttachmentsSmiliesQuotesAndDoesNotMutateDom() {
         val doc = SampleFixtures.parseSampleDocument("thread_detail/thread_p1.html")
         val beforeHtml = doc.outerHtml()

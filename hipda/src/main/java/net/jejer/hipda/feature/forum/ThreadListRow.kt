@@ -42,9 +42,6 @@ import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
-import net.jejer.hipda.feature.threaddetail.media.ImageLoadMode
-import net.jejer.hipda.feature.threaddetail.media.ImageLoadingPolicy
-import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -113,10 +110,16 @@ private val PrefetchedBoltVectorIcon: ImageVector by lazy {
     }.build()
 }
 
-fun resolveThreadTitleColor(colorScheme: ColorScheme, isVisited: Boolean, darkTheme: Boolean): Color = when {
-    !isVisited -> colorScheme.onSurface
-    darkTheme -> colorScheme.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_DARK_ALPHA)
-    else -> colorScheme.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_LIGHT_ALPHA).compositeOver(colorScheme.background)
+fun resolveThreadTitleColor(
+    colorScheme: ColorScheme,
+    isVisited: Boolean,
+    darkTheme: Boolean,
+    rowBackground: Color = colorScheme.background,
+): Color {
+    if (!isVisited) return colorScheme.onSurface
+    val alpha = if (darkTheme) THREAD_TITLE_READ_DARK_ALPHA else THREAD_TITLE_READ_LIGHT_ALPHA
+    val softened = colorScheme.onSurfaceVariant.copy(alpha = alpha).compositeOver(rowBackground)
+    return TextColorContrastAdjuster.adjustForBackground(softened, rowBackground)
 }
 
 /**
@@ -132,7 +135,7 @@ fun resolveHighlightedThreadTitleColor(
 ): Color {
     require(rowBackground.alpha >= 0.999f) { "rowBackground must be an already-composited opaque color" }
     val parsed = TextColorContrastAdjuster.parseCssColor(rawTitleColor)
-        ?: return resolveThreadTitleColor(colorScheme, isVisited, darkTheme)
+        ?: return resolveThreadTitleColor(colorScheme, isVisited, darkTheme, rowBackground)
     val unread = TextColorContrastAdjuster.adjustForBackground(
         foreground = parsed,
         background = rowBackground,
@@ -246,25 +249,19 @@ private fun ThreadListRowContent(
     val prefetchedLabel = stringResource(R.string.forum_badge_prefetched_cd)
     val stickyLabel = stringResource(R.string.forum_badge_sticky)
     val pollLabel = stringResource(R.string.forum_badge_poll)
-    val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
-    val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
     val summary = item.summary
     val rowBg = if (selected) {
         resolveThreadRowSelectedBackground(cs, darkTheme)
     } else {
-        resolveThreadRowZebraBackground(cs, rowIndex, pureBlack = false, zebraEnabled = themeState.threadListZebra)
+        resolveThreadRowZebraBackground(cs, rowIndex, pureBlack = themeState.pureBlack || eInkMode, zebraEnabled = themeState.threadListZebra)
     }
     val isNgClassic = themeState.isNgClassic
     val isBlockedAuthor = item.isAuthorBlocked
     val baseTitleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic, eInkMode) {
         when {
             eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
-            summary.titleColor.isNullOrBlank() && item.isVisited -> when {
-                darkTheme -> cs.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_DARK_ALPHA)
-                isNgClassic -> HiNgClassicTokens.TextVisited
-                else -> cs.onSurfaceVariant.copy(alpha = THREAD_TITLE_READ_LIGHT_ALPHA).compositeOver(rowBg)
-            }
-            summary.titleColor.isNullOrBlank() && !item.isVisited && isNgClassic -> HiNgClassicTokens.TextPrimary
+            summary.titleColor.isNullOrBlank() && isNgClassic && item.isVisited ->
+                TextColorContrastAdjuster.adjustForBackground(HiNgClassicTokens.TextVisited, rowBg)
             else -> resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
         }
     }
@@ -304,16 +301,24 @@ private fun ThreadListRowContent(
             }.joinToString(" · ")
         }
     }
-    val countText = remember(summary.replyCountText, summary.viewCountText, effectiveCompactCount) {
-        formatThreadCountText(summary.replyCountText, summary.viewCountText, effectiveCompactCount)
-    }
-    val rawTimeText = summary.timeUpdate?.takeIf(String::isNotBlank) ?: summary.timeCreate
-    val timeText = remember(rawTimeText, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel, isUltraNarrow) {
-        when {
-            isUltraNarrow -> ""
-            referenceDate != null -> formatThreadTime(rawTimeText, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel)
-            else -> rawTimeText.trim()
+    val delta = item.newReplies
+    val countText = remember(summary.replyCountText, summary.viewCountText, effectiveCompactCount, delta, cs, eInkMode) {
+        buildAnnotatedString {
+            append(summary.replyCountText.trim())
+            if (delta > 0) {
+                withStyle(SpanStyle(
+                    color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                    fontWeight = if (eInkMode) FontWeight.Bold else FontWeight.SemiBold,
+                )) { append(" +$delta") }
+            }
+            if (!effectiveCompactCount && summary.viewCountText.isNotBlank()) {
+                if (length > 0) append("/")
+                append(summary.viewCountText.trim())
+            }
         }
+    }
+    val timeText = remember(summary.timeCreate, referenceDate, isUltraNarrow) {
+        if (isUltraNarrow) "" else formatFullThreadDate(summary.timeCreate, referenceDate)
     }
 
     val rowModifier = modifier
@@ -591,18 +596,11 @@ internal fun ThreadAuthorAvatar(
     }
 }
 
-private fun formatThreadCountText(reply: String, view: String, compactLayout: Boolean): String =
-    if (compactLayout) reply.trim() else listOf(reply.trim(), view.trim()).filter(String::isNotEmpty).joinToString("/")
-
 @Composable
 private fun ThreadListDigestPreview(digest: ThreadPreviewDigest) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
-    val context = LocalContext.current
-    val imageQuality = LocalPostImageQuality.current
-    val allowAutoImages = remember(context, imageQuality) {
-        ImageLoadingPolicy.resolveForContext(context, imageQuality) == ImageLoadMode.AutoLoad
-    }
+    val previewImages = rememberPreviewImages(digest.thumbImages)
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -617,12 +615,12 @@ private fun ThreadListDigestPreview(digest: ThreadPreviewDigest) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (allowAutoImages && digest.thumbImages.isNotEmpty()) {
+        if (previewImages.isNotEmpty()) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                digest.thumbImages.take(3).forEach { img ->
+                previewImages.forEach { img ->
                     key(img.thumbUrl) {
                         ThreadPreviewThumb(
                             image = img,

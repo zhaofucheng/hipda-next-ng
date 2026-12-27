@@ -379,6 +379,7 @@ class AuthLoginFailureLogTest {
         // Verify @Inject annotation on DefaultAuthRepository production constructor and construct via it
         val injectCtor = DefaultAuthRepository::class.java.constructors.single { it.isAnnotationPresent(Inject::class.java) }
         assertTrue(injectCtor.parameterTypes.contains(LoginErrorLogWriter::class.java))
+        assertTrue(injectCtor.parameterTypes.contains(CoroutineScope::class.java))
 
         val repo = DefaultAuthRepository(
             credentialsStore = credentialsStore,
@@ -389,6 +390,7 @@ class AuthLoginFailureLogTest {
             siteAccessGateway = primaryGateway,
             recoveryHttpClient = recoveryClient,
             loginErrorLogWriter = writer,
+            scope = scope,
         )
 
         try {

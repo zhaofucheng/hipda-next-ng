@@ -58,6 +58,7 @@ fun extractFloorPlainText(floor: PostFloor): String = buildList {
             }.trim().takeIf { it.isNotEmpty() }?.let(::add)
             is ContentBlock.Quote -> listOfNotNull(block.authorAndTime.trim().takeIf { it.isNotEmpty() }, block.contentText.trim().takeIf { it.isNotEmpty() })
                 .joinToString("\n").takeIf { it.isNotEmpty() }?.let(::add)
+            is ContentBlock.Code -> add(block.text)
             is ContentBlock.GoToFloor -> block.label.trim().takeIf { it.isNotEmpty() }?.let(::add)
             is ContentBlock.Attachment -> block.title.trim().takeIf { it.isNotEmpty() }?.let(::add)
             is ContentBlock.Notice -> block.message.trim().takeIf { it.isNotEmpty() }?.let(::add)
@@ -67,9 +68,12 @@ fun extractFloorPlainText(floor: PostFloor): String = buildList {
 }.joinToString("\n")
 
 /** 将楼层正文严格以 `ClipData.newPlainText` 写入系统剪贴板（闭合 `R-E2a R2-S2`）。 */
-fun copyFloorPlainTextToClipboard(context: Context, label: String, floor: PostFloor): Boolean {
+fun copyFloorPlainTextToClipboard(context: Context, label: String, floor: PostFloor): Boolean =
+    copyPlainTextToClipboard(context, label, extractFloorPlainText(floor))
+
+internal fun copyPlainTextToClipboard(context: Context, label: String, text: String): Boolean {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    return runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, extractFloorPlainText(floor))) }.isSuccess
+    return runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, text)) }.isSuccess
 }
 
 /**

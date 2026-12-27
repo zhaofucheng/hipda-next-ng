@@ -6,6 +6,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -15,18 +16,24 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.di.ApplicationScope
+import okhttp3.Cache
+import okhttp3.Protocol
+import okhttp3.brotli.BrotliInterceptor
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
+import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 
 /** Qualifier for the recovery [OkHttpClient] with an independent [Dispatcher] thread pool. */
@@ -43,8 +50,17 @@ annotation class OnlineFontHttpClient
 @InstallIn(SingletonComponent::class)
 object HttpClientModule {
 
-    private const val CONNECT_TIMEOUT_SECONDS = 15L
-    private const val READ_TIMEOUT_SECONDS = 30L
+    // 仅约束论坛客户端的 OkHttp 缓存。Coil 使用自己的磁盘缓存和原始响应头。
+    internal val publicMediaCachePolicy = Interceptor { chain ->
+        val response = chain.proceed(chain.request())
+        val type = response.body.contentType()?.type
+        if (response.header("Set-Cookie") == null && !response.cacheControl.isPrivate &&
+            response.cacheControl.isPublic && (type == "image" || type == "font")
+        ) response else response.newBuilder().header("Cache-Control", "no-store").build()
+    }
+
+    private const val CONNECT_TIMEOUT_SECONDS = 8L
+    private const val READ_TIMEOUT_SECONDS = 20L
     private const val WRITE_TIMEOUT_SECONDS = 30L
     private const val MAX_CONCURRENT_REQUESTS = 64
     private const val MAX_REQUESTS_PER_HOST = 12
@@ -64,9 +80,15 @@ object HttpClientModule {
         userAgentProvider: UserAgentProvider,
         transportInterceptor: TransportInterceptor,
         settingsRepository: SettingsRepository,
+        @ApplicationScope scope: CoroutineScope,
+        @ApplicationContext context: Context,
     ): OkHttpClient {
-        val activeBaseDomain = AtomicReference<String?>(null)
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        // Hilt can request the client before AndroidX Startup has installed OkHttp's asset context.
+        OkHttp.initialize(context)
+        // WarmSettingsRepository exposes the startup snapshot without another disk read.
+        val initial = (settingsRepository.settings as? StateFlow<AppSettings>)?.value
+        val activeBaseDomain = AtomicReference(initial?.let { extractCookieBaseDomain(it.forumServer) })
+        scope.launch {
             settingsRepository.settings
                 .map { extractCookieBaseDomain(it.forumServer) }
                 .distinctUntilChanged()
@@ -76,11 +98,23 @@ object HttpClientModule {
             siteCookieStore = siteCookieStore,
             userAgentProvider = userAgentProvider,
             transportInterceptor = transportInterceptor,
-            shouldPersistCookiesForUrl = { url ->
-                val base = activeBaseDomain.get() ?: return@buildOkHttpClient true
-                matchesBaseDomain(url.host, base)
-            },
-        )
+            shouldPersistCookiesForUrl = { url -> matchesBaseDomain(url.host, activeBaseDomain.get()) },
+            cache = Cache(File(context.cacheDir, "forum_http_cache"), 40L * 1024 * 1024),
+        ).also { client ->
+            fun resetRoutes() {
+                transportInterceptor.smartDohDns.clearCache()
+                client.connectionPool.evictAll()
+            }
+            observeNetworkChanges(context) { resetRoutes() }
+            // 模式切换后复用旧的空闲 HTTP/2 连接会跳过新 DNS 策略。已在传输的请求继续完成。
+            scope.launch {
+                var previous = initial?.directConnectMode
+                settingsRepository.settings.map { it.directConnectMode }.distinctUntilChanged().collect { mode ->
+                    if (previous != null && previous != mode) resetRoutes()
+                    previous = mode
+                }
+            }
+        }
     }
 
     internal fun provideOkHttpClient(
@@ -99,6 +133,7 @@ object HttpClientModule {
         userAgentProvider: UserAgentProvider,
         transportInterceptor: TransportInterceptor,
         shouldPersistCookiesForUrl: (HttpUrl) -> Boolean,
+        cache: Cache? = null,
     ): OkHttpClient =
         OkHttpClient.Builder()
             .dispatcher(
@@ -115,6 +150,13 @@ object HttpClientModule {
                 ),
             )
             .dns(transportInterceptor.smartDohDns)
+            .eventListener(transportInterceptor.smartDohDns.connectionListener())
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .fastFallback(true)
+            .cache(cache)
+            .apply {
+                if (cache != null) addNetworkInterceptor(publicMediaCachePolicy)
+            }
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -129,8 +171,8 @@ object HttpClientModule {
                     shouldPersistCookiesForUrl = shouldPersistCookiesForUrl,
                 ),
             )
-            .addInterceptor(IdempotentGetRetryInterceptor())
             .addInterceptor(transportInterceptor)
+            .addInterceptor(BrotliInterceptor)
             .build()
 
     private fun extractCookieBaseDomain(rawServer: String): String? {
@@ -140,7 +182,8 @@ object HttpClientModule {
         return url.topPrivateDomain()?.lowercase(Locale.ROOT) ?: url.host.lowercase(Locale.ROOT)
     }
 
-    private fun matchesBaseDomain(host: String, baseDomain: String): Boolean {
+    internal fun matchesBaseDomain(host: String, baseDomain: String?): Boolean {
+        if (baseDomain.isNullOrBlank()) return false
         val canonical = host.lowercase(Locale.ROOT)
         return canonical == baseDomain || canonical.endsWith(".$baseDomain")
     }

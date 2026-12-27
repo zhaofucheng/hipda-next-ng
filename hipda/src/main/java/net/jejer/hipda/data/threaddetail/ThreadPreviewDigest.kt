@@ -12,6 +12,8 @@ data class DigestThumbImage(
     val thumbUrl: String,
     val fallbackUrl: String?,
     val viewerUrl: String,
+    val hasThumbnail: Boolean = thumbUrl != viewerUrl,
+    val fileSizeBytes: Long = 0L,
 )
 
 /** 帖子首页轻量摘要（由预取缓存直接派生，供列表页展开预览与长按速览复用）。 */
@@ -61,22 +63,11 @@ fun extractDigestThumbImages(
                 thumbUrl = primary,
                 fallbackUrl = fallback,
                 viewerUrl = viewer,
+                hasThumbnail = safeThumb != null,
+                fileSizeBytes = block.fileSizeBytes.coerceAtLeast(0L),
             ),
         )
         if (result.size >= maxCount) break
-    }
-    return result
-}
-
-/** 收集单楼全部合法原图地址（供长按速览点图进全屏看图器使用）。 */
-fun extractFloorViewerImageUrls(blocks: List<ContentBlock>): List<String> {
-    if (blocks.isEmpty()) return emptyList()
-    val result = ArrayList<String>()
-    val seen = HashSet<String>()
-    for (block in blocks) {
-        if (block !is ContentBlock.Image) continue
-        val viewer = sanitizeImageUrl(block.fullUrl) ?: sanitizeImageUrl(block.thumbUrl) ?: continue
-        if (seen.add(viewer)) result.add(viewer)
     }
     return result
 }

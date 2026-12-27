@@ -150,7 +150,7 @@ class ThreadListZebraTest {
                 var bgArgb = 0
                 var scArgb = 0
                 setContent {
-                    HiTheme(themeMode = mode, pureBlack = false, seed = HiColorPresets.Brand.toSeed()) {
+                    HiTheme(themeMode = mode, pureBlack = false, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                         val cs = MaterialTheme.colorScheme
                         bgArgb = cs.background.toArgb()
                         scArgb = cs.surfaceContainer.toArgb()
@@ -208,7 +208,7 @@ class ThreadListZebraTest {
                 var scArgb = 0
                 var selectedCompositeArgb = 0
                 setContent {
-                    HiTheme(themeMode = mode, pureBlack = false, seed = HiColorPresets.Brand.toSeed()) {
+                    HiTheme(themeMode = mode, pureBlack = false, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                         val cs = MaterialTheme.colorScheme
                         bgArgb = cs.background.toArgb()
                         scArgb = cs.surfaceContainer.toArgb()
@@ -279,7 +279,7 @@ class ThreadListZebraTest {
                 isVisited = false,
             )
             setContent {
-                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                     CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
                         Column(Modifier.width(411.dp)) {
                             Box(Modifier.testTag("row_unselected")) {
@@ -308,10 +308,10 @@ class ThreadListZebraTest {
             var expectedDividerArgb = 0
             var expectedSelectedArgb = 0
             setContent {
-                HiTheme(themeMode = HiThemeMode.DARK, pureBlack = true, seed = HiColorPresets.Brand.toSeed()) {
+                HiTheme(themeMode = HiThemeMode.DARK, pureBlack = true, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                     val cs = MaterialTheme.colorScheme
                     themePureBlack = HiTheme.state.pureBlack
-                    expectedDividerArgb = cs.outlineVariant.copy(alpha = 0.5f).compositeOver(Color.Black).toArgb()
+                    expectedDividerArgb = cs.outlineVariant.copy(alpha = 0.78f).compositeOver(Color.Black).toArgb()
                     expectedSelectedArgb = resolveThreadRowBackground(cs, true).compositeOver(Color.Black).toArgb()
                     CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
                         Box(Modifier.fillMaxSize().background(cs.background)) {
@@ -362,8 +362,8 @@ class ThreadListZebraTest {
         withAnimatorDurationScale(0f) {
             var expectedDividerArgb = 0
             setContent {
-                HiTheme(themeMode = HiThemeMode.DARK, pureBlack = true, seed = HiColorPresets.Brand.toSeed()) {
-                    expectedDividerArgb = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f).compositeOver(Color.Black).toArgb()
+                HiTheme(themeMode = HiThemeMode.DARK, pureBlack = true, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
+                    expectedDividerArgb = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f).compositeOver(Color.Black).toArgb()
                     FavoritesScreenContent(
                         uiState = sampleFavoritesState(),
                         showBack = true,
@@ -389,7 +389,7 @@ class ThreadListZebraTest {
             var bgArgb = 0
             var scArgb = 0
             setContent {
-                HiTheme(themeMode = HiThemeMode.LIGHT, pureBlack = true, seed = HiColorPresets.Brand.toSeed()) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, pureBlack = true, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                     val cs = MaterialTheme.colorScheme
                     themePureBlack = HiTheme.state.pureBlack
                     bgArgb = cs.background.toArgb()
@@ -528,18 +528,18 @@ class ThreadListZebraTest {
     }
 
     @Test
-    fun nonThreadLists_searchInitialAndMessages_doNotApplyZebraAndKeepDividers() {
-        // 1. 搜索初始态「最近搜索」关键词列表：无斑马格且保留分隔线
+    fun nonThreadLists_searchChipsAndMessageRowsDoNotApplyZebra() {
+        // 1. 搜索初始态「最近搜索」关键词胶囊不继承帖子斑马纹
         withAnimatorDurationScale(0f) {
             var surfaceArgb = 0
             var scArgb = 0
-            var expectedDividerArgb = 0
+            var chipArgb = 0
             setContent {
-                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                     val cs = MaterialTheme.colorScheme
                     surfaceArgb = cs.surface.toArgb()
                     scArgb = cs.surfaceContainer.toArgb()
-                    expectedDividerArgb = cs.outlineVariant.copy(alpha = 0.4f).compositeOver(cs.surface).toArgb()
+                    chipArgb = cs.surfaceContainerLow.toArgb()
                     SearchScreenContent(
                         uiState = SearchUiState(
                             hasSubmitted = false,
@@ -557,7 +557,9 @@ class ThreadListZebraTest {
             assertColorClose("最近搜索行 0 底色应为 surface", surfaceArgb, bmp.getPixel(leftX, row0.center.y.roundToInt()))
             assertColorClose("最近搜索行 1 不得加斑马格（应保持 surface）", surfaceArgb, bmp.getPixel(leftX, row1.center.y.roundToInt()))
             assertTrue("确认 surface 与 surfaceContainer 像素不同", pixelDelta(surfaceArgb, scArgb) >= 8)
-            assertIndentedDividerPresent("最近搜索分隔线(0-1)", bmp, row0.bottom, row1.top, surfaceArgb, expectedDividerArgb, indentBeforeDp = 20f, indentAfterDp = 100f, d = d)
+            for (chip in listOf(row0, row1)) {
+                assertColorClose("最近搜索胶囊底色", chipArgb, bmp.getPixel((chip.left + 8 * d).roundToInt(), chip.center.y.roundToInt()))
+            }
         }
 
         // 2. 短消息会话列表：无斑马格且保留分隔线（resolveThreadRowBackground 选中态不受影响）
@@ -581,7 +583,7 @@ class ThreadListZebraTest {
             var selectedCompositeArgb = 0
             try {
                 setContent {
-                    HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    HiTheme(themeMode = HiThemeMode.LIGHT, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                         val cs = MaterialTheme.colorScheme
                         surfaceArgb = cs.surface.toArgb()
                         expectedDividerArgb = cs.outlineVariant.copy(alpha = 0.5f).compositeOver(cs.surface).toArgb()
@@ -635,7 +637,7 @@ class ThreadListZebraTest {
         var bgArgb = 0
         var scArgb = 0
         setContent {
-            HiTheme(themeMode = mode, pureBlack = false, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = mode, pureBlack = false, threadListZebra = true, lightBackground = HiLightBackground.STANDARD) {
                 val cs = MaterialTheme.colorScheme
                 bgArgb = cs.background.toArgb()
                 scArgb = cs.surfaceContainer.toArgb()

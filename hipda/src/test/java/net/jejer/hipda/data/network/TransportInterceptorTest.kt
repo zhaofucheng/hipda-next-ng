@@ -629,8 +629,8 @@ class TransportInterceptorTest {
 
     @Test
     fun createFactory_defersOnMainThread_andBuildsRealCronetInterceptorOnWorkerThread() {
-        val prevDirect = DirectConnectConfig.enabled
-        DirectConnectConfig.enabled = false
+        val prevDirect = DirectConnectConfig.mode
+        DirectConnectConfig.mode = net.jejer.hipda.data.settings.DirectConnectMode.SYSTEM
         val fakeEngine = RedirectRecordingFakeCronetEngine()
         val builder = RecordingCronetEngineBuilder(engineFactory = { fakeEngine })
         val stubAppContext = StubCronetApplicationContext(appContext, builder)
@@ -684,7 +684,7 @@ class TransportInterceptorTest {
             assertEquals(2, fakeEngine.recordedRequests.size)
             assertEquals(1, server.requestCount)
         } finally {
-            DirectConnectConfig.enabled = prevDirect
+            DirectConnectConfig.mode = prevDirect
             worker.shutdownNow()
             server.close()
         }

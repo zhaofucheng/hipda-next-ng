@@ -98,7 +98,7 @@ class ThreadPreviewDigestTest {
                 "https://img.example.com/3.jpg",
                 "https://img.example.com/4.jpg",
             ),
-            extractFloorViewerImageUrls(page.floors.first().blocks),
+            extractDigestThumbImages(page.floors.first().blocks, Int.MAX_VALUE).map { it.viewerUrl },
         )
     }
 

@@ -2,16 +2,20 @@ package net.jejer.hipda.feature.mine
 
 import android.content.res.Resources
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -193,6 +197,41 @@ internal fun MineSolidTopBar(
     )
 }
 
+/** 顶栏点击和外部导航驱动翻页，手势仅在落页时回写选中项，避免滑到一半就发起请求。 */
+@Composable
+internal fun <T : Enum<T>> MineTabPager(
+    tabs: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (T) -> Unit,
+) {
+    val page = tabs.indexOf(selected)
+    val pager = rememberPagerState(initialPage = page, pageCount = { tabs.size })
+    val instant = HiTheme.isReducedMotion
+    val currentSelection by rememberUpdatedState(selected)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    LaunchedEffect(pager, page, instant) {
+        if (pager.currentPage != page || pager.currentPageOffsetFraction != 0f) {
+            if (instant) pager.scrollToPage(page) else pager.animateScrollToPage(page)
+        }
+    }
+    LaunchedEffect(pager, tabs) {
+        snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
+            val tab = tabs[settled]
+            if (tab != currentSelection) currentOnSelect(tab)
+        }
+    }
+    HorizontalPager(state = pager, modifier = modifier.fillMaxSize()) { pageIndex ->
+        content(tabs[pageIndex])
+    }
+}
+
+/** 空态和错误态没有列表，需要滚动子节点将下拉手势传递给 PullToRefreshBox。 */
+@Composable
+internal fun Modifier.pullToRefreshTarget(enabled: Boolean): Modifier =
+    if (enabled) scrollable(rememberScrollableState { 0f }, Orientation.Vertical) else this
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun <T> MinePaginatedList(
@@ -202,6 +241,7 @@ internal fun <T> MinePaginatedList(
     modifier: Modifier = Modifier, isSignedIn: Boolean = true, emptyAction: HiStateAction? = null,
     allowAvatarLayout: Boolean = false,
     headerContent: (@Composable () -> Unit)? = null,
+    autoLoadMoreEnabled: Boolean = true,
     itemContent: @Composable (T, Color) -> Unit,
 ) {
     val listBottomPadding = rememberListBottomPadding(contentPadding)
@@ -212,10 +252,17 @@ internal fun <T> MinePaginatedList(
             showChallenge -> Box(Modifier.fillMaxSize().padding(listBottomPadding), Alignment.Center) { ChallengeStatusView(challengeState, onRetry, failure = tabState.challengeFailure, errorDetails = tabState.error?.details) }
             (tabState.isLoading || !tabState.hasLoadedOnce) && tabState.items.isEmpty() && tabState.error == null -> MineListSkeleton(listBottomPadding)
             tabState.error != null && tabState.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(listBottomPadding), Alignment.Center) { HiErrorState(stringResource(tabState.error.messageRes), details = tabState.error.details, action = tabState.error.toStateAction(onRetry, onOpenLogin)) }
-            !tabState.isLoading && tabState.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(listBottomPadding), Alignment.Center) { HiEmptyState(emptyMessage, action = emptyAction) }
+            !tabState.isLoading && tabState.items.isEmpty() -> PullToRefreshBox(
+                isRefreshing = tabState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize(),
+            ) {
+                Box(Modifier.fillMaxSize().pullToRefreshTarget(true).padding(listBottomPadding), Alignment.Center) {
+                    HiEmptyState(emptyMessage, action = emptyAction)
+                }
+            }
             else -> {
                 val latestState by rememberUpdatedState(tabState); val latestLoadMore by rememberUpdatedState(onLoadMore)
-                LaunchedEffect(listState) {
+                LaunchedEffect(listState, autoLoadMoreEnabled) {
+                    if (!autoLoadMoreEnabled) return@LaunchedEffect
                     var pausedAnchor: Pair<Int, Int>? = null
                     var lastTriggeredPage: Int? = null
                     snapshotFlow {

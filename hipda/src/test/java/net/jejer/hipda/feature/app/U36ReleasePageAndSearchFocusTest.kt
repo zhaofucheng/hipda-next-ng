@@ -4,13 +4,10 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertIsDisplayed
@@ -25,7 +22,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,6 +36,7 @@ import net.jejer.hipda.data.favorite.FavoriteRepository
 import net.jejer.hipda.data.favorite.FavoriteSyncResult
 import net.jejer.hipda.data.local.BrowseHistoryDao
 import net.jejer.hipda.data.local.BrowseHistoryEntity
+import net.jejer.hipda.data.local.ThreadReadState
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
@@ -194,7 +191,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance2a_bottomPillSearch_focusesInputAndShowsKeyboardOnce() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
@@ -203,7 +200,7 @@ class U36ReleasePageAndSearchFocusTest {
         composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Search)).performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("版块").assertIsDisplayed()
+        composeRule.onNodeWithText("全部版块").assertIsDisplayed()
         searchInput().assertIsFocused()
         assertEquals(1, keyboard.showCalls.get())
         assertEquals("主动进入搜索不得隐藏键盘", 0, keyboard.hideCalls.get())
@@ -214,7 +211,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance2b_searchThenOpenThreadAndBack_doesNotRefocus() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         var dispatcher: OnBackPressedDispatcher? = null
         composeRule.setContent { Root(harness, keyboard, onBackDispatcher = { dispatcher = it }) }
@@ -235,7 +232,7 @@ class U36ReleasePageAndSearchFocusTest {
         composeRule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("版块").assertIsDisplayed()
+        composeRule.onNodeWithText("全部版块").assertIsDisplayed()
         searchInput().assertIsNotFocused()
         assertEquals("从帖子返回搜索页不得重新弹键盘", showsBeforeOpeningThread, keyboard.showCalls.get())
     }
@@ -245,7 +242,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance2c_nonEmptyQueryDoesNotFocus_andClearingDoesNotFocus() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
@@ -274,7 +271,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance2d_rotationWithSameViewModel_doesNotRefocus() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         val tester = StateRestorationTester(composeRule)
         tester.setContent { Root(harness, keyboard) }
@@ -295,7 +292,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance2d_coldRestoredSearchPage_doesNotRefocus_untilSearchTappedAgain() {
-        val firstRun = MultiPaneTestHarness()
+        val firstRun = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         var harness by mutableStateOf(firstRun)
         var renderer by mutableStateOf(searchRenderer(firstRun))
@@ -309,7 +306,7 @@ class U36ReleasePageAndSearchFocusTest {
         assertEquals(1, keyboard.showCalls.get())
 
         // 进程回收：换一份全新的 VM / 仓库，只靠保存状态恢复到搜索页
-        val secondRun = MultiPaneTestHarness()
+        val secondRun = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         harness = secondRun
         renderer = searchRenderer(secondRun)
         tester.emulateSavedInstanceStateRestore()
@@ -371,7 +368,7 @@ class U36ReleasePageAndSearchFocusTest {
         composeRule.runOnIdle { harness.hostViewModel.applyDeepLink(DeepLinkTarget.Search) }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("版块").assertIsDisplayed()
+        composeRule.onNodeWithText("全部版块").assertIsDisplayed()
         searchInput().assertIsFocused()
         assertEquals(1, keyboard.showCalls.get())
     }
@@ -431,7 +428,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun b1_unconsumedRequest_isInvalidatedByBackToForum() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
@@ -479,7 +476,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun b2_secondSearchTapOnSamePage_focusesAgainAfterConsume() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
@@ -501,7 +498,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun r3_firstSearchCompositionWithPendingRequest_stillFocusesAndShowsKeyboardUnderFrameControl() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val keyboard = RecordingKeyboardController()
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent { Root(harness, keyboard) }
@@ -580,7 +577,7 @@ private object EmptyFavoriteRepository : FavoriteRepository {
 private object EmptyBrowseHistoryDao : BrowseHistoryDao {
     override fun observeRecent(limit: Int) = MutableStateFlow<List<BrowseHistoryEntity>>(emptyList())
     override suspend fun get(tid: String): BrowseHistoryEntity? = null
-    override fun observeVisitedTids() = emptyFlow<List<String>>()
+    override fun observeReadStates() = emptyFlow<List<ThreadReadState>>()
     override suspend fun upsert(entity: BrowseHistoryEntity) = Unit
     override suspend fun delete(tid: String) = Unit
     override suspend fun restore(entity: BrowseHistoryEntity) = Unit

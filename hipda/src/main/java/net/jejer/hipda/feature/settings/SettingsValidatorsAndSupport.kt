@@ -15,9 +15,12 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.data.user.UserError
 import net.jejer.hipda.di.ImageLoaderModule
+import net.jejer.hipda.feature.imageviewer.ORIGINAL_TEMP_DIR
 import net.jejer.hipda.feature.common.*
+import net.jejer.hipda.feature.threaddetail.media.ImageAspectRatioCache
 import net.jejer.hipda.feature.threaddetail.media.ImageSizeFormatter
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors
+import okhttp3.Cache
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -110,23 +113,49 @@ interface SettingsCacheManager {
     suspend fun clearWebCache(): Long
 }
 
-class AndroidSettingsCacheManager(private val context: Context, private val imageLoader: ImageLoader) : SettingsCacheManager {
+class AndroidSettingsCacheManager(
+    private val context: Context,
+    private val imageLoader: ImageLoader,
+    private val forumCache: Cache? = null,
+) : SettingsCacheManager {
     override suspend fun getImageCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
-        directorySizeBytes(File(context.cacheDir, ImageLoaderModule.IMAGE_CACHE_DIR_NAME))
+        val coil = imageLoader.diskCache?.size ?: directorySizeBytes(File(context.cacheDir, ImageLoaderModule.IMAGE_CACHE_DIR_NAME))
+        coil + directorySizeBytes(File(context.cacheDir, ORIGINAL_TEMP_DIR))
     }
 
     override suspend fun clearImageCache(): Long = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, ImageLoaderModule.IMAGE_CACHE_DIR_NAME)
-        val before = directorySizeBytes(dir)
-        runCatching { imageLoader.memoryCache?.clear() }
-        runCatching { imageLoader.diskCache?.clear() }
-        deleteDirectoryContents(dir)
-        before
+        imageLoader.memoryCache?.clear()
+        ImageAspectRatioCache.Default.clear()
+        val originals = File(context.cacheDir, ORIGINAL_TEMP_DIR)
+        val beforeOriginals = directorySizeBytes(originals)
+        deleteDirectoryContents(originals)
+        val freedOriginals = (beforeOriginals - directorySizeBytes(originals)).coerceAtLeast(0L)
+        val disk = imageLoader.diskCache
+        freedOriginals + if (disk != null) {
+            // 只由 Coil 清理活动缓存，不能在 clear 之后再把它的日志文件删掉。
+            val before = disk.size
+            disk.clear()
+            (before - disk.size).coerceAtLeast(0L)
+        } else {
+            val dir = File(context.cacheDir, ImageLoaderModule.IMAGE_CACHE_DIR_NAME)
+            val before = directorySizeBytes(dir)
+            deleteDirectoryContents(dir)
+            (before - directorySizeBytes(dir)).coerceAtLeast(0L)
+        }
     }
 
     override suspend fun clearWebCache(): Long = withContext(Dispatchers.IO) {
         val dirs = listOf(File(context.cacheDir, "WebView"), File(context.cacheDir, "okhttp_cache"), File(context.applicationInfo.dataDir, "app_webview/Cache"), File(context.applicationInfo.dataDir, "app_webview/Default/Cache"))
-        val freed = dirs.sumOf(::directorySizeBytes).also { dirs.forEach(::deleteDirectoryContents) }
+        val forumBytes = forumCache?.let { cache ->
+            val before = cache.size()
+            cache.evictAll()
+            (before - cache.size()).coerceAtLeast(0L)
+        } ?: 0L
+        val freed = forumBytes + dirs.sumOf { dir ->
+            val before = directorySizeBytes(dir)
+            deleteDirectoryContents(dir)
+            (before - directorySizeBytes(dir)).coerceAtLeast(0L)
+        }
         withContext(Dispatchers.Main.immediate) {
             runCatching { WebStorage.getInstance().deleteAllData() }
         }

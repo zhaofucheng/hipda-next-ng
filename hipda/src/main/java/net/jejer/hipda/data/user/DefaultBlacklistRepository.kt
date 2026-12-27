@@ -4,9 +4,7 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +21,7 @@ import net.jejer.hipda.data.auth.AuthRequiredReason
 import net.jejer.hipda.data.auth.ForumHtmlResponse
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.user.BlacklistParseResult
 import net.jejer.hipda.parser.user.UserParser
 
@@ -41,12 +40,13 @@ class DefaultBlacklistRepository internal constructor(
         forumHttpClient: ForumHttpClient,
         authRepository: AuthRepository,
         blacklistStore: BlacklistStore,
+        @ApplicationScope scope: CoroutineScope,
     ) : this(
         forumHttpClient = forumHttpClient,
         authRepository = authRepository,
         blacklistStore = blacklistStore,
         clock = System::currentTimeMillis,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
     )
 
     private val operationMutex = Mutex()

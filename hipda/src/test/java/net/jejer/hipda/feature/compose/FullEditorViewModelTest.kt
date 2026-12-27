@@ -54,6 +54,22 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 class FullEditorViewModelTest {
 
+    @Test
+    fun bbcode_wrapsReverseSelection_andPlacesEmptyCaretInsideEveryPair() {
+        for (format in BBCode.entries) {
+            val tag = format.tag
+            val selected = EditorBodyDocument.parse("前中后", 2, 1).wrapSelection(format)
+            assertEquals("前[$tag]中[/$tag]后", selected.serialize())
+            assertEquals(selected.serialize().length - 1, selected.activeSelectionStart)
+            val before = EditorBodyDocument.parse("前文\n[attachimg]123[/attachimg]\n后文").selectTextBlockByOrdinal(1, 1, 1)
+            val after = before.wrapSelection(format)
+            assertEquals("前文\n[attachimg]123[/attachimg]\n后[$tag][/$tag]文", after.serialize())
+            assertEquals(1 + "[$tag]".length, after.activeSelectionStart)
+            assertEquals(after.activeSelectionStart, after.activeSelectionEnd)
+            assertEquals(before.insertedImageIds(), after.insertedImageIds())
+        }
+    }
+
     private val testDispatcher = StandardTestDispatcher()
 
     @Before
@@ -286,23 +302,28 @@ class FullEditorViewModelTest {
         vm.submit()
         assertEquals(FullEditorValidationError.ContentTooShort, vm.uiState.value.validationError)
 
-        // 合法输入 -> 0ms 进入 isSubmitting，失败留原地保输入
+        // 网络请求尚未完成时，标题、分类和正文已保存，编辑器已经关闭。
         vm.onTextBlockChanged(vm.uiState.value.body.firstTextBlockId, "这是一段超过六个字的完整帖子正文内容", 18, 18)
         vm.submit()
-        assertTrue("点击发送必须 0ms 进入提交中状态", vm.uiState.value.isSubmitting)
-
-        submitGate.complete(PostSubmitResult.NetworkError("SocketTimeoutException"))
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.isSubmitting)
-        assertTrue(vm.uiState.value.isOpen)
-        assertEquals("满六个字的完整标题", vm.uiState.value.subject)
-        assertEquals("这是一段超过六个字的完整帖子正文内容", vm.uiState.value.body.serialize())
-        assertNotNull(vm.uiState.value.inlineError)
-
-        // 服务器返回冷却 -> 进入倒计时，期间输入不丢失且仍可编辑；18s 倒计时归零后恢复可提交
-        postRepo.submitHandler = { PostSubmitResult.CooldownActive(18) }
-        vm.submit()
         runCurrent()
+        assertFalse(vm.uiState.value.isOpen)
+        val draft = requireNotNull(postRepo.draftFor(DraftKey.newThread("2")))
+        assertEquals("满六个字的完整标题", draft.subject)
+        assertEquals("56", draft.typeId)
+        assertEquals("这是一段超过六个字的完整帖子正文内容", draft.content)
+        submitGate.complete(PostSubmitResult.NetworkError("SocketTimeoutException"))
+        runCurrent()
+        val failed = vm.sendQueue.attempts.value.single()
+        assertTrue(vm.sendQueue.canRecover(failed))
+        vm.open(failed.post.editor)
+        runCurrent()
+        assertEquals(draft.subject, vm.uiState.value.subject)
+        assertEquals(draft.content, vm.uiState.value.body.serialize())
+        assertEquals(draft.typeId, vm.uiState.value.selectedTypeId)
+
+        postRepo.setCooldownUntil(nowMs() + 18_000L)
+        runCurrent()
+        vm.submit()
         assertEquals(18, vm.uiState.value.cooldownSeconds)
         assertEquals(18, vm.uiState.value.inlineError?.cooldownMessageSeconds)
         vm.onSubjectChanged("冷却期间继续完善标题内容")

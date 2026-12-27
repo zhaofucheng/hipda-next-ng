@@ -133,6 +133,26 @@ class ForumLinkResolverTest {
     }
 
     @Test
+    fun resolve_prefersValidPostIdAndAllowsFindPostWithoutThreadId() {
+        assertEquals(
+            ResolvedForumLink.Post(tid = "123", pid = "456"),
+            ForumLinkResolver.resolve("viewthread.php?tid=123&pid=456&page=4"),
+        )
+        assertEquals(
+            ResolvedForumLink.Thread(tid = "123", page = 4),
+            ForumLinkResolver.resolve("viewthread.php?tid=123&pid=0&page=4"),
+        )
+        assertEquals(
+            ResolvedForumLink.Post(tid = null, pid = "456"),
+            ForumLinkResolver.resolve("redirect.php?goto=findpost&pid=456"),
+        )
+        assertEquals(
+            ResolvedForumLink.Post(tid = "123", pid = "456"),
+            ForumLinkResolver.resolve("redirect.php?goto=findpost&ptid=0&tid=123&pid=456"),
+        )
+    }
+
+    @Test
     fun resolve_rejectsExternalSpoofedInvalidSchemeMalformedAndPlainTextInputs() {
         val rejectedInputs = listOf(
             "",
@@ -160,7 +180,7 @@ class ForumLinkResolverTest {
             "https://www.4d4y.com/forum/viewthread.php?tid=+123",
             "https://www.4d4y.com/forum/viewthread.php?tid=abc",
             "https://www.4d4y.com/forum/redirect.php?goto=lastpost",
-            "https://www.4d4y.com/forum/redirect.php?goto=findpost&pid=12345",
+            "https://www.4d4y.com/forum/redirect.php?goto=findpost&pid=0",
             "https://www.4d4y.com/forum/redirect.php?goto=findpost&ptid=12345",
             "https://www.4d4y.com/forum/redirect.php?goto=other&tid=12345",
             "https://www.4d4y.com/forum/gotopost.php?pid=0",

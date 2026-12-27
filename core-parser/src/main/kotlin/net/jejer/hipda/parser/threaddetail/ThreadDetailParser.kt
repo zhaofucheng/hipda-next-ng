@@ -1,11 +1,10 @@
 package net.jejer.hipda.parser.threaddetail
 
 import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
-import net.jejer.hipda.parser.common.firstElementOrNull
 import net.jejer.hipda.parser.common.firstMatch
-import net.jejer.hipda.parser.common.lastElementOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -99,8 +98,8 @@ object ThreadDetailParser {
         tid: String? = null,
         avatarBaseUrl: String? = null,
         forumBaseUrl: String? = null,
+        meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc),
     ): ThreadDetailPage {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
         val (page, lastPage) = parsePagination(doc)
         val resolvedTid = resolveTid(doc, tid)
         val (fid, title) = parseNavAndTitle(doc)
@@ -120,7 +119,7 @@ object ThreadDetailParser {
             )
         }
 
-        val postListEl = postListElements.firstElementOrNull()!!
+        val postListEl = postListElements.single()
         val postChildren = postListEl.children()
         var postsPerPageEstimate: Int? = null
         val floors = ArrayList<PostFloor>(postChildren.size)
@@ -317,7 +316,7 @@ object ThreadDetailParser {
                 lastRowConsumed = true
             } else {
                 val hasButton = row.select("button").isNotEmpty()
-                val ratesTdEl = row.select("td").lastElementOrNull()
+                val ratesTdEl = row.select("td").lastOrNull()
                 val canAttachRates = !hasButton &&
                     options.isNotEmpty() &&
                     options.last().ratesText == null &&
@@ -337,9 +336,9 @@ object ThreadDetailParser {
         }
 
         var footer: String? = null
-        val lastRow = rows.lastElementOrNull()
+        val lastRow = rows.lastOrNull()
         if (lastRow != null && !lastRowConsumed) {
-            val lastTd = lastRow.select("td").lastElementOrNull()
+            val lastTd = lastRow.select("td").lastOrNull()
             if (lastTd != null) {
                 val clonedTd = lastTd.clone()
                 clonedTd.select("button").remove()
@@ -600,7 +599,7 @@ object ThreadDetailParser {
             } else {
                 0L
             }
-            val imgEl = dlEl.firstMatch("img") ?: continue
+            val imgEl = dlEl.firstMatch("img[id^=aimg], img[file]") ?: dlEl.firstMatch("img") ?: continue
             blocks.add(buildInternalImage(imgEl, size, forumBaseUrl))
         }
 
@@ -908,11 +907,31 @@ object ThreadDetailParser {
         if (divEl.hasClass("t_attach") || divEl.hasClass("attach_popup")) {
             return null
         }
+        if (divEl.hasClass("blockcode")) {
+            val code = parseCodeText(divEl)
+            if (code.isNotBlank()) builder.addBlock(ContentBlock.Code(code))
+            return null
+        }
         if (divEl.hasClass("quote")) {
             builder.addBlock(parseQuoteElement(divEl))
             return null
         }
         return inheritedFormat
+    }
+
+    private fun parseCodeText(container: Element): String {
+        val code = container.clone()
+        code.select("script, style, .copycode, [onclick*=copy], button").remove()
+        // 有的模板把 ol 包在 pre 中。逐行读取，忽略 li 之间排版用的空白。
+        val lines = code.select("ol > li")
+        val raw = if (lines.isNotEmpty()) {
+            lines.joinToString("\n") { line ->
+                if (line.childNodeSize() == 1 && line.childNode(0).nodeName() == "br") "" else line.wholeText()
+            }
+        } else {
+            (code.firstMatch("pre") ?: code).wholeText()
+        }
+        return raw.replace('\u00a0', ' ')
     }
 
     private fun parseQuoteElement(divEl: Element): ContentBlock.Quote {
@@ -1063,13 +1082,9 @@ object ThreadDetailParser {
             ""
         }
 
-        val thumbUrl = src.takeIf { it.isNotEmpty() && it.contains("thumb.") }
-        val fullUrl = when {
-            onclickUrl.isNotEmpty() -> onclickUrl
-            file.isNotEmpty() -> file
-            !thumbUrl.isNullOrEmpty() -> thumbUrl
-            else -> ""
-        }
+        val source = src.takeUnless { it.substringBefore('?').endsWith("images/common/none.gif", ignoreCase = true) }.orEmpty()
+        val thumbUrl = source.takeIf { it.substringBefore('?').contains("thumb.", ignoreCase = true) }
+        val fullUrl = onclickUrl.ifEmpty { file.ifEmpty { source } }
 
         return ContentBlock.Image(
             fullUrl = fullUrl,

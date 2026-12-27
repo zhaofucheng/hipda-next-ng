@@ -30,6 +30,7 @@ import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
+import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.ScreenOrientationMode
@@ -137,6 +138,10 @@ class NextAppHostViewModel internal constructor(
 
     /** 待认领的搜索聚焦请求号，`0L` 表示没有待认领请求；旋转/返回/跨断点重挂都不会签发新请求。 */
     val pendingSearchFocusRequest: StateFlow<Long> = _pendingSearchFocusRequest.asStateFlow()
+
+    // 只跟随当前定位任务，进程重建不恢复未完成的请求。
+    private val _resolvingPostId = MutableStateFlow<String?>(null)
+    internal val resolvingPostId: StateFlow<String?> = _resolvingPostId.asStateFlow()
 
     private val _deepLinkFeedback = MutableSharedFlow<DeepLinkFeedbackEvent>(
         extraBufferCapacity = 8,
@@ -430,15 +435,14 @@ class NextAppHostViewModel internal constructor(
         commitThreadInDetail(args)
     }
 
-    private fun openThreadByPostId(args: ThreadNavArgs, inDetail: Boolean) {
+    private fun openThreadByPostId(args: ThreadNavArgs, inDetail: Boolean, clearOverlay: Boolean = false) {
         val pid = args.targetPid?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val repo = threadDetailRepository
         if (repo == null) {
             _deepLinkFeedback.tryEmit(DeepLinkFeedbackEvent.PostResolveFailed)
             return
         }
-        cancelDeepLinkResolve()
-        resolveThreadTargetAsync(fallbackArgs = null, inDetail = inDetail, clearOverlay = false) {
+        resolveThreadTargetAsync(fallbackArgs = null, inDetail = inDetail, clearOverlay = clearOverlay, postId = pid) {
             val res = repo.loadByPostId(
                 pid,
                 tid = null,
@@ -487,7 +491,6 @@ class NextAppHostViewModel internal constructor(
             if (clearOverlay) clearOverlayIfOpen()
             return
         }
-        cancelDeepLinkResolve()
         resolveThreadTargetAsync(fallbackArgs = fallback, inDetail = inDetail, clearOverlay = clearOverlay) {
             val res = repo.loadLastPage(args.tid, recordHistory = false, priority = AccessPriority.UserBlocking)
             (res as? ThreadDetailLoadResult.Success)?.let { ok ->
@@ -531,7 +534,6 @@ class NextAppHostViewModel internal constructor(
 
     /** 统一应用外部链接、桌面快捷方式与系统通知解析结果。 */
     fun applyDeepLink(target: DeepLinkTarget) {
-        cancelDeepLinkResolve()
         lastForumReselectMs = null
         when (target) {
             DeepLinkTarget.TodayNew -> {
@@ -555,6 +557,7 @@ class NextAppHostViewModel internal constructor(
                 clearDetailAndOverlay()
             }
             is DeepLinkTarget.SmsConversation -> {
+                cancelDeepLinkResolve()
                 hasMutatedState = true
                 updateReleasingStaleThreads { cur ->
                     cur.copy(
@@ -581,6 +584,7 @@ class NextAppHostViewModel internal constructor(
             is DeepLinkTarget.Post,
             -> applyThreadLinkTarget(target, inDetail = false)
             is DeepLinkTarget.User -> {
+                cancelDeepLinkResolve()
                 hasMutatedState = true
                 val navId = nextUserProfileNavId++
                 updateReleasingStaleThreads { cur ->
@@ -595,6 +599,7 @@ class NextAppHostViewModel internal constructor(
                 }
             }
             is DeepLinkTarget.UnsupportedUrl -> {
+                cancelDeepLinkResolve()
                 _deepLinkFeedback.tryEmit(DeepLinkFeedbackEvent.UnsupportedUrl(target.url))
             }
         }
@@ -603,7 +608,6 @@ class NextAppHostViewModel internal constructor(
     /** 详情内站内链接（仅处理 `Thread`/`ThreadLastPage`/`Post`），复用异步解析并以右栏下钻语义提交。 */
     fun applyInDetailLink(target: DeepLinkTarget) {
         if (target !is DeepLinkTarget.Thread && target !is DeepLinkTarget.ThreadLastPage && target !is DeepLinkTarget.Post) return
-        cancelDeepLinkResolve()
         lastForumReselectMs = null
         applyThreadLinkTarget(target, inDetail = true)
     }
@@ -638,21 +642,8 @@ class NextAppHostViewModel internal constructor(
                 if (explicitTid != null) {
                     openImmediate(ThreadNavArgs(tid = explicitTid, targetPid = target.pid))
                     clearOverlayIfOpen()
-                } else if (threadDetailRepository != null) {
-                    resolveThreadTargetAsync(fallbackArgs = null, inDetail = inDetail) {
-                        val res = threadDetailRepository.loadByPostId(target.pid, tid = null, recordHistory = false, priority = AccessPriority.UserBlocking)
-                        val ok = res as? ThreadDetailLoadResult.Success ?: return@resolveThreadTargetAsync null
-                        val resolvedTid = ok.tid?.takeIf { it.isNotBlank() } ?: return@resolveThreadTargetAsync null
-                        ThreadNavArgs(
-                            tid = resolvedTid,
-                            title = ok.title,
-                            fid = ok.fid,
-                            forumName = ok.forumName,
-                            targetPid = ok.targetPostId?.takeIf { it.isNotBlank() } ?: target.pid,
-                        )
-                    }
                 } else {
-                    _deepLinkFeedback.tryEmit(DeepLinkFeedbackEvent.PostResolveFailed)
+                    openThreadByPostId(ThreadNavArgs(tid = "", targetPid = target.pid), inDetail, clearOverlay = true)
                 }
             }
             else -> Unit
@@ -663,12 +654,24 @@ class NextAppHostViewModel internal constructor(
         fallbackArgs: ThreadNavArgs?,
         inDetail: Boolean,
         clearOverlay: Boolean = true,
+        postId: String? = null,
         resolver: suspend () -> ThreadNavArgs?,
     ) {
+        if (postId != null && postId == _resolvingPostId.value) return
+        cancelDeepLinkResolve()
         hasMutatedState = true
-        val gen = ++deepLinkResolveGen
+        val gen = deepLinkResolveGen
+        _resolvingPostId.value = postId
         deepLinkResolveJob = viewModelScope.launch {
-            val resolved = runCatching { resolver() }.getOrNull()
+            val resolved = try {
+                resolver()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                if (gen == deepLinkResolveGen) _resolvingPostId.value = null
+            }
             if (gen != deepLinkResolveGen) return@launch
             when {
                 resolved != null -> {
@@ -688,6 +691,7 @@ class NextAppHostViewModel internal constructor(
         deepLinkResolveGen++
         deepLinkResolveJob?.cancel()
         deepLinkResolveJob = null
+        _resolvingPostId.value = null
     }
 
     private fun clearDetailAndOverlay() {
@@ -816,6 +820,11 @@ class NextAppHostViewModel internal constructor(
         }
     }
 
+    fun persistSidebarQuickTogglesExpanded(expanded: Boolean) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setSidebarQuickTogglesExpanded(expanded) }
+    }
+
     fun persistSidebarCollapsed(isLandscape: Boolean, collapsed: Boolean) {
         val repo = settingsRepository ?: return
         viewModelScope.launch {
@@ -914,6 +923,11 @@ class NextAppHostViewModel internal constructor(
     fun persistThemeMode(mode: ThemeMode) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setThemeMode(mode) }
+    }
+
+    fun persistLightBackground(background: LightBackground) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setLightBackground(background) }
     }
 
     fun persistDarkBackground(background: DarkBackground) {

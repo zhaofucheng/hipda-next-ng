@@ -58,7 +58,7 @@ interface ThreadListRepository {
 
     /**
      * Reactively filters and maps an external [rawThreads] stream using live `showStickyThreads`,
-     * `BlacklistRepository.blockedUsernames`, and `BrowseHistoryDao.observeVisitedTids()` with
+     * `BlacklistRepository.blockedUsernames`, and `BrowseHistoryDao.observeReadStates()` with
      * zero network requests.
      */
     fun observeFiltered(rawThreads: Flow<List<ThreadSummary>>): Flow<List<ThreadListItem>>

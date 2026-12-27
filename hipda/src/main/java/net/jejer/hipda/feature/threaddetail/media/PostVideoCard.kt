@@ -3,16 +3,14 @@ package net.jejer.hipda.feature.threaddetail.media
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import androidx.core.net.toUri
 import android.webkit.RenderProcessGoneDetail
-import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -44,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,8 +64,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.util.Locale
@@ -77,7 +74,6 @@ import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.findComponentActivity
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class VideoPlatform(
@@ -269,9 +265,8 @@ fun PostVideoCard(
     val context = LocalContext.current
     val controller = LocalActiveInlineVideoController.current
     val isPlaying = video.supportsInlinePlay && controller.activeKey == slotKey
-    var isFullscreen by remember(slotKey) { mutableStateOf(false) }
 
-    DisposableEffect(slotKey) {
+    DisposableEffect(controller, slotKey) {
         onDispose {
             controller.stop(slotKey)
         }
@@ -403,14 +398,7 @@ fun PostVideoCard(
     }
 
     // 原地播放展开态（16:9 圆角窗口 + 顶部工具条 + 单例 WebView 复用支持横竖屏全屏不断播）
-    val sharedWebView = rememberSharedInlineVideoWebView(
-        video = video,
-        onRequestToggleFullscreen = { isFullscreen = !isFullscreen },
-        onRendererGone = {
-            isFullscreen = false
-            controller.stop(slotKey)
-        },
-    )
+    val player = rememberInlineVideoPlayer(video) { controller.stop(slotKey) }
     val playerCardBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
     Surface(
         shape = HiShapeTokens.Medium,
@@ -445,7 +433,7 @@ fun PostVideoCard(
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                 )
                 IconButton(
-                    onClick = { isFullscreen = true },
+                    onClick = player::enterFullscreen,
                     modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
@@ -456,10 +444,7 @@ fun PostVideoCard(
                     )
                 }
                 IconButton(
-                    onClick = {
-                        isFullscreen = false
-                        controller.stop(slotKey)
-                    },
+                    onClick = { controller.stop(slotKey) },
                     modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
@@ -471,55 +456,11 @@ fun PostVideoCard(
                 }
             }
 
-            if (!isFullscreen) {
-                SharedVideoWebViewHost(
-                    webView = sharedWebView,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
+            key(player) {
+                AndroidView(
+                    factory = { player.inlineHost },
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
                 )
-            }
-        }
-    }
-
-    if (isFullscreen) {
-        val activity = context.findComponentActivity()
-        DisposableEffect(activity) {
-            val prevOrientation = activity?.requestedOrientation
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            onDispose {
-                if (prevOrientation != null && !activity.isChangingConfigurations) {
-                    activity.requestedOrientation = prevOrientation
-                }
-            }
-        }
-        Dialog(
-            onDismissRequest = { isFullscreen = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black),
-            ) {
-                SharedVideoWebViewHost(
-                    webView = sharedWebView,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                IconButton(
-                    onClick = { isFullscreen = false },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.thread_detail_action_close),
-                        tint = Color.White,
-                    )
-                }
             }
         }
     }
@@ -527,18 +468,18 @@ fun PostVideoCard(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun rememberSharedInlineVideoWebView(
+private fun rememberInlineVideoPlayer(
     video: ParsedVideoLink,
-    onRequestToggleFullscreen: () -> Unit,
     onRendererGone: () -> Unit,
-): WebView {
+): InlineVideoFullscreen {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val latestOnToggleFullscreen = androidx.compose.runtime.rememberUpdatedState(onRequestToggleFullscreen)
     val latestOnRendererGone = androidx.compose.runtime.rememberUpdatedState(onRendererGone)
-
-    val webView = remember(context, video.originalUrl, video.directVideoUrl, video.embedUrl) {
-        WebView(context).apply {
+    val player = remember(context, video) {
+        val inlineHost = FrameLayout(context)
+        val webView = WebView(context)
+        val fullscreen = InlineVideoFullscreen(inlineHost, webView)
+        webView.apply {
             setBackgroundColor(android.graphics.Color.BLACK)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -559,16 +500,12 @@ private fun rememberSharedInlineVideoWebView(
                 }
 
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    fullscreen.release()
                     latestOnRendererGone.value()
                     return true
                 }
             }
-            webChromeClient = object : WebChromeClient() {
-                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                    callback?.onCustomViewHidden()
-                    latestOnToggleFullscreen.value()
-                }
-            }
+            webChromeClient = fullscreen
             val direct = video.directVideoUrl
             val embed = video.embedUrl
             when {
@@ -585,51 +522,27 @@ private fun rememberSharedInlineVideoWebView(
                 embed != null -> loadUrl(embed)
             }
         }
+        inlineHost.addView(webView)
+        fullscreen
     }
 
-    DisposableEffect(lifecycleOwner, webView) {
+    DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> runCatching { webView.onPause() }
-                Lifecycle.Event.ON_RESUME -> runCatching { webView.onResume() }
-                else -> Unit
+            if (!player.isReleased) {
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> player.webView.onPause()
+                    Lifecycle.Event.ON_RESUME -> player.webView.onResume()
+                    else -> Unit
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-
-    DisposableEffect(webView) {
-        onDispose {
-            runCatching {
-                webView.stopLoading()
-                webView.loadUrl("about:blank")
-                (webView.parent as? ViewGroup)?.removeView(webView)
-                webView.destroy()
-            }
-        }
+    DisposableEffect(player) {
+        onDispose { player.release() }
     }
-
-    return webView
-}
-
-@Composable
-private fun SharedVideoWebViewHost(
-    webView: WebView,
-    modifier: Modifier = Modifier,
-) {
-    AndroidView(
-        modifier = modifier,
-        factory = {
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView
-        },
-        onRelease = { view ->
-            (view.parent as? ViewGroup)?.removeView(view)
-        },
-    )
+    return player
 }
 
 private fun tryLaunchNativeVideoApp(context: Context, video: ParsedVideoLink): Boolean {

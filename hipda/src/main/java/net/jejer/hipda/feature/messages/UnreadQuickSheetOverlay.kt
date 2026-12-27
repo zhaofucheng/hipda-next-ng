@@ -51,6 +51,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.data.message.MessageResult
 import net.jejer.hipda.data.message.NotifyEntry
 import net.jejer.hipda.data.message.NotifyRepository
+import net.jejer.hipda.data.message.SmsLastMessagePreview
 import net.jejer.hipda.data.message.SmsRepository
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.feature.common.SmsConversationArgs
@@ -73,6 +74,7 @@ import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UnreadQuickSheetOverlay(
+    accountUid: String?,
     smsRepository: SmsRepository,
     notifyRepository: NotifyRepository,
     onDismiss: () -> Unit,
@@ -85,6 +87,9 @@ internal fun UnreadQuickSheetOverlay(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    val previews by remember(smsRepository, accountUid) {
+        smsRepository.observePreviews(accountUid.orEmpty())
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val smsUnreadCount by notifyRepository.smsUnreadCount.collectAsStateWithLifecycle()
     val notifyUnreadCount by notifyRepository.notifyUnreadCount.collectAsStateWithLifecycle()
     val allNotifications by notifyRepository.notifications.collectAsStateWithLifecycle()
@@ -103,7 +108,7 @@ internal fun UnreadQuickSheetOverlay(
         var anyFailed = false
         coroutineScope {
             val smsDeferred = async {
-                if (notifyRepository.smsUnreadCount.value > 0) {
+                if (accountUid != null && notifyRepository.smsUnreadCount.value > 0) {
                     smsRepository.getConversations(unreadOnly = true, priority = AccessPriority.UserBlocking)
                 } else {
                     null
@@ -118,7 +123,8 @@ internal fun UnreadQuickSheetOverlay(
             }
             when (val smsResult = smsDeferred.await()) {
                 is MessageResult.Success -> {
-                    unreadSmsItems = smsResult.data.items.filter { it.isNew }.ifEmpty { smsResult.data.items }
+                    // filter=newpm is authoritative even when the template omits the unread icon.
+                    unreadSmsItems = smsResult.data.items.map { if (it.isNew) it else it.copy(isNew = true) }
                 }
                 null -> unreadSmsItems = emptyList()
                 else -> anyFailed = true
@@ -257,7 +263,7 @@ internal fun UnreadQuickSheetOverlay(
                                 QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_sms))
                             }
                             itemsIndexed(unreadSmsItems, key = { idx, sms -> "sms:${sms.uid}:${sms.time}:$idx" }) { _, sms ->
-                                QuickSheetSmsRow(sms, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
+                                QuickSheetSmsRow(sms, previews[sms.uid], referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
                                     if (isNavigating) return@QuickSheetSmsRow
                                     isNavigating = true
                                     onDismiss()
@@ -312,6 +318,7 @@ private fun QuickSheetSectionHeader(title: String) {
 @Composable
 private fun QuickSheetSmsRow(
     item: SmsConversationItem,
+    preview: SmsLastMessagePreview?,
     referenceDate: LocalDate,
     yesterdayLabel: String,
     dayBeforeYesterdayLabel: String,
@@ -352,15 +359,7 @@ private fun QuickSheetSmsRow(
                     )
                 }
             }
-            if (item.summary.isNotBlank()) {
-                Text(
-                    text = item.summary.trim(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            SmsPreviewLine(item, preview)
         }
     }
 }

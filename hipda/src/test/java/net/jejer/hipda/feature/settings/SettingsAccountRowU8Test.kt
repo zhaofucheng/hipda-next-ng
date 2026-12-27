@@ -30,7 +30,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import net.jejer.hipda.data.account.SavedAccount
-import net.jejer.hipda.data.message.deriveAvatarBaseUrl
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.app.NextAppRoot
@@ -337,7 +336,7 @@ class SettingsAccountRowU8Test {
                 lastLoginAt = 2_000L,
             )
             val expectedUrl = requireNotNull(
-                DiscuzUrlHelper.avatarUrlForUid("12345", deriveAvatarBaseUrl(testForumServer)),
+                DiscuzUrlHelper.avatarUrlForUid("12345", DiscuzUrlHelper.avatarBaseUrl(testForumServer)),
             )
             assertEquals(expectedUrl, resolveSidebarAccount(loggedInAccount, testForumServer).avatarUrl)
             assertEquals(null, resolveSidebarAccount(null, testForumServer).avatarUrl)
@@ -395,7 +394,7 @@ class SettingsAccountRowU8Test {
                 waitUntil(timeoutMillis = 5_000L) { requested.any { it.data.toString() == expectedUrl } }
                 waitForIdle()
 
-                // 1. 已登录：NextAppRoot 传给侧栏的 avatarUrl 精确等于 DiscuzUrlHelper.avatarUrlForUid("12345", deriveAvatarBaseUrl(forumServer))
+                // 1. 已登录：NextAppRoot 传给侧栏的 avatarUrl 精确等于 DiscuzUrlHelper.avatarUrlForUid("12345", DiscuzUrlHelper.avatarBaseUrl(forumServer))
                 assertEquals(
                     "已登录时 NextAppRoot 必须按公式向侧栏头像发出精确 URL 请求",
                     listOf(expectedUrl),

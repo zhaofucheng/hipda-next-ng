@@ -2,8 +2,11 @@ package net.jejer.hipda.data.auth
 
 import java.io.IOException
 import java.lang.ref.SoftReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.parser.common.DiscuzPageMeta
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import okhttp3.HttpUrl
@@ -91,6 +94,12 @@ data class ForumHtmlResponse(
     @Transient
     private var cachedDocumentRef: SoftReference<Document>? = null
 
+    internal fun isLoginRedirectOrFormPage(): Boolean =
+        url.contains("logging.php", ignoreCase = true) ||
+            html.contains("name=\"login\"", ignoreCase = true) ||
+            html.contains("id=\"loginform\"", ignoreCase = true) ||
+            html.contains("action=\"logging.php?action=login", ignoreCase = true)
+
     internal fun attachParsedDocument(doc: Document): ForumHtmlResponse {
         cachedDocumentRef = SoftReference(doc)
         return this
@@ -98,8 +107,17 @@ data class ForumHtmlResponse(
 
     /** 复用 `ForumHttpClient` 阶段已构建的只读 [Document]，避免业务仓库二次整页 `Jsoup.parse`。 */
     internal fun parsedDocumentOrParse(): Document =
-        cachedDocumentRef?.get() ?: Jsoup.parse(html)
+        cachedDocumentRef?.get() ?: Jsoup.parse(html).also { cachedDocumentRef = SoftReference(it) }
+
+    /** 网络请求返回后调用方可能已回到主线程。业务解析复用同一份 DOM 和页头。 */
+    internal suspend fun <T> parseDocument(parse: (Document, DiscuzPageMeta) -> T): T =
+        withContext(Dispatchers.Default) { parse(parsedDocumentOrParse(), meta) }
 }
+
+private val GUEST_AUTH_REQUIRED_MARKERS = listOf("登录", "登陆", "无权", "权限", "游客")
+
+internal fun isGuestAuthRequiredMessage(message: String): Boolean =
+    GUEST_AUTH_REQUIRED_MARKERS.any { message.contains(it) }
 
 /** Reason why an authenticated [ForumHttpClient] request could not proceed. */
 enum class AuthRequiredReason {
@@ -135,13 +153,7 @@ class ForumHttpException(
 ) : IOException(message)
 
 internal fun buildForumUrl(forumServer: String, relativePath: String): HttpUrl {
-    val trimmedServer = forumServer.trim().trimEnd('/')
-    require(trimmedServer.isNotEmpty()) { "Forum server URL must not be blank" }
-    val base = if (trimmedServer.endsWith("/forum", ignoreCase = true)) {
-        "$trimmedServer/"
-    } else {
-        "$trimmedServer/forum/"
-    }
+    val base = requireNotNull(DiscuzUrlHelper.forumBaseUrl(forumServer)) { "Forum server URL must not be blank" }
     val cleanedPath = relativePath.trimStart('/')
     return (base + cleanedPath).toHttpUrl()
 }

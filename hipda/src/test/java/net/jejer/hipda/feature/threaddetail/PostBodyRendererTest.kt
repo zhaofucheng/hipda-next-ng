@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.threaddetail
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,8 @@ import androidx.test.core.app.ApplicationProvider
 import net.jejer.hipda.emoji.EmojiMap
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.LocalHiImageLoader
+import net.jejer.hipda.feature.common.LocalPaneSnackbarController
+import net.jejer.hipda.feature.compose.RecordingPaneSnackbarController
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.body.ResolvedForumEmoji
 import net.jejer.hipda.feature.threaddetail.body.buildPostTextBlock
@@ -222,7 +225,26 @@ class PostBodyRendererTest {
     }
 
     @Test
-    fun postBodyRenderer_rendersAllSixContentBlocksAndRoutesImageToPostImageBlock() {
+    fun postBodyRenderer_copiesRawCodeAndShowsFeedback() {
+        val code = "\tif (value < 0) {\n  return 0\n}\n"
+        val snackbar = RecordingPaneSnackbarController()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalPaneSnackbarController provides snackbar) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    PostBodyRenderer(listOf(ContentBlock.Code(code)), "101", rememberLazyListState(), {})
+                }
+            }
+        }
+        composeRule.onNodeWithText(code).assertIsDisplayed()
+        composeRule.onNodeWithText("复制").performClick()
+        composeRule.waitForIdle()
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        assertEquals(code, clipboard!!.primaryClip!!.getItemAt(0).text.toString())
+        assertEquals("内容已复制", snackbar.events.single().message)
+    }
+
+    @Test
+    fun postBodyRenderer_rendersContentBlocksAndRoutesImageToPostImageBlock() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val savedNetwork = captureTestNetworkState(context)
         ImageAspectRatioCache.Default.clear()
@@ -291,7 +313,7 @@ class PostBodyRendererTest {
             }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithText(sampleQuote.authorAndTime).assertIsDisplayed()
+            composeRule.onNodeWithText(sampleQuote.authorAndTime.replace(" 发表于 ", " · ")).assertIsDisplayed()
             composeRule.onNodeWithText("第 ${sampleGoTo.floor} 楼 · ${sampleGoTo.author}")
                 .assertIsDisplayed()
                 .performClick()

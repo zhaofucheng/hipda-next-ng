@@ -99,7 +99,7 @@ class SearchParserTest {
                 </tr>
                 <tr>
                   <td>
-                    <div class="sp_title"><a href="gotopost.php?pid=99999">span 数量不足 5 个应跳过</a></div>
+                    <div class="sp_title"><a href="gotopost.php?pid=99999">元数据不全的楼层</a></div>
                     <div class="sp_theard">
                       <span>版块: <a href="forumdisplay.php?fid=2">Discovery</a></span>
                       <span>作者: <a href="space.php?uid=2">B</a></span>
@@ -117,9 +117,15 @@ class SearchParserTest {
         assertEquals(before, doc.outerHtml())
         assertEquals("7788", page.searchId)
         assertEquals(9, page.maxPage)
-        assertEquals(1, page.items.size)
+        assertEquals(listOf("12345", "99999"), page.items.map { it.pid })
+        val partial = page.items.last()
+        assertEquals(2, partial.fid)
+        assertEquals("B", partial.author)
+        assertNull(partial.viewCount)
+        assertNull(partial.replyCount)
+        assertNull(partial.time)
 
-        val item = page.items.single()
+        val item = page.items.first()
         assertNull(item.tid)
         assertEquals("12345", item.pid)
         assertEquals("全文标题 😀", item.title)
@@ -129,6 +135,50 @@ class SearchParserTest {
         assertEquals("https://img.example.invalid/avatar/000/18/90/27_avatar_middle.jpg", item.avatarUrl)
         assertEquals("2015-4-4 21:58", item.time)
         assertEquals("Discovery", item.forumName)
+    }
+
+    @Test
+    fun parseFullTextSearch_keepsMissingAndExtraFieldsWithoutShiftingMetadata() {
+        val html = """
+            <table class="datatable">
+              <tr><td>
+                <div class="sp_title"><a href="gotopost.php?pid=21">已注销</a></div>
+                <div class="sp_theard">
+                  <span><a href="forumdisplay.php?fid=6">交易</a></span>
+                  <span>查看: 208</span><span>回复: 0</span><span>最后发表：2026-12-22 03:20</span>
+                </div>
+              </td></tr>
+              <tr><td>
+                <div class="sp_title"><a href="gotopost.php?pid=22">扩展模板</a></div>
+                <div class="sp_theard">
+                  <span>评分: 88</span><span>回复: 4</span>
+                  <span><a href="space.php?uid=13">Alice</a></span>
+                  <span>最后发表: 2026-12-23 09:01</span><span>查看: 56</span>
+                  <span><a href="forumdisplay.php?fid=2">Discovery</a></span>
+                </div>
+              </td></tr>
+              <tr><td><div class="sp_title"><a href="gotopost.php?pid=23">无附加信息</a></div></td></tr>
+              <tr><td><div class="sp_title"><a href="gotopost.php?pid=0">无效楼层</a></div></td></tr>
+            </table>
+        """.trimIndent()
+        val items = SearchParser.parseFullTextSearch(html).items
+        assertEquals(listOf("21", "22", "23"), items.map { it.pid })
+        val (missing, extra, bare) = items
+        assertNull(missing.author)
+        assertNull(missing.authorUid)
+        assertEquals(208, missing.viewCount)
+        assertEquals(0, missing.replyCount)
+        assertEquals("2026-12-22 03:20", missing.time)
+        assertEquals("13", extra.authorUid)
+        assertEquals("Alice", extra.author)
+        assertEquals(2, extra.fid)
+        assertEquals("Discovery", extra.forumName)
+        assertEquals(56, extra.viewCount)
+        assertEquals(4, extra.replyCount)
+        assertEquals("2026-12-23 09:01", extra.time)
+        assertNull(bare.fid)
+        assertNull(bare.author)
+        assertNull(bare.replyCount)
     }
 
     @Test

@@ -8,6 +8,25 @@ import java.util.Locale
 
 private val DISCUZ_DATE_TIME_REGEX = Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$""")
 
+/** Forum rows always show the original publication date. Preserve unknown site labels. */
+fun formatFullThreadDate(raw: String, referenceDate: LocalDate? = null): String {
+    val text = raw.trim()
+    if (referenceDate != null) {
+        when (text.substringBefore(' ')) {
+            "今天" -> return referenceDate.toString()
+            "昨天" -> return referenceDate.minusDays(1).toString()
+            "前天" -> return referenceDate.minusDays(2).toString()
+        }
+    }
+    val match = DISCUZ_DATE_TIME_REGEX.matchEntire(text) ?: return text
+    val (year, month, day) = match.destructured
+    return try {
+        LocalDate.of(year.toInt(), month.toInt(), day.toInt()).toString()
+    } catch (_: java.time.DateTimeException) {
+        text
+    }
+}
+
 /** 论坛列表精简绝对时间（今日 `HH:mm`、昨日 [yesterdayLabel]、前日 [dayBeforeYesterdayLabel]、当年 `MM-dd`、跨年 `yyyy-MM-dd`；无法解析原文透传）。 */
 fun formatThreadTime(
     raw: String,

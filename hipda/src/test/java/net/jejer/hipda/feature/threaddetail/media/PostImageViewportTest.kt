@@ -1,0 +1,324 @@
+package net.jejer.hipda.feature.threaddetail.media
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import coil3.ImageLoader
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.memory.MemoryCache
+import coil3.request.ErrorResult
+import coil3.request.SuccessResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import net.jejer.hipda.data.settings.PostImageQuality
+import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
+import net.jejer.hipda.feature.common.LocalHiImageLoader
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
+import net.jejer.hipda.feature.imageviewer.LocalViewerOpeningUrl
+import net.jejer.hipda.parser.threaddetail.ContentBlock
+import net.jejer.hipda.parser.threaddetail.PostFloor
+import net.jejer.hipda.ui.designsystem.HiColorPresets
+import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.HiThemeMode
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34], qualifiers = "w411dp-h840dp-xhdpi")
+class PostImageViewportTest {
+    @get:Rule val compose = createComposeRule()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var saved: SavedTestNetworkState
+    private lateinit var list: LazyListState
+    private val viewer = mutableStateOf(false)
+    private val openingUrl = mutableStateOf<String?>(null)
+    private val images = List(7) { i ->
+        ContentBlock.Image("https://img.example.invalid/full$i", "https://img.example.invalid/thumb$i", 0L)
+    }
+
+    @Before
+    fun setUp() {
+        saved = captureTestNetworkState(context)
+        setMetered(false)
+        ImageAspectRatioCache.Default.clear()
+    }
+
+    @After
+    fun tearDown() {
+        restoreTestNetworkState(context, saved)
+        ImageAspectRatioCache.Default.clear()
+    }
+
+    private fun setMetered(value: Boolean) = configureTestNetworkState(
+        context, value, ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED,
+    )
+
+    // 七张 4:3 图片同属一个 LazyColumn item，视口恰好容纳一张。
+    private fun show(
+        loader: ImageLoader,
+        quality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
+        blocks: List<ContentBlock.Image> = images,
+    ) {
+        val floor = PostFloor(
+            postId = "p", floor = 1, page = 1, uid = "1", author = "a", avatarUrl = null,
+            timePost = "", isWarned = false, postStatus = null, signature = null, poll = null, blocks = blocks,
+        )
+        val floors = listOf(ThreadDetailFloorItem(floor, isAuthorBlocked = false))
+        val gallery = extractThreadGalleryItems(floors)
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalHiImageLoader provides loader,
+                LocalPostImageQuality provides quality,
+                LocalImageViewerVisible provides viewer.value,
+                LocalViewerOpeningUrl provides openingUrl.value,
+            ) {
+                list = rememberLazyListState()
+                val requests = rememberThreadImageRequests("t", list, floors, gallery)
+                CompositionLocalProvider(LocalThreadImageRequests provides requests) {
+                    HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                        LazyColumn(state = list, modifier = Modifier.size(320.dp, 240.dp)) {
+                            item(key = "floor:p") {
+                                Column { blocks.forEach { PostImageBlock(it, "p", list, {}) } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        settle()
+    }
+
+    private fun closeViewerAfterOpening() {
+        compose.runOnIdle { viewer.value = true }
+        compose.runOnIdle { viewer.value = false }
+        settle()
+    }
+
+    private fun scrollToImage(index: Int) {
+        compose.runOnIdle { list.requestScrollToItem(0, index * list.layoutInfo.viewportSize.height) }
+        settle()
+    }
+
+    private fun settle() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun openingSameImageKeepsTheInFlightUpgradeForCoilToShare() {
+        val gate = CompletableDeferred<Unit>()
+        val full = images.first().fullUrl
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data == full) gate.await()
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader, blocks = images.take(1))
+        compose.waitUntil(4000) { full in loader.requestedUrls }
+        compose.runOnIdle { openingUrl.value = full; viewer.value = true }
+        settle()
+        assertEquals(0, loader.cancelledCount.get())
+        gate.complete(Unit)
+        settle()
+        compose.runOnIdle { openingUrl.value = null; viewer.value = false }
+        settle()
+        assertEquals(1, loader.requestedUrls.count { it == full })
+        compose.onNodeWithText("缩略图", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun thumbnailSettingLabelsTheRealThumbnailAndLeavesFullUrlUntouched() {
+        val loader = OfflineTestImageLoader { request ->
+            SuccessResult(createSyntheticBitmap(320, 240).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader, PostImageQuality.THUMB_ONLY, blocks = images.take(1))
+        compose.onNodeWithText("缩略图").assertIsDisplayed()
+        assertEquals(listOf(images.first().thumbUrl), loader.requestedUrls)
+    }
+
+    @Test
+    fun originalSizesFollowDuplicateUrlsByFloorAndSingleFallback() {
+        val url = images.first().fullUrl
+        val gallery = listOf(ThreadGalleryItem(url, "a", 1, "A", fileSizeBytes = 222),
+            ThreadGalleryItem(url, "b", 2, "B", fileSizeBytes = 444))
+        val args = buildGalleryLaunchArgs(url, "b", gallery, null, 0)
+        assertEquals(1, args.initialIndex)
+        assertEquals(listOf(222L, 444L), args.pageMeta.map { it.fileSizeBytes })
+        val fallback = buildGalleryLaunchArgs(url, "a", emptyList(), null, clickedFileSizeBytes = 123)
+        assertEquals(123L, fallback.pageMeta.single().fileSizeBytes)
+    }
+
+    @Test
+    fun stalledThumbnailDoesNotBlockVisibleHdOnUnmeteredNetwork() {
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data == images.first().thumbUrl) awaitCancellation()
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader, blocks = images.take(1))
+        compose.waitUntil(4000) { images[0].fullUrl in loader.requestedUrls }
+        settle()
+        assertEquals(1, loader.cancelledCount.get())
+        compose.onNodeWithText("缩略图").assertDoesNotExist()
+        assertFirstImageDisplayed()
+    }
+
+    @Test
+    fun thumbnailBadgeRetriesOnlyHdAndClearsAfterSuccess() {
+        var attempts = 0
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data == images[0].fullUrl && attempts++ == 0) ErrorResult(null, request, IllegalStateException("offline"))
+            else SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader, blocks = images.take(1))
+        compose.waitUntil(4000) { attempts == 1 }
+        settle()
+        compose.onNodeWithText("缩略图 · 重试").assertIsDisplayed().performClick()
+        settle()
+        assertEquals(2, attempts)
+        assertEquals(1, loader.requestedUrls.count { it == images[0].thumbUrl })
+        compose.onNodeWithText("缩略图", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun longFloor_loadsOnlyNearbyThumbsAndRestartsOnlyCancelledOriginal() {
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data == images.first().fullUrl) awaitCancellation()
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader)
+        val expected = listOfNotNull(images[0].thumbUrl, images[1].thumbUrl, images[0].fullUrl)
+        assertEquals(expected.sorted(), loader.requestedUrls.sorted())
+        scrollToImage(5)
+        assertEquals(1, loader.cancelledCount.get())
+        assertEquals(listOf(images[0].fullUrl, images[5].fullUrl), loader.requestedUrls.filter { "/full" in it })
+        scrollToImage(0)
+        assertEquals(2, loader.requestedUrls.count { it == images[0].fullUrl })
+        assertEquals(1, loader.requestedUrls.count { it == images[0].thumbUrl })
+    }
+
+    @Test
+    fun singleUrl_startsInViewAndFinishesNearbyButCancelsFarAway() {
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data == images[0].fullUrl) awaitCancellation()
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader, blocks = images.map { it.copy(thumbUrl = null) })
+        assertEquals(listOf(images[0].fullUrl), loader.requestedUrls)
+        scrollToImage(1)
+        assertEquals(0, loader.cancelledCount.get())
+        scrollToImage(3)
+        assertEquals(1, loader.cancelledCount.get())
+        scrollToImage(1)
+        assertEquals(1, loader.requestedUrls.count { it == images[0].fullUrl })
+        scrollToImage(0)
+        assertEquals(2, loader.requestedUrls.count { it == images[0].fullUrl })
+    }
+
+    @Test
+    fun failedUpgrade_keepsThumbnailWithoutRetryingOnReentry() {
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data == images[0].fullUrl) ErrorResult(null, request, IllegalStateException("offline"))
+            else SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader)
+        closeViewerAfterOpening()
+        assertEquals(1, loader.requestedUrls.count { it == images[0].fullUrl })
+        assertFirstImageDisplayed()
+    }
+
+    @Test
+    fun meteredBeforeUpgrade_doesNotRearmAfterViewerCloses() {
+        val gate = CompletableDeferred<Unit>()
+        val loader = OfflineTestImageLoader { request ->
+            gate.await()
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader, PostImageQuality.WIFI_ONLY_HIGH)
+        setMetered(true)
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertFirstImageDisplayed()
+        settle()
+        setMetered(false)
+        closeViewerAfterOpening()
+        assertEquals(0, loader.requestedUrls.count { it == images[0].fullUrl })
+    }
+
+    @Test
+    fun thumbnailFailsAfterSwitchToMetered_doesNotBypassWifiOnly() {
+        val gate = CompletableDeferred<Unit>()
+        val loader = OfflineTestImageLoader { request ->
+            gate.await()
+            ErrorResult(null, request, IllegalStateException("thumbnail unavailable"))
+        }
+        show(loader, PostImageQuality.WIFI_ONLY_HIGH, images.take(1))
+        setMetered(true)
+        gate.complete(Unit)
+        settle()
+        assertEquals(listOf(images[0].thumbUrl), loader.requestedUrls)
+        compose.onNodeWithText("点击加载图片").assertIsDisplayed()
+    }
+
+    @Test
+    fun cachedOriginal_skipsReadySizeButUpgradesSmallerOneOnlyWhenVisible() {
+        val delegate = OfflineTestImageLoader.success(width = 800, height = 600)
+        val loader = object : ImageLoader by delegate {
+            override val memoryCache = MemoryCache.Builder().maxSizeBytes(4_000_000L).build()
+        }
+        loader.memoryCache[MemoryCache.Key(images[0].fullUrl)] = MemoryCache.Value(createSyntheticBitmap(800, 600).asImage())
+        loader.memoryCache[MemoryCache.Key(images[1].fullUrl)] = MemoryCache.Value(createSyntheticBitmap(320, 240).asImage())
+        show(loader)
+        assertFirstImageDisplayed()
+        assertEquals(emptyList<String>(), delegate.requestedUrls)
+        scrollToImage(1)
+        assertEquals(1, delegate.requestedUrls.count { it == images[1].fullUrl })
+        assertEquals(0, delegate.requestedUrls.count { it == images[1].thumbUrl })
+    }
+
+    @Test
+    fun previewKey_drawsWhileThumbnailIsPendingAndNeverReplacesOriginal() {
+        val gate = CompletableDeferred<Unit>()
+        val delegate = OfflineTestImageLoader { request ->
+            gate.await()
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        val loader = object : ImageLoader by delegate {
+            override val memoryCache = MemoryCache.Builder().maxSizeBytes(1_000_000L).build()
+        }
+        loader.memoryCache[MemoryCache.Key("preview_thumb:${images[0].thumbUrl}")] =
+            MemoryCache.Value(createSyntheticBitmap(240, 180).asImage())
+        show(loader)
+        assertFirstImageDisplayed()
+        gate.complete(Unit)
+        compose.waitForIdle()
+        assertEquals(1, delegate.requestedUrls.count { it == images[0].fullUrl })
+    }
+
+    private fun assertFirstImageDisplayed() {
+        compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Image))[0].assertIsDisplayed()
+    }
+}

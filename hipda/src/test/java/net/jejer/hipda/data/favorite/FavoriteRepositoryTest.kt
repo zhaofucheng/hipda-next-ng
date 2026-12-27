@@ -59,10 +59,6 @@ import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.search.DefaultSearchRepository
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.di.FavoriteCacheDataStore
 import net.jejer.hipda.di.SearchAndFavoriteModule
 import net.jejer.hipda.di.SearchHistoryDataStore
@@ -649,6 +645,7 @@ class FavoriteRepositoryTest {
         val provideSearchHistory = SearchAndFavoriteModule.Companion::class.java.getDeclaredMethod(
             "provideSearchHistoryDataStore",
             Context::class.java,
+            CoroutineScope::class.java,
         )
         assertTrue(provideSearchHistory.isAnnotationPresent(Provides::class.java))
         assertTrue(provideSearchHistory.isAnnotationPresent(Singleton::class.java))
@@ -658,6 +655,7 @@ class FavoriteRepositoryTest {
         val provideFavoriteCache = SearchAndFavoriteModule.Companion::class.java.getDeclaredMethod(
             "provideFavoriteCacheDataStore",
             Context::class.java,
+            CoroutineScope::class.java,
         )
         assertTrue(provideFavoriteCache.isAnnotationPresent(Provides::class.java))
         assertTrue(provideFavoriteCache.isAnnotationPresent(Singleton::class.java))

@@ -27,7 +27,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import java.time.LocalDate
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.message.NotifyEntry
+import net.jejer.hipda.data.message.SmsLastMessagePreview
 import net.jejer.hipda.data.network.access.*
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.forum.FORUM_COMPACT_ROW_WIDTH_THRESHOLD
@@ -89,6 +93,17 @@ fun MessagesListScreen(
     val activeListState = if (activeEntry == ShellSidebarEntry.Notify) notifyListState else smsListState
     val activeHasItems = if (activeEntry == ShellSidebarEntry.Notify) uiState.notify.entries.isNotEmpty() else uiState.sms.items.isNotEmpty()
     val pagerState = rememberPagerState(initialPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0, pageCount = { 2 })
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // Both pages stay composed. Only the settled foreground SMS page may fetch previews.
+    if (activeEntry == ShellSidebarEntry.Sms && pagerState.settledPage == 1) {
+        LaunchedEffect(viewModel, lifecycleOwner, smsListState) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.observeVisibleSms(snapshotFlow {
+                    smsListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+                }.distinctUntilChanged())
+            }
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
     val instantSwitch = HiTheme.state.eInkMode || HiTheme.isReducedMotion
     val targetPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0
@@ -148,7 +163,7 @@ fun MessagesListScreen(
     val isScrolled by remember(activeListState, activeHasItems) {
         derivedStateOf { activeHasItems && (activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 0) }
     }
-    var clearDialogTarget by remember { mutableStateOf<SmsConversationItem?>(null) }
+    var clearDialogTarget by remember(uiState.sms.ownerUid) { mutableStateOf<SmsConversationItem?>(null) }
     val layoutDir = LocalLayoutDirection.current
     val listBottomPadding = remember(contentPadding, layoutDir) {
         PaddingValues(start = contentPadding.calculateStartPadding(layoutDir), end = contentPadding.calculateEndPadding(layoutDir), bottom = contentPadding.calculateBottomPadding())
@@ -205,6 +220,7 @@ fun MessagesListScreen(
                                 Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
                                     SmsConversationRow(
                                         item, isSelected, compact, uiState.sms.clearingUid == item.uid, referenceDate,
+                                        uiState.sms.previews[item.uid], item.uid in uiState.sms.loadingPreviews,
                                         { viewModel.markConversationLocallyRead(item.uid); onOpenConversation(SmsConversationArgs(item.uid, item.author)) },
                                         { uid, username -> onOpenUserProfile(uid, username, true) },
                                         { clearDialogTarget = item },
@@ -287,7 +303,11 @@ fun MessagesListScreen(
             beyondViewportPageCount = 1,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { page ->
-            renderTab(if (page == 1) ShellSidebarEntry.Sms else ShellSidebarEntry.Notify)
+            if (page == 1) {
+                key(uiState.sms.ownerUid) { renderTab(ShellSidebarEntry.Sms) }
+            } else {
+                renderTab(ShellSidebarEntry.Notify)
+            }
         }
     }
 
@@ -363,6 +383,7 @@ internal fun MessagePaneStateBox(
 @Composable
 private fun SmsConversationRow(
     item: SmsConversationItem, selected: Boolean, compact: Boolean, isClearing: Boolean, referenceDate: LocalDate,
+    preview: SmsLastMessagePreview?, loadingPreview: Boolean,
     onClick: () -> Unit, onOpenPeerThreads: (uid: String, username: String) -> Unit, onClearClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -375,7 +396,6 @@ private fun SmsConversationRow(
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
     val authorStyle = if (item.isNew) HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.SemiBold) else HiTheme.typography.threadTitleRead
     val timeText = remember(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) { formatThreadTime(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) }
-    val summaryText = remember(item.summary) { item.summary.trim() }
     val avatarClick: (() -> Unit)? = item.uid.trim().takeIf(String::isNotEmpty)?.let { uid -> { onOpenPeerThreads(uid, item.author) } }
 
     val themeState = HiTheme.state
@@ -414,9 +434,7 @@ private fun SmsConversationRow(
                         if (timeText.isNotEmpty()) Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
                     }
                 }
-                if (summaryText.isNotEmpty()) {
-                    Text(summaryText, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+                SmsPreviewLine(item, preview, compact, loadingPreview)
             }
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, modifier = Modifier.background(cs.surfaceContainerHigh)) {
@@ -443,7 +461,10 @@ private fun NotifyEntryRow(
     val stateLabel = stringResource(if (unread) R.string.messages_state_unread else R.string.messages_state_read)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
-    val titleColor = resolveThreadTitleColor(cs, isVisited = !unread, darkTheme = HiTheme.state.darkTheme)
+    val themeState = HiTheme.state
+    val titleColor = remember(cs, unread, themeState.darkTheme) {
+        resolveThreadTitleColor(cs, isVisited = !unread, darkTheme = themeState.darkTheme, rowBackground = cs.surface)
+    }
     val titleStyle = if (unread) HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.SemiBold) else HiTheme.typography.threadTitleRead
     val bodySmall = MaterialTheme.typography.bodySmall
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
@@ -451,7 +472,6 @@ private fun NotifyEntryRow(
         onOpenAuthorProfile?.let { open -> { open(uid, item.author.orEmpty()) } }
     }
 
-    val themeState = HiTheme.state
     val rowBg = if (unread) {
         cs.primaryContainer.copy(alpha = if (themeState.pureBlack) 0.22f else if (themeState.darkTheme) 0.28f else 0.36f)
     } else {

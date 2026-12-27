@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -59,6 +61,43 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class HiMotionBehaviorTest {
+
+    @Test
+    fun hiAnimatedContent_eInkAndLocalZeroScaleSkipTransitionsOnFirstFrame() = withAnimatorDurationScale(1f) {
+        var target by mutableIntStateOf(0)
+        var eInk by mutableStateOf(true)
+        val zero = object : MotionDurationScale { override val scaleFactor = 0f }
+        var animatedTransitions = 0
+        setContent {
+            HiTheme(eInkMode = eInk, motionDurationScale = if (eInk) null else zero) {
+                HiAnimatedContent(
+                    targetState = target,
+                    label = "test",
+                    transitionSpec = {
+                        animatedTransitions++
+                        (hiFadeIn() togetherWith hiFadeOut()).using(null)
+                    },
+                ) { value -> Text("Page $value", Modifier.testTag("page-$value")) }
+            }
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        try {
+            for (page in 1..2) {
+                runOnIdle {
+                    eInk = page == 1
+                    target = page
+                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                }
+                mainClock.advanceTimeByFrame()
+                onNodeWithTag("page-$page").assertIsDisplayed()
+                onNodeWithTag("page-${page - 1}").assertDoesNotExist()
+            }
+            assertEquals(0, animatedTransitions)
+        } finally {
+            mainClock.autoAdvance = true
+        }
+    }
 
     @Test
     fun hiTheme_readsAndObservesSystemAnimatorDurationScale() = withAnimatorDurationScale(0.5f) {

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.search.SearchParser
 import net.jejer.hipda.parser.user.UserParser
 
@@ -33,7 +34,7 @@ class DefaultUserRepository @Inject constructor(
             return mapUserIoException(e)
         }
 
-        val parsed = UserParser.parseUserInfo(response.html)
+        val parsed = response.parseDocument(UserParser::parseUserInfo)
         val siteError = parsed.meta.errorMessage
         if (siteError != null) {
             return UserError.SiteError(siteError.trim().ifEmpty { "获取用户资料失败" })
@@ -65,7 +66,7 @@ class DefaultUserRepository @Inject constructor(
         val normalizedSearchId = if (searchId.isNullOrBlank()) {
             null
         } else {
-            validateSearchId(searchId)
+            DiscuzUrlHelper.validateSearchId(searchId)
                 ?: return UserError.InvalidInput("搜索标识无效")
         }
 
@@ -86,11 +87,10 @@ class DefaultUserRepository @Inject constructor(
             return mapUserIoException(e)
         }
 
-        val avatarBaseUrl = deriveAvatarBaseUrl(forumServer)
-        val parsedPage = SearchParser.parseTitleSearch(
-            html = response.html,
-            avatarBaseUrl = avatarBaseUrl,
-        )
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
+        val parsedPage = response.parseDocument { doc, meta ->
+            SearchParser.parseTitleSearch(doc, avatarBaseUrl, meta)
+        }
 
         if (parsedPage.items.isNotEmpty()) {
             return UserThreadsResult.Success(
@@ -121,7 +121,6 @@ class DefaultUserRepository @Inject constructor(
             "search.php?srchfid=all&srchfrom=0&searchsubmit=yes&srchuid="
         private const val SEARCH_BY_ID_PREFIX = "search.php?searchid="
         private const val SEARCH_BY_ID_SUFFIX = "&orderby=lastpost&ascdesc=desc&searchsubmit=yes"
-        private const val AVATAR_PATH = "uc_server/data/avatar/"
 
         private val EMPTY_SEARCH_MARKERS = listOf(
             "没有找到匹配结果",
@@ -141,15 +140,6 @@ class DefaultUserRepository @Inject constructor(
             return if (numeric > 0L) trimmed else null
         }
 
-        internal fun validateSearchId(raw: String): String? {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return null
-            val valid = trimmed.all { ch ->
-                ch in '0'..'9' || ch in 'a'..'z' || ch in 'A'..'Z' || ch == '_' || ch == '-'
-            }
-            return if (valid) trimmed else null
-        }
-
         internal fun buildUserThreadsPath(uid: String, page: Int, searchId: String?): String {
             val base = if (searchId == null) {
                 "$SEARCH_USER_THREADS_PREFIX$uid"
@@ -157,17 +147,6 @@ class DefaultUserRepository @Inject constructor(
                 "$SEARCH_BY_ID_PREFIX$searchId$SEARCH_BY_ID_SUFFIX"
             }
             return if (page > 1) "$base&page=$page" else base
-        }
-
-        internal fun deriveAvatarBaseUrl(forumServer: String): String {
-            val trimmed = forumServer.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return ""
-            val forumBase = if (trimmed.endsWith("/forum", ignoreCase = true)) {
-                "$trimmed/"
-            } else {
-                "$trimmed/forum/"
-            }
-            return "$forumBase$AVATAR_PATH"
         }
 
         internal fun isEmptySearchMessage(message: String): Boolean =

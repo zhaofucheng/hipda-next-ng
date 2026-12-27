@@ -114,6 +114,7 @@ class CredentialsStoreAndroidTest {
             "provideCredentialsStore",
             Context::class.java,
             AeadProvider::class.java,
+            CoroutineScope::class.java,
         )
         assertTrue(
             "provideCredentialsStore must be annotated with @Provides",

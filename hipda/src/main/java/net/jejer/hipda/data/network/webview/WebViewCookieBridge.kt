@@ -9,13 +9,15 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
+import net.jejer.hipda.data.network.cookie.isIpAddress
+import net.jejer.hipda.data.network.cookie.matchesHost
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 
 const val CF_CLEARANCE_COOKIE_NAME: String = "cf_clearance"
 private const val CF_BM_COOKIE_NAME: String = "__cf_bm"
 
-private const val EPOCH_HTTP_DATE: String = "Thu, 01 Jan 1970 00:00:00 GMT"
+internal const val EPOCH_HTTP_DATE: String = "Thu, 01 Jan 1970 00:00:00 GMT"
 
 private val HTTP_DATE_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US)
@@ -52,6 +54,7 @@ class WebViewCookieBridge @Inject constructor(
 
     /** Collects all non-blank `cf_clearance` values matching [url] from both Store and WebView. */
     suspend fun snapshotClearances(url: HttpUrl): Set<String> {
+        siteCookieStore.prewarm()
         val clearances = LinkedHashSet<String>()
         for (cookie in siteCookieStore.loadForRequest(url)) {
             if (cookie.name == CF_CLEARANCE_COOKIE_NAME && cookie.value.isNotBlank()) {
@@ -76,6 +79,7 @@ class WebViewCookieBridge @Inject constructor(
      * Rolls back the [SiteCookieStore] backup if WebView clearing fails or is cancelled.
      */
     suspend fun clearClearance(url: HttpUrl): ClearanceBackup {
+        siteCookieStore.prewarm()
         val storeBackups = siteCookieStore.loadForRequest(url)
             .filter { it.name == CF_CLEARANCE_COOKIE_NAME }
         if (storeBackups.isNotEmpty()) {
@@ -102,6 +106,7 @@ class WebViewCookieBridge @Inject constructor(
 
     /** Restores a [ClearanceBackup] previously captured by [clearClearance]. */
     suspend fun restoreClearance(url: HttpUrl, backup: ClearanceBackup) {
+        siteCookieStore.prewarm()
         if (backup.storeCookies.isNotEmpty()) {
             siteCookieStore.saveFromResponse(url, backup.storeCookies)
         }
@@ -121,6 +126,7 @@ class WebViewCookieBridge @Inject constructor(
      * explicitly excluding `cf_clearance`.
      */
     suspend fun primeWebView(url: HttpUrl) {
+        siteCookieStore.prewarm()
         val headers = siteCookieStore.loadForRequest(url)
             .filter { it.name != CF_CLEARANCE_COOKIE_NAME }
             .map(::formatSetCookieHeader)
@@ -148,6 +154,7 @@ class WebViewCookieBridge @Inject constructor(
         excludeClearanceValues: Set<String> = emptySet(),
         cloudflareOnly: Boolean = false,
     ): CookieSyncResult {
+        siteCookieStore.prewarm()
         val parsedCookies = withContext(cookieDispatcher) {
             readWebViewCookies(url)
         }
@@ -220,7 +227,7 @@ class WebViewCookieBridge @Inject constructor(
                 if (!parsed.matchesHost(url.host) || parsed.expiresAt <= now) continue
                 if (parsed.name != CF_CLEARANCE_COOKIE_NAME || parsed.value.isBlank()) continue
                 backups.add(raw)
-                expireHeaders.add(buildClearanceExpirationHeader(raw, fallbackPath = parsed.path))
+                expireHeaders.add(buildWebViewExpirationHeader(parsed.name, raw, fallbackPath = parsed.path))
             }
         } else {
             val legacyClearances = parseLegacyCookieHeader(url, webViewCookieAccess.getCookie(targetUrl))
@@ -291,47 +298,6 @@ class WebViewCookieBridge @Inject constructor(
         }
     }
 
-    private fun buildClearanceExpirationHeader(rawSetCookie: String, fallbackPath: String): String {
-        var domain: String? = null
-        var path: String? = null
-        var secure = false
-        var httpOnly = false
-        var sameSite: String? = null
-        var partitioned = false
-
-        for (segment in rawSetCookie.split(';').drop(1)) {
-            val trimmed = segment.trim()
-            if (trimmed.isEmpty()) continue
-            val eqIndex = trimmed.indexOf('=')
-            val attrName = (if (eqIndex >= 0) trimmed.substring(0, eqIndex) else trimmed).trim()
-            val attrValue = if (eqIndex >= 0) trimmed.substring(eqIndex + 1).trim() else ""
-            when (attrName.lowercase(Locale.ROOT)) {
-                "domain" -> if (attrValue.isNotEmpty()) domain = attrValue
-                "path" -> if (attrValue.isNotEmpty()) path = attrValue
-                "secure" -> secure = true
-                "httponly" -> httpOnly = true
-                "samesite" -> if (attrValue.isNotEmpty()) sameSite = attrValue
-                "partitioned" -> partitioned = true
-            }
-        }
-
-        return buildString {
-            append(CF_CLEARANCE_COOKIE_NAME)
-            append("=; Max-Age=0; Expires=")
-            append(EPOCH_HTTP_DATE)
-            if (domain != null) {
-                append("; Domain=").append(domain)
-            }
-            append("; Path=").append(path ?: fallbackPath)
-            if (secure) append("; Secure")
-            if (httpOnly) append("; HttpOnly")
-            if (sameSite != null) {
-                append("; SameSite=").append(sameSite)
-            }
-            if (partitioned) append("; Partitioned")
-        }
-    }
-
     /**
      * Without `GET_COOKIE_INFO` (Android WebView < 110), `CookieManager.getCookie` omits `Domain`
      * metadata, so we expire host-only, `Domain=<host>`, and parent/registrable `Domain=.<domain>`
@@ -369,16 +335,49 @@ class WebViewCookieBridge @Inject constructor(
             append("; Secure; SameSite=None")
         }
     }
+}
 
-    private fun Cookie.matchesHost(canonicalHost: String): Boolean {
-        if (domain == canonicalHost) return true
-        if (hostOnly) return false
-        return canonicalHost.endsWith(".$domain") && !isIpAddress(canonicalHost)
+internal fun buildWebViewExpirationHeader(
+    cookieName: String,
+    rawSetCookie: String,
+    fallbackPath: String,
+): String {
+    var domain: String? = null
+    var path: String? = null
+    var secure = false
+    var httpOnly = false
+    var sameSite: String? = null
+    var partitioned = false
+
+    for (segment in rawSetCookie.split(';').drop(1)) {
+        val trimmed = segment.trim()
+        if (trimmed.isEmpty()) continue
+        val eqIndex = trimmed.indexOf('=')
+        val attrName = (if (eqIndex >= 0) trimmed.substring(0, eqIndex) else trimmed).trim()
+        val attrValue = if (eqIndex >= 0) trimmed.substring(eqIndex + 1).trim() else ""
+        when (attrName.lowercase(Locale.ROOT)) {
+            "domain" -> if (attrValue.isNotEmpty()) domain = attrValue
+            "path" -> if (attrValue.isNotEmpty()) path = attrValue
+            "secure" -> secure = true
+            "httponly" -> httpOnly = true
+            "samesite" -> if (attrValue.isNotEmpty()) sameSite = attrValue
+            "partitioned" -> partitioned = true
+        }
     }
 
-    private fun isIpAddress(host: String): Boolean {
-        if (host.contains(':')) return true
-        val lastLabel = host.substringAfterLast('.')
-        return lastLabel.isNotEmpty() && lastLabel.all(Char::isDigit)
+    return buildString {
+        append(cookieName)
+        append("=; Max-Age=0; Expires=")
+        append(EPOCH_HTTP_DATE)
+        if (domain != null) {
+            append("; Domain=").append(domain)
+        }
+        append("; Path=").append(path ?: fallbackPath)
+        if (secure) append("; Secure")
+        if (httpOnly) append("; HttpOnly")
+        if (sameSite != null) {
+            append("; SameSite=").append(sameSite)
+        }
+        if (partitioned) append("; Partitioned")
     }
 }

@@ -17,8 +17,6 @@ import java.io.File
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import net.jejer.hipda.data.message.DefaultNotifyRepository
 import net.jejer.hipda.data.message.DefaultSmsRepository
 import net.jejer.hipda.data.message.NotifyRepository
@@ -51,11 +49,12 @@ abstract class MessageModule {
         @NotifyReadStateDataStore
         fun provideNotifyReadStateDataStore(
             @ApplicationContext context: Context,
+            @ApplicationScope scope: CoroutineScope,
         ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler(
                 produceNewData = { emptyPreferences() },
             ),
-            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+            scope = scope,
             produceFile = { notifyReadStateDataStoreFile(context) },
         )
     }

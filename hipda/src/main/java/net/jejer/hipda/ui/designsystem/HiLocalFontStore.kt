@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.Typeface
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,7 +36,7 @@ sealed interface CustomFontImportResult {
 /**
  * 纯本地阅读字体管理器（零外链、零存储权限、独立于图片缓存目录 `filesDir/fonts/`）：
  * - 内置 `system_default`（系统默认）与 `system_serif`（系统衬线）；
- * - 支持通过 SAF 导入 `.ttf` / `.otf` 字体文件，校验魔数头与 `Typeface.createFromFile` 后落盘；
+ * - 支持通过 SAF 导入 `.ttf` / `.otf` 字体文件，校验魔数头与原生字体后落盘；
  * - 内存按文件键缓存 `FontFamily`，文件缺失或损坏时自动安全回退 `FontFamily.Default`。
  */
 object HiLocalFontStore {
@@ -53,10 +54,9 @@ object HiLocalFontStore {
             size > MAX_CACHED_FONTS
     }
 
-    private fun getCached(key: String): FontFamily? = synchronized(cacheLock) { cache[key] }
-
-    private fun putCached(key: String, family: FontFamily) = synchronized(cacheLock) {
-        cache[key] = family
+    private fun invalidateCache(file: File) {
+        val prefix = "${file.absolutePath}#"
+        cache.keys.removeAll { it.startsWith(prefix) }
     }
 
     fun fontsDir(context: Context): File =
@@ -147,7 +147,7 @@ object HiLocalFontStore {
 
     /**
      * 共用字体流式校验与原子落盘方法（供本地 SAF 导入与在线字体下载共用）：
-     * - 校验 ≤64 MB、4 字节字体魔数头、临时 `.part` 原子重命名及 `Typeface.createFromFile`；
+     * - 校验 ≤64 MB、4 字节字体魔数头和原生字体解析，再原子重命名临时文件；
      * - 指定 [fixedFileName] 时（在线目录字体）按确定性文件名覆盖安装。
      */
     fun installValidatedFontStream(
@@ -161,7 +161,7 @@ object HiLocalFontStore {
     ): CustomFontImportResult {
         val appContext = context.applicationContext
         val dir = fontsDir(appContext)
-        if (!dir.exists() && !dir.mkdirs()) {
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
             runCatching { input.close() }
             return CustomFontImportResult.Failed
         }
@@ -174,14 +174,16 @@ object HiLocalFontStore {
         } else {
             allocateUniqueFile(dir, sanitizeBaseName(baseName).ifEmpty { "custom_font" }, safeExt)
         }
-        val partFile = File(dir, "${target.name}.part")
-        val replacingExisting = target.exists()
+        // 已取消的请求可能还在退出阻塞读取，每次安装只能清理自己的临时文件。
+        var partFile: File? = null
         return try {
             var totalBytes = 0L
             val header = ByteArray(4)
             var headerRead = 0
-            input.use { stream ->
-                partFile.outputStream().use { out ->
+            val temp = input.use { stream ->
+                val file = File.createTempFile("font-", ".part", dir)
+                partFile = file
+                file.outputStream().use { out ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
                         if (shouldCancel?.invoke() == true) {
@@ -205,6 +207,7 @@ object HiLocalFontStore {
                         onBytesRead?.invoke(totalBytes)
                     }
                 }
+                file
             }
             if (shouldCancel?.invoke() == true) {
                 return CustomFontImportResult.Failed
@@ -212,73 +215,71 @@ object HiLocalFontStore {
             if (headerRead < 4 || !isValidFontHeader(header)) {
                 return CustomFontImportResult.InvalidFormat
             }
-            // 先校验临时文件本身，避免覆盖已安装的同名正常字体
-            val parsed = runCatching { android.graphics.Typeface.createFromFile(partFile) }.getOrNull()
-            if (parsed == null) {
-                return CustomFontImportResult.InvalidFormat
+            val parsed = parseTypeface(temp) ?: return CustomFontImportResult.InvalidFormat
+            synchronized(cacheLock) {
+                // 解析期间仍可停止。仅在同目录原子替换成功后才更新缓存和安装版本。
+                if (shouldCancel?.invoke() == true || !temp.renameTo(target)) return CustomFontImportResult.Failed
+                invalidateCache(target)
+                cache[cacheKey(target)] = buildSynthesizableFontFamily(target, parsed)
+                _fontVersion.value += 1
             }
-            if (replacingExisting) {
-                synchronized(cacheLock) {
-                    cache.keys.removeAll { it.startsWith("${target.absolutePath}#") }
-                }
-            }
-            if (!partFile.renameTo(target)) {
-                partFile.copyTo(target, overwrite = true)
-                partFile.delete()
-            }
-            val family = buildSynthesizableFontFamily(target, parsed)
-            putCached(cacheKey(target), family)
-            _fontVersion.value += 1
             CustomFontImportResult.Success(
                 CustomFontEntry(
                     id = target.name,
                     displayName = formatDisplayName(target.name),
-                    sizeBytes = target.length(),
+                    sizeBytes = totalBytes,
                     lastModifiedMs = target.lastModified(),
                 ),
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
-            if (!replacingExisting && target.exists()) target.delete()
             CustomFontImportResult.Failed
         } catch (_: SecurityException) {
-            if (!replacingExisting && target.exists()) target.delete()
             CustomFontImportResult.Failed
         } catch (_: RuntimeException) {
-            if (!replacingExisting && target.exists()) target.delete()
             CustomFontImportResult.InvalidFormat
         } finally {
-            if (partFile.exists()) partFile.delete()
+            partFile?.delete()
         }
     }
 
     fun deleteCustomFont(context: Context, fontId: String): Boolean {
         val file = resolveSafeFontFile(context, fontId.trim()) ?: return false
         synchronized(cacheLock) {
-            cache.keys.removeAll { it.startsWith("${file.absolutePath}#") }
+            if (file.exists() && !file.delete()) return false
+            invalidateCache(file)
+            _fontVersion.value += 1
         }
-        val deleted = !file.exists() || file.delete()
-        if (deleted) _fontVersion.value += 1
-        return deleted
+        return true
     }
 
     private fun loadCustomFontFamily(context: Context, fontId: String): FontFamily? {
         val file = resolveSafeFontFile(context, fontId) ?: return null
+        val version = _fontVersion.value
         if (!file.isFile || file.length() <= 0L) return null
         val key = cacheKey(file)
-        getCached(key)?.let { return it }
-        // API 26+ 直接校验 4 字节魔数头后交给 Compose Font(file)，避免双倍 native Typeface 解析
-        val family = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val header = ByteArray(4)
-            val read = runCatching { file.inputStream().use { it.read(header) } }.getOrDefault(0)
-            if (read < 4 || !isValidFontHeader(header)) return null
-            Api26FileFontBridge.create(file)
-        } else {
-            val nativeTypeface = runCatching { android.graphics.Typeface.createFromFile(file) }.getOrNull() ?: return null
-            FontFamily(Typeface(nativeTypeface))
+        synchronized(cacheLock) { cache[key]?.let { return it } }
+        val parsed = parseTypeface(file) ?: return null
+        val family = buildSynthesizableFontFamily(file, parsed)
+        synchronized(cacheLock) {
+            // 后台预览解析期间可能已删除或重装同名文件，不能把旧结果写回快查缓存。
+            if (version == _fontVersion.value) {
+                invalidateCache(file)
+                cache[key] = family
+            }
         }
-        putCached(key, family)
         return family
     }
+
+    // createFromFile 在部分 Android 版本上会将无法解析的文件静默替换成系统默认字体。
+    private fun parseTypeface(file: File): android.graphics.Typeface? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.graphics.Typeface.Builder(file).build()
+        } else {
+            android.graphics.Typeface.createFromFile(file)
+        }
+    }.getOrNull()
 
     private fun buildSynthesizableFontFamily(file: File, fallbackTypeface: android.graphics.Typeface): FontFamily =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

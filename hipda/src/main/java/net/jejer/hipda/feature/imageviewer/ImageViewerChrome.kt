@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -32,8 +33,8 @@ import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
-import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
-import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
+import net.jejer.hipda.feature.common.imageBytes
+import net.jejer.hipda.feature.threaddetail.media.ImageSizeFormatter
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
 /** 看图底栏扣除导航栏安全区后的占位高度（顶部渐隐留白 24dp + 48dp 按钮区 + 底部 8dp），供 Snackbar 避让底栏不重叠。 */
@@ -75,6 +76,7 @@ internal fun ImageViewerTopBar(
     totalPages: Int,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onJumpToFloor: (() -> Unit)? = null,
 ) {
     val closeDesc = stringResource(R.string.image_viewer_action_close)
     val pageText = stringResource(R.string.image_viewer_page_indicator, currentPage + 1, totalPages.coerceAtLeast(1))
@@ -87,14 +89,33 @@ internal fun ImageViewerTopBar(
                 Icon(Icons.Rounded.Close, null, tint = ImageViewerPalette.ForegroundPrimary, modifier = Modifier.size(24.dp))
             }
             Spacer(Modifier.width(4.dp))
-            Text(
-                text = title.orEmpty(),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                color = ImageViewerPalette.ForegroundPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier.weight(1f),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val jumpModifier = if (onJumpToFloor == null) Modifier else Modifier
+                    .clip(HiShapeTokens.Small)
+                    .clickable(role = Role.Button, onClick = onJumpToFloor)
+                    .defaultMinSize(minHeight = 48.dp)
+                Row(modifier = jumpModifier, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title.orEmpty(),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                        color = ImageViewerPalette.ForegroundPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (onJumpToFloor != null) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = ImageViewerPalette.ForegroundPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Surface(shape = HiShapeTokens.Full, color = ImageViewerPalette.OriginalPillBackground) {
                 Text(pageText, style = MaterialTheme.typography.labelLarge, color = ImageViewerPalette.ForegroundPrimary, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
@@ -114,16 +135,14 @@ internal fun ImageViewerBottomBar(
     onSaveClick: () -> Unit,
     onShareClick: () -> Unit,
     modifier: Modifier = Modifier,
+    url: String? = null,
+    metadataBytes: Long = 0L,
+    cachedBytes: Long? = null,
+    fullyDecoded: Boolean = false,
+    decoding: Boolean = false,
 ) {
-    val fg = if (actionsEnabled) ImageViewerPalette.ForegroundPrimary else ImageViewerPalette.ForegroundDisabled
-    val cancelDesc = stringResource(R.string.image_viewer_loading_cancel)
     val saveDesc = stringResource(R.string.image_viewer_action_save)
     val shareDesc = stringResource(R.string.image_viewer_action_share)
-    val isCompleted = downloadState is OriginalDownloadState.Completed
-    val showOriginalPill = actionsEnabled && !isCompleted
-    var lastVisibleDownloadState by remember { mutableStateOf(downloadState) }
-    if (showOriginalPill) lastVisibleDownloadState = downloadState
-
     val shareEnabled = actionsEnabled && !isSharing
     val shareFg = if (shareEnabled) ImageViewerPalette.ForegroundPrimary else ImageViewerPalette.ForegroundDisabled
     val saveEnabled = actionsEnabled && !isSaving
@@ -158,35 +177,8 @@ internal fun ImageViewerBottomBar(
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showOriginalPill,
-                    enter = hiFadeIn(HiMotion.effectsFast()),
-                    exit = hiFadeOut(HiMotion.exit(HiMotion.effectsFast())),
-                    label = "viewerOriginalPill",
-                ) {
-                    val activeState = if (showOriginalPill) downloadState else lastVisibleDownloadState
-                    val activeDownloading = activeState is OriginalDownloadState.Downloading
-                    ViewerOriginalPill(
-                        enabled = showOriginalPill,
-                        semanticDescription = if (activeDownloading) cancelDesc else null,
-                        onClick = onOriginalClick,
-                    ) {
-                        if (activeState is OriginalDownloadState.Downloading) {
-                            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                                val p = activeState.progress
-                                if (p != null) {
-                                    CircularProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(20.dp), ImageViewerPalette.AccentProgress, 2.dp, ImageViewerPalette.ProgressTrack)
-                                } else {
-                                    HiLoadingSpinner(Modifier.size(20.dp), 2.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
-                                }
-                                Icon(Icons.Rounded.Close, null, tint = ImageViewerPalette.ForegroundPrimary, modifier = Modifier.size(11.dp))
-                            }
-                            val pct = activeState.progress?.let { "${(it * 100f).toInt().coerceIn(0, 100)}%" }
-                            Text(pct ?: stringResource(R.string.image_viewer_action_view_original), style = MaterialTheme.typography.labelLarge, color = ImageViewerPalette.ForegroundPrimary, maxLines = 1)
-                        } else {
-                            Text(stringResource(R.string.image_viewer_action_view_original), style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1)
-                        }
-                    }
+                if (actionsEnabled) {
+                    OriginalFileAction(downloadState, url, metadataBytes, cachedBytes, fullyDecoded, decoding, onOriginalClick)
                 }
             }
             ViewerIconButton(
@@ -195,6 +187,62 @@ internal fun ImageViewerBottomBar(
                 onClick = onSaveClick,
             ) {
                 Icon(ImageViewerIcons.Download, null, tint = saveFg, modifier = Modifier.size(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OriginalFileAction(
+    state: OriginalDownloadState,
+    url: String?,
+    metadataBytes: Long,
+    cachedBytes: Long?,
+    fullyDecoded: Boolean,
+    decoding: Boolean,
+    onClick: () -> Unit,
+) {
+    val active = state as? OriginalDownloadState.Downloading
+    val completed = state as? OriginalDownloadState.Completed
+    val transfer = imageBytes(url?.takeIf { cachedBytes == null && completed == null && active == null })
+    val totalBytes = completed?.bytes?.takeIf { it > 0 } ?: active?.totalBytes ?: cachedBytes ?: transfer?.total ?: metadataBytes
+    val size = ImageSizeFormatter.formatOrNull(totalBytes)
+    val ready = completed != null || (fullyDecoded && active == null)
+    val label = when {
+        ready -> stringResource(R.string.image_original)
+        decoding -> stringResource(R.string.image_original_decoding)
+        active?.progress != null -> "${(active.progress * 100).toInt().coerceIn(0, 100)}%"
+        active != null -> ImageSizeFormatter.formatOrNull(active.bytesRead)?.let { stringResource(R.string.image_downloaded, it) }
+            ?: stringResource(R.string.image_loading)
+        state == OriginalDownloadState.Failed -> stringResource(R.string.image_original_retry)
+        else -> stringResource(R.string.image_viewer_action_view_original)
+    }
+    val title = if (size == null || decoding || (active != null && active.progress == null)) label else "$label · $size"
+    if (ready || decoding) {
+        Surface(shape = HiShapeTokens.Full, color = ImageViewerPalette.OriginalPillBackground) {
+            Text(title, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge,
+                color = ImageViewerPalette.ForegroundPrimary, maxLines = 2)
+        }
+        return
+    }
+    ViewerOriginalPill(
+        semanticDescription = if (active != null) stringResource(R.string.image_viewer_loading_cancel) else null,
+        onClick = onClick,
+    ) {
+        if (active != null) {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                val p = active.progress
+                if (p != null) {
+                    CircularProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(20.dp), ImageViewerPalette.AccentProgress, 2.dp, ImageViewerPalette.ProgressTrack)
+                } else HiLoadingSpinner(Modifier.size(20.dp), 2.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
+                Icon(Icons.Rounded.Close, null, tint = ImageViewerPalette.ForegroundPrimary, modifier = Modifier.size(11.dp))
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = ImageViewerPalette.ForegroundPrimary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (cachedBytes != null && active == null && state != OriginalDownloadState.Failed) {
+                Text(stringResource(R.string.image_cached), style = MaterialTheme.typography.labelSmall, color = ImageViewerPalette.ForegroundPrimary.copy(alpha = 0.78f))
             }
         }
     }
@@ -231,7 +279,6 @@ private fun ViewerIconButton(
 
 @Composable
 private fun ViewerOriginalPill(
-    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     semanticDescription: String? = null,
@@ -244,7 +291,7 @@ private fun ViewerOriginalPill(
             .clip(HiShapeTokens.Full)
             .hiPressScale(interaction)
             .then(if (semanticDescription != null) Modifier.semantics(mergeDescendants = true) { contentDescription = semanticDescription } else Modifier)
-            .clickable(interaction, indication = LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(interaction, indication = LocalIndication.current, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Surface(shape = HiShapeTokens.Full, color = ImageViewerPalette.OriginalPillBackground) {

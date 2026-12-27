@@ -1,5 +1,8 @@
 package net.jejer.hipda.ui.designsystem.motion
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
@@ -13,11 +16,44 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import net.jejer.hipda.ui.designsystem.HiTheme
+
+/**
+ * 墨水屏和系统减动效均由 HiTheme 映射到零时长。保留同一宿主，切换设置时不重建当前页，
+ * 同时取消尺寸动画，并在目标变化当帧停止绘制旧内容。
+ */
+@Composable
+internal fun <S> HiAnimatedContent(
+    targetState: S,
+    modifier: Modifier = Modifier,
+    transitionSpec: AnimatedContentTransitionScope<S>.() -> ContentTransform,
+    contentAlignment: Alignment = Alignment.TopStart,
+    label: String,
+    contentKey: (S) -> Any? = { it },
+    content: @Composable (S) -> Unit,
+) {
+    val instant = HiTheme.isReducedMotion
+    AnimatedContent(
+        targetState = targetState,
+        modifier = modifier,
+        transitionSpec = {
+            if (instant) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            else transitionSpec()
+        },
+        contentAlignment = contentAlignment,
+        label = label,
+        contentKey = contentKey,
+    ) { state ->
+        if (!instant || contentKey(state) == contentKey(targetState)) content(state)
+    }
+}
 
 /** 带 [HiMotion.effectsDefault] 默认令牌的淡入过渡。 */
 fun hiFadeIn(

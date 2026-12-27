@@ -11,20 +11,24 @@ import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -36,9 +40,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import net.jejer.hipda.data.network.OnlineFontHttpClient
+import net.jejer.hipda.di.ApplicationScope
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 /** 在线字体分类筛选枚举。 */
 enum class FontCategory(val label: String) {
@@ -46,7 +54,7 @@ enum class FontCategory(val label: String) {
     KAI("楷体"),
     SONG("宋体"),
     SANS("黑体圆体"),
-    CREATIVE("创意手写"),
+    CREATIVE("创意"),
 }
 
 @Immutable
@@ -73,6 +81,10 @@ private data class CachedCatalogPayload(
     val cachedAtMs: Long,
     val items: List<OnlineFontItem>,
 )
+
+/** 上游目录接口不可用时，补全内置常用字体之外的文件路径与大小。 */
+@Serializable
+private data class BundledFont(val name: String, val path: String, val size: Long)
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -102,14 +114,17 @@ val LocalOnlineFontManager = staticCompositionLocalOf<OnlineFontManager?> { null
 class OnlineFontManager internal constructor(
     private val httpClient: OkHttpClient,
     private val clock: () -> Long,
+    private val scope: CoroutineScope,
 ) {
     @Inject
     constructor(
         @OnlineFontHttpClient httpClient: OkHttpClient,
-    ) : this(httpClient = httpClient, clock = System::currentTimeMillis)
+        @ApplicationScope scope: CoroutineScope,
+    ) : this(httpClient = httpClient, clock = System::currentTimeMillis, scope = scope)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val activeJobs = ConcurrentHashMap<String, Job>()
+    // 停止后可以立即重启。任务身份检查和状态发布须在同一临界区内完成。
+    private val activeJobs = mutableMapOf<String, Job>()
+    private var pendingSelection: Job? = null
     private val _downloadStates = MutableStateFlow<Map<String, FontDownloadState>>(emptyMap())
     val downloadStates: StateFlow<Map<String, FontDownloadState>> = _downloadStates.asStateFlow()
 
@@ -122,58 +137,68 @@ class OnlineFontManager internal constructor(
     private val _catalogError = MutableStateFlow<String?>(null)
     val catalogError: StateFlow<String?> = _catalogError.asStateFlow()
 
+    @Synchronized
     fun startDownload(
         context: Context,
         item: OnlineFontItem,
         onInstalled: (String) -> Unit,
     ) {
-        if (activeJobs.containsKey(item.fontId)) return
+        val id = item.fontId
+        if (id in activeJobs) return
         val appContext = context.applicationContext
-        _downloadStates.update { it + (item.fontId to FontDownloadState.Downloading(0f)) }
-
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val result = downloadFromMirrors(appContext, item)
-                when (result) {
-                    is CustomFontImportResult.Success -> {
-                        _downloadStates.update { it - item.fontId }
-                        withContext(Dispatchers.Main) { onInstalled(result.entry.id) }
-                    }
-                    CustomFontImportResult.InvalidFormat -> {
-                        _downloadStates.update { it + (item.fontId to FontDownloadState.Failed("字体文件校验失败")) }
-                    }
-                    CustomFontImportResult.Failed -> {
-                        // 如果是用户主动取消，cancelDownload 已清理状态，避免覆盖
-                        if (activeJobs.containsKey(item.fontId)) {
-                            _downloadStates.update { it + (item.fontId to FontDownloadState.Failed("下载失败，请重试")) }
-                        }
-                    }
-                }
-            } catch (_: CancellationException) {
-                _downloadStates.update { it - item.fontId }
+            val owner = coroutineContext.job
+            val result = try {
+                downloadFromMirrors(appContext, item, owner)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                _downloadStates.update { it + (item.fontId to FontDownloadState.Failed("网络异常，请重试")) }
-            } finally {
-                activeJobs.remove(item.fontId)
+                CustomFontImportResult.Failed
+            }
+            when (result) {
+                is CustomFontImportResult.Success -> withContext(Dispatchers.Main) {
+                    if (finishDownload(id, owner)) onInstalled(result.entry.id)
+                }
+                CustomFontImportResult.InvalidFormat -> finishDownload(id, owner, "字体文件校验失败")
+                CustomFontImportResult.Failed -> finishDownload(id, owner, "下载失败，请重试")
             }
         }
-        if (activeJobs.putIfAbsent(item.fontId, job) != null) {
-            job.cancel()
-            return
-        }
+        activeJobs[id] = job
+        pendingSelection = job
+        reportProgress(id, job, 0f)
+        job.invokeOnCompletion { finishDownload(id, job) }
         job.start()
     }
 
-    fun cancelDownload(fontId: String) {
-        val job = activeJobs.remove(fontId)
-        _downloadStates.update { it - fontId }
-        job?.cancel()
+    @Synchronized
+    private fun reportProgress(id: String, owner: Job, progress: Float) {
+        if (activeJobs[id] === owner) {
+            _downloadStates.value += id to FontDownloadState.Downloading(progress)
+        }
     }
 
-    fun clearFailure(fontId: String) {
-        _downloadStates.update { map ->
-            if (map[fontId] is FontDownloadState.Failed) map - fontId else map
-        }
+    /** 仅最后一次请求的字体可以在安装后自动选用。 */
+    @Synchronized
+    private fun finishDownload(id: String, owner: Job, error: String? = null): Boolean {
+        if (activeJobs[id] !== owner) return false
+        activeJobs.remove(id)
+        val select = pendingSelection === owner
+        if (select) pendingSelection = null
+        val states = _downloadStates.value
+        _downloadStates.value = if (error == null) states - id else states + (id to FontDownloadState.Failed(error))
+        return select && error == null
+    }
+
+    @Synchronized
+    internal fun clearPendingSelection() {
+        pendingSelection = null
+    }
+
+    @Synchronized
+    fun cancelDownload(fontId: String) {
+        val job = activeJobs[fontId] ?: return
+        job.cancel()
+        finishDownload(fontId, job)
     }
 
     suspend fun loadFullCatalog(
@@ -182,114 +207,118 @@ class OnlineFontManager internal constructor(
     ): List<OnlineFontItem> = withContext(Dispatchers.IO) {
         val cacheFile = File(context.applicationContext.cacheDir, CATALOG_CACHE_FILE_NAME)
         val now = clock()
-        if (!forceRefresh && cacheFile.isFile) {
-            val cached = runCatching {
-                catalogJson.decodeFromString<CachedCatalogPayload>(cacheFile.readText())
-            }.getOrNull()
-            if (cached != null && now - cached.cachedAtMs in 0..CATALOG_CACHE_TTL_MS && cached.items.isNotEmpty()) {
-                _catalogItems.value = cached.items
+        val cached = if (cacheFile.isFile) runCatching {
+            catalogJson.decodeFromString<CachedCatalogPayload>(cacheFile.readText())
+        }.getOrNull()?.takeIf { it.items.isNotEmpty() } else null
+        if (cached != null) {
+            _catalogItems.value = mergeWithCurated(cached.items)
+            if (!forceRefresh && now - cached.cachedAtMs in 0..CATALOG_CACHE_TTL_MS) {
                 _catalogError.value = null
-                return@withContext cached.items
+                return@withContext _catalogItems.value
             }
+        } else if (_catalogItems.value === BuiltInSeedCatalog) {
+            // 先展示随包目录，慢网或限流时不阻塞搜索、分类和下载。
+            val bundled = context.assets.open("font_catalog.json").bufferedReader().use {
+                catalogJson.decodeFromString<List<BundledFont>>(it.readText())
+            }
+            _catalogItems.value = BuiltInSeedCatalog + bundled.map { remoteEntry(it.name, it.path, it.size) }
         }
 
         _isLoadingCatalog.value = true
         _catalogError.value = null
         try {
-            val indexBody = fetchFirstSuccess(INDEX_JSON_URLS)
+            val index = async { fetchFirstSuccess(INDEX_JSON_URLS) }
             val treeBody = fetchFirstSuccess(listOf(GITHUB_TREE_URL))
+            val indexBody = index.await()
             val parsed = if (indexBody != null && treeBody != null) {
-                parseRemoteCatalog(indexBody, treeBody)
-            } else {
-                emptyList()
-            }
-            if (parsed.isNotEmpty()) {
+                runCatching { parseRemoteCatalog(indexBody, treeBody) }.getOrNull()
+            } else null
+            if (!parsed.isNullOrEmpty()) {
                 val merged = mergeWithCurated(parsed)
                 _catalogItems.value = merged
-                runCatching {
-                    cacheFile.writeText(catalogJson.encodeToString(CachedCatalogPayload(now, merged)))
-                }
-                merged
+                runCatching { cacheFile.writeText(catalogJson.encodeToString(CachedCatalogPayload(now, merged))) }
             } else {
-                _catalogError.value = "在线目录暂不可达，已显示内置精选"
-                _catalogItems.value
+                _catalogError.value = if (cached == null) "未能更新，显示本地字体目录" else "未能更新，显示上次保存的目录"
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            _catalogError.value = "在线目录加载失败，已显示内置精选"
             _catalogItems.value
         } finally {
             _isLoadingCatalog.value = false
         }
     }
 
-    private fun downloadFromMirrors(
+    private suspend fun downloadFromMirrors(
         context: Context,
         item: OnlineFontItem,
+        owner: Job,
     ): CustomFontImportResult {
         var lastResult: CustomFontImportResult = CustomFontImportResult.Failed
         val ext = item.fontId.substringAfterLast('.', "ttf").lowercase(Locale.ROOT)
         val baseName = item.fontId.substringBeforeLast('.')
         for (url in item.downloadUrls) {
-            if (!activeJobs.containsKey(item.fontId)) {
-                return CustomFontImportResult.Failed
-            }
+            owner.ensureActive()
             val request = Request.Builder().url(url).get().build()
-            val call = httpClient.newCall(request)
-            try {
-                call.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        lastResult = CustomFontImportResult.Failed
-                        return@use
-                    }
-                    val body = response.body ?: return@use
+            lastResult = try {
+                useResponse(request) { response ->
+                    if (!response.isSuccessful) return@useResponse CustomFontImportResult.Failed
+                    val body = response.body
                     val expectedSize = body.contentLength().takeIf { it > 0L } ?: item.sizeBytes.coerceAtLeast(1L)
                     var lastReportMs = 0L
                     var lastReportBytes = 0L
-                    val result = HiLocalFontStore.installValidatedFontStream(
+                    HiLocalFontStore.installValidatedFontStream(
                         context = context,
                         input = body.byteStream(),
                         baseName = baseName,
                         ext = ext,
                         fixedFileName = item.fontId,
-                        shouldCancel = { !activeJobs.containsKey(item.fontId) },
+                        shouldCancel = { !owner.isActive },
                         onBytesRead = { bytes ->
                             val now = clock()
                             if (now - lastReportMs >= PROGRESS_THROTTLE_MS || bytes - lastReportBytes >= PROGRESS_THROTTLE_BYTES) {
                                 lastReportMs = now
                                 lastReportBytes = bytes
                                 val ratio = (bytes.toFloat() / expectedSize.toFloat()).coerceIn(0.01f, 0.99f)
-                                if (activeJobs.containsKey(item.fontId)) {
-                                    _downloadStates.update { it + (item.fontId to FontDownloadState.Downloading(ratio)) }
-                                }
+                                reportProgress(item.fontId, owner, ratio)
                             }
                         },
                     )
-                    if (result is CustomFontImportResult.Success) {
-                        return result
-                    }
-                    lastResult = result
                 }
             } catch (_: IOException) {
-                lastResult = CustomFontImportResult.Failed
+                CustomFontImportResult.Failed
             }
+            if (lastResult is CustomFontImportResult.Success) break
         }
         return lastResult
     }
 
-    private fun fetchFirstSuccess(urls: List<String>): String? {
+    // 读完响应体才恢复协程，取消既能中断连接也能中断阻塞中的读取。
+    private suspend fun <T> useResponse(request: Request, read: (Response) -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching { response.use(read) })
+                }
+            })
+        }
+
+    private suspend fun fetchFirstSuccess(urls: List<String>): String? {
         for (url in urls) {
+            currentCoroutineContext().ensureActive()
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
                 .get()
                 .build()
-            val body = runCatching {
-                httpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) resp.body?.string() else null
+            val body = try {
+                useResponse(req) { resp ->
+                    if (resp.isSuccessful) resp.body.string() else null
                 }
-            }.getOrNull()
+            } catch (_: IOException) {
+                null
+            }
             if (!body.isNullOrBlank()) return body
         }
         return null
@@ -327,6 +356,7 @@ class OnlineFontManager internal constructor(
                     .cookieJar(CookieJar.NO_COOKIES)
                     .build(),
                 clock = System::currentTimeMillis,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             ).also { fallback = it }
         }
 
@@ -360,7 +390,7 @@ class OnlineFontManager internal constructor(
                 displayName = "霞鹜文楷",
                 familyTag = "楷体",
                 category = FontCategory.KAI,
-                sizeBytes = 11_900_000L,
+                sizeBytes = 13_957_892L,
                 sampleText = "春风拂面",
                 downloadUrls = listOf(
                     "https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKai-Lite@main/fonts/TTF/LXGWWenKaiLite-Regular.ttf",
@@ -397,9 +427,9 @@ class OnlineFontManager internal constructor(
                 displayName = "抖音美好体",
                 familyTag = "粗黑",
                 category = FontCategory.SANS,
-                sizeBytes = 2_086_000L,
-                sampleText = "醒目粗黑",
-                downloadUrls = buildStorageMirrors("packages/dymh/fonts/DouyinSansBold.otf", 2_086_000L),
+                sizeBytes = 2_082_964L,
+                sampleText = "美好黑体",
+                downloadUrls = buildStorageMirrors("packages/dymh/fonts/DouyinSansBold.otf", 2_082_964L),
                 isCurated = true,
                 specimenAssetPath = "font_specimens/specimen_dymh.otf",
             ),
@@ -408,9 +438,9 @@ class OnlineFontManager internal constructor(
                 displayName = "江西拙楷",
                 familyTag = "毛笔楷",
                 category = FontCategory.KAI,
-                sizeBytes = 9_919_000L,
+                sizeBytes = 9_917_076L,
                 sampleText = "毛笔书法",
-                downloadUrls = buildStorageMirrors("packages/jxzk/fonts/江西拙楷.ttf", 9_919_000L),
+                downloadUrls = buildStorageMirrors("packages/jxzk/fonts/江西拙楷.ttf", 9_917_076L),
                 isCurated = true,
                 specimenAssetPath = "font_specimens/specimen_jxzk.ttf",
             ),
@@ -427,22 +457,22 @@ class OnlineFontManager internal constructor(
             ),
         )
 
-        /** 精选 + 已实测扩展热门字体（≤15MB，保证离线打开「更多字体」立即可浏览）。 */
+        /** 精选 + 常用扩展字体，打开「更多字体」时立即展示。 */
         val BuiltInSeedCatalog: List<OnlineFontItem> = CuratedFonts + listOf(
-            seedEntry("hcqyt", "寒蝉全圆体", "圆体", FontCategory.SANS, "packages/hcqyt/fonts/ChillRoundFRegular.otf", 6_123_000L),
-            seedEntry("lxgwmanhei", "霞鹜漫黑", "黑体", FontCategory.SANS, "packages/lxgwmanhei/fonts/LXGWMarkerGothic.ttf", 2_747_000L),
-            seedEntry("lxgwwenkaibright", "霞鹜文楷 Bright", "楷体", FontCategory.KAI, "packages/lxgwwenkaibright/fonts/LXGWBright-Regular.ttf", 13_537_000L),
-            seedEntry("sypxzs", "思源屏显臻宋", "宋体", FontCategory.SONG, "packages/sypxzs/fonts/思源屏显臻宋.ttf", 14_470_000L),
-            seedEntry("yozai", "悠哉字体", "手写", FontCategory.CREATIVE, "packages/yozai/fonts/Yozai-Regular.ttf", 15_592_000L),
-            seedEntry("xuandongkaishu", "玄冬楷书", "楷体", FontCategory.KAI, "packages/xuandongkaishu/fonts/XuandongKaishu.otf", 8_147_000L),
+            seedEntry("hcqyt", "寒蝉全圆体", "圆体", FontCategory.SANS, "packages/hcqyt/fonts/ChillRoundFRegular.otf", 6_123_836L),
+            seedEntry("lxgwmanhei", "霞鹜漫黑", "黑体", FontCategory.SANS, "packages/lxgwmanhei/fonts/LXGWMarkerGothic.ttf", 2_742_208L),
+            seedEntry("lxgwwenkaibright", "霞鹜文楷 Bright", "楷体", FontCategory.KAI, "packages/lxgwwenkaibright/fonts/LXGWBright-Regular.ttf", 13_540_848L),
+            seedEntry("sypxzs", "思源屏显臻宋", "宋体", FontCategory.SONG, "packages/sypxzs/fonts/思源屏显臻宋.ttf", 14_471_964L),
+            seedEntry("yozai", "悠哉字体", "手写", FontCategory.CREATIVE, "packages/yozai/fonts/Yozai-Regular.ttf", 15_592_202L),
+            seedEntry("xuandongkaishu", "玄冬楷书", "楷体", FontCategory.KAI, "packages/xuandongkaishu/fonts/XuandongKaishu.otf", 8_149_348L),
             seedEntry("mksjh", "猫啃什锦黑", "黑体", FontCategory.SANS, "packages/mksjh/fonts/MaokenAssortedSans.otf", 10_477_332L),
-            seedEntry("mkzyt", "猫啃珠圆体", "圆体", FontCategory.SANS, "packages/mkzyt/fonts/猫啃珠圆体.ttf", 5_704_000L),
-            seedEntry("fhst", "飞花宋体", "宋体", FontCategory.SONG, "packages/fhst/fonts/飞花宋体.otf", 11_555_000L),
-            seedEntry("stdgt", "上图东观体", "宋体", FontCategory.SONG, "packages/stdgt/fonts/上图东观体-常规.ttf", 11_796_000L),
-            seedEntry("bwckkt", "白无常可可体", "圆体", FontCategory.SANS, "packages/bwckkt/fonts/白无常可可体-Regular.ttf", 3_869_000L),
-            seedEntry("zjmc", "装甲明朝体", "明朝", FontCategory.SONG, "packages/zjmc/fonts/装甲明朝体.ttf", 9_814_000L),
-            seedEntry("cubic", "Cubic 像素体", "像素", FontCategory.CREATIVE, "packages/cubic/fonts/Cubic.ttf", 2_757_000L),
-            seedEntry("qxs", "全像素", "像素", FontCategory.CREATIVE, "packages/qxs/fonts/quan.ttf", 3_491_000L),
+            seedEntry("mkzyt", "猫啃珠圆体", "圆体", FontCategory.SANS, "packages/mkzyt/fonts/猫啃珠圆体.ttf", 5_708_296L),
+            seedEntry("fhst", "飞花宋体", "宋体", FontCategory.SONG, "packages/fhst/fonts/飞花宋体.otf", 11_560_004L),
+            seedEntry("stdgt", "上图东观体", "宋体", FontCategory.SONG, "packages/stdgt/fonts/上图东观体-常规.ttf", 11_793_068L),
+            seedEntry("bwckkt", "白无常可可体", "圆体", FontCategory.SANS, "packages/bwckkt/fonts/白无常可可体-Regular.ttf", 3_865_528L),
+            seedEntry("zjmc", "装甲明朝体", "明朝", FontCategory.SONG, "packages/zjmc/fonts/装甲明朝体.ttf", 9_815_820L),
+            seedEntry("cubic", "Cubic 像素体", "像素", FontCategory.CREATIVE, "packages/cubic/fonts/Cubic.ttf", 2_759_792L),
+            seedEntry("qxs", "全小素", "像素", FontCategory.CREATIVE, "packages/qxs/fonts/quan.ttf", 3_493_452L),
         )
 
         private fun seedEntry(
@@ -455,16 +485,24 @@ class OnlineFontManager internal constructor(
         ): OnlineFontItem {
             val ext = repoPath.substringAfterLast('.', "ttf").lowercase(Locale.ROOT)
             val safePkg = pkg.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]+"), "_")
+            val id = "online_${safePkg}.$ext"
             return OnlineFontItem(
-                fontId = "online_${safePkg}.$ext",
+                fontId = id,
                 displayName = name,
                 familyTag = tag,
                 category = category,
                 sizeBytes = sizeBytes,
-                sampleText = "阅读之美",
+                sampleText = sampleTextFor(id),
                 downloadUrls = buildStorageMirrors(repoPath, sizeBytes),
                 isCurated = false,
             )
+        }
+
+        // 文字须与随包的字样一致。部分字体只支持繁体，文楷两个版本的差异在西文。
+        private fun sampleTextFor(id: String): String = when (id.substringBeforeLast('.')) {
+            "online_lxgwwenkai", "online_lxgwwenkaibright" -> "文楷 Aa"
+            "online_zjmc", "online_sft", "online_the_write_right_font", "online_yidianyan" -> "山川日月"
+            else -> "阅读之美"
         }
 
         internal fun parseRemoteCatalog(
@@ -477,7 +515,7 @@ class OnlineFontManager internal constructor(
                 ?: return emptyList()
             val treeArray = treeRoot["tree"] as? JsonArray ?: return emptyList()
 
-            // 按 package 归并，每个字体包优先选取 Regular / 常规，否则选首个字重文件
+            // 优先常规字重，同权重优先无附加后缀的文件，避免因文件大小变化切换到等宽或其他变体。
             val candidatesByPkg = LinkedHashMap<String, MutableList<Pair<String, Long>>>()
             for (element in treeArray) {
                 val obj = element as? JsonObject ?: continue
@@ -491,36 +529,42 @@ class OnlineFontManager internal constructor(
 
             val result = ArrayList<OnlineFontItem>(candidatesByPkg.size)
             for ((pkg, files) in candidatesByPkg) {
-                val picked = files.minByOrNull { (path, size) -> weightScore(path) * 1_000_000_000L + size }
-                    ?: continue
-                val (path, size) = picked
+                val (path, size) = files.minWith(
+                    compareBy<Pair<String, Long>> { weightScore(it.first) }
+                        .thenBy { it.first.length }.thenBy { it.first },
+                )
                 val displayName = indexRoot[pkg]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
                     ?: pkg
-                val category = classifyFontCategory(displayName, pkg)
-                val ext = path.substringAfterLast('.', "ttf").lowercase(Locale.ROOT)
-                val safePkg = pkg.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]+"), "_")
-                result.add(
-                    OnlineFontItem(
-                        fontId = "online_${safePkg}.$ext",
-                        displayName = displayName,
-                        familyTag = category.label.take(2),
-                        category = category,
-                        sizeBytes = size,
-                        sampleText = "阅读之美",
-                        downloadUrls = buildStorageMirrors(path, size),
-                        isCurated = false,
-                    ),
-                )
+                result.add(remoteEntry(displayName, path, size))
             }
             return result.sortedWith(compareBy<OnlineFontItem> { it.sizeBytes > JSDELIVR_MAX_BYTES }.thenBy { it.displayName })
         }
 
+        private fun remoteEntry(name: String, path: String, size: Long): OnlineFontItem {
+            val pkg = path.substringAfter("packages/").substringBefore('/')
+            val category = classifyFontCategory(name, pkg)
+            val label = when (category) {
+                FontCategory.SANS -> if ("圆" in name) "圆体" else "黑体"
+                FontCategory.CREATIVE -> "创意"
+                else -> category.label
+            }
+            val displayName = if (pkg == "lxgwwenkai" && name == "霞鹜文楷") "霞鹜文楷（完整版）" else name
+            return seedEntry(pkg, displayName, label, category, path, size)
+        }
+
         private fun mergeWithCurated(remote: List<OnlineFontItem>): List<OnlineFontItem> {
-            val curatedIds = CuratedFonts.mapTo(HashSet()) { it.fontId }
-            val filteredRemote = remote.filterNot { it.fontId in curatedIds }
-            return CuratedFonts + filteredRemote
+            // 缓存中也包含旧版精选条目，样张文字与资源路径以当前 APK 为准。
+            val urls = HashSet<String>()
+            return (CuratedFonts + remote).distinctBy { it.fontId }.filter { item ->
+                // 同一文件可能既有旧版精选 ID 又有仓库包名生成的 ID。
+                val url = item.downloadUrls.firstOrNull { it.startsWith("https://raw.githubusercontent.com/") }
+                url == null || urls.add(url)
+            }.map { item ->
+                val text = if (item.isCurated) item.sampleText else sampleTextFor(item.fontId)
+                if (text == item.sampleText) item else item.copy(sampleText = text)
+            }
         }
 
         private fun weightScore(path: String): Int {

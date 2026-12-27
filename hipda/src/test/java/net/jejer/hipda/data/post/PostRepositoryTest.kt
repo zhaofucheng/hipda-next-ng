@@ -21,8 +21,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -43,7 +41,6 @@ import net.jejer.hipda.data.local.DraftDao
 import net.jejer.hipda.data.local.DraftEntity
 import net.jejer.hipda.data.local.DraftKey
 import net.jejer.hipda.data.local.HiDatabase
-import net.jejer.hipda.data.local.observe
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.HttpClientModule
 import net.jejer.hipda.data.network.InMemorySiteCookieStore
@@ -53,10 +50,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.di.PostModule
 import net.jejer.hipda.parser.SampleTestLoader
 import net.jejer.hipda.parser.common.DiscuzPageMeta
@@ -719,6 +712,7 @@ class PostRepositoryTest {
     @Test
     fun drafts_saveObserveDelete_ignoresBlank_enforcesPositiveDraftKey_andDeletesOnlyOnSuccess() = runBlocking {
         val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
         val info = minimalPrePostInfo(formhash = "draftfh")
 
         // R-D1: invalid fid / tid / pid rejected by DraftKey
@@ -767,7 +761,7 @@ class PostRepositoryTest {
             ),
         )
         assertTrue(siteError is PostSubmitResult.SiteError)
-        draftDao.observe(replyKey).test {
+        draftDao.observe("10000:reply:1001").test {
             assertEquals("草稿正文内容", awaitItem()?.content)
             cancelAndIgnoreRemainingEvents()
         }
@@ -784,13 +778,14 @@ class PostRepositoryTest {
             ),
         )
         assertEquals(PostSubmitResult.AuthRequired(AuthRequiredReason.MANUALLY_LOGGED_OUT), authFail)
-        draftDao.observe(replyKey).test {
+        draftDao.observe("10000:reply:1001").test {
             assertEquals("草稿正文内容", awaitItem()?.content)
             cancelAndIgnoreRemainingEvents()
         }
 
         // Restore active session
         credentialsStore.setActive("10000")
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
 
         // 3) Success -> draftKey automatically deleted; unrelated draftKey remains intact
         server.enqueue(
@@ -810,11 +805,11 @@ class PostRepositoryTest {
             ),
         )
         assertTrue(success is PostSubmitResult.Success)
-        draftDao.observe(replyKey).test {
+        draftDao.observe("10000:reply:1001").test {
             assertNull(awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
-        draftDao.observe(otherKey).test {
+        stack.postRepo.observeDraft(otherKey).test {
             assertEquals("另一份草稿", awaitItem()?.subject)
             cancelAndIgnoreRemainingEvents()
         }
@@ -830,14 +825,14 @@ class PostRepositoryTest {
             ),
         )
         assertTrue(cooldownFail is PostSubmitResult.CooldownActive)
-        draftDao.observe(otherKey).test {
+        stack.postRepo.observeDraft(otherKey).test {
             assertEquals("另一份草稿", awaitItem()?.subject)
             cancelAndIgnoreRemainingEvents()
         }
 
         // Explicit deleteDraft removes remaining draft
         stack.postRepo.deleteDraft(otherKey)
-        draftDao.observe(otherKey).test {
+        stack.postRepo.observeDraft(otherKey).test {
             assertNull(awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
@@ -973,6 +968,7 @@ class PostRepositoryTest {
         val stack = createStack(
             solver = ChallengeSolver { SolveResult.Cancelled },
         )
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
         val key = DraftKey.reply("2001")
         stack.postRepo.saveDraft(key = key, content = "重要草稿内容")
         val info = minimalPrePostInfo("errfh")
@@ -1014,7 +1010,7 @@ class PostRepositoryTest {
         assertEquals(0, stack.postRepo.getRemainingCooldownSeconds())
 
         // Draft must remain intact after all 3 failure modes
-        draftDao.observe(key).test {
+        stack.postRepo.observeDraft(key).test {
             assertEquals("重要草稿内容", awaitItem()?.content)
             cancelAndIgnoreRemainingEvents()
         }
@@ -1061,6 +1057,73 @@ class PostRepositoryTest {
             "看 ([url]https://example.com/a?x=1[/url]), 维基 [url]https://en.wikipedia.org/wiki/Foo_(bar)[/url]. " +
                 "[URL]https://already.wrapped[/URL] [img]https://a.com/1.png[/img] [推荐] [url]https://after.tag[/url]"
         assertEquals(expected, DefaultPostRepository.wrapBareUrlsWithBbcode(input))
+    }
+
+    @Test
+    fun queuedPost_neverReplaysAfterExpiredSessionOrRedirect() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val session = requireNotNull(PostSendSession.capture(stack.authRepo))
+        val request = PostSubmitRequest.ReplyThread("555", "只发送一次", prePostInfo = minimalPrePostInfo("once"))
+        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedOutHtml("请先登录")))
+        server.enqueue(MockResponse.Builder().code(307).addHeader("Location", "/forum/post.php?action=reply").build())
+        server.enqueue(MockResponse.Builder().code(500).build())
+        assertTrue(stack.postRepo.submitQueuedPost(request, session) is PostSubmitResult.AuthRequired)
+        assertEquals(1, server.requestCount)
+        assertTrue(stack.postRepo.submitQueuedPost(request, session) is PostSubmitResult.NetworkError)
+        assertEquals(2, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
+        assertEquals("POST", server.takeRequest().method)
+    }
+
+    @Test
+    fun singleUseBody_checksSessionAtWrite_andRefusesSecondWrite() {
+        val raw = net.jejer.hipda.data.network.gbkFormBody(listOf("message" to "一次"))
+        var current = true
+        val body = SingleUsePostBody(raw) { current }
+        val sink = Buffer()
+        assertTrue(body.isOneShot())
+        body.writeTo(sink)
+        assertEquals(raw.contentLength(), sink.size)
+        assertTrue(runCatching { body.writeTo(sink) }.exceptionOrNull() is java.io.IOException)
+        val changed = SingleUsePostBody(raw) { current }
+        current = false
+        assertTrue(runCatching { changed.writeTo(sink) }.exceptionOrNull() is java.io.IOException)
+        assertEquals(raw.contentLength(), sink.size)
+    }
+
+    @Test
+    fun draftSlots_claimLegacyOnce_andIsolateAccountsAndAcknowledgements() = runBlocking {
+        val stack = createStack()
+        val account = requireNotNull(withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } })
+        val key = DraftKey.reply("555")
+        draftDao.upsert(DraftEntity(key.value, content = "升级前的草稿", updatedAt = 2L))
+        assertEquals("升级前的草稿", stack.postRepo.observeDraft(key).first()?.content)
+        assertNull(draftDao.observe(key.value).first())
+        val first = stack.postRepo.stageDraft(key, DraftEntity(key.value, content = "账号甲", updatedAt = 0L), account.uid)
+        credentialsStore.upsert(account.copy(uid = "20000", username = "Second"))
+        credentialsStore.setActive("20000")
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "20000" } }
+        assertNull(stack.postRepo.observeDraft(key).first())
+        stack.postRepo.saveDraft(key, content = "账号乙")
+        stack.postRepo.deleteDraftIfUnchanged(key, first, account.uid)
+        assertEquals("账号乙", stack.postRepo.observeDraft(key).first()?.content)
+        assertNull(draftDao.observe("10000:reply:555").first())
+    }
+
+    @Test
+    fun stagedDraft_secondSaveInSameMillisecond_survivesOldAcknowledgement() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.postRepo
+        val key = DraftKey.reply("555")
+        val staged = repo.stageDraft(key, DraftEntity(key.value, content = "相同的内容", updatedAt = 0L))
+        repo.saveDraft(key, content = staged.content)
+        repo.deleteDraftIfUnchanged(key, staged)
+        val retained = requireNotNull(repo.observeDraft(key).first())
+        assertTrue(retained.updatedAt > staged.updatedAt)
+        repo.deleteDraftIfUnchanged(key, retained)
+        assertNull(repo.observeDraft(key).first())
     }
 
     @Test

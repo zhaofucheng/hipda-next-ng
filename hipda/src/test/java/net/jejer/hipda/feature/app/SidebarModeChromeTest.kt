@@ -23,13 +23,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpSize
@@ -302,7 +300,7 @@ class SidebarModeChromeTest {
     @Config(qualifiers = "w891dp-h411dp-xhdpi")
     fun compactSinglePane891x411_sidebarMode_allFourRootsHaveMenuButtonAndNoPill() = withAnimatorDurationScale(0f) {
         withFullAppHarness(
-            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR),
+            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, landscapeCompactThreePane = false, sidebarQuickTogglesExpanded = false),
             smsUnread = 0,
             notifyUnread = 0,
         ) { harness ->
@@ -311,7 +309,7 @@ class SidebarModeChromeTest {
 
             assertNoBottomPill()
             assertMenuButton48dpAndClick("展开侧栏")
-            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).performClick()
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify)).performClick()
             waitForIdle()
             assertNoBottomPill()
             assertMenuButton48dpAndClick("展开侧栏")
@@ -355,7 +353,7 @@ class SidebarModeChromeTest {
             // 切到消息、搜索、我的根页：全部显示相同的「5」角标与「展开侧栏，5 条未读」语义
             onNodeWithContentDescription("展开侧栏，5 条未读").performClick()
             waitForIdle()
-            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).performClick()
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify)).performClick()
             waitForIdle()
             assertMenuUnreadBadge(expectedDesc = "展开侧栏，5 条未读", expectedBadgeText = "5")
 
@@ -423,7 +421,7 @@ class SidebarModeChromeTest {
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun topBar_sidebarMode_doesNotCollapseAfter2ScreensScroll_dividerAppearsAndMenuClickable() = withAnimatorDurationScale(0f) {
         withFullAppHarness(
-            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR),
+            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, autoHideTopBarOnScroll = false),
             smsUnread = 2,
             notifyUnread = 3,
         ) { harness ->

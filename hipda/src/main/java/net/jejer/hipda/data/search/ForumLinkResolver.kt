@@ -207,6 +207,8 @@ object ForumLinkResolver {
 
             "viewthread.php" -> {
                 val tid = parsePositiveNumericId(DiscuzUrlHelper.extractQueryParam(query, "tid")) ?: return null
+                val pid = parsePositiveNumericId(DiscuzUrlHelper.extractQueryParam(query, "pid"))
+                if (pid != null) return ResolvedForumLink.Post(tid = tid, pid = pid)
                 val page = parsePositiveInt(DiscuzUrlHelper.extractQueryParam(query, "page")) ?: 1
                 ResolvedForumLink.Thread(tid = tid, page = page)
             }
@@ -220,10 +222,8 @@ object ForumLinkResolver {
                     }
 
                     "findpost" -> {
-                        val tid = parsePositiveNumericId(
-                            DiscuzUrlHelper.extractQueryParam(query, "ptid")
-                                ?: DiscuzUrlHelper.extractQueryParam(query, "tid"),
-                        ) ?: return null
+                        val tid = parsePositiveNumericId(DiscuzUrlHelper.extractQueryParam(query, "ptid"))
+                            ?: parsePositiveNumericId(DiscuzUrlHelper.extractQueryParam(query, "tid"))
                         val pid = parsePositiveNumericId(DiscuzUrlHelper.extractQueryParam(query, "pid"))
                             ?: return null
                         ResolvedForumLink.Post(tid = tid, pid = pid)

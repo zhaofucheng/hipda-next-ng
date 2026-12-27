@@ -112,10 +112,9 @@ fun resolveMultiPaneBackAction(
             }
         }
     }
-    val onDefaultHome = state.selectedDestination == ShellDestination.Forum &&
-        state.selectedSidebarEntry == ShellSidebarEntry.Forum(state.defaultForumFid) &&
-        state.activeForumSource == ForumListSource.Forum(state.defaultForumFid)
-    return if (onDefaultHome) MultiPaneBackAction.PassToSystem else MultiPaneBackAction.ReturnToDefaultForum
+    // 切换版块不入栈，各版块根列表沿用首页的系统返回行为。今日新帖等其他入口仍返回默认版块。
+    val onForumRoot = state.selectedDestination == ShellDestination.Forum && state.activeForumSource is ForumListSource.Forum
+    return if (onForumRoot) MultiPaneBackAction.PassToSystem else MultiPaneBackAction.ReturnToDefaultForum
 }
 
 /** 纯函数执行 [MultiPaneBackAction] 并返回新状态。 */

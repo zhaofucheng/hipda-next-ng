@@ -9,13 +9,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.common.FeatureScreenshotQualifiers
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.service.NotificationScheduler
@@ -29,8 +22,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 覆盖 M7-G2 #12 设置「关于」分组 `assets/{release-notes,donors,license}.txt` 三项文档查看（撤回即红）：
- * - 点击 `更新记录`、`捐助名单`、`开源许可` 分别异步读取并渲染真实 `assets/` 文本且可滚动；
+ * 覆盖 M7-G2 #12 设置「关于」分组 `assets/{release-notes,license}.txt` 两项文档查看（撤回即红）：
+ * - 点击 `更新记录`、`开源许可` 分别异步读取并渲染真实 `assets/` 文本且可滚动；
  * - `开源许可` 完整包含 Kyant `Backdrop` / `Apache License 2.0` 致谢；
  * - 资产读取失败安全兜底提示 `加载失败`，不崩溃且不泄漏异常类名。
  */
@@ -40,7 +33,7 @@ import org.robolectric.annotation.Config
 class AboutAssetDocumentsTest {
 
     @Test
-    fun aboutGroup_opensScrollableReleaseNotesDonorsAndLicenseFromRealAssets() = withAnimatorDurationScale(0f) {
+    fun aboutGroup_opensScrollableReleaseNotesAndLicenseFromRealAssets() = withAnimatorDurationScale(0f) {
         val vm = SettingsViewModel(
             settingsRepository = StaticAboutSettingsRepository(),
             notificationScheduler = NoOpNotificationScheduler(),
@@ -76,17 +69,7 @@ class AboutAssetDocumentsTest {
         waitForIdle()
         onNode(hasText("v0.5", substring = true)).assertDoesNotExist()
 
-        // 2. 捐助名单（assets/donors.txt）
-        onNodeWithText("捐助名单").assertIsDisplayed().performClick()
-        waitUntil(timeoutMillis = 3_000L) {
-            onAllNodes(hasText("感谢网友的捐助", substring = true)).fetchSemanticsNodes().isNotEmpty()
-        }
-        onNode(hasText("感谢网友的捐助", substring = true) and hasScrollAction()).assertIsDisplayed()
-        onNodeWithText("关闭").performClick()
-        waitForIdle()
-        onNode(hasText("感谢网友的捐助", substring = true)).assertDoesNotExist()
-
-        // 3. 开源许可（assets/license.txt，断言含 Kyant Backdrop Apache-2.0 致谢）
+        // 2. 开源许可（assets/license.txt，断言含 Kyant Backdrop Apache-2.0 致谢）
         onNodeWithText("开源许可").assertIsDisplayed().performClick()
         waitUntil(timeoutMillis = 3_000L) {
             onAllNodes(hasText("Backdrop", substring = true)).fetchSemanticsNodes().isNotEmpty()

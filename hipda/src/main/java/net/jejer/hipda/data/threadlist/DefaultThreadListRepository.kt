@@ -17,6 +17,7 @@ import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthRequiredReason
 import net.jejer.hipda.data.auth.ForumHtmlResponse
 import net.jejer.hipda.data.auth.ForumHttpClient
+import net.jejer.hipda.data.auth.isGuestAuthRequiredMessage
 import net.jejer.hipda.data.local.BrowseHistoryDao
 import net.jejer.hipda.data.message.NotifyRepository
 import net.jejer.hipda.data.network.access.AccessPriority
@@ -51,10 +52,8 @@ class DefaultThreadListRepository @Inject constructor(
         .map { it.blacklistDisplayMode == BlacklistDisplayMode.HIDE }
         .distinctUntilChanged()
 
-    private val visitedTidsFlow: Flow<Set<String>> = browseHistoryDao.observeVisitedTids()
-        .map { tids ->
-            tids.mapNotNullTo(HashSet(tids.size)) { it.trim().takeIf(String::isNotEmpty) }.toSet()
-        }
+    private val readRepliesFlow = browseHistoryDao.observeReadStates()
+        .map { history -> history.associate { it.tid.trim() to it.lastReadReplies } }
         .distinctUntilChanged()
 
     override suspend fun loadPage(
@@ -243,7 +242,7 @@ class DefaultThreadListRepository @Inject constructor(
             showStickyFlow,
             hideBlockedFlow,
             blacklistRepository.blockedUsernames,
-            visitedTidsFlow,
+            readRepliesFlow,
         ) { cached, showSticky, hideBlocked, blocked, visited ->
             ThreadListLoadState(
                 query = canonical,
@@ -251,7 +250,7 @@ class DefaultThreadListRepository @Inject constructor(
                     rawThreads = cached.rawThreads,
                     showStickyThreads = showSticky,
                     blockedUsernames = blocked,
-                    visitedTids = visited,
+                    readReplies = visited,
                     hideBlocked = hideBlocked,
                 ),
                 fetchedPage = cached.fetchedPage,
@@ -273,13 +272,13 @@ class DefaultThreadListRepository @Inject constructor(
             showStickyFlow,
             hideBlockedFlow,
             blacklistRepository.blockedUsernames,
-            visitedTidsFlow,
+            readRepliesFlow,
         ) { threads, showSticky, hideBlocked, blocked, visited ->
             filterAndMapThreads(
                 rawThreads = threads,
                 showStickyThreads = showSticky,
                 blockedUsernames = blocked,
-                visitedTids = visited,
+                readReplies = visited,
                 hideBlocked = hideBlocked,
             )
         }.distinctUntilChanged()
@@ -297,11 +296,9 @@ class DefaultThreadListRepository @Inject constructor(
         val resolvedSortByPostTime = query.sortByPostTime ?: initialSettings.isSortByPostTime(query.fid)
         val showStickyThreads = initialSettings.showStickyThreads
         val hideBlocked = initialSettings.blacklistDisplayMode == BlacklistDisplayMode.HIDE
-        val avatarBaseUrl = deriveAvatarBaseUrl(initialSettings.forumServer).ifEmpty { null }
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(initialSettings.forumServer)
         val blockedUsernames = blacklistRepository.blockedUsernames.value
-        val visitedTids = browseHistoryDao.observeVisitedTids()
-            .first()
-            .mapNotNullTo(HashSet()) { it.trim().takeIf(String::isNotEmpty) }
+        val readReplies = readRepliesFlow.first()
 
         val seenTids = existingTids.mapNotNullTo(LinkedHashSet()) { it.trim().takeIf(String::isNotEmpty) }
         val collectedRawThreads = mutableListOf<ThreadSummary>()
@@ -340,7 +337,7 @@ class DefaultThreadListRepository @Inject constructor(
                 return error
             }
 
-            val parsed = ThreadListParser.parse(response.parsedDocumentOrParse(), avatarBaseUrl)
+            val parsed = response.parseDocument { doc, meta -> ThreadListParser.parse(doc, avatarBaseUrl, meta) }
             val pageError = classifyPageError(response, parsed)
             if (pageError != null) {
                 if (pagesFetchedInBatch > 0 && collectedVisibleItems.isNotEmpty()) {
@@ -373,7 +370,8 @@ class DefaultThreadListRepository @Inject constructor(
                     collectedVisibleItems.add(
                         ThreadListItem(
                             summary = summary,
-                            isVisited = canonicalTid in visitedTids,
+                            isVisited = canonicalTid in readReplies,
+                            lastReadReplies = readReplies[canonicalTid],
                             isAuthorBlocked = authorBlocked,
                         ),
                     )
@@ -450,7 +448,7 @@ class DefaultThreadListRepository @Inject constructor(
         }
 
         if (!parsed.meta.session.isLoggedIn && !parsed.hasThreadRows && parsed.threads.isEmpty()) {
-            if (isLoginRedirectOrFormPage(response)) {
+            if (response.isLoginRedirectOrFormPage()) {
                 return ThreadListError.AuthRequired(
                     reason = AuthRequiredReason.NOT_LOGGED_IN,
                     message = "需要登录后查看该版块",
@@ -486,22 +484,12 @@ class DefaultThreadListRepository @Inject constructor(
 
     internal companion object {
         private const val THREAD_LIST_PATH_PREFIX = "forumdisplay.php?fid="
-        private const val AVATAR_PATH = "uc_server/data/avatar/"
 
         private val EMPTY_PAGE_META = DiscuzPageMeta(
             session = DiscuzSessionInfo(isLoggedIn = false, uid = null, username = null),
             formhash = null,
             errorMessage = null,
             promptCounts = PromptCounts(),
-        )
-
-        private val GUEST_AUTH_REQUIRED_MARKERS = listOf(
-            "登录",
-            "登陆",
-            "无权",
-            "没有权限",
-            "权限",
-            "游客",
         )
 
         private fun canonicalizeQuery(query: ThreadListQuery): ThreadListQuery =
@@ -569,7 +557,7 @@ class DefaultThreadListRepository @Inject constructor(
             rawThreads: List<ThreadSummary>,
             showStickyThreads: Boolean,
             blockedUsernames: Set<String>,
-            visitedTids: Set<String>,
+            readReplies: Map<String, Int?>,
             hideBlocked: Boolean = true,
         ): List<ThreadListItem> {
             if (rawThreads.isEmpty()) return emptyList()
@@ -585,7 +573,8 @@ class DefaultThreadListRepository @Inject constructor(
                     add(
                         ThreadListItem(
                             summary = summary,
-                            isVisited = canonicalTid in visitedTids,
+                            isVisited = canonicalTid in readReplies,
+                            lastReadReplies = readReplies[canonicalTid],
                             isAuthorBlocked = authorBlocked,
                         ),
                     )
@@ -610,28 +599,6 @@ class DefaultThreadListRepository @Inject constructor(
             if (sortByPostTime) {
                 append("&orderby=dateline")
             }
-        }
-
-        internal fun deriveAvatarBaseUrl(forumServer: String): String {
-            val trimmed = forumServer.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return ""
-            val forumBase = if (trimmed.endsWith("/forum", ignoreCase = true)) {
-                "$trimmed/"
-            } else {
-                "$trimmed/forum/"
-            }
-            return "$forumBase$AVATAR_PATH"
-        }
-
-        private fun isGuestAuthRequiredMessage(message: String): Boolean =
-            message.isNotEmpty() && GUEST_AUTH_REQUIRED_MARKERS.any { marker -> message.contains(marker) }
-
-        private fun isLoginRedirectOrFormPage(response: ForumHtmlResponse): Boolean {
-            if (response.url.contains("logging.php", ignoreCase = true)) return true
-            val html = response.html
-            return html.contains("name=\"login\"", ignoreCase = true) ||
-                html.contains("id=\"loginform\"", ignoreCase = true) ||
-                html.contains("action=\"logging.php?action=login", ignoreCase = true)
         }
     }
 }

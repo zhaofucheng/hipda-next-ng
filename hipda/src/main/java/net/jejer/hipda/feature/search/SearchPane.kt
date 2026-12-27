@@ -178,9 +178,10 @@ internal fun SearchScreenContent(
     val dividerAlpha = animateFloatAsState(if (isScrolled) 1f else 0f, HiMotion.effectsDefault(), label = "SearchTopBarDividerAlpha")
     val clearDesc = stringResource(R.string.search_action_clear_input)
     val openLastPageLabel = stringResource(R.string.common_action_open_last_page)
-    val highlightKeywords = remember(uiState.query) { parseSearchHighlightKeywords(uiState.query) }
+    val resultQuery = uiState.submittedQuery ?: uiState.query
+    val highlightKeywords = remember(resultQuery) { parseSearchHighlightKeywords(resultQuery) }
     val highlightStyle = remember(cs.primary, cs.primaryContainer, eInkMode) { resolveSearchHighlightStyle(cs, eInkMode) }
-    val trimmedHighlightQuery = remember(uiState.query) { uiState.query.trim().ifEmpty { null } }
+    val trimmedHighlightQuery = remember(resultQuery) { resultQuery.trim().ifEmpty { null } }
     val isSearchFocusEligible: () -> Boolean = {
         val latest = vm?.uiState?.value ?: uiState
         latest.query.isEmpty() && !latest.hasSubmitted && latest.resolvedLink == null
@@ -424,7 +425,7 @@ private fun SearchResultSummaryBar(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
         color = cs.onSurfaceVariant,
-        maxLines = 1,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     )
@@ -441,6 +442,7 @@ private fun FullTextSearchRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
+    val resolving = item.pid == LocalResolvingSearchPostId.current
     val interaction = remember { MutableInteractionSource() }
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
@@ -467,7 +469,7 @@ private fun FullTextSearchRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowBackground)
-            .clickable(interaction, hiListItemPressIndication(), onClick = onClick)
+            .clickable(interaction, hiListItemPressIndication(), enabled = !resolving, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -513,7 +515,14 @@ private fun FullTextSearchRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (!replyLabel.isNullOrEmpty()) {
+            if (resolving) {
+                Text(
+                    text = stringResource(R.string.state_loading),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            } else if (!replyLabel.isNullOrEmpty()) {
                 Text(
                     text = replyLabel,
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),

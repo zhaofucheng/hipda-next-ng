@@ -29,8 +29,10 @@ data class UserProfileUiState(
     val selectedTab: UserProfileTab = UserProfileTab.Info,
     val profileLoadState: HiLoadState<ParsedProfileDetails> = HiLoadState.Loading,
     val profileError: UiError? = null,
+    val isRefreshingProfile: Boolean = false,
     val threadsLoadState: HiLoadState<List<SearchItem>> = HiLoadState.Loading,
     val threadsError: UiError? = null,
+    val isRefreshingThreads: Boolean = false,
     val hasLoadedThreads: Boolean = false,
     val hasNextThreadsPage: Boolean = false,
     val isLoadingNextThreadsPage: Boolean = false,
@@ -62,6 +64,8 @@ class UserProfileViewModel(
         UserProfileUiState(uid, initialName, selectedTab = initialTab, isBlocked = initialName.isNotEmpty() && blacklistRepository.isBlocked(initialName)),
     )
     val uiState: StateFlow<UserProfileUiState> = _uiState.asStateFlow()
+    private val _refreshErrors = MutableSharedFlow<UiError>(extraBufferCapacity = 1)
+    val refreshErrors = _refreshErrors.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -81,7 +85,11 @@ class UserProfileViewModel(
     fun loadProfile(priority: AccessPriority = AccessPriority.UserBlocking) {
         if (loadingProfile) return
         loadingProfile = true
-        _uiState.update { it.copy(profileLoadState = HiLoadState.Loading, profileError = null) }
+        val refreshing = _uiState.value.profileLoadState.let { it is HiLoadState.Content || it == HiLoadState.Empty }
+        _uiState.update {
+            if (refreshing) it.copy(isRefreshingProfile = true)
+            else it.copy(profileLoadState = HiLoadState.Loading, profileError = null)
+        }
         viewModelScope.launch {
             val res = runUserCall { userRepository.getUserProfile(uid, priority) }.also { loadingProfile = false }
             when (res) {
@@ -94,28 +102,59 @@ class UserProfileViewModel(
                         it.copy(
                             displayUsername = name, avatarUrl = ProfileUrlSanitizer.sanitizeProfileImageUrl(p.avatarUrl),
                             isOnline = p.isOnline, headerStats = parsed.headerStats,
+                            isRefreshingProfile = false,
                             profileLoadState = if (parsed.sections.isEmpty()) HiLoadState.Empty else HiLoadState.Content(parsed),
                             profileError = null, isBlocked = name.isNotEmpty() && name in blacklistRepository.blockedUsernames.value,
                         )
                     }
                 }
-                is UserError -> mapUserErrorToUiError(res).let { mapped -> _uiState.update { it.copy(profileLoadState = HiLoadState.Error("", mapped.details), profileError = mapped) } }
+                is UserError -> {
+                    val mapped = mapUserErrorToUiError(res)
+                    if (refreshing) {
+                        _uiState.update { it.copy(isRefreshingProfile = false) }
+                        _refreshErrors.tryEmit(mapped)
+                    } else {
+                        _uiState.update { it.copy(profileLoadState = HiLoadState.Error("", mapped.details), profileError = mapped) }
+                    }
+                }
             }
         }
     }
 
     fun loadThreadsFirstPage(priority: AccessPriority = AccessPriority.UserBlocking) {
         if (loadingThreads) return
-        loadingThreads = true; threadsSearchId = null; threadsPage = 0
-        _uiState.update { it.copy(threadsLoadState = HiLoadState.Loading, threadsError = null, isLoadingNextThreadsPage = false, nextThreadsPageFailed = false, autoLoadMoreThreadsPaused = false) }
+        loadingThreads = true
+        // 刷新成功后再替换分页游标，失败时已有列表仍可继续翻页。
+        val refreshing = _uiState.value.threadsLoadState.let { it is HiLoadState.Content || it == HiLoadState.Empty }
+        _uiState.update {
+            if (refreshing) it.copy(isRefreshingThreads = true)
+            else it.copy(threadsLoadState = HiLoadState.Loading, threadsError = null)
+        }
         viewModelScope.launch {
             val res = runUserCall { userRepository.getUserThreads(uid, 1, null, priority) }.also { loadingThreads = false }
             when (res) {
                 is UserThreadsResult.Success -> {
-                    threadsSearchId = res.searchId; threadsPage = res.page
-                    _uiState.update { it.copy(threadsLoadState = if (res.items.isEmpty()) HiLoadState.Empty else HiLoadState.Content(res.items), threadsError = null, hasLoadedThreads = true, hasNextThreadsPage = res.hasNextPage, isLoadingNextThreadsPage = false, nextThreadsPageFailed = false, autoLoadMoreThreadsPaused = false) }
+                    threadsSearchId = res.searchId
+                    threadsPage = res.page
+                    _uiState.update {
+                        it.copy(
+                            threadsLoadState = if (res.items.isEmpty()) HiLoadState.Empty else HiLoadState.Content(res.items),
+                            threadsError = null, hasLoadedThreads = true, hasNextThreadsPage = res.hasNextPage,
+                            isRefreshingThreads = false, nextThreadsPageFailed = false, autoLoadMoreThreadsPaused = false,
+                        )
+                    }
                 }
-                is UserError -> mapUserErrorToUiError(res).let { mapped -> _uiState.update { it.copy(threadsLoadState = HiLoadState.Error("", mapped.details), threadsError = mapped, hasLoadedThreads = true, hasNextThreadsPage = false, isLoadingNextThreadsPage = false, autoLoadMoreThreadsPaused = false) } }
+                is UserError -> {
+                    val mapped = mapUserErrorToUiError(res)
+                    if (refreshing) {
+                        _uiState.update { it.copy(isRefreshingThreads = false) }
+                        _refreshErrors.tryEmit(mapped)
+                    } else {
+                        _uiState.update {
+                            it.copy(threadsLoadState = HiLoadState.Error("", mapped.details), threadsError = mapped, hasLoadedThreads = true, hasNextThreadsPage = false)
+                        }
+                    }
+                }
             }
         }
     }

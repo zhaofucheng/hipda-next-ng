@@ -6,15 +6,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -22,20 +22,21 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthRequiredException
+import net.jejer.hipda.data.auth.AuthRequiredReason
 import net.jejer.hipda.data.auth.ForumHtmlResponse
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.auth.ForumHttpException
 import net.jejer.hipda.data.local.DraftDao
 import net.jejer.hipda.data.local.DraftEntity
 import net.jejer.hipda.data.local.DraftKey
-import net.jejer.hipda.data.local.delete
-import net.jejer.hipda.data.local.observe
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeAbandonedException
 import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
+import net.jejer.hipda.data.network.gbkFormBody
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.common.DiscuzCommonParser
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.firstMatch
@@ -62,16 +63,19 @@ class DefaultPostRepository internal constructor(
         authRepository: AuthRepository,
         settingsRepository: SettingsRepository,
         draftDao: DraftDao,
+        @ApplicationScope scope: CoroutineScope,
     ) : this(
         forumHttpClient = forumHttpClient,
         authRepository = authRepository,
         settingsRepository = settingsRepository,
         draftDao = draftDao,
         nowMs = System::currentTimeMillis,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
     )
 
     private val submitMutex = Mutex()
+    private val draftMutex = Mutex()
+    private var lastDraftVersion = 0L
     private val cooldownLock = Any()
     private val prePostOrigins = object : LinkedHashMap<String, Pair<String?, Long>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String?, Long>>?): Boolean =
@@ -146,6 +150,17 @@ class DefaultPostRepository internal constructor(
     override suspend fun submitPost(
         request: PostSubmitRequest,
         priority: AccessPriority,
+    ): PostSubmitResult = submit(request, priority, session = null)
+
+    override suspend fun submitQueuedPost(request: PostSubmitRequest, session: PostSendSession): PostSubmitResult {
+        require(request.draftKey == null) // Acknowledged separately against the staged version.
+        return submit(request, AccessPriority.UserBlocking, session)
+    }
+
+    private suspend fun submit(
+        request: PostSubmitRequest,
+        priority: AccessPriority,
+        session: PostSendSession?,
     ): PostSubmitResult {
         val cleanedNewAttachments = sanitizeIds(request.newAttachments)
         val cleanedDeletedAttachments = sanitizeIds(request.deletedAttachments)
@@ -155,7 +170,9 @@ class DefaultPostRepository internal constructor(
         }
 
         return submitMutex.withLock {
+            if (session != null && !session.isCurrent(authRepository)) return@withLock sessionChanged()
             val activeUidAtStart = authRepository.currentAccount.value?.uid
+            val previousDraft = request.draftKey?.let { observeDraft(it).first() }
             resetCooldownIfAccountChanged(activeUidAtStart)
 
             val enforcesCooldown = request !is PostSubmitRequest.EditPost
@@ -178,72 +195,32 @@ class DefaultPostRepository internal constructor(
                 }
 
             val settings = settingsRepository.settings.first()
-            var activePrePostInfo = prePostInfo
-            var message = buildFinalMessage(
-                request = request,
-                prePostInfo = activePrePostInfo,
-                newAttachments = cleanedNewAttachments,
-                settings = settings,
-            )
-
-            var postPath = buildSubmitPath(request, activePrePostInfo)
-            var fields = buildSubmitFields(
-                request = request,
-                prePostInfo = activePrePostInfo,
-                finalMessage = message,
-                newAttachments = cleanedNewAttachments,
-                deletedAttachments = cleanedDeletedAttachments,
-                postTimeMs = nowMs(),
-            )
-
-            val epochBeforePost = authRepository.sessionEpoch
+            val message = buildFinalMessage(request, prePostInfo, cleanedNewAttachments, settings)
+            val postPath = buildSubmitPath(request, prePostInfo)
+            val fields = buildSubmitFields(request, prePostInfo, message, cleanedNewAttachments, cleanedDeletedAttachments, nowMs())
             val response = try {
-                forumHttpClient.postGbkForm(
-                    relativePath = postPath,
-                    fields = fields,
-                    priority = priority,
-                    requireAuth = true,
-                    isUnauthenticated = ::isPostResponseUnauthenticated,
-                )
+                if (session != null) {
+                    if (!session.isCurrent(authRepository)) return@withLock sessionChanged()
+                    val formOwner = prePostInfo.meta.session.uid
+                    if (!formOwner.isNullOrBlank() && formOwner != session.uid) return@withLock sessionChanged()
+                    val body = SingleUsePostBody(gbkFormBody(fields)) { session.isCurrent(authRepository) }
+                    forumHttpClient.postFormOnce(postPath, body, priority, PostSendSession.TIMEOUT)
+                } else {
+                    forumHttpClient.postGbkForm(
+                        relativePath = postPath,
+                        fields = fields,
+                        priority = priority,
+                        requireAuth = true,
+                        isUnauthenticated = ::isPostResponseUnauthenticated,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 return@withLock mapExceptionToSubmitResult(e)
             }
-
-            var submitResult = evaluateSubmitResponse(
-                request = request,
-                response = response,
-                forumServer = settings.forumServer,
-            )
-
-            // 静默重登推进 sessionEpoch 后旧 formhash 可能失效：同一账号下仅重取并重试一次。
-            if (submitResult is PostSubmitResult.SiteError &&
-                authRepository.sessionEpoch != epochBeforePost &&
-                authRepository.currentAccount.value?.uid == activeUidAtStart
-            ) {
-                val refreshed = fetchPrePost(toPrePostRequest(request), priority)
-                if (refreshed is PrePostResult.Success && refreshed.info.formhash.isNotBlank()) {
-                    activePrePostInfo = refreshed.info
-                    message = buildFinalMessage(request, activePrePostInfo, cleanedNewAttachments, settings)
-                    postPath = buildSubmitPath(request, activePrePostInfo)
-                    fields = buildSubmitFields(request, activePrePostInfo, message, cleanedNewAttachments, cleanedDeletedAttachments, nowMs())
-                    val retryResponse = try {
-                        forumHttpClient.postGbkForm(
-                            relativePath = postPath,
-                            fields = fields,
-                            priority = priority,
-                            requireAuth = true,
-                            isUnauthenticated = ::isPostResponseUnauthenticated,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        return@withLock mapExceptionToSubmitResult(e)
-                    }
-                    submitResult = evaluateSubmitResponse(request, retryResponse, settings.forumServer)
-                }
-            }
+            if (session != null && isPostResponseUnauthenticated(response)) return@withLock sessionChanged()
+            val submitResult = evaluateSubmitResponse(request, response, settings.forumServer)
 
             if (submitResult is PostSubmitResult.Success) {
                 if (enforcesCooldown) {
@@ -257,10 +234,8 @@ class DefaultPostRepository internal constructor(
                     }
                 }
                 val draftKey = request.draftKey
-                if (draftKey != null) {
-                    withContext(NonCancellable) {
-                        draftDao.delete(draftKey)
-                    }
+                if (draftKey != null && previousDraft != null) {
+                    withContext(NonCancellable) { deleteDraftIfUnchanged(draftKey, previousDraft, activeUidAtStart) }
                 }
             }
 
@@ -268,7 +243,31 @@ class DefaultPostRepository internal constructor(
         }
     }
 
-    override fun observeDraft(key: DraftKey): Flow<DraftEntity?> = draftDao.observe(key)
+    private fun sessionChanged() = PostSubmitResult.AuthRequired(AuthRequiredReason.SESSION_STILL_UNAUTHENTICATED)
+
+    // Keep public DraftKey values stable. New threads and replies use account-specific Room slots.
+    private fun storageKey(key: DraftKey, uid: String? = null): String = when (key.kind) {
+        DraftKey.Kind.EDIT -> key.value
+        else -> "${uid ?: authRepository.currentAccount.value?.uid ?: "guest"}:${key.value}"
+    }
+
+    override fun observeDraft(key: DraftKey): Flow<DraftEntity?> {
+        val owner = authRepository.currentAccount.value?.uid
+        val slot = storageKey(key, owner)
+        return flow {
+            if (owner != null && key.kind != DraftKey.Kind.EDIT) {
+                // Adopt pre-upgrade, unscoped drafts once, without replacing a newer scoped draft.
+                draftMutex.withLock {
+                    val legacy = draftDao.observe(key.value).first()
+                    if (legacy != null) {
+                        if (draftDao.observe(slot).first() == null) draftDao.upsert(legacy.copy(key = slot))
+                        draftDao.delete(key.value)
+                    }
+                }
+            }
+            emitAll(draftDao.observe(slot).map { it?.copy(key = key.value) })
+        }
+    }
 
     override suspend fun saveDraft(
         key: DraftKey,
@@ -279,24 +278,30 @@ class DefaultPostRepository internal constructor(
         attachments: List<String>,
     ) {
         val cleanedAttachments = attachments.map { it.trim() }.filter { it.isNotEmpty() }
-        if (subject.isBlank() && content.isBlank() && cleanedAttachments.isEmpty()) {
-            return
+        if (subject.isBlank() && content.isBlank() && cleanedAttachments.isEmpty()) return
+        stageDraft(key, DraftEntity(key.value, subject, typeId.trim(), content, quotePid?.trim()?.ifEmpty { null }, cleanedAttachments, 0L))
+    }
+
+    override suspend fun stageDraft(key: DraftKey, draft: DraftEntity, ownerUid: String?): DraftEntity {
+        val slot = storageKey(key, ownerUid)
+        return draftMutex.withLock {
+            lastDraftVersion = maxOf(nowMs(), lastDraftVersion + 1L)
+            val staged = draft.copy(key = key.value, updatedAt = lastDraftVersion)
+            draftDao.upsert(staged.copy(key = slot))
+            staged
         }
-        draftDao.upsert(
-            DraftEntity(
-                key = key.value,
-                subject = subject,
-                typeId = typeId.trim(),
-                content = content,
-                quotePid = quotePid?.trim()?.ifEmpty { null },
-                attachments = cleanedAttachments,
-                updatedAt = nowMs(),
-            ),
-        )
     }
 
     override suspend fun deleteDraft(key: DraftKey) {
-        draftDao.delete(key)
+        val slot = storageKey(key)
+        draftMutex.withLock { draftDao.delete(slot) }
+    }
+
+    override suspend fun deleteDraftIfUnchanged(key: DraftKey, expected: DraftEntity, ownerUid: String?) {
+        val slot = storageKey(key, ownerUid)
+        draftMutex.withLock {
+            if (draftDao.observe(slot).first() == expected.copy(key = slot)) draftDao.delete(slot)
+        }
     }
 
     private sealed interface PrePostResolution {
@@ -404,8 +409,8 @@ class DefaultPostRepository internal constructor(
         tid: String,
         forumServer: String,
     ): ThreadDetailPage? = runCatching {
-        val forumBaseUrl = deriveForumBaseUrl(forumServer)
-        val avatarBaseUrl = "${forumBaseUrl}uc_server/data/avatar/"
+        val forumBaseUrl = DiscuzUrlHelper.forumBaseUrl(forumServer)
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
         val page = ThreadDetailParser.parse(
             html = html,
             tid = tid,
@@ -953,15 +958,6 @@ class DefaultPostRepository internal constructor(
                 }
             }
             return result.toList()
-        }
-
-        private fun deriveForumBaseUrl(forumServer: String): String {
-            val trimmed = forumServer.trim().trimEnd('/')
-            return if (trimmed.endsWith("/forum", ignoreCase = true)) {
-                "$trimmed/"
-            } else {
-                "$trimmed/forum/"
-            }
         }
     }
 }

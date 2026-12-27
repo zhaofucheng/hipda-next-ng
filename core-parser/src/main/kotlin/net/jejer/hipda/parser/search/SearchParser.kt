@@ -1,6 +1,7 @@
 package net.jejer.hipda.parser.search
 
 import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzStyleParser
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
@@ -18,27 +19,34 @@ object SearchParser {
     fun parse(html: String, fullText: Boolean = false, avatarBaseUrl: String? = null): SearchPage =
         parse(Jsoup.parse(html), fullText = fullText, avatarBaseUrl = avatarBaseUrl)
 
-    fun parse(doc: Document, fullText: Boolean = false, avatarBaseUrl: String? = null): SearchPage =
+    fun parse(
+        doc: Document,
+        fullText: Boolean = false,
+        avatarBaseUrl: String? = null,
+        meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc),
+    ): SearchPage =
         if (fullText) {
-            parseFullTextSearch(doc, avatarBaseUrl)
+            parseFullTextSearch(doc, avatarBaseUrl, meta)
         } else {
-            parseTitleSearch(doc, avatarBaseUrl)
+            parseTitleSearch(doc, avatarBaseUrl, meta)
         }
 
     fun parseTitleSearch(html: String, avatarBaseUrl: String? = null): SearchPage =
         parseTitleSearch(Jsoup.parse(html), avatarBaseUrl)
 
-    fun parseTitleSearch(doc: Document, avatarBaseUrl: String? = null): SearchPage {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
+    fun parseTitleSearch(
+        doc: Document,
+        avatarBaseUrl: String? = null,
+        meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc),
+    ): SearchPage {
         val (searchId, maxPage) = parsePagination(doc)
-        val (totalCount, isTruncatedTo1000) = parseSummaryHeader(doc)
 
         val items = buildList {
             for (tbody in doc.select("tbody")) {
-                val titleLink = tbody.firstMatch("tr th.subject a") ?: continue
+                val titleLink = tbody.firstMatch("th.subject a[href*=tid=]") ?: continue
                 val authorLink = tbody.firstMatch("tr td.author cite a") ?: continue
 
-                val tid = DiscuzUrlHelper.extractQueryParam(titleLink.attr("href"), "tid")
+                val tid = DiscuzUrlHelper.extractQueryParam(titleLink.attr("href"), "tid") ?: continue
                 val title = DiscuzTextDecoder.decodeDoubleEscapedEntities(titleLink.text())
                 val titleStyle = titleLink.attr("style")
                 val titleColor = DiscuzStyleParser.extractStyleColor(titleStyle)
@@ -59,7 +67,7 @@ object SearchParser {
                 for (img in tbody.select("tr th.subject img.attach")) {
                     val src = img.attr("src")
                     val alt = img.attr("alt")
-                    if (src.contains("image", ignoreCase = true) || alt.contains("图片")) {
+                    if (src.substringBefore('?').substringAfterLast('/').startsWith("image", ignoreCase = true) || alt.contains("图片")) {
                         hasImage = true
                     } else {
                         hasAttachment = true
@@ -90,6 +98,7 @@ object SearchParser {
             }
         }
 
+        val (totalCount, isTruncatedTo1000) = parseSummaryHeader(doc, maxPage, items.size)
         return SearchPage(
             searchId = searchId,
             maxPage = maxPage,
@@ -103,16 +112,19 @@ object SearchParser {
     fun parseFullTextSearch(html: String, avatarBaseUrl: String? = null): SearchPage =
         parseFullTextSearch(Jsoup.parse(html), avatarBaseUrl)
 
-    fun parseFullTextSearch(doc: Document, avatarBaseUrl: String? = null): SearchPage {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
+    fun parseFullTextSearch(
+        doc: Document,
+        avatarBaseUrl: String? = null,
+        meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc),
+    ): SearchPage {
         val (searchId, maxPage) = parsePagination(doc)
-        val (totalCount, isTruncatedTo1000) = parseSummaryHeader(doc)
 
         val items = buildList {
             for (row in doc.select("table.datatable tr")) {
                 val subjectLink = row.firstMatch("div.sp_title a") ?: continue
                 val postUrl = subjectLink.attr("href")
-                val pid = DiscuzUrlHelper.extractQueryParam(postUrl, "pid") ?: continue
+                val pid = DiscuzUrlHelper.extractQueryParam(postUrl, "pid")
+                    ?.takeIf { it.all { ch -> ch in '0'..'9' } && (it.toLongOrNull() ?: 0) > 0 } ?: continue
                 val tid = DiscuzUrlHelper.extractQueryParam(postUrl, "tid")
                     ?: DiscuzUrlHelper.extractQueryParam(postUrl, "ptid")
 
@@ -123,22 +135,21 @@ object SearchParser {
                     null
                 }
 
-                val postInfoSpans = row.select("div.sp_theard span")
-                if (postInfoSpans.size != 5) {
-                    continue
-                }
-
-                val forumAnchor = postInfoSpans[0].firstMatch("a")
+                // 版块模板和注销用户的元数据可能缺项或换序，不能按固定列数过滤有效楼层。
+                val info = row.firstMatch("div.sp_theard")
+                val forumAnchor = info?.firstMatch("a[href*=forumdisplay.php]")
                 val forumName = forumAnchor?.text()
-                val fid = forumAnchor?.attr("href")
-                    ?.let { DiscuzUrlHelper.extractQueryParam(it, "fid")?.toIntOrNull() }
-                val authorLink = postInfoSpans[1].firstMatch("a")
+                val fid = DiscuzUrlHelper.extractQueryParam(forumAnchor?.attr("href"), "fid")?.toIntOrNull()
+                val authorLink = info?.firstMatch("a[href*=space.php]")
                 val author = authorLink?.text()
-                val authorUid = authorLink?.let { DiscuzUrlHelper.extractQueryParam(it.attr("href"), "uid") }
+                val authorUid = DiscuzUrlHelper.extractQueryParam(authorLink?.attr("href"), "uid")
                 val avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorUid, avatarBaseUrl)
-                val viewCount = parseNonNegativeCount(postInfoSpans[2].text())
-                val replyCount = parseNonNegativeCount(postInfoSpans[3].text())
-                val time = DiscuzUrlHelper.middleString(postInfoSpans[4].text(), ":", "&").trim().ifEmpty { null }
+                val fields = info?.select("span")?.map { it.text() }.orEmpty()
+                val viewCount = fields.firstOrNull { it.startsWith("查看") || it.startsWith("浏览") }
+                    ?.let(::parseNonNegativeCount)
+                val replyCount = fields.firstOrNull { it.startsWith("回复") }?.let(::parseNonNegativeCount)
+                val time = fields.firstNotNullOfOrNull { FULL_TEXT_TIME_REGEX.find(it)?.groupValues?.get(1) }
+                    ?.trim()?.ifEmpty { null }
                 val titleStyle = subjectLink.attr("style")
                 val rawTitle = DiscuzTextDecoder.decodeDoubleEscapedEntities(subjectLink.text())
                 val cleanedTitle = stripReplyPrefix(rawTitle)
@@ -165,6 +176,7 @@ object SearchParser {
             }
         }
 
+        val (totalCount, isTruncatedTo1000) = parseSummaryHeader(doc, maxPage, items.size)
         return SearchPage(
             searchId = searchId,
             maxPage = maxPage,
@@ -201,13 +213,15 @@ object SearchParser {
         return if (rest.isNotEmpty()) rest else trimmed
     }
 
-    private fun parseSummaryHeader(doc: Document): Pair<Int?, Boolean> {
+    private fun parseSummaryHeader(doc: Document, maxPage: Int, rowCount: Int): Pair<Int?, Boolean> {
         val headerEl = doc.firstMatch("div.searchlist h1") ?: doc.firstMatch("h1") ?: return null to false
         val headerText = headerEl.text()
         if (headerText.isBlank()) return null to false
         val countMatch = SUMMARY_COUNT_REGEX.find(headerText)
         val totalCount = countMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val isTruncated = headerText.contains("仅显示前1000条") || headerText.contains("仅显示前 1000 条")
+        // 现网全文页可能只给出匹配总数与分页栏。只在完整的 50 × 20 页结构下推断千条上限。
+        val isTruncated = headerText.contains("仅显示前1000条") || headerText.contains("仅显示前 1000 条") ||
+            ((totalCount ?: 0) > 1_000 && rowCount == 50 && maxPage == 20)
         return totalCount to isTruncated
     }
 
@@ -217,6 +231,7 @@ object SearchParser {
     }
 
     private val SUMMARY_COUNT_REGEX = Regex("""相关主题\s*(\d+)\s*个""")
+    private val FULL_TEXT_TIME_REGEX = Regex("""^(?:最后发表|最后回复|发表时间|发布时间|时间)\s*[:：]\s*([^&]+)""")
     private val NUMBER_REGEX = Regex("""\d+""")
     private val REPLY_PREFIX_REGEX = Regex("""^(?i)re\s*[:：]\s*""")
     private val BBCODE_MEDIA_BLOCK_REGEX = Regex("""(?is)\[(img|attach|attachimg)(?:=[^\]]*)?].*?\[/\1]""")

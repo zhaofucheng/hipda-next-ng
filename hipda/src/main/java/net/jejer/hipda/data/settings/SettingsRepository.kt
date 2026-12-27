@@ -68,7 +68,7 @@ interface SettingsRepository {
 
     // 网络与缓存
     suspend fun setForumServer(server: String)
-    suspend fun setAutoDirectConnectEnabled(enabled: Boolean)
+    suspend fun setDirectConnectMode(mode: DirectConnectMode)
     suspend fun setPostImageQuality(quality: PostImageQuality) {}
     suspend fun setThreadPrefetchEnabled(enabled: Boolean) {}
     suspend fun setOpenLinksInApp(enabled: Boolean) {}
@@ -82,4 +82,5 @@ interface SettingsRepository {
     suspend fun setPaneMiddleWidthLandscapeDp(widthDp: Int?)
     suspend fun setSidebarCollapsedPortrait(collapsed: Boolean)
     suspend fun setSidebarCollapsedLandscape(collapsed: Boolean)
+    suspend fun setSidebarQuickTogglesExpanded(expanded: Boolean)
 }

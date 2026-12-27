@@ -34,19 +34,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.threaddetail.PollVoteResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailError
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
+import net.jejer.hipda.feature.app.DeepLinkFeedbackEvent
 import net.jejer.hipda.feature.app.DetailDrilldownEntry
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.app.NextAppHostViewModel
@@ -221,6 +227,86 @@ class DeepLinkAndPostRoutingTest {
 
         vm.applyDeepLink(DeepLinkTarget.User("10000"))
         assertEquals(listOf(DetailDrilldownEntry.UserProfile("10000", "")), vm.state.value.detailDrilldownStack)
+    }
+
+    @Test
+    fun incomingForumLinks_routePostQueriesAndLegacyPseudoStaticUrls() {
+        fun parse(url: String) = parseIncomingIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        assertEquals(DeepLinkTarget.Post("123", "456"), parse("http://4d4y.com/forum/viewthread.php?tid=123&pid=456"))
+        assertEquals(DeepLinkTarget.Post(null, "456"), parse("https://www.hi-pda.com/forum/redirect.php?goto=findpost&pid=456"))
+        assertEquals(DeepLinkTarget.Thread("123", 2), parse("http://hi-pda.com/forum/thread-123-2-1.html"))
+    }
+
+    @Test
+    fun postResolution_coalescesRepeatedTapsAndOnlyOpensLatestTarget() {
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val requests = mutableListOf<String>()
+        val repo = FakeRoutingThreadDetailRepo(
+            resolvedTidForPid = mapOf("21" to "101", "22" to "102"),
+            onLoadPost = { pid ->
+                requests += pid
+                if (pid == "21") first.await() else second.await()
+            },
+        )
+        val vm = NextAppHostViewModel(MultiPaneTestHarness().settingsRepo, repo)
+        val args = ThreadNavArgs(tid = "", targetPid = "21", highlightQuery = "关键词")
+        vm.openThread(args)
+        ShadowLooper.idleMainLooper()
+        repeat(3) { vm.openThread(args) }
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("21"), requests)
+        assertEquals("21", vm.resolvingPostId.value)
+
+        vm.openThread(args.copy(targetPid = "22"))
+        ShadowLooper.idleMainLooper()
+        first.complete(Unit)
+        ShadowLooper.idleMainLooper()
+        assertNull(vm.state.value.selectedThread)
+        assertEquals("22", vm.resolvingPostId.value)
+        second.complete(Unit)
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("21", "22"), requests)
+        assertNull(vm.resolvingPostId.value)
+        val opened = requireNotNull(vm.state.value.selectedThread)
+        assertEquals("102", opened.tid)
+        assertEquals("22", opened.targetPid)
+        assertEquals("关键词", opened.highlightQuery)
+        assertEquals(1L, opened.navSeq)
+    }
+
+    @Test
+    fun postResolution_cancellationClearsLoadingSilentlyAndFailureAllowsRetry() = runTest {
+        var attempts = 0
+        val repo = FakeRoutingThreadDetailRepo(
+            resolvedTidForPid = mapOf("21" to "101"),
+            onLoadPost = {
+                when (++attempts) {
+                    1 -> throw CancellationException("cancelled")
+                    2 -> throw java.io.IOException("offline")
+                    else -> Unit
+                }
+            },
+        )
+        val vm = NextAppHostViewModel(MultiPaneTestHarness().settingsRepo, repo)
+        val events = mutableListOf<DeepLinkFeedbackEvent>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { vm.deepLinkFeedback.collect { events += it } }
+        val target = DeepLinkTarget.Post(null, "21")
+        vm.applyDeepLink(target)
+        ShadowLooper.idleMainLooper()
+        testScheduler.runCurrent()
+        assertNull(vm.resolvingPostId.value)
+        assertNull(vm.state.value.selectedThread)
+        assertTrue(events.isEmpty())
+        vm.applyDeepLink(target)
+        ShadowLooper.idleMainLooper()
+        testScheduler.runCurrent()
+        assertNull(vm.resolvingPostId.value)
+        assertEquals(listOf(DeepLinkFeedbackEvent.PostResolveFailed), events)
+        vm.applyDeepLink(target)
+        ShadowLooper.idleMainLooper()
+        assertEquals("101", vm.state.value.selectedThread?.tid)
+        assertEquals(3, attempts)
     }
 
     @Test
@@ -546,7 +632,7 @@ class DeepLinkAndPostRoutingTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun postBodyLinksInsideNextAppRoot_routeInSiteInAppAndExternalToSystemOpener() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(openLinksInApp = false))
         val externalOpened = mutableListOf<String>()
 
         composeRule.setContent {
@@ -640,7 +726,7 @@ class DeepLinkAndPostRoutingTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun forumManageForumsClick_singlePane_opensSettingsForumAndPostDetail() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         composeRule.setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides harness.parentOwner) {
                 NextAppRoot(
@@ -750,6 +836,7 @@ class DeepLinkAndPostRoutingTest {
     private class FakeRoutingThreadDetailRepo(
         private val resolvedTidForPid: Map<String, String> = emptyMap(),
         private val lastPageLastPidForTid: Map<String, String> = emptyMap(),
+        private val onLoadPost: suspend (String) -> Unit = {},
     ) : ThreadDetailRepository {
         private val emptyMeta = DiscuzPageMeta(DiscuzSessionInfo(true, "1", "tester"), "fh", null, PromptCounts())
 
@@ -769,6 +856,7 @@ class DeepLinkAndPostRoutingTest {
         }
 
         override suspend fun loadByPostId(pid: String, tid: String?, recordHistory: Boolean, forumName: String?, priority: AccessPriority): ThreadDetailLoadResult {
+            onLoadPost(pid)
             val resolvedTid = tid ?: resolvedTidForPid[pid] ?: return ThreadDetailError.InvalidPage("not found")
             val floor = PostFloor(
                 postId = pid, floor = 12, page = 2, uid = "1", author = "author", avatarUrl = null,

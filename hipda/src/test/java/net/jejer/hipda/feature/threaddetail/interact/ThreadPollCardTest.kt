@@ -20,6 +20,10 @@ import java.nio.charset.Charset
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,10 +52,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.threaddetail.DefaultThreadDetailRepository
 import net.jejer.hipda.feature.messages.FakeNotifyRepository
 import net.jejer.hipda.data.threaddetail.PollVoteResult
@@ -433,6 +433,7 @@ class ThreadPollCardTest {
     fun endToEndMockWebServer_submitsGbkPollVoteOfflineAndRefreshesPollResults() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         OkHttp.initialize(context)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val server = MockWebServer()
         server.start()
         val database = Room.inMemoryDatabaseBuilder(context, HiDatabase::class.java)
@@ -548,6 +549,7 @@ class ThreadPollCardTest {
                 browseHistoryDao = database.browseHistoryDao(),
                 readingPositionDao = database.readingPositionDao(),
                 notifyRepository = FakeNotifyRepository(),
+                prefetchScope = repoScope,
             )
             val vm = ThreadDetailViewModel(detailRepo, gateway, authRepo)
 
@@ -598,6 +600,7 @@ class ThreadPollCardTest {
             composeRule.onNodeWithText("0.00% (0)").assertIsDisplayed()
             composeRule.onNodeWithText("您已经投过票，谢谢您的参与").assertIsDisplayed()
         } finally {
+            repoScope.cancel()
             okHttp.dispatcher.executorService.shutdown()
             okHttp.connectionPool.evictAll()
             database.close()

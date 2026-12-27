@@ -1,7 +1,6 @@
 package net.jejer.hipda.feature.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -54,8 +53,6 @@ data class AccountManagementUiState(
     val error: UiError? = null,
 ) {
     val isBusy: Boolean get() = switchingUid != null || removingUid != null || isLoggingOut || isClearingCredentials
-    @get:StringRes val errorRes: Int? get() = error?.messageRes
-    val errorArgs: List<Any> get() = error?.formatArgs.orEmpty()
 }
 
 /** 正式账号管理 ViewModel：切号免确认、退出登录免确认保留凭据、清除登录信息删除保存密码并退出。 */
@@ -164,8 +161,7 @@ fun AccountManagementContent(
     val windowSize = LocalWindowInfo.current.containerDpSize
     val isModalCard = windowSize.width >= ACCOUNT_MODAL_WIDTH_BREAKPOINT && windowSize.height >= ACCOUNT_MODAL_HEIGHT_BREAKPOINT
     val title = stringResource(R.string.settings_account_title)
-    var confirmClear by remember { mutableStateOf<SavedAccount?>(null) }
-    var confirmRemoveSaved by remember { mutableStateOf<SavedAccount?>(null) }
+    var accountToClear by remember(uiState.currentAccount?.uid) { mutableStateOf<SavedAccount?>(null) }
     BackHandler(enabled = !uiState.isBusy, onBack = onDismiss)
 
     val panel: @Composable (Modifier) -> Unit = { mod ->
@@ -213,7 +209,7 @@ fun AccountManagementContent(
                                 !isCurrent -> {
                                     val removeInt = remember(account.uid) { MutableInteractionSource() }
                                     IconButton(
-                                        onClick = { confirmRemoveSaved = account },
+                                        onClick = { accountToClear = account },
                                         modifier = Modifier.defaultMinSize(48.dp, 48.dp).hiPressScale(removeInt),
                                         enabled = !uiState.isBusy,
                                         interactionSource = removeInt,
@@ -252,7 +248,7 @@ fun AccountManagementContent(
                         HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
                         val clearInt = remember { MutableInteractionSource() }
                         TextButton(
-                            { confirmClear = active }, Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).hiPressScale(clearInt),
+                            { accountToClear = active }, Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).hiPressScale(clearInt),
                             enabled = !uiState.isBusy, shape = HiShapeTokens.Medium,
                             colors = ButtonDefaults.textButtonColors(contentColor = cs.error),
                             interactionSource = clearInt, contentPadding = PaddingValues(horizontal = 14.dp),
@@ -278,21 +274,33 @@ fun AccountManagementContent(
         }
     }
 
-    confirmClear?.let { target ->
+    accountToClear?.let { target ->
+        val isCurrent = target.uid == uiState.currentAccount?.uid
+        val titleRes = if (isCurrent) R.string.settings_account_clear_confirm_title else R.string.settings_account_remove_confirm_title
+        val explanationRes = if (isCurrent) R.string.settings_account_clear_explanation else R.string.settings_account_remove_explanation
         AlertDialog(
-            onDismissRequest = { if (!uiState.isBusy) confirmClear = null }, shape = HiShapeTokens.Large,
-            title = { Text(stringResource(R.string.settings_account_clear_confirm_title, target.username)) },
-            dismissButton = { TextButton({ confirmClear = null }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !uiState.isBusy) { Text(stringResource(R.string.settings_action_cancel)) } },
-            confirmButton = { TextButton({ confirmClear = null; onClearCredentials(target.uid) }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !uiState.isBusy, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text(stringResource(R.string.settings_account_clear_confirm_action), fontWeight = FontWeight.SemiBold) } },
-        )
-    }
-
-    confirmRemoveSaved?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!uiState.isBusy) confirmRemoveSaved = null }, shape = HiShapeTokens.Large,
-            title = { Text(stringResource(R.string.settings_account_remove_confirm_title, target.username)) },
-            dismissButton = { TextButton({ confirmRemoveSaved = null }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !uiState.isBusy) { Text(stringResource(R.string.settings_action_cancel)) } },
-            confirmButton = { TextButton({ confirmRemoveSaved = null; onRemoveSavedAccount(target) }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !uiState.isBusy, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text(stringResource(R.string.settings_account_clear_confirm_action), fontWeight = FontWeight.SemiBold) } },
+            onDismissRequest = { if (!uiState.isBusy) accountToClear = null },
+            shape = HiShapeTokens.Large,
+            title = { Text(stringResource(titleRes, target.username)) },
+            text = { Text(stringResource(explanationRes), Modifier.verticalScroll(rememberScrollState())) },
+            dismissButton = {
+                TextButton({ accountToClear = null }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !uiState.isBusy) {
+                    Text(stringResource(R.string.settings_action_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        accountToClear = null
+                        if (isCurrent) onClearCredentials(target.uid) else onRemoveSavedAccount(target)
+                    },
+                    modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+                    enabled = !uiState.isBusy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = cs.error),
+                ) {
+                    Text(stringResource(R.string.settings_account_clear_confirm_action), fontWeight = FontWeight.SemiBold)
+                }
+            },
         )
     }
 }

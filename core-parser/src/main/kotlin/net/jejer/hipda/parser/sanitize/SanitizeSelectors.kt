@@ -1,6 +1,5 @@
 package net.jejer.hipda.parser.sanitize
 
-import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import org.jsoup.select.NodeTraversor
@@ -32,7 +31,6 @@ object SanitizeSelectors {
     internal const val MIN_STANDALONE_SELF_UID_LENGTH = 4
 
     // 出处：LoginHelper.java:145；HiParserThreadList.java:30；HiParser.java:460,754
-    const val UMENU = "div#umenu"
     const val UMENU_USER_LINK = "#umenu cite a"
     const val UMENU_LINKS = "div#umenu a"
 
@@ -44,14 +42,11 @@ object SanitizeSelectors {
 
     // 出处：HiParser.java:217,223,229,231,238,242,247,266 (parseSMS) 与 468,479,483,490,505 (parseSmsDetail)；PostSmsAsyncTask.java:92
     // 收窄 li.s_clear 至 ul.pm_list 内或含 p.cite，避免误伤非短消息页的 .s_clear .summary
-    const val SMS_LIST_ITEMS = "ul.pm_list li"
-    const val SMS_DETAIL_ITEMS = "ul.pm_list li.s_clear, li.s_clear:has(p.cite)"
     const val SMS_ITEMS = "ul.pm_list li, li.s_clear:has(p.cite)"
     const val SMS_AUTHOR_CITE = "p.cite cite"
     const val SMS_AUTHOR_LINK = "p.cite cite a"
     const val SMS_AVATAR_LINK = "a.avatar"
     const val SMS_AVATAR_IMG = "a.avatar img"
-    const val SMS_SUMMARY = "div.summary"
     const val SMS_SUMMARY_IN_DOCUMENT = "ul.pm_list li div.summary, li.s_clear:has(p.cite) div.summary"
 
     // 出处：HiUtils.java:142-143；PostSmsAsyncTask.java:72-84
@@ -230,7 +225,4 @@ object SanitizeSelectors {
     }
 
     internal fun Node.collectTextNodes(): List<TextNode> = buildList { forEachNode { if (it is TextNode) add(it) } }
-
-    // 避免 Kotlin 2.4 推断 Jsoup Element.selectFirst 的 @org.jspecify.annotations.Nullable 类型注解报错
-    internal fun Element.firstMatch(selector: String): Element? = select(selector).firstOrNull()
 }

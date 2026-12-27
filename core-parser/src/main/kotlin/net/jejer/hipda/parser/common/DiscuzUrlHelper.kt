@@ -1,7 +1,6 @@
 package net.jejer.hipda.parser.common
 
 import org.jsoup.nodes.Element
-import org.jsoup.select.Elements
 
 /**
  * Discuz! URL、查询参数、头像路径与数字提取工具。
@@ -12,6 +11,20 @@ object DiscuzUrlHelper {
     const val AVATAR_SUFFIX_MIDDLE = "_avatar_middle.jpg"
     const val NEW_PM_IMAGE_MARKER = "images/default/notice_newpm.gif"
     private const val AVATAR_UID_PAD_LENGTH = 9
+
+    /** 服务器配置既可指向站点根目录，也可包含论坛目录。 */
+    fun forumBaseUrl(forumServer: String): String? {
+        val server = forumServer.trim().trimEnd('/')
+        if (server.isEmpty()) return null
+        return if (server.endsWith("/forum", ignoreCase = true)) "$server/" else "$server/forum/"
+    }
+
+    fun avatarBaseUrl(forumServer: String): String? =
+        forumBaseUrl(forumServer)?.let { "${it}uc_server/data/avatar/" }
+
+    fun validateSearchId(raw: String): String? = raw.trim().takeIf { id ->
+        id.isNotEmpty() && id.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' || it == '_' || it == '-' }
+    }
 
     /**
      * 截取 `start` 与 `end` 之间的子串，语义对齐旧 `Utils.getMiddleString`：
@@ -113,12 +126,5 @@ object DiscuzUrlHelper {
     }
 }
 
-/**
- * 规避 Jsoup 1.24.1 `selectFirst`/`first`/`last` 的 `@org.jspecify.annotations.Nullable`
- * 在 Kotlin 2.4 下的泛型推断问题（jsoup 未传递依赖 jspecify，导致编译报错），统一改用 `select(...).firstOrNull()`。
- */
-fun Element.firstMatch(selector: String): Element? = select(selector).firstOrNull()
-
-fun Elements.firstElementOrNull(): Element? = firstOrNull()
-
-fun Elements.lastElementOrNull(): Element? = lastOrNull()
+/** 只遍历到首个匹配节点，避免在每次读取字段时构造整个结果集。 */
+fun Element.firstMatch(selector: String): Element? = selectFirst(selector)

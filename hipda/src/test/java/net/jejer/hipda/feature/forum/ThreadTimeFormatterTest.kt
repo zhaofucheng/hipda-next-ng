@@ -5,6 +5,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ThreadTimeFormatterTest {
+    @Test
+    fun fullCreationDate_keepsYearPadsFieldsAndPreservesUnknownValues() {
+        assertEquals("2026-03-05", formatFullThreadDate("2026-3-5 07:06"))
+        assertEquals("2024-02-29", formatFullThreadDate(" 2024-2-29 "))
+        assertEquals("2025-2-29", formatFullThreadDate("2025-2-29"))
+        assertEquals("昨天", formatFullThreadDate("昨天"))
+        assertEquals("2025-12-31", formatFullThreadDate("昨天 18:00", LocalDate.of(2026, 1, 1)))
+    }
+
 
     private val refDate = LocalDate.of(2026, 11, 28)
 

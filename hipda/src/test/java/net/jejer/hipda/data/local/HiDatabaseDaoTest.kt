@@ -8,6 +8,7 @@ import java.io.File
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.jejer.hipda.di.DatabaseModule
@@ -450,6 +451,35 @@ class HiDatabaseDaoTest {
         assertEquals(ReadingFilterMode.NONE, converters.toReadingFilterMode(null))
         assertEquals(ReadingFilterMode.NONE, converters.toReadingFilterMode(""))
         assertEquals(ReadingFilterMode.NONE, converters.toReadingFilterMode("UNKNOWN"))
+    }
+
+    @Test
+    fun upgradeFromV1_keepsHistoryAndLeavesOldCountsUnknown() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val name = "history-v1-migration.db"
+        val schema = File("schemas/${HiDatabase::class.java.name}/1.json").readText()
+        val entities = Json.parseToJsonElement(schema).jsonObject.getValue("database").jsonObject.getValue("entities").jsonArray
+        context.openOrCreateDatabase(name, 0, null).use { old ->
+            for (entity in entities.map { it.jsonObject }) {
+                val table = entity.getValue("tableName").jsonPrimitive.content
+                fun execute(template: String) = old.execSQL(template.replace("\${TABLE_NAME}", table))
+                execute(entity.getValue("createSql").jsonPrimitive.content)
+                entity["indices"]?.jsonArray?.forEach { execute(it.jsonObject.getValue("createSql").jsonPrimitive.content) }
+            }
+            old.execSQL("INSERT INTO browse_history VALUES ('203', 'Old title', '2', 'Discovery', 'A', 123)")
+            old.version = 1
+        }
+        val migrated = Room.databaseBuilder(context, HiDatabase::class.java, name).allowMainThreadQueries().build()
+        try {
+            val item = requireNotNull(migrated.browseHistoryDao().get("203"))
+            assertEquals("Old title", item.title)
+            assertNull(item.lastReadReplies)
+            migrated.browseHistoryDao().upsert(item.copy(lastReadReplies = 12))
+            assertEquals(12, migrated.browseHistoryDao().get("203")?.lastReadReplies)
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
     }
 
     @Test

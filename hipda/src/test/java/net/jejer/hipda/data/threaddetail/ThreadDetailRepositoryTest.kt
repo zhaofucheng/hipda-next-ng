@@ -23,12 +23,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -56,10 +54,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.user.BlacklistMutationResult
 import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.feature.messages.FakeNotifyRepository
@@ -176,6 +170,7 @@ class ThreadDetailRepositoryTest {
             browseHistoryDao = browseHistoryDao,
             readingPositionDao = customReadingPositionDao,
             notifyRepository = FakeNotifyRepository(),
+            prefetchScope = scope,
             clock = { nowMs.get() },
             maxBrowseHistory = maxBrowseHistory,
         )
@@ -425,6 +420,54 @@ class ThreadDetailRepositoryTest {
     }
 
     @Test
+    fun loadByPostId_handsRedirectedPageToDetailOnceWithoutSecondFindPost() = runBlocking {
+        val repo = createRepository()
+        val html = SampleTestLoader.loadSample("thread_detail/thread_p2.html")
+        server.enqueue(
+            MockResponse.Builder().code(301)
+                .addHeader("Location", "viewthread.php?tid=2602293&page=2#pid53529502")
+                .build(),
+        )
+        server.enqueue(gbkHtmlResponse(html))
+        server.enqueue(gbkHtmlResponse(html))
+        val resolved = repo.loadByPostId(pid = "53529502", recordHistory = false)
+        assertTrue(resolved is ThreadDetailLoadResult.Success)
+        assertEquals("/forum/gotopost.php?pid=53529502", server.takeRequest().target)
+        assertEquals("/forum/viewthread.php?tid=2602293&page=2", server.takeRequest().target)
+
+        val opened = repo.loadByPostId(pid = "53529502", tid = "2602293", recordHistory = false)
+        assertEquals(resolved, opened)
+        assertEquals(2, server.requestCount)
+        assertNull(browseHistoryDao.get("2602293"))
+        assertTrue(repo.loadByPostId("53529502", "2602293", recordHistory = false) is ThreadDetailLoadResult.Success)
+        assertEquals("/forum/redirect.php?goto=findpost&pid=53529502&ptid=2602293", server.takeRequest().target)
+    }
+
+    @Test
+    fun loadByPostId_doesNotReuseExpiredOrDifferentSessionPages() = runBlocking {
+        val repo = createRepository()
+        val html = syntheticThreadPageHtml(
+            tidInDom = "77002", fid = 2, forumName = "Discovery", title = "定位测试", page = 1, lastPage = 1,
+            floors = listOf(SyntheticFloor(pid = "88902", floor = 1, uid = "3002", author = "AL", text = "目标内容")),
+        )
+        suspend fun verifyMiss(invalidate: () -> Unit) {
+            server.enqueue(gbkHtmlResponse(html))
+            server.enqueue(gbkHtmlResponse(html))
+            val resolved = repo.loadByPostId("88902", recordHistory = false)
+            assertTrue(resolved is ThreadDetailLoadResult.Success)
+            assertEquals("/forum/gotopost.php?pid=88902", server.takeRequest().target)
+            val before = server.requestCount
+            invalidate()
+            assertTrue(repo.loadByPostId("88902", "77002", recordHistory = false) is ThreadDetailLoadResult.Success)
+            assertEquals(before + 1, server.requestCount)
+            assertEquals("/forum/redirect.php?goto=findpost&pid=88902&ptid=77002", server.takeRequest().target)
+        }
+        verifyMiss { nowMs.addAndGet(60_000L) }
+        verifyMiss { authRepository.bumpEpoch() }
+        verifyMiss { authRepository.setCurrentAccount(null) }
+    }
+
+    @Test
     fun loadPage_authPoliciesForLoggedInAndGuestAndErrorMapping() = runBlocking {
         val sampleP1 = SampleTestLoader.loadSample("thread_detail/thread_p1.html")
         val repo = createRepository()
@@ -573,6 +616,7 @@ class ThreadDetailRepositoryTest {
                 forumName = "自定义版块名",
                 author = "Author2",
                 lastVisitedAt = 1_700_000_002_000L,
+                lastReadReplies = 0,
             ),
             afterTrim[2],
         )
@@ -1317,6 +1361,7 @@ class ThreadDetailRepositoryTest {
         assertTrue(repo.loadPage(tid = "71001", page = 3) is ThreadDetailLoadResult.Success)
         val afterPage3 = browseHistoryDao.observeRecent(10).first().single { it.tid == "71001" }
         assertEquals("", afterPage3.author)
+        assertNull(afterPage3.lastReadReplies)
 
         // Then visit Page 1 -> populates real OP author from floor 1
         nowMs.set(1_700_100_002_000L)
@@ -1339,6 +1384,7 @@ class ThreadDetailRepositoryTest {
         assertTrue(repo.loadPage(tid = "71001", page = 1) is ThreadDetailLoadResult.Success)
         val afterPage1 = browseHistoryDao.observeRecent(10).first().single { it.tid == "71001" }
         assertEquals("RealOP", afterPage1.author)
+        assertNull(afterPage1.lastReadReplies)
 
         // Then revisit Page 2, UserOnly(replier), and loadByPostId(non-1st-page) -> must PRESERVE "RealOP"
         nowMs.set(1_700_100_003_000L)
@@ -1434,6 +1480,7 @@ class ThreadDetailRepositoryTest {
         assertTrue(repo.loadLastPage(tid = "71002") is ThreadDetailLoadResult.Success)
         val lastPageOnly = browseHistoryDao.observeRecent(10).first().single { it.tid == "71002" }
         assertEquals("", lastPageOnly.author)
+        assertEquals(450, lastPageOnly.lastReadReplies)
         assertEquals("Buy & Sell", lastPageOnly.forumName)
 
         // 3. AuthorOnly(null) directly jumping to page 2 (no floor 1 on page 2) uses fallbackOpAuthor from page 1
@@ -1714,7 +1761,7 @@ class ThreadDetailRepositoryTest {
 
     @Test
     fun submitPollVote_successRefreshDoesNotWriteBrowseHistory_andMultiChoiceSortsLexicographically() = runBlocking {
-        // Also exercises the 6-arg @Inject constructor directly to lock DEFAULT_MAX_BROWSE_HISTORY
+        // Also exercises the @Inject constructor directly to lock DEFAULT_MAX_BROWSE_HISTORY
         val client = HttpClientModule.provideOkHttpClient(
             siteCookieStore = cookieStore,
             userAgentProvider = UserAgentProvider { TEST_UA },
@@ -1744,6 +1791,7 @@ class ThreadDetailRepositoryTest {
             browseHistoryDao = browseHistoryDao,
             readingPositionDao = readingPositionDao,
             notifyRepository = FakeNotifyRepository(),
+            prefetchScope = scope,
         )
 
         // Multi-choice with cross-digit IDs ("10", "2", "10") locks lexicographical sort ("10" < "2")
@@ -1795,7 +1843,7 @@ class ThreadDetailRepositoryTest {
             browseHistoryDao.observeRecent(10).first().isEmpty(),
         )
 
-        // 6-arg @Inject constructor retains history under DEFAULT_MAX_BROWSE_HISTORY (500)
+        // @Inject constructor retains history under DEFAULT_MAX_BROWSE_HISTORY (500)
         server.enqueue(
             gbkHtmlResponse(
                 syntheticThreadPageHtml(
@@ -1859,6 +1907,7 @@ class ThreadDetailRepositoryTest {
 
         // Switching forumServer clears prefetch cache.
         settingsRepository.setForumServer("https://other.4d4y.example")
+        assertNull("Old site must be invisible even before asynchronous eviction", repo.peekPrefetchedPage("60001"))
         kotlinx.coroutines.withTimeout(2_000L) {
             repo.prefetchedTids.first { "60001" !in it }
         }

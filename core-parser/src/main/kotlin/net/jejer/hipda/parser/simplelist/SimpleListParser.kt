@@ -1,6 +1,7 @@
 package net.jejer.hipda.parser.simplelist
 
 import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.firstMatch
@@ -15,8 +16,7 @@ object SimpleListParser {
 
     fun parseMyThreads(html: String): MyThreadsPage = parseMyThreads(Jsoup.parse(html))
 
-    fun parseMyThreads(doc: Document): MyThreadsPage {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
+    fun parseMyThreads(doc: Document, meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc)): MyThreadsPage {
         val table = doc.firstMatch("table.datatable")
             ?: return MyThreadsPage(maxPage = 1, items = emptyList(), meta = meta, hasTable = false)
 
@@ -61,8 +61,7 @@ object SimpleListParser {
 
     fun parseMyReplies(html: String): MyRepliesPage = parseMyReplies(Jsoup.parse(html))
 
-    fun parseMyReplies(doc: Document): MyRepliesPage {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
+    fun parseMyReplies(doc: Document, meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc)): MyRepliesPage {
         val table = doc.firstMatch("table.datatable")
             ?: return MyRepliesPage(maxPage = 1, items = emptyList(), meta = meta, hasTable = false)
 
@@ -99,8 +98,7 @@ object SimpleListParser {
 
     fun parseFavoritesList(html: String): FavoritesListPage = parseFavoritesList(Jsoup.parse(html))
 
-    fun parseFavoritesList(doc: Document): FavoritesListPage {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
+    fun parseFavoritesList(doc: Document, meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc)): FavoritesListPage {
         val maxPage = extractMaxPage(doc, "div.pages")
 
         val items = buildList {

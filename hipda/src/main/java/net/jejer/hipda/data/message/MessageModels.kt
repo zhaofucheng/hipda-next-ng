@@ -168,13 +168,3 @@ sealed interface NotificationPollResult {
         val cause: Throwable? = null,
     ) : NotificationPollResult
 }
-
-internal fun deriveAvatarBaseUrl(forumServer: String): String {
-    val trimmed = forumServer.trim().trimEnd('/')
-    val forumBase = if (trimmed.endsWith("/forum", ignoreCase = true)) {
-        "$trimmed/"
-    } else {
-        "$trimmed/forum/"
-    }
-    return "${forumBase}uc_server/data/avatar/"
-}

@@ -241,7 +241,7 @@ class FloorContextMenuTest {
         composeRule.waitForIdle()
 
         // 翻至第 2 页并滚到第 8 楼（index = 7）
-        composeRule.runOnIdle { vm.nextPage() }
+        composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
         composeRule.runOnIdle { listState.requestScrollToItem(index = 7, scrollOffset = 20) }
         composeRule.waitForIdle()

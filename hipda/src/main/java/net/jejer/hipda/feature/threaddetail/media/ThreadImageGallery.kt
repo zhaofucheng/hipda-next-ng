@@ -18,6 +18,7 @@ data class ThreadGalleryItem(
     val author: String,
     val imageIndexInFloor: Int = 0,
     val thumbnailUrl: String? = null,
+    val fileSizeBytes: Long = 0L,
 )
 
 /** 帖子详情页向下透传同帖全图列表的 CompositionLocal（未提供时默认空列表，自动安全回退单图）。 */
@@ -28,7 +29,7 @@ internal val LocalFloorImageIndex = compositionLocalOf<Int?> { null }
 
 /** 判定单个 [ContentBlock.Image] 是否会产生合法看图图集条目（供 [extractThreadGalleryItems] 与正文渲染器共用，保下标严格一致）。 */
 internal fun hasValidGalleryViewerUrl(block: ContentBlock.Image): Boolean =
-    resolveImageUrls(block)?.viewerUrl?.let(::sanitizeImageUrl) != null
+    resolveImageUrls(block) != null
 
 /**
  * 按楼层与内容块出现顺序提取同帖全部经 `http`/`https` 白名单校验的看图图片条目；
@@ -42,17 +43,15 @@ fun extractThreadGalleryItems(floors: List<ThreadDetailFloorItem>): List<ThreadG
         for (block in floor.blocks) {
             if (block !is ContentBlock.Image) continue
             val resolved = resolveImageUrls(block) ?: continue
-            val safeViewerUrl = sanitizeImageUrl(resolved.viewerUrl) ?: continue
-            val safeThumbUrl = sanitizeImageUrl(block.thumbUrl)?.takeIf { it != safeViewerUrl }
-                ?: sanitizeImageUrl(resolved.displayUrl)?.takeIf { it != safeViewerUrl }
             add(
                 ThreadGalleryItem(
-                    url = safeViewerUrl,
+                    url = resolved.viewerUrl,
                     floorPostId = floor.postId,
                     floorNumber = floor.floor,
                     author = floor.author,
                     imageIndexInFloor = imageIndexInFloor++,
-                    thumbnailUrl = safeThumbUrl,
+                    thumbnailUrl = resolved.fallbackUrl,
+                    fileSizeBytes = block.fileSizeBytes.coerceAtLeast(0L),
                 ),
             )
         }
@@ -68,6 +67,7 @@ internal fun buildGalleryLaunchArgs(
     imageIndexInFloor: Int? = null,
     fallbackBoundsKey: String? = null,
     clickedThumbnailUrl: String? = null,
+    clickedFileSizeBytes: Long = 0L,
 ): ImageViewerLaunchArgs {
     val safeGallery = gallery.mapNotNull { entry ->
         sanitizeImageUrl(entry.url)?.let { safeUrl ->
@@ -76,17 +76,6 @@ internal fun buildGalleryLaunchArgs(
         }
     }
     val safeClickedThumb = sanitizeImageUrl(clickedThumbnailUrl)?.takeIf { it != clickedUrl }
-    val singleFallbackMeta = fallbackBoundsKey?.let { listOf(ImageViewerPageMeta(boundsKey = it)) }.orEmpty()
-    val singleFallbackThumbs = listOf(safeClickedThumb)
-    if (safeGallery.isEmpty()) {
-        return ImageViewerLaunchArgs(
-            urls = listOf(clickedUrl),
-            initialIndex = 0,
-            sourceBoundsInWindow = sourceBoundsInWindow,
-            pageMeta = singleFallbackMeta,
-            thumbnailUrls = singleFallbackThumbs,
-        )
-    }
     val matchedIndex = imageIndexInFloor?.let { idx ->
         safeGallery.indexOfFirst { it.floorPostId == floorPostId && it.imageIndexInFloor == idx && it.url == clickedUrl }
             .takeIf { it >= 0 }
@@ -101,8 +90,10 @@ internal fun buildGalleryLaunchArgs(
             urls = listOf(clickedUrl),
             initialIndex = 0,
             sourceBoundsInWindow = sourceBoundsInWindow,
-            pageMeta = singleFallbackMeta,
-            thumbnailUrls = singleFallbackThumbs,
+            pageMeta = if (fallbackBoundsKey != null || clickedFileSizeBytes > 0) {
+                listOf(ImageViewerPageMeta(boundsKey = fallbackBoundsKey, fileSizeBytes = clickedFileSizeBytes.coerceAtLeast(0L)))
+            } else emptyList(),
+            thumbnailUrls = listOf(safeClickedThumb),
         )
     }
     val matched = safeGallery[matchedIndex]
@@ -117,6 +108,7 @@ internal fun buildGalleryLaunchArgs(
                 floorNumber = item.floorNumber.takeIf { it > 0 },
                 author = item.author.takeIf { it.isNotBlank() },
                 boundsKey = imageViewerBoundsKey(item.floorPostId, item.imageIndexInFloor),
+                fileSizeBytes = item.fileSizeBytes,
             )
         },
         thumbnailUrls = safeGallery.mapIndexed { idx, item ->

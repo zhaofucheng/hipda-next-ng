@@ -31,7 +31,6 @@ import okio.buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -611,8 +610,8 @@ class NetworkInterceptorChainTest {
         assertTrue(interceptors[0] is ManualRedirectInterceptor)
         assertTrue(interceptors[1] is BrowserHeaderInterceptor)
         assertTrue(interceptors[2] is AppCookieInterceptor)
-        assertTrue(interceptors[3] is IdempotentGetRetryInterceptor)
-        assertTrue(interceptors[4] is TransportInterceptor)
+        assertTrue(interceptors[3] is TransportInterceptor)
+        assertTrue(interceptors[4] is okhttp3.brotli.BrotliInterceptor)
         val defaultUa = DefaultUserAgentProvider().userAgent()
         assertEquals(DefaultUserAgentProvider.DEFAULT_DESKTOP_CHROME_UA, defaultUa)
         assertTrue(defaultUa.contains("X11; Linux x86_64"))

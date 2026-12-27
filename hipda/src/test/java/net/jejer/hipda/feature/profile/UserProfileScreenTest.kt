@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -46,6 +47,7 @@ import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.HiSnackbarHost
 import net.jejer.hipda.ui.designsystem.glass.assertGlassSurfaceCountAtMost
+import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.state.HiLoadState
 import okio.Path.Companion.toOkioPath
 import org.junit.Assert.*
@@ -123,6 +125,71 @@ class UserProfileScreenTest {
         waitForIdle()
         onNodeWithText("用户组: 初级会员").assertIsDisplayed()
         assertEquals(1, userRepo.profileCalls)
+    }
+
+    @Test
+    fun profile_swipeAndPullRefreshLoadsOnlyCurrentTab_includingEmptyThreads() = withAnimatorDurationScale(0f) {
+        val profile = UserProfile("10000", "HiUser", false, null, "fh1", "基本资料\n\n用户组: 正式会员\n", emptyMeta)
+        val repo = FakeUserRepository(
+            profileResult = UserProfileResult.Success(profile),
+            threadsResult = UserThreadsResult.Success("10000", 1, SearchPage(null, 1, emptyList(), emptyMeta)),
+        )
+        val vm = UserProfileViewModel("10000", "HiUser", repo, FakeProfileBlacklistRepo())
+        setContent { HiTheme { UserProfileScreen(vm, true, {}, {}, {}, {}, PaddingValues(0.dp)) } }
+        waitForIdle()
+        assertTrue(repo.requestedThreadPages.isEmpty())
+        onRoot().performTouchInput { swipeLeft() }
+        waitForIdle()
+        onNodeWithText("TA 的帖子").assertIsSelected()
+        assertEquals(listOf(1), repo.requestedThreadPages)
+        assertTrue(vm.uiState.value.hasLoadedThreads)
+        // Swipe precomposes the loading page. An already visible skeleton keeps its minimum duration.
+        mainClock.advanceTimeBy(HiMotion.loadingMinShow)
+        onNodeWithText("TA 还没有发过帖子").assertIsDisplayed()
+        onRoot().performTouchInput { swipe(center, Offset(center.x, height * 0.92f)) }
+        waitForIdle()
+        assertEquals(listOf(1, 1), repo.requestedThreadPages)
+        assertEquals(1, repo.profileCalls)
+        onRoot().performTouchInput { swipeRight() }
+        waitForIdle()
+        onNodeWithText("资料").assertIsSelected()
+        onRoot().performTouchInput { swipe(center, Offset(center.x, height * 0.92f)) }
+        waitForIdle()
+        assertEquals(2, repo.profileCalls)
+        assertEquals(listOf(1, 1), repo.requestedThreadPages)
+        assertFalse(vm.uiState.value.isRefreshingProfile)
+        assertFalse(vm.uiState.value.isRefreshingThreads)
+    }
+
+    @Test
+    fun profile_failedRefreshPreservesContentAndPaginationCursor() = withAnimatorDurationScale(0f) {
+        val first = SearchItem("1", null, "首帖", null, "HiUser", "10000", null, "昨天", "Discovery")
+        val profile = UserProfile("10000", "HiUser", false, null, "fh1", "基本资料\n\n用户组: 正式会员\n", emptyMeta)
+        val requests = mutableListOf<Pair<Int, String?>>()
+        var profileLoads = 0
+        val repo = object : UserRepository {
+            override suspend fun getUserProfile(uid: String, priority: AccessPriority): UserProfileResult =
+                if (++profileLoads == 1) UserProfileResult.Success(profile) else UserError.NetworkError("offline")
+
+            override suspend fun getUserThreads(uid: String, page: Int, searchId: String?, priority: AccessPriority): UserThreadsResult {
+                requests += page to searchId
+                return if (requests.size == 1) UserThreadsResult.Success(uid, 1, SearchPage("original", 2, listOf(first), emptyMeta))
+                else UserError.NetworkError("offline")
+            }
+        }
+        val vm = UserProfileViewModel("10000", "HiUser", repo, FakeProfileBlacklistRepo(), UserProfileTab.Threads)
+        setContent { Box(Modifier.fillMaxSize()) }
+        waitForIdle()
+        val previous = vm.uiState.value
+        runOnIdle { vm.loadProfile(); vm.loadThreadsFirstPage() }
+        waitForIdle()
+        assertTrue(previous.profileLoadState is HiLoadState.Content)
+        assertTrue(previous.threadsLoadState is HiLoadState.Content)
+        assertEquals(previous.profileLoadState, vm.uiState.value.profileLoadState)
+        assertEquals(previous.threadsLoadState, vm.uiState.value.threadsLoadState)
+        runOnIdle { vm.loadNextThreadsPage() }
+        waitForIdle()
+        assertEquals(listOf(1 to null, 1 to null, 2 to "original"), requests)
     }
 
     @Test

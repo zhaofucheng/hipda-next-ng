@@ -80,6 +80,7 @@ internal object SettingsPreferenceKeys {
 
     // 网络与缓存
     val FORUM_SERVER = stringPreferencesKey("forum_server")
+    val DIRECT_CONNECT_MODE = stringPreferencesKey("direct_connect_mode")
     val AUTO_DIRECT_CONNECT_ENABLED = booleanPreferencesKey("auto_direct_connect_enabled")
     val POST_IMAGE_QUALITY = stringPreferencesKey("post_image_quality")
     val THREAD_PREFETCH_ENABLED = booleanPreferencesKey("thread_prefetch_enabled")
@@ -94,6 +95,7 @@ internal object SettingsPreferenceKeys {
     val PANE_MIDDLE_WIDTH_LANDSCAPE_DP = intPreferencesKey("pane_middle_width_landscape_dp")
     val SIDEBAR_COLLAPSED_PORTRAIT = booleanPreferencesKey("sidebar_collapsed_portrait")
     val SIDEBAR_COLLAPSED_LANDSCAPE = booleanPreferencesKey("sidebar_collapsed_landscape")
+    val SIDEBAR_QUICK_TOGGLES_EXPANDED = booleanPreferencesKey("sidebar_quick_toggles_expanded")
 }
 
 class DataStoreSettingsRepository(
@@ -299,9 +301,9 @@ class DataStoreSettingsRepository(
     override suspend fun setForumServer(server: String) =
         setPreference(SettingsPreferenceKeys.FORUM_SERVER, sanitizeForumServer(server))
 
-    override suspend fun setAutoDirectConnectEnabled(enabled: Boolean) {
-        DirectConnectConfig.enabled = enabled
-        setPreference(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED, enabled)
+    override suspend fun setDirectConnectMode(mode: DirectConnectMode) {
+        setPreference(SettingsPreferenceKeys.DIRECT_CONNECT_MODE, mode.name)
+        DirectConnectConfig.mode = mode
     }
 
     override suspend fun setPostImageQuality(quality: PostImageQuality) =
@@ -336,6 +338,9 @@ class DataStoreSettingsRepository(
 
     override suspend fun setSidebarCollapsedLandscape(collapsed: Boolean) =
         setPreference(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_LANDSCAPE, collapsed)
+
+    override suspend fun setSidebarQuickTogglesExpanded(expanded: Boolean) =
+        setPreference(SettingsPreferenceKeys.SIDEBAR_QUICK_TOGGLES_EXPANDED, expanded)
 
     private suspend fun setPaneSplit(splitKey: Preferences.Key<String>, widthKey: Preferences.Key<Int>, split: PaneSplit) {
         dataStore.edit { prefs ->
@@ -484,9 +489,11 @@ class DataStoreSettingsRepository(
             default = AppSettings.DEFAULT_SILENT_END_MINUTES,
         ),
         forumServer = sanitizeForumServer(prefs.safeString(SettingsPreferenceKeys.FORUM_SERVER)),
-        autoDirectConnectEnabled = (prefs.safeBoolean(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED) ?: true).also {
-            DirectConnectConfig.enabled = it
-        },
+        directConnectMode = parseEnumOrDefault(
+            raw = prefs.safeString(SettingsPreferenceKeys.DIRECT_CONNECT_MODE),
+            entries = DirectConnectMode.entries,
+            default = DirectConnectMode.fromLegacy(prefs.safeBoolean(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED)),
+        ).also { DirectConnectConfig.mode = it },
         postImageQuality = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.POST_IMAGE_QUALITY),
             entries = PostImageQuality.entries,
@@ -514,6 +521,8 @@ class DataStoreSettingsRepository(
             prefs.safeBoolean(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_PORTRAIT) ?: false,
         sidebarCollapsedLandscape =
             prefs.safeBoolean(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_LANDSCAPE) ?: false,
+        sidebarQuickTogglesExpanded =
+            prefs.safeBoolean(SettingsPreferenceKeys.SIDEBAR_QUICK_TOGGLES_EXPANDED) ?: true,
         )
     }
 

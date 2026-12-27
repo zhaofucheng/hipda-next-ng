@@ -17,8 +17,6 @@ import java.io.File
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.data.user.DefaultBlacklistRepository
 import net.jejer.hipda.data.user.DefaultUserRepository
@@ -51,11 +49,12 @@ abstract class UserModule {
         @BlacklistDataStore
         fun provideBlacklistDataStore(
             @ApplicationContext context: Context,
+            @ApplicationScope scope: CoroutineScope,
         ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler(
                 produceNewData = { emptyPreferences() },
             ),
-            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+            scope = scope,
             produceFile = { blacklistDataStoreFile(context) },
         )
     }

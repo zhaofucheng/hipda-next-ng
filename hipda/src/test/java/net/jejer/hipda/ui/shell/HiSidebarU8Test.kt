@@ -59,7 +59,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * U8 / U15a / U16 验收（展开侧栏与 240dp 浮层顶部账号入口；64dp 收起轨保持无账号行）：
- * - ≥ 840dp 常驻展开侧栏与 240dp 浮层侧栏顶部左侧显示 `HiShellTestTags.SidebarAccountRow`（24dp 头像中心对齐导航图标列、用户名对齐导航文字列，右侧保留 48×48dp 收起钮，顶栏高 48dp）；
+ * - ≥ 840dp 常驻展开侧栏与 240dp 浮层侧栏顶部左侧显示 `HiShellTestTags.SidebarAccountRow`（28dp 头像中心对齐导航图标列、用户名对齐导航文字列，右侧保留 48×48dp 收起钮，顶栏高 48dp）；
  * - 常驻侧栏点账号触发 `onAccountClick`；浮层点账号按顺序先 `onDismiss` 再 `onAccountClick`；
  * - 176dp 最窄展开宽 + fontScale 1.25 + 20 字符用户名：单行省略且收起按钮不被挤小、不越界；
  * - 64dp 收起图标轨不含 `SidebarAccountRow`，底部固定区仍是「设置」且点击进入设置；
@@ -317,16 +317,16 @@ class HiSidebarU8Test {
             composeRule.waitUntil(timeoutMillis = 5_000L) { requested.isNotEmpty() }
             composeRule.waitForIdle()
 
-            // 1. 已登录：按 24dp 像素尺寸请求真实头像 URL，并在圆形区域绘制出真实图片像素
+            // 1. 已登录：按 28dp 像素尺寸请求真实头像 URL，并在圆形区域绘制出真实图片像素
             val firstReq = requested.first()
             assertEquals(
                 "https://forum.example.invalid/forum/uc_server/data/avatar/000/01/23/45_avatar_middle.jpg",
                 firstReq.data.toString(),
             )
-            val expectedPx = with(composeRule.density) { 24.dp.roundToPx() }
+            val expectedPx = with(composeRule.density) { 28.dp.roundToPx() }
             val resolvedSize = kotlinx.coroutines.runBlocking { firstReq.sizeResolver.size() }
-            assertEquals("头像请求宽应按 24dp 像素解码", Dimension.Pixels(expectedPx), resolvedSize.width)
-            assertEquals("头像请求高应按 24dp 像素解码", Dimension.Pixels(expectedPx), resolvedSize.height)
+            assertEquals("头像请求宽应按 28dp 像素解码", Dimension.Pixels(expectedPx), resolvedSize.width)
+            assertEquals("头像请求高应按 28dp 像素解码", Dimension.Pixels(expectedPx), resolvedSize.height)
 
             val initialNode = composeRule.onNode(
                 hasText("H") and hasAnyAncestor(hasTestTag(HiShellTestTags.SidebarAccountRow)),
@@ -335,7 +335,7 @@ class HiSidebarU8Test {
             val avatarBox = requireNotNull(initialNode.parent).boundsInRoot
             val successBmp = composeRule.onRoot().captureToImage().asAndroidBitmap()
             val centerPixel = successBmp.getPixel(avatarBox.center.x.roundToInt(), avatarBox.center.y.roundToInt())
-            assertEquals("图片加载成功时 24dp 圆形头像应绘制真实图片像素", AndroidColor.MAGENTA, centerPixel)
+            assertEquals("图片加载成功时 28dp 圆形头像应绘制真实图片像素", AndroidColor.MAGENTA, centerPixel)
 
             // 2. 图片加载失败：仍显示首字母占位层（不再绘制洋红像素，首字母「H」可见）
             requested.clear()
@@ -444,7 +444,7 @@ class HiSidebarU8Test {
 
         // 通过真实像素中心验证头像中心 x 与「今日新帖」图标中心 x 差 ≤ 0.5dp
         val bmp = composeRule.onRoot().captureToImage().asAndroidBitmap()
-        val bg = bmp.getPixel((topBarBounds.left + 2f).roundToInt(), (topBarBounds.top + 2f).roundToInt())
+        val bg = bmp.getPixel((accountRowBounds.left + 4f).roundToInt(), accountRowBounds.center.y.roundToInt())
         val avatarPixelCenterX = findHorizontalNonBgCenterX(
             bmp = bmp,
             leftPx = (accountRowBounds.left + 2f).roundToInt(),
@@ -457,9 +457,9 @@ class HiSidebarU8Test {
             bmp = bmp,
             leftPx = (todayRowBounds.left + 2f).roundToInt(),
             rightPx = (todayTextBounds.left - 2f).roundToInt(),
-            topPx = (todayRowBounds.top + 4f).roundToInt(),
-            bottomPx = (todayRowBounds.bottom - 4f).roundToInt(),
-            bg = bg,
+            topPx = (todayRowBounds.center.y - with(density) { 11.dp.toPx() }).roundToInt(),
+            bottomPx = (todayRowBounds.center.y + with(density) { 11.dp.toPx() }).roundToInt(),
+            bg = bmp.getPixel((todayRowBounds.left + 4f).roundToInt(), todayRowBounds.center.y.roundToInt()),
         )
         assertNotNull("$label：账号头像区域应渲染可见像素", avatarPixelCenterX)
         assertNotNull("$label：「今日新帖」图标区域应渲染可见像素", todayIconPixelCenterX)
@@ -469,17 +469,17 @@ class HiSidebarU8Test {
             centerDiffDp <= 0.5f,
         )
 
-        // 已登录时额外校验语义树中 24×24dp 头像容器中心与像素中心一致
+        // 已登录时额外校验语义树中 28×28dp 头像容器中心与像素中心一致
         if (avatarInitial != null) {
             val initialNode = composeRule.onNode(
                 hasText(avatarInitial) and hasAnyAncestor(hasTestTag(HiShellTestTags.SidebarAccountRow)),
                 useUnmergedTree = true,
             ).assertIsDisplayed().fetchSemanticsNode()
             val avatarBox = requireNotNull(initialNode.parent).boundsInRoot
-            assertEquals("$label：头像宽应为 24dp", 24f, with(density) { avatarBox.width.toDp().value }, 0.5f)
-            assertEquals("$label：头像高应为 24dp", 24f, with(density) { avatarBox.height.toDp().value }, 0.5f)
+            assertEquals("$label：头像宽应为 28dp", 28f, with(density) { avatarBox.width.toDp().value }, 0.5f)
+            assertEquals("$label：头像高应为 28dp", 28f, with(density) { avatarBox.height.toDp().value }, 0.5f)
             val boxCenterDiffDp = with(density) { abs(avatarBox.center.x - requireNotNull(todayIconPixelCenterX)).toDp().value }
-            assertTrue("$label：24dp 头像盒中心与导航图标中心差 ${boxCenterDiffDp}dp 超过 0.5dp", boxCenterDiffDp <= 0.5f)
+            assertTrue("$label：28dp 头像盒中心与导航图标中心差 ${boxCenterDiffDp}dp 超过 0.5dp", boxCenterDiffDp <= 0.5f)
         }
     }
 

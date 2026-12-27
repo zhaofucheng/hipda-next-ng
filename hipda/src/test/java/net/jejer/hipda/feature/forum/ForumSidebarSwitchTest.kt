@@ -6,7 +6,6 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,8 +34,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -46,6 +45,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
@@ -68,7 +69,6 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import androidx.window.layout.WindowLayoutInfo
 import app.cash.turbine.test
 import java.io.File
 import java.nio.charset.Charset
@@ -105,6 +105,7 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.DataStoreSettingsRepository
 import net.jejer.hipda.data.settings.FakeSettingsRepository
 import net.jejer.hipda.data.settings.ForumSwitchStyle
@@ -156,7 +157,6 @@ import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -184,7 +184,7 @@ class ForumSidebarSwitchTest {
     // ---- 验收 1：持久化与设置切换 ----
 
     @Test
-    fun dataStore_forumSwitchStyle_defaultTabs_roundTripRebuildAndCorruptFallback() = runTest {
+    fun dataStore_forumSwitchStyle_defaultSidebar_roundTripRebuildAndCorruptFallback() = runTest {
         val file = File(tempFolder.newFolder(), "settings_u22.preferences_pb")
         fun newDataStore(scope: CoroutineScope) = PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
@@ -197,9 +197,6 @@ class ForumSidebarSwitchTest {
             val ds1 = newDataStore(scope1)
             val repo1: SettingsRepository = DataStoreSettingsRepository(ds1)
             repo1.settings.test {
-                assertEquals(ForumSwitchStyle.TABS, awaitItem().forumSwitchStyle)
-
-                repo1.setForumSwitchStyle(ForumSwitchStyle.SIDEBAR)
                 assertEquals(ForumSwitchStyle.SIDEBAR, awaitItem().forumSwitchStyle)
 
                 repo1.setForumSwitchStyle(ForumSwitchStyle.TABS)
@@ -221,16 +218,16 @@ class ForumSidebarSwitchTest {
             val repo2: SettingsRepository = DataStoreSettingsRepository(ds2)
             assertEquals("重建仓库后应持久化为 SIDEBAR", ForumSwitchStyle.SIDEBAR, repo2.settings.first().forumSwitchStyle)
 
-            // 未知字符串回退 TABS
+            // 未知字符串回退 SIDEBAR
             ds2.edit { it[stringPreferencesKey("forum_switch_style")] = "UNKNOWN_MODE" }
-            assertEquals("未知枚举名必须回退 TABS", ForumSwitchStyle.TABS, repo2.settings.first().forumSwitchStyle)
+            assertEquals("未知枚举名必须回退 SIDEBAR", ForumSwitchStyle.SIDEBAR, repo2.settings.first().forumSwitchStyle)
 
-            // 错误类型（int 占同名键）回退 TABS
+            // 错误类型（int 占同名键）回退 SIDEBAR
             ds2.edit { prefs ->
                 prefs.remove(stringPreferencesKey("forum_switch_style"))
                 prefs[intPreferencesKey("forum_switch_style")] = 99
             }
-            assertEquals("错误类型偏好值必须回退 TABS", ForumSwitchStyle.TABS, repo2.settings.first().forumSwitchStyle)
+            assertEquals("错误类型偏好值必须回退 SIDEBAR", ForumSwitchStyle.SIDEBAR, repo2.settings.first().forumSwitchStyle)
         } finally {
             scope2.cancel()
         }
@@ -238,8 +235,8 @@ class ForumSidebarSwitchTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun settingsScreen_forumAndPost_switchesForumSwitchStyleAndPersists() = withAnimatorDurationScale(0f) {
-        val repo = FakeSettingsRepository()
+    fun settingsScreen_readingAndInteraction_switchesForumSwitchStyleAndPersists() = withAnimatorDurationScale(0f) {
+        val repo = FakeSettingsRepository(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val vm = SettingsViewModel(
             settingsRepository = repo,
             notificationScheduler = object : NotificationScheduler {
@@ -259,7 +256,7 @@ class ForumSidebarSwitchTest {
         setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 SettingsDetailPane(
-                    group = SettingsGroup.ForumAndPost,
+                    group = SettingsGroup.ReadingAndInteraction,
                     viewModel = vm,
                     onOpenSystemNotificationSettings = { false },
                     showBack = true,
@@ -272,12 +269,8 @@ class ForumSidebarSwitchTest {
         }
         waitForIdle()
 
-        val manageTop = onNodeWithText("管理版块").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
-        val switchTitleTop = onNodeWithText("版块切换").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
-        val stickyTop = onNodeWithText("显示置顶帖").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
-        assertTrue("「版块切换」应位于「管理版块」之后、「显示置顶帖」之前", switchTitleTop > manageTop && switchTitleTop < stickyTop)
-
-        onNodeWithText("标签行").assertIsDisplayed().assertIsSelected()
+        onNodeWithText("版块切换").performScrollTo().assertIsDisplayed()
+        onNodeWithText("标签行").performScrollTo().assertIsDisplayed().assertIsSelected()
         onNodeWithText("侧边栏").assertIsDisplayed().assertIsNotSelected()
 
         onNodeWithText("侧边栏").performClick()
@@ -363,7 +356,7 @@ class ForumSidebarSwitchTest {
     @Test
     @Config(qualifiers = "w891dp-h411dp-xhdpi")
     fun short891x411_sidebarMode_hidesTabsDisablesSwipeAndOpensDrawer() = withAnimatorDurationScale(0f) {
-        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR))
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, landscapeCompactThreePane = false))
         var touchSlop = 0f
         setContent {
             touchSlop = LocalViewConfiguration.current.touchSlop
@@ -376,7 +369,7 @@ class ForumSidebarSwitchTest {
         onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().performClick()
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
-        onNodeWithTag(HiShellTestTags.SidebarModalScrim).performClick()
+        onNodeWithTag(HiShellTestTags.SidebarModalScrim).performTouchInput { click(Offset(width * 0.9f, centerY)) }
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
 
@@ -422,6 +415,7 @@ class ForumSidebarSwitchTest {
             waitForIdle()
             val drawerBounds = onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertEquals("铰链双栏下浮层宽度应为 240dp", 240f, with(density) { drawerBounds.width.toDp().value }, 1.5f)
+            onNodeWithTag(HiShellTestTags.SidebarList).performScrollToNode(hasTestTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(6))))
             onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(6))).performClick()
             waitForIdle()
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
@@ -429,6 +423,7 @@ class ForumSidebarSwitchTest {
 
             onNodeWithContentDescription("展开侧栏").performClick()
             waitForIdle()
+            onNodeWithTag(HiShellTestTags.SidebarList).performScrollToNode(hasTestTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew)))
             onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew)).performClick()
             waitForIdle()
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
@@ -752,7 +747,7 @@ class ForumSidebarSwitchTest {
         }
         assertFalse("浮层打开时连续按 Tab 不得逃逸到底层", underlyingFocused)
 
-        onNodeWithTag(HiShellTestTags.SidebarModalScrim).performClick()
+        onNodeWithTag(HiShellTestTags.SidebarModalScrim).performTouchInput { click(Offset(width * 0.9f, centerY)) }
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
         onNodeWithTag("narrow_underlying_target").assertIsDisplayed()
@@ -801,7 +796,7 @@ class ForumSidebarSwitchTest {
             // 打开帖子 1001 并在右栏跳至最新回复，建立非空 PositionStack
             onNodeWithText("测试帖子标题 1001").performClick()
             waitForIdle()
-            onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+            onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
             waitForIdle()
             onNodeWithText("最新回复").performClick()
             waitForIdle()
@@ -838,7 +833,7 @@ class ForumSidebarSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun sidebarMode_preservesPerForumScroll_andKeepsTopBarCollapseStateAcrossSwitch() = withAnimatorDurationScale(0f) {
-        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR))
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, autoHideTopBarOnScroll = false, refreshOnForumSwitch = false))
         var touchSlop = 0f
 
         setContent {
@@ -892,7 +887,7 @@ class ForumSidebarSwitchTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun sidebarMode_fixedTopBar_dividerRemainsVisibleOnScroll_andUpperRowRemainsAccessible() = withAnimatorDurationScale(0f) {
-        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR))
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, autoHideTopBarOnScroll = false))
         var touchSlop = 0f
         var hostView: View? = null
 
@@ -1020,6 +1015,8 @@ class ForumSidebarSwitchTest {
                         themeMode = themeMode,
                         pureBlack = pureBlack,
                         themeSeed = HiColorPresets.Brand.id,
+                        lightBackground = LightBackground.STANDARD,
+                        threadListZebra = true,
                         forumSwitchStyle = ForumSwitchStyle.SIDEBAR,
                     ),
                 )

@@ -47,10 +47,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.parser.SampleTestLoader
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
@@ -339,6 +335,24 @@ class SearchRepositoryTest {
                 "&srchuname=&srchfilter=all&srchfrom=604800&before=&orderby=lastpost&ascdesc=desc&srchfid%5B0%5D=2",
             server.takeRequest().target,
         )
+    }
+
+    @Test
+    fun search_byIdKeepsTitleSortAndUsesLastPostForFullText() = runBlocking {
+        val (repo, _) = createRepository()
+        val html = searchTestLoggedInHtml(body = """<div class="alert_info">没有找到匹配结果</div>""")
+        for (sort in listOf(SearchSortOrder.DATELINE, SearchSortOrder.REPLIES, SearchSortOrder.VIEWS)) {
+            for (fullText in listOf(false, true)) {
+                server.enqueue(searchTestGbkHtmlResponse(html))
+                val result = repo.search(fullText = fullText, searchId = "8899", page = 2, sortOrder = sort)
+                assertTrue(result is SearchResult.Success)
+                val expectedOrder = if (fullText) "lastpost" else sort.paramValue
+                assertEquals(
+                    "/forum/search.php?searchid=8899&orderby=$expectedOrder&ascdesc=desc&searchsubmit=yes&page=2",
+                    server.takeRequest().target,
+                )
+            }
+        }
     }
 
     @Test

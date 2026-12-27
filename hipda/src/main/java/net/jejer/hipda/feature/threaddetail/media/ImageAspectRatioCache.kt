@@ -1,5 +1,10 @@
 package net.jejer.hipda.feature.threaddetail.media
 
+import android.content.SharedPreferences
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import okio.ByteString.Companion.encodeUtf8
+
 /**
  * 帖子图片真实宽高比内存 LRU 缓存（按规范化 URL 键控，线程安全）。
  *
@@ -13,6 +18,7 @@ class ImageAspectRatioCache(
     }
 
     private val entries = LinkedHashMap<String, Float>(32, 0.75f, true)
+    private val changes = Channel<Unit>(Channel.CONFLATED)
 
     @Synchronized
     fun put(url: String, width: Int, height: Int): Float? {
@@ -22,7 +28,7 @@ class ImageAspectRatioCache(
         val key = normalizeKey(url)
         if (key.isEmpty()) return null
         val clamped = ratio.coerceIn(MIN_ASPECT_RATIO, MAX_ASPECT_RATIO)
-        entries[key] = clamped
+        if (entries.put(key, clamped) != clamped) changes.trySend(Unit)
         while (entries.size > maxEntries) {
             entries.remove(entries.entries.iterator().next().key)
         }
@@ -39,9 +45,39 @@ class ImageAspectRatioCache(
     @Synchronized
     fun clear() {
         entries.clear()
+        changes.trySend(Unit)
     }
 
-    private fun normalizeKey(url: String): String = sanitizeImageUrl(url) ?: url.trim()
+    /** 由应用 IO 作用域启动一次。冷启动期间已解码的尺寸优先，批量落盘时不持有缓存锁。 */
+    internal suspend fun persist(preferences: SharedPreferences) {
+        restore(preferences.all)
+        for (change in changes) {
+            delay(500)
+            val snapshot = synchronized(this) { entries.toMap() }
+            val editor = preferences.edit().clear()
+            for ((key, value) in snapshot) editor.putFloat(key, value)
+            editor.apply()
+        }
+    }
+
+    @Synchronized
+    internal fun restore(saved: Map<String, *>) {
+        val recent = entries.toMap()
+        entries.clear()
+        for ((key, value) in saved) {
+            if (entries.size >= maxEntries - recent.size) break
+            if (key.length == 64 && key !in recent && value is Float && value in MIN_ASPECT_RATIO..MAX_ASPECT_RATIO) {
+                entries[key] = value
+            }
+        }
+        entries.putAll(recent)
+    }
+
+    // 不把附件地址中的用户标识、查询参数等明文写入偏好文件。
+    private fun normalizeKey(url: String): String {
+        val normalized = sanitizeImageUrl(url) ?: url.trim()
+        return if (normalized.isEmpty()) "" else normalized.encodeUtf8().sha256().hex()
+    }
 
     companion object {
         const val DEFAULT_ASPECT_RATIO: Float = 4f / 3f

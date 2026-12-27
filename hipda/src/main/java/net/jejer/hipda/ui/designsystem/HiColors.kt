@@ -167,7 +167,7 @@ data class HiColorPreset(
  * 品牌色与预设主题色常量表。
  *
  * 出处核对：
- * - 品牌色 `#33B6EA`：`hipda/src/main/res/values/colors.xml`（`@color/hipda`、`@color/colorAccent`），
+ * - 品牌色 `#33B6EA` 来自旧版 `res/values/colors.xml`（`@color/hipda`、`@color/colorAccent`），
  *   并在 `styles.xml`（`ThemeLight`）与 `values-night/styles.xml`（`ThemeDark`）中作为默认强调色。
  * - 旧版默认浅色主题：`styles.xml`（`ThemeLight` 默认 `@color/md_grey_700`；`ThemeLight.White`
  *   默认 `@color/md_grey_100`，`HiSettingsHelper.LIGHT_THEMES` 首项 `"white"` 使用 `@color/md_grey_200`）。

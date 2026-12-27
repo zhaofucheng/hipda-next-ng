@@ -33,7 +33,6 @@ import net.jejer.hipda.data.local.DraftKey
 import net.jejer.hipda.data.post.ImageUploadError
 import net.jejer.hipda.data.post.ImageUploadInput
 import net.jejer.hipda.data.post.ImageUploadProgress
-import net.jejer.hipda.data.post.PostSubmitResult
 import net.jejer.hipda.data.post.PrePostResult
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ThemeMode
@@ -228,7 +227,7 @@ class FullEditorScreenshotTest {
     fun editor_phone_w411_cooldown_error_dark() {
         val now = 20_000L
         val postRepo = FakePostRepository(nowMs = { now }).apply {
-            submitHandler = { PostSubmitResult.NetworkError("timeout") }
+            failSave = true
         }
         captureStandalone(
             name = "editor_phone_w411_cooldown_error_dark",
@@ -238,7 +237,7 @@ class FullEditorScreenshotTest {
             configure = { vm ->
                 vm.open(
                     FullEditorRequest.fromHandoff(
-                        FullEditorHandoff(tid = "2607001", fid = 2, text = "提交失败后内容完整保留，原地展示失败提示与重试按钮。", selectionStart = 20, selectionEnd = 20, threadAuthor = "linus_hi"),
+                        FullEditorHandoff(tid = "2607001", fid = 2, text = "无法保存草稿时保留输入并显示重试按钮。", selectionStart = 20, selectionEnd = 20, threadAuthor = "linus_hi"),
                     ),
                 )
             },
@@ -339,7 +338,7 @@ class FullEditorScreenshotTest {
 
         composeRule.onNodeWithText("折腾折叠屏客户端", substring = true).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
         composeRule.waitForIdle()
@@ -351,7 +350,7 @@ class FullEditorScreenshotTest {
         composeRule.waitForIdle()
 
         val snackBounds = composeRule.onNodeWithText("已保存草稿").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val replyBounds = composeRule.onNodeWithText("回复").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val replyBounds = composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         org.junit.Assert.assertFalse("Snackbar 不得遮挡回复按钮", snackBounds.overlaps(replyBounds))
         composeRule.assertGlassSurfaceCountAtMost(2)
         composeRule.onRoot().captureHiSnapshot("editor_phone_w411_draft_saved_snackbar_light")
@@ -475,7 +474,7 @@ class FullEditorScreenshotTest {
         } else {
             composeRule.onNodeWithText("折腾折叠屏客户端", substring = true).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("回复").performClick()
+            composeRule.onNodeWithContentDescription("回复主题").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("展开全屏").performClick()
             composeRule.waitForIdle()

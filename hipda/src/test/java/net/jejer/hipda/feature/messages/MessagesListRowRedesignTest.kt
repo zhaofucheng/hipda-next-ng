@@ -31,6 +31,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -50,10 +51,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flowOf
 import net.jejer.hipda.data.message.MessageResult
 import net.jejer.hipda.data.message.NotifyEntry
 import net.jejer.hipda.data.message.NotifyFeed
 import net.jejer.hipda.data.message.SmsClearOutcome
+import net.jejer.hipda.data.message.SmsLastMessagePreview
+import net.jejer.hipda.data.message.SmsRepository
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeSolver
@@ -65,13 +69,13 @@ import net.jejer.hipda.parser.message.NotifyItem
 import net.jejer.hipda.parser.message.NotifyKind
 import net.jejer.hipda.parser.message.SmsConversationItem
 import net.jejer.hipda.testing.withAnimatorDurationScale
+import net.jejer.hipda.ui.designsystem.HI_HIGHLIGHTER_TAB_ROW_HEIGHT
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,7 +85,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * U11 验收自动化行为与像素测试：
- * 1. 短消息空/空白摘要不渲染第二行、行高收紧、头像与文字垂直居中、纯黑下已读/未读发件人均为 `onSurface` 且未读加粗/已读常规；
+ * 1. 短消息空/空白摘要默认展开占位行、头像在整行中垂直居中、纯黑下已读/未读发件人均为 `onSurface` 且未读加粗/已读常规；
  * 2. 短消息与提醒时间四档（今日 `HH:mm` / 昨天 / 当年 `MM-dd` / 跨年 `yyyy-MM-dd`）+ 透传（注入时钟，含动态切日）+ `tnum`；
  * 3. 去掉常驻 `⋮`、长按菜单与原 `⋮` 菜单一致且回调正确、清空中转圈占用时间位；
  * 4. 未登录与错误态均不显示「全部已读」，登录后恢复；
@@ -98,9 +102,14 @@ import org.robolectric.annotation.GraphicsMode
     qualifiers = FeatureScreenshotQualifiers.PHONE_411_891,
 )
 class MessagesListRowRedesignTest {
+    // HorizontalPager keeps the adjacent page composed. Match only the text in the visible page.
+    private fun visibleText(text: String) = hasText(text) and SemanticsMatcher("inside pager viewport") {
+        !it.boundsInRoot.isEmpty
+    }
+
 
     @Test
-    fun smsRow_blankSummaryOmitsSecondLine_tightensHeight_centersAvatar_andUsesReadableOnSurfaceAuthor() =
+    fun smsRow_blankSummaryShowsPreviewPlaceholder_centersAvatar_andUsesReadableOnSurfaceAuthor() =
         withAnimatorDurationScale(0f) {
             val smsRepo = FakeSmsRepository(
                 initialConversations = listOf(
@@ -134,31 +143,29 @@ class MessagesListRowRedesignTest {
                 val emptyRow = onNodeWithText("EmptySummary").fetchSemanticsNode()
                 val spacesRow = onNodeWithText("SpacesSummary").fetchSemanticsNode()
 
-                // 空/空白摘要不渲染第二行 Text（头像成为独立 clickable 按钮后，整行合并文本仅含发件人、时间与摘要）
+                // 无摘要时也保留概览行，避免异步回填造成列表高度跳变。
                 assertEquals(
                     listOf("WithSummary", "09:05", "这是一条有两行摘要内容的测试消息用于撑开第二行高度以对比空摘要行高"),
                     withRow.config[SemanticsProperties.Text].map { it.text },
                 )
                 assertEquals(
-                    listOf("EmptySummary", "昨天"),
+                    listOf("EmptySummary", "昨天", "暂无消息预览"),
                     emptyRow.config[SemanticsProperties.Text].map { it.text },
                 )
                 assertEquals(
-                    listOf("SpacesSummary", "06-03"),
+                    listOf("SpacesSummary", "06-03", "暂无消息预览"),
                     spacesRow.config[SemanticsProperties.Text].map { it.text },
                 )
 
-                // 空摘要行高明显收紧且与纯空白摘要行高一致
-                val withHeightDp = with(density) { withRow.boundsInRoot.height.toDp().value }
                 val emptyHeightDp = with(density) { emptyRow.boundsInRoot.height.toDp().value }
                 val spacesHeightDp = with(density) { spacesRow.boundsInRoot.height.toDp().value }
-                assertTrue("空摘要行高($emptyHeightDp dp)应明显低于带摘要行($withHeightDp dp)", withHeightDp - emptyHeightDp >= 16f)
+                assertEquals(2, textLayoutOf(onNodeWithText("这是一条有两行摘要内容的测试消息用于撑开第二行高度以对比空摘要行高", useUnmergedTree = true).fetchSemanticsNode()).layoutInput.maxLines)
                 assertEquals("纯空白摘要行高应与空串完全一致", emptyHeightDp, spacesHeightDp, 0.5f)
 
-                // 头像与发件人垂直居中
+                // 头像与整行垂直居中
                 val emptyAvatar = onNodeWithText("E", useUnmergedTree = true).fetchSemanticsNode()
                 val emptyAuthor = onNodeWithText("EmptySummary", useUnmergedTree = true).fetchSemanticsNode()
-                assertEquals("空摘要行头像与发件人应垂直居中对齐", emptyAvatar.boundsInRoot.center.y, emptyAuthor.boundsInRoot.center.y, 2f)
+                assertEquals("头像与概览行整体居中", emptyRow.boundsInRoot.center.y, emptyAvatar.boundsInRoot.center.y, 2f)
 
                 // 发件人字号对齐 HiTheme.typography.threadTitle，未读 onSurface + SemiBold，已读 onSurface + Normal
                 val unreadLayout = textLayoutOf(onNodeWithText("WithSummary", useUnmergedTree = true).fetchSemanticsNode())
@@ -216,23 +223,23 @@ class MessagesListRowRedesignTest {
 
                 // 短消息：四档 + 透传 + tnum
                 listOf("09:05", "昨天", "06-03", "2025-12-28", "18分钟前").forEach { expected ->
-                    val node = onNodeWithText(expected, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+                    val node = onNode(visibleText(expected), useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
                     assertEquals("时间 $expected 必须启用 tnum", "tnum", textLayoutOf(node).layoutInput.style.fontFeatureSettings)
                 }
 
-                // 注入时钟推进 1 天 -> 2026-11-29 变「昨天」，2026-11-28 变「11-28」
+                // 注入时钟推进 1 天 -> 2026-11-29 变「昨天」，2026-11-28 变「前天」
                 refDate = LocalDate.of(2026, 11, 30)
                 waitForIdle()
                 onNodeWithText("09:05", useUnmergedTree = true).assertDoesNotExist()
-                onNodeWithText("昨天", useUnmergedTree = true).assertIsDisplayed()
-                onNodeWithText("11-28", useUnmergedTree = true).assertIsDisplayed()
+                onNode(visibleText("昨天"), useUnmergedTree = true).assertIsDisplayed()
+                onNode(visibleText("前天"), useUnmergedTree = true).assertIsDisplayed()
 
                 // 切到提醒标签并恢复基准日 2026-11-29：四档 + 透传 + tnum
                 refDate = LocalDate.of(2026, 11, 29)
                 activeEntry = ShellSidebarEntry.Notify
                 waitForIdle()
                 listOf("08:30", "昨天", "03-09", "2024-11-05", "刚刚").forEach { expected ->
-                    val node = onNodeWithText(expected, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+                    val node = onNode(visibleText(expected), useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
                     assertEquals("提醒时间 $expected 必须启用 tnum", "tnum", textLayoutOf(node).layoutInput.style.fontFeatureSettings)
                 }
             } finally {
@@ -399,7 +406,7 @@ class MessagesListRowRedesignTest {
                 waitForIdle()
 
                 // 1. 未登录：不显示「全部已读」
-                onNodeWithText("需要登录才能查看").assertIsDisplayed()
+                onNode(visibleText("需要登录才能查看")).assertIsDisplayed()
                 onNodeWithText("全部已读").assertDoesNotExist()
 
                 // 2. 已登录但接口失败进入错误态：同样不显示「全部已读」
@@ -407,12 +414,12 @@ class MessagesListRowRedesignTest {
                 authRepo.signIn(net.jejer.hipda.data.account.SavedAccount("10000", "HiUser", "0".repeat(32), lastLoginAt = 100L))
                 waitForIdle()
                 assertEquals(UiErrorAction.Retry, vm.uiState.value.notify.error?.action)
-                onNodeWithText("重试").assertIsDisplayed()
+                onNode(visibleText("重试")).assertIsDisplayed()
                 onNodeWithText("全部已读").assertDoesNotExist()
 
                 // 3. 重试恢复正常后显示且可用
                 failNotify.set(false)
-                onNodeWithText("重试").performClick()
+                onNode(visibleText("重试")).performClick()
                 waitForIdle()
                 assertTrue(vm.uiState.value.notify.error == null && vm.uiState.value.notify.entries.isNotEmpty())
                 onNodeWithText("全部已读").assertIsDisplayed().assertIsEnabled()
@@ -488,10 +495,10 @@ class MessagesListRowRedesignTest {
             }
             waitForIdle()
 
-            val dividerY = with(density) { 48.dp.toPx().roundToInt() }
+            val dividerY = with(density) { (48.dp + HI_HIGHLIGHTER_TAB_ROW_HEIGHT).toPx().roundToInt() }
             val restBmp = onRoot().captureToImage().asAndroidBitmap()
             assertEquals(
-                "列表静止在顶部时顶栏 48dp 底缘应与背景完全一致",
+                "列表静止在顶部时标签栏底缘应与背景完全一致",
                 0,
                 maxChannelDelta(restBmp.getPixel(restBmp.width / 2, dividerY), surfaceArgb),
             )
@@ -500,7 +507,7 @@ class MessagesListRowRedesignTest {
             waitForIdle()
             val scrolledBmp = onRoot().captureToImage().asAndroidBitmap()
             val scrolledDelta = maxChannelDelta(scrolledBmp.getPixel(scrolledBmp.width / 2, dividerY), surfaceContainerArgb)
-            assertTrue("列表滚动后顶栏 48dp 底缘应显示 0.5dp 底线（delta=$scrolledDelta）", scrolledDelta >= 10)
+            assertTrue("列表滚动后标签栏底缘应显示 0.5dp 底线（delta=$scrolledDelta）", scrolledDelta >= 10)
         } finally {
             scope.cancel()
         }
@@ -532,11 +539,13 @@ class MessagesListRowRedesignTest {
         val vm = MessagesListViewModel(smsRepo, notifyRepo, FakeAuthRepository(signedIn = true), idleGateway(scope))
         var activeEntry by mutableStateOf<ShellSidebarEntry>(ShellSidebarEntry.Notify)
         var primaryArgb = 0
+        var unreadArgb = 0
         try {
             setContent {
                 val listState = rememberLazyListState()
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+                    unreadArgb = MaterialTheme.colorScheme.error.toArgb()
                     MessagesListScreen(
                         entry = activeEntry, isSidebar = false, showBack = false, onBack = null,
                         selectedConversationUid = null, onSelectMessageEntry = { activeEntry = it },
@@ -564,17 +573,16 @@ class MessagesListRowRedesignTest {
             )
             assertEquals("提醒标题左侧不得再绘制未读主色圆点", 0, titleBandPrimaryLeft)
 
-            // 未读点位于时间左侧
-            val notifyTime = onNodeWithText("10:15", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
-            val dotLeftOfTime = countColorPixels(
+            // 提醒使用标题右侧的未读徽标，短消息使用时间左侧的未读圆点。
+            val badgePixels = countColorPixels(
                 notifyBmp,
-                left = (notifyTime.boundsInRoot.left - with(density) { 18.dp.toPx() }).roundToInt(),
-                top = notifyTime.boundsInRoot.top.roundToInt(),
-                right = notifyTime.boundsInRoot.left.roundToInt(),
-                bottom = notifyTime.boundsInRoot.bottom.roundToInt(),
-                targetArgb = primaryArgb,
+                left = unreadTitle.boundsInRoot.right.roundToInt(),
+                top = unreadTitle.boundsInRoot.top.roundToInt(),
+                right = notifyBmp.width,
+                bottom = unreadTitle.boundsInRoot.bottom.roundToInt(),
+                targetArgb = unreadArgb,
             )
-            assertTrue("提醒未读主色圆点应渲染在时间左侧，实际像素=$dotLeftOfTime", dotLeftOfTime >= 40)
+            assertTrue("提醒未读徽标应在标题右侧，实际像素=$badgePixels", badgePixels >= 40)
 
             // 提醒引文左侧不得再绘制 3dp 主色竖条
             val quoteText = onNodeWithText("被引用的原帖正文", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
@@ -603,9 +611,49 @@ class MessagesListRowRedesignTest {
                 top = smsTime.boundsInRoot.top.roundToInt(),
                 right = smsTime.boundsInRoot.left.roundToInt(),
                 bottom = smsTime.boundsInRoot.bottom.roundToInt(),
-                targetArgb = primaryArgb,
+                targetArgb = unreadArgb,
             )
-            assertTrue("短消息未读主色圆点应渲染在时间左侧，实际像素=$smsDotLeftOfTime", smsDotLeftOfTime >= 40)
+            assertTrue("短消息未读圆点应渲染在时间左侧，实际像素=$smsDotLeftOfTime", smsDotLeftOfTime >= 40)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun quickSheet_usesOwnerCacheAndUnreadPlaceholder_neverLoadsDetails() = withAnimatorDurationScale(0f) {
+        val rows = listOf(
+            SmsConversationItem("21", "Alice", null, "10:00", "", true),
+            SmsConversationItem("22", "Bob", null, "09:00", "", false),
+            SmsConversationItem("23", "Carol", null, "08:00", "来自服务器", true),
+        )
+        val cached = SmsLastMessagePreview("21", "10:00", "已发送", true, 1)
+        val fake = FakeSmsRepository(initialConversations = rows, onLoadDetail = { error("Unexpected detail request") })
+        val repo = object : SmsRepository by fake {
+            override fun observePreviews(accountUid: String) = flowOf(
+                if (accountUid == "10000") mapOf("21" to cached, "23" to cached.copy(peerUid = "23")) else emptyMap(),
+            )
+
+            override suspend fun backfillPreview(accountUid: String, item: SmsConversationItem) = error("Unexpected backfill")
+        }
+        val auth = FakeAuthRepository()
+        val notify = FakeNotifyRepository(initialSmsUnread = 3)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val renderer = MessagesPaneRendererImpl(repo, notify, auth, idleGateway(scope))
+            setContent {
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    renderer.UnreadQuickSheetContent({}, {}, {}, { _, _, _ -> }, {}, {})
+                }
+            }
+            waitForIdle()
+            onNodeWithText("我: 已发送").assertIsDisplayed()
+            onNodeWithText("有新私信，点击查看").assertIsDisplayed()
+            onNodeWithText("来自服务器").assertIsDisplayed()
+            assertEquals(3, notify.smsUnreadCount.value)
+            runOnIdle { auth.signOut() }
+            waitForIdle()
+            onNodeWithText("我: 已发送").assertDoesNotExist()
+            onNodeWithText("来自服务器").assertDoesNotExist()
         } finally {
             scope.cancel()
         }
@@ -685,6 +733,7 @@ class MessagesListRowRedesignTest {
                 waitForIdle()
                 val compactAvatar = onNodeWithText("A", useUnmergedTree = true).fetchSemanticsNode()
                 val compactSummary = onNodeWithText("首行摘要", useUnmergedTree = true).fetchSemanticsNode()
+                assertEquals(1, textLayoutOf(compactSummary).layoutInput.maxLines)
                 val compactAuthor = onNodeWithText("AlphaUser", useUnmergedTree = true).fetchSemanticsNode()
                 assertEquals("窄中栏 20dp 头像中心 x 应为 26dp", 26f, with(density) { compactAvatar.boundsInRoot.center.x.toDp().value }, 1.5f)
                 assertEquals("窄中栏发件人应紧接 20dp 内联头像+6dp 间距（起点 42dp）", 42f, with(density) { compactAuthor.boundsInRoot.left.toDp().value }, 1.5f)

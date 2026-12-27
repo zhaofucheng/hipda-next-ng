@@ -1,7 +1,10 @@
 package net.jejer.hipda.data.message
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.parser.message.SmsConversationItem
 import net.jejer.hipda.parser.message.SmsDetailPage
 import net.jejer.hipda.parser.message.SmsListPage
 
@@ -10,6 +13,12 @@ import net.jejer.hipda.parser.message.SmsListPage
  * and conversation clearing).
  */
 interface SmsRepository {
+
+    /** Read-only. A subscriber alone must never trigger a detail request. */
+    fun observePreviews(accountUid: String): Flow<Map<String, SmsLastMessagePreview>> = flowOf(emptyMap())
+
+    /** Only for visible, server-confirmed read rows. Never updates the local unread badge. */
+    suspend fun backfillPreview(accountUid: String, item: SmsConversationItem) {}
 
     /**
      * Epoch timestamp (ms) until which sending is locked in cooldown (`0L` when inactive).

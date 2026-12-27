@@ -4,6 +4,10 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import net.jejer.hipda.feature.compose.emoji.previousEmojiOrGraphemeOffset
 
+internal enum class BBCode(val tag: String) {
+    Bold("b"), Strike("s"), Quote("quote"), Code("code"), Link("url"),
+}
+
 /** 编辑器正文块模型：文本块与可视化缩略图块严格交替，UI 永不暴露 `[attachimg]` 原始标签。 */
 @Immutable
 sealed interface EditorBodyBlock {
@@ -105,6 +109,16 @@ data class EditorBodyDocument(
         val end = maxOf(activeSelectionStart, activeSelectionEnd).coerceIn(0, cur.text.length)
         val cursor = start + snippet.length
         return updateTextBlock(cur.id, cur.text.substring(0, start) + snippet + cur.text.substring(end), cursor, cursor)
+    }
+
+    internal fun wrapSelection(format: BBCode): EditorBodyDocument {
+        val block = blocks[activeTextBlockIndex()] as EditorBodyBlock.Text
+        val start = minOf(activeSelectionStart, activeSelectionEnd).coerceIn(0, block.text.length)
+        val end = maxOf(activeSelectionStart, activeSelectionEnd).coerceIn(0, block.text.length)
+        val opening = "[${format.tag}]"
+        val pair = opening + block.text.substring(start, end) + "[/${format.tag}]"
+        val cursor = start + if (start == end) opening.length else pair.length
+        return updateTextBlock(block.id, block.text.replaceRange(start, end, pair), cursor, cursor)
     }
 
     fun backspaceAtCursor(): EditorBodyDocument {

@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -124,6 +123,7 @@ import net.jejer.hipda.feature.app.MultiPaneSnackbarHost
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.app.NextAppRoot
 import net.jejer.hipda.feature.common.DetailChromeSpec
+import net.jejer.hipda.feature.common.LocalAutoHideTopBarOnScroll
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.MessagesPaneRenderer
 import net.jejer.hipda.feature.common.PaneSnackbarController
@@ -166,7 +166,6 @@ import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -252,7 +251,7 @@ class ThreadBottomToolbarAutoHideTest {
             onFrame = { frame -> if (frame == 0) onRoot().performTouchInput { up() } },
         )
         assertEquals("向上拖动 40dp 松手后应吸附回完全可见", baseTop, snapBack.positionsPx.last().y, 2f)
-        onNodeWithText("回复").assertIsDisplayed()
+        onNodeWithContentDescription("回复主题").assertIsDisplayed()
 
         // 3. 半程松手（> 50%，约 65%）-> 吸附到全隐
         mainClock.autoAdvance = true
@@ -342,7 +341,7 @@ class ThreadBottomToolbarAutoHideTest {
         val scroll200Px = with(density) { 200.dp.toPx() }
 
         // 1. 展开跳页条后列表滚动（含手势与编程滚动），工具条保持可见不动
-        onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         waitForIdle()
         val expandedTopBeforeScroll = findToolbarGlassNode().positionInRoot.y
         onRoot().performTouchInput {
@@ -492,7 +491,7 @@ class ThreadBottomToolbarAutoHideTest {
         }
         waitForIdle()
         assertEquals("单页短帖不足一屏时工具条应始终保持可见", baseTop, findToolbarGlassNode().boundsInRoot.top, 1.5f)
-        onNodeWithText("回复").assertIsDisplayed()
+        onNodeWithContentDescription("回复主题").assertIsDisplayed()
     }
 
     // ---- 验收 3：键盘反例（对照 ShellBarState 在 imeVisible 时隐藏，证明工具条随键盘上移且不隐藏） ----
@@ -566,7 +565,7 @@ class ThreadBottomToolbarAutoHideTest {
         // 实验组：帖子详情工具条展开内联跳页条、聚焦页码输入框、键盘弹出时，随键盘上移且绝不隐藏
         showDetail = true
         waitForIdle()
-        onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        onNodeWithContentDescription("第 1 / 5 页，点按展开跳页").performClick()
         waitForIdle()
         onNodeWithContentDescription("页码").requestFocus()
         waitForIdle()
@@ -628,12 +627,12 @@ class ThreadBottomToolbarAutoHideTest {
         waitForIdle()
 
         // 通过内联跳页条点击「最新回复」跳到末页末楼（第 3 页第 48 楼）
-        onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         waitForIdle()
         onNodeWithText("最新回复").performClick()
         waitForIdle()
 
-        onNodeWithText("回复").assertIsDisplayed()
+        onNodeWithContentDescription("回复主题").assertIsDisplayed()
         val toolbarBounds = findToolbarGlassNode().boundsInRoot
         val lastFloorTextBounds = onNodeWithText("第 3 页第 48 楼正文内容", substring = true)
             .assertIsDisplayed()
@@ -968,6 +967,7 @@ class ThreadBottomToolbarAutoHideTest {
                 browseHistoryDao = database.browseHistoryDao(),
                 readingPositionDao = database.readingPositionDao(),
                 notifyRepository = FakeNotifyRepository(),
+                prefetchScope = repoScope,
             )
             val vm = ThreadDetailViewModel(detailRepo, gateway, authRepo, null, settingsRepo)
             var touchSlop = 0f
@@ -1173,7 +1173,7 @@ class ThreadBottomToolbarAutoHideTest {
         var touchSlop = 0f
         var inputModeManager: InputModeManager? = null
         var focusManager: FocusManager? = null
-        var replyClicks = 0
+        val replyTargets = mutableListOf<Int?>()
         var backClicks = 0
 
         setContent {
@@ -1181,15 +1181,19 @@ class ThreadBottomToolbarAutoHideTest {
             inputModeManager = LocalInputModeManager.current
             focusManager = LocalFocusManager.current
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
-                ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
-                    ThreadDetailPane(
-                        args = ThreadNavArgs(tid = "3310", title = "无障碍与 TalkBack 验收"),
-                        chromeSpec = DetailChromeSpec(showBack = true),
-                        onBack = { backClicks++ },
-                        onOpenLogin = {},
-                        onOpenReply = { replyClicks++ },
-                        viewModel = vm,
-                    )
+                // The visible back button is the positive control for keyboard activation.
+                CompositionLocalProvider(LocalAutoHideTopBarOnScroll provides false) {
+                    ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
+                        ThreadDetailPane(
+                            args = ThreadNavArgs(tid = "3310", title = "无障碍与 TalkBack 验收"),
+                            chromeSpec = DetailChromeSpec(showBack = true),
+                            onBack = { backClicks++ },
+                            onOpenLogin = {},
+                            // The same callback serves visible floor replies and the floating thread action.
+                            onOpenReply = { replyTargets += it.quoteFloor },
+                            viewModel = vm,
+                        )
+                    }
                 }
             }
         }
@@ -1202,9 +1206,9 @@ class ThreadBottomToolbarAutoHideTest {
         // 1. 键盘模式下先聚焦工具条「回复」按钮，再下滚完全隐藏 -> 焦点立即释放，按 Enter 不得触发 onReplyClick
         runOnIdle { requireNotNull(inputModeManager).requestInputMode(InputMode.Keyboard) }
         waitForIdle()
-        onNodeWithText("回复").requestFocus()
+        onNodeWithContentDescription("回复主题").requestFocus()
         waitForIdle()
-        onNodeWithText("回复").assertIsFocused()
+        onNodeWithContentDescription("回复主题").assertIsFocused()
 
         onRoot().performTouchInput {
             down(center)
@@ -1215,14 +1219,21 @@ class ThreadBottomToolbarAutoHideTest {
         }
         waitForIdle()
         assertTrue("下滚 200dp 后工具条应完全隐藏", findToolbarGlassNode().positionInRoot.y >= rootBottom - 1f)
-        assertEquals("工具条完全隐藏时「回复」节点不得留在无障碍语义树", 0, onAllNodesWithText("回复").fetchSemanticsNodes().size)
-        assertEquals("工具条完全隐藏时「收藏」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("收藏").fetchSemanticsNodes().size)
-        assertEquals("工具条完全隐藏时「更多」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("更多").fetchSemanticsNodes().size)
+        assertEquals("工具条完全隐藏时「回复」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("回复主题").fetchSemanticsNodes().size)
+        assertEquals("工具条完全隐藏时「顶楼」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("顶楼").fetchSemanticsNodes().size)
+        assertEquals("工具条完全隐藏时「最新回复」节点不得留在无障碍语义树", 0, onAllNodesWithContentDescription("最新回复").fetchSemanticsNodes().size)
 
-        // 若焦点隔离失效、焦点停留在被 clearAndSetSemantics 遮蔽的离屏「回复」按钮上，此处 Enter 会直接触发 replyClicks++
+        // 主题按钮没有楼层目标。键盘焦点允许移到可见的楼层回复按钮，但不能激活已隐藏的主题回复。
+        fun assertNoHiddenReplies() {
+            assertTrue("隐藏后触发了主题回复，实际楼层=$replyTargets", null !in replyTargets)
+            for (floor in replyTargets.filterNotNull()) {
+                onNodeWithText(if (floor == 1) "楼主" else "坛友$floor").assertIsDisplayed()
+            }
+            replyTargets.clear()
+        }
         onRoot().performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("工具条完全隐藏后立即按 Enter 不得触发回复回调", 0, replyClicks)
+        assertNoHiddenReplies()
         assertEquals("工具条完全隐藏后立即按 Enter 不得触发收藏回调", 0, favoriteRepo.mutationCount)
         assertEquals("工具条完全隐藏后立即按 Enter 不得展开跳页条", 0, onAllNodesWithText("顶楼").fetchSemanticsNodes().size)
 
@@ -1242,8 +1253,9 @@ class ThreadBottomToolbarAutoHideTest {
         val bottomVisibleAuthor = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .fetchSemanticsNodes()
             .filter { it.boundsInRoot.height > 0f && it.boundsInRoot.top > baseTop * 0.4f && it.boundsInRoot.bottom < rootBottom - 1f }
+            .filter { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("坛友") } == true }
             .maxBy { it.boundsInRoot.bottom }
-        val bottomAuthorText = bottomVisibleAuthor.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
+        val bottomAuthorText = bottomVisibleAuthor.config.getOrNull(SemanticsProperties.Text)?.firstOrNull { it.text.startsWith("坛友") }?.text
         assertTrue("应找到可视区底端可聚焦楼层作者按钮", !bottomAuthorText.isNullOrBlank())
         runOnIdle { requireNotNull(inputModeManager).requestInputMode(InputMode.Keyboard) }
         onNodeWithText(bottomAuthorText!!).requestFocus()
@@ -1267,7 +1279,7 @@ class ThreadBottomToolbarAutoHideTest {
             )
             onRoot().performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
-            assertEquals("底端单步 moveFocus(Next) #$step 按 Enter 不得触发隐藏工具条「回复」", 0, replyClicks)
+            assertNoHiddenReplies()
             assertEquals("底端单步 moveFocus(Next) #$step 按 Enter 不得触发隐藏工具条「收藏」", 0, favoriteRepo.mutationCount)
             assertEquals("底端单步 moveFocus(Next) #$step 按 Enter 不得展开隐藏工具条「跳页条」", 0, onAllNodesWithText("顶楼").fetchSemanticsNodes().size)
             assertEquals("底端单步 moveFocus(Next) #$step 按 Enter 不得展开隐藏工具条「更多」菜单", 0, onAllNodesWithText("复制链接").fetchSemanticsNodes().size)
@@ -1290,7 +1302,7 @@ class ThreadBottomToolbarAutoHideTest {
         runOnUiThread { shadowAm.setTouchExplorationEnabled(true) }
         waitForIdle()
         assertEquals("开启 TalkBack 后隐藏中的工具条应立即恢复可见", baseTop, findToolbarGlassNode().positionInRoot.y, 2f)
-        onNodeWithText("回复").assertIsDisplayed()
+        onNodeWithContentDescription("回复主题").assertIsDisplayed()
 
         onRoot().performTouchInput {
             down(center)
@@ -1301,7 +1313,7 @@ class ThreadBottomToolbarAutoHideTest {
         }
         waitForIdle()
         assertEquals("TalkBack 开启时向下滚动工具条必须常显不隐藏", baseTop, findToolbarGlassNode().positionInRoot.y, 2f)
-        onNodeWithText("回复").assertIsDisplayed()
+        onNodeWithContentDescription("回复主题").assertIsDisplayed()
 
         shadowAm.setTouchExplorationEnabled(false)
     }
@@ -1370,9 +1382,9 @@ class ThreadBottomToolbarAutoHideTest {
         val controller = requireNotNull(controllerRef)
         // 先聚焦「回复」，再完全隐藏工具条 -> 焦点立即释放，按 Enter 不触发 onReplyClick
         runOnIdle { requireNotNull(inputModeManager).requestInputMode(InputMode.Keyboard) }
-        onNodeWithText("回复").requestFocus()
+        onNodeWithContentDescription("回复主题").requestFocus()
         waitForIdle()
-        onNodeWithText("回复").assertIsFocused()
+        onNodeWithContentDescription("回复主题").assertIsFocused()
 
         runOnIdle { controller.hideImmediate() }
         waitForIdle()

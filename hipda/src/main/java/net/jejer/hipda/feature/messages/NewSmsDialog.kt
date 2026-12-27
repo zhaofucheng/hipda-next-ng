@@ -1,6 +1,5 @@
 package net.jejer.hipda.feature.messages
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -98,7 +97,7 @@ internal fun NewSmsDialog(
                 onClick = onSend, enabled = buttonMode == NewSmsSendButtonMode.Idle, interactionSource = sendInt, shape = HiShapeTokens.Small, colors = sendColors,
                 modifier = Modifier.defaultMinSize(minWidth = 76.dp, minHeight = 48.dp).hiPressScale(sendInt).then(if (sendCd != null) Modifier.semantics { contentDescription = sendCd } else Modifier),
             ) {
-                AnimatedContent(
+                HiAnimatedContent(
                     targetState = buttonMode, label = "NewSmsSendButton",
                     transitionSpec = { ((hiScaleIn(HiMotion.spatialFast()) + hiFadeIn(HiMotion.effectsFast())) togetherWith (hiScaleOut(HiMotion.exit(HiMotion.spatialFast())) + hiFadeOut(HiMotion.exit(HiMotion.effectsFast())))).using(null) },
                 ) { mode ->

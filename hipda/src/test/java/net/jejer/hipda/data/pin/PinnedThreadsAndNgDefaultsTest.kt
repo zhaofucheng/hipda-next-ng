@@ -49,7 +49,7 @@ class PinnedThreadsAndNgDefaultsTest {
         assertFalse(defaults.threadListZebra)
         assertEquals(ForumSwitchStyle.SIDEBAR, defaults.forumSwitchStyle)
         assertTrue(defaults.refreshOnForumSwitch)
-        assertTrue(defaults.autoDirectConnectEnabled)
+        assertEquals(net.jejer.hipda.data.settings.DirectConnectMode.IPV4_ONLY, defaults.directConnectMode)
         assertEquals(listOf(2, 6), defaults.followedForums)
 
         val scheme = hiColorSchemeFromSeed(

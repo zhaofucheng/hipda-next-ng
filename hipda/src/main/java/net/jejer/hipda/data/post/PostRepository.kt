@@ -2,6 +2,7 @@ package net.jejer.hipda.data.post
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import net.jejer.hipda.data.local.DraftEntity
 import net.jejer.hipda.data.local.DraftKey
 import net.jejer.hipda.data.network.access.AccessPriority
@@ -41,6 +42,20 @@ interface PostRepository {
         request: PostSubmitRequest,
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): PostSubmitResult
+
+    /** Queue owns draft cleanup. A write must never be replayed on re-login. */
+    suspend fun submitQueuedPost(request: PostSubmitRequest, session: PostSendSession): PostSubmitResult =
+        submitPost(request)
+
+    /** Return the exact persisted version so a later save, even of the same text, survives completion. */
+    suspend fun stageDraft(key: DraftKey, draft: DraftEntity, ownerUid: String? = null): DraftEntity {
+        saveDraft(key, draft.subject, draft.typeId, draft.content, draft.quotePid, draft.attachments)
+        return checkNotNull(observeDraft(key).first())
+    }
+
+    suspend fun deleteDraftIfUnchanged(key: DraftKey, expected: DraftEntity, ownerUid: String? = null) {
+        if (observeDraft(key).first() == expected) deleteDraft(key)
+    }
 
     fun observeDraft(key: DraftKey): Flow<DraftEntity?>
 

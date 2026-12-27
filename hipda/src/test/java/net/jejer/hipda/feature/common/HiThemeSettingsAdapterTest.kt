@@ -21,16 +21,17 @@ class HiThemeSettingsAdapterTest {
     fun defaultAppSettings_mapsLosslesslyToDefaultHiThemeConfig() {
         val config = HiThemeSettingsAdapter.toThemeConfig(AppSettings())
         assertEquals(HiThemeMode.SYSTEM, config.themeMode)
-        assertFalse(config.pureBlack)
-        assertEquals(HiLightBackground.STANDARD, config.lightBackground)
-        assertEquals(HiThemeSeed.Wallpaper, config.seed)
+        assertTrue(config.pureBlack)
+        assertEquals(HiLightBackground.NG_CLASSIC, config.lightBackground)
+        assertEquals(HiColorPresets.Brand.toSeed(), config.seed)
         assertEquals(HiFontSizeStep.STEP_3, config.fontSizeStep)
         assertEquals(HiLineHeightPreset.STANDARD, config.lineHeightPreset)
     }
 
     @Test
-    fun lightBackground_mapsAllFourEnumVariantsLosslessly() {
+    fun lightBackground_mapsAllEnumVariantsLosslessly() {
         val expectedPairs = listOf(
+            LightBackground.NG_CLASSIC to HiLightBackground.NG_CLASSIC,
             LightBackground.STANDARD to HiLightBackground.STANDARD,
             LightBackground.PURE_WHITE to HiLightBackground.PURE_WHITE,
             LightBackground.WARM_PAPER to HiLightBackground.WARM_PAPER,

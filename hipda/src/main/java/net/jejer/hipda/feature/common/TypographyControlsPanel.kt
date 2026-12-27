@@ -177,13 +177,13 @@ internal suspend fun safeDeleteInstalledFont(
     fontId: String,
     isActive: Boolean,
     onResetToDefault: () -> Unit,
-) {
+): Boolean {
     if (isActive) {
         onResetToDefault()
         withFrameNanos {}
         withFrameNanos {}
     }
-    withContext(Dispatchers.IO) { HiLocalFontStore.deleteCustomFont(context, fontId) }
+    return withContext(Dispatchers.IO) { HiLocalFontStore.deleteCustomFont(context, fontId) }
 }
 
 /**
@@ -251,6 +251,7 @@ fun TypographyControlsPanel(
     var pendingDeleteFont by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val deletedFmt = stringResource(R.string.settings_font_deleted)
+    val deleteFailed = stringResource(R.string.online_font_delete_failed)
     val resetDoneMsg = stringResource(R.string.typography_reset_done_snackbar)
     val undoLabel = stringResource(R.string.settings_action_undo)
     val sysDefaultLabel = stringResource(R.string.settings_font_system_default)
@@ -348,6 +349,7 @@ fun TypographyControlsPanel(
                             val prevLinked = controller.linkTitleBodyFontSize
                             val prevLineHeight = controller.lineHeightMultiplier
                             val prevFontId = controller.readingFontId
+                            fontManager.clearPendingSelection()
                             controller.onResetDefaults()
                             scope.launch {
                                 snackbar.show(
@@ -359,6 +361,7 @@ fun TypographyControlsPanel(
                                         controller.onSetTitleFontSizeSp(prevTitleSp)
                                         controller.onSetBodyFontSizeSp(prevBodySp)
                                         controller.onSetLineHeightMultiplier(prevLineHeight)
+                                        fontManager.clearPendingSelection()
                                         controller.onSelectReadingFont(prevFontId)
                                     },
                                 )
@@ -556,19 +559,19 @@ fun TypographyControlsPanel(
                                         downloadState = dlState,
                                         onClick = {
                                             when {
-                                                dlState is FontDownloadState.Downloading -> {
+                                                fontManager.downloadStates.value[card.fontId] is FontDownloadState.Downloading -> {
                                                     haptics.tap()
                                                     fontManager.cancelDownload(card.fontId)
                                                 }
                                                 card is SpecimenCardModel.Online && !card.installed -> {
                                                     haptics.tap()
-                                                    fontManager.clearFailure(card.fontId)
                                                     fontManager.startDownload(context, card.item) { installedId ->
                                                         controller.onSelectReadingFont(installedId)
                                                     }
                                                 }
                                                 else -> {
                                                     haptics.tap()
+                                                    fontManager.clearPendingSelection()
                                                     controller.onSelectReadingFont(card.fontId)
                                                 }
                                             }
@@ -618,13 +621,16 @@ fun TypographyControlsPanel(
                     onClick = {
                         pendingDeleteFont = null
                         scope.launch {
-                            safeDeleteInstalledFont(
+                            val deleted = safeDeleteInstalledFont(
                                 context = context,
                                 fontId = fontId,
                                 isActive = controller.readingFontId == fontId,
-                                onResetToDefault = { controller.onSelectReadingFont(AppSettings.READING_FONT_SYSTEM_DEFAULT) },
+                                onResetToDefault = {
+                                    fontManager.clearPendingSelection()
+                                    controller.onSelectReadingFont(AppSettings.READING_FONT_SYSTEM_DEFAULT)
+                                },
                             )
-                            snackbar.show(String.format(deletedFmt, displayName), PaneSnackbarTarget.ContentArea)
+                            snackbar.show(if (deleted) String.format(deletedFmt, displayName) else deleteFailed, PaneSnackbarTarget.ContentArea)
                         }
                     },
                 ) {

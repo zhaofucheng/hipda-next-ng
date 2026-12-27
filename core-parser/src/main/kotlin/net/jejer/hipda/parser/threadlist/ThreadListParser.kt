@@ -1,14 +1,15 @@
 package net.jejer.hipda.parser.threadlist
 
 import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzStyleParser
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.firstMatch
-import net.jejer.hipda.parser.common.lastElementOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.select.Selector
 
 /**
  * 帖子列表纯 JVM 解析器（对照旧 `HiParserThreadList.java:21-202`）。
@@ -29,22 +30,24 @@ object ThreadListParser {
     fun parse(html: String, avatarBaseUrl: String? = null): ThreadListPage =
         parse(Jsoup.parse(html), avatarBaseUrl)
 
-    fun parse(doc: Document, avatarBaseUrl: String? = null): ThreadListPage {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
+    fun parse(
+        doc: Document,
+        avatarBaseUrl: String? = null,
+        meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc),
+    ): ThreadListPage {
         val (page, lastPage) = parsePagination(doc)
+        val rules = RowSelectors()
         val allTbodies = doc.select("tbody")
         val separatorIndex = allTbodies.indexOfFirst { tbody ->
-            tbody.firstMatch("th.subject")?.text()?.trim() == FORUM_THREADS_SEPARATOR_TEXT
+            tbody.selectFirst(rules.subject)?.text()?.trim() == FORUM_THREADS_SEPARATOR_TEXT
         }
-        val tbodies = doc.select("tbody[id]")
-        val hasThreadRows = tbodies.isNotEmpty()
+        val hasThreadRows = allTbodies.any { it.hasAttr("id") }
 
         val threads = buildList {
-            for (tbody in allTbodies) {
-                val tbodyIndex = allTbodies.indexOf(tbody)
+            for ((tbodyIndex, tbody) in allTbodies.withIndex()) {
                 if (tbody.id().isBlank()) continue
                 val beforeSeparator = separatorIndex >= 0 && tbodyIndex < separatorIndex
-                parseThreadRow(tbody, avatarBaseUrl, beforeSeparator)?.let(::add)
+                parseThreadRow(tbody, avatarBaseUrl, beforeSeparator, rules)?.let(::add)
             }
         }
 
@@ -57,8 +60,32 @@ object ThreadListParser {
         )
     }
 
-    private fun parseThreadRow(tbody: Element, avatarBaseUrl: String?, beforeSeparator: Boolean = false): ThreadSummary? {
-        val folderImg = tbody.firstMatch("td.folder")?.firstMatch("img")
+    // 每页编译一次。复杂选择器会暂存遍历状态，不在并发解析的页面间共享。
+    private class RowSelectors {
+        val subject = Selector.evaluatorOf("th.subject")
+        val folder = Selector.evaluatorOf("td.folder")
+        val icon = Selector.evaluatorOf("td.icon")
+        val image = Selector.evaluatorOf("img")
+        val title = Selector.evaluatorOf("span a")
+        val type = Selector.evaluatorOf("em a")
+        val author = Selector.evaluatorOf("td.author")
+        val authorLink = Selector.evaluatorOf("cite a")
+        val emphasis = Selector.evaluatorOf("em")
+        val lastPostTime = Selector.evaluatorOf("td.lastpost em a")
+        val counts = Selector.evaluatorOf("td.nums")
+        val strong = Selector.evaluatorOf("strong")
+        val lastPostAuthor = Selector.evaluatorOf("td.lastpost cite")
+        val attachment = Selector.evaluatorOf("img.attach")
+        val page = Selector.evaluatorOf("span.threadpages a")
+    }
+
+    private fun parseThreadRow(
+        tbody: Element,
+        avatarBaseUrl: String?,
+        beforeSeparator: Boolean,
+        rules: RowSelectors,
+    ): ThreadSummary? {
+        val folderImg = tbody.selectFirst(rules.folder)?.selectFirst(rules.image)
         val folderImgSrc = folderImg?.attr("src").orEmpty()
         val folderImgAlt = folderImg?.attr("alt").orEmpty()
         val folderImgTitle = folderImg?.attr("title").orEmpty()
@@ -69,28 +96,28 @@ object ThreadListParser {
             folderImgTitle.contains(STICKY_TEXT_MARKER)
         val isNew = folderImgSrc.contains(NEW_SRC_MARKER)
 
-        val isPoll = tbody.firstMatch("td.icon")
-            ?.firstMatch("img")
+        val isPoll = tbody.selectFirst(rules.icon)
+            ?.selectFirst(rules.image)
             ?.attr("src")
             ?.contains(POLL_SRC_MARKER) == true
 
-        val subjectTh = tbody.firstMatch("th.subject") ?: return null
-        val titleLink = subjectTh.firstMatch("span a") ?: return null
+        val subjectTh = tbody.selectFirst(rules.subject) ?: return null
+        val titleLink = subjectTh.selectFirst(rules.title) ?: return null
         val tid = DiscuzUrlHelper.extractQueryParam(titleLink.attr("href"), "tid").orEmpty()
         val title = DiscuzTextDecoder.decodeDoubleEscapedEntities(titleLink.text())
         val titleStyle = titleLink.attr("style")
         val titleColor = DiscuzStyleParser.extractStyleColor(titleStyle)
         val isTitleBold = DiscuzStyleParser.isStyleBold(titleStyle)
 
-        val typeElements = subjectTh.select("em a")
+        val typeElements = subjectTh.select(rules.type)
         val typeName = if (typeElements.isNotEmpty()) {
             DiscuzTextDecoder.decodeDoubleEscapedEntities(typeElements.text()).ifEmpty { null }
         } else {
             null
         }
 
-        val authorTd = tbody.firstMatch("td.author") ?: return null
-        val authorLink = authorTd.firstMatch("cite a") ?: return null
+        val authorTd = tbody.selectFirst(rules.author) ?: return null
+        val authorLink = authorTd.selectFirst(rules.authorLink) ?: return null
         val author = authorLink.text()
         val userLink = authorLink.attr("href")
         if (userLink.length < MIN_USER_LINK_LENGTH) {
@@ -99,21 +126,21 @@ object ThreadListParser {
         val authorId = DiscuzUrlHelper.extractQueryParam(userLink, "uid").orEmpty()
         val avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorId, avatarBaseUrl)
 
-        val timeCreate = authorTd.firstMatch("em")?.text() ?: return null
-        val timeUpdate = tbody.firstMatch("td.lastpost em a")?.text()
+        val timeCreate = authorTd.selectFirst(rules.emphasis)?.text() ?: return null
+        val timeUpdate = tbody.selectFirst(rules.lastPostTime)?.text()
 
-        val numsTd = tbody.firstMatch("td.nums") ?: return null
-        val replyCountText = numsTd.firstMatch("strong")?.text() ?: return null
-        val viewCountText = numsTd.firstMatch("em")?.text() ?: return null
+        val numsTd = tbody.selectFirst(rules.counts) ?: return null
+        val replyCountText = numsTd.selectFirst(rules.strong)?.text() ?: return null
+        val viewCountText = numsTd.selectFirst(rules.emphasis)?.text() ?: return null
 
-        val lastPostAuthor = tbody.firstMatch("td.lastpost cite")?.text() ?: return null
+        val lastPostAuthor = tbody.selectFirst(rules.lastPostAuthor)?.text() ?: return null
 
-        val withPic = tbody.select("img.attach").any { attach ->
+        val withPic = tbody.select(rules.attachment).any { attach ->
             val src = attach.attr("src")
             src.isNotEmpty() && src.endsWith(ATTACH_IMAGE_SUFFIX)
         }
 
-        val maxPage = extractThreadMaxPage(tbody)
+        val maxPage = extractThreadMaxPage(tbody, rules)
 
         return ThreadSummary(
             tid = tid,
@@ -137,8 +164,8 @@ object ThreadListParser {
         )
     }
 
-    private fun extractThreadMaxPage(tbody: Element): Int {
-        val lastPageLink = tbody.select("span.threadpages a").lastElementOrNull() ?: return 1
+    private fun extractThreadMaxPage(tbody: Element, rules: RowSelectors): Int {
+        val lastPageLink = tbody.select(rules.page).lastOrNull() ?: return 1
         val pageParam = DiscuzUrlHelper.extractQueryParam(lastPageLink.attr("href"), "page") ?: return 1
         if (!pageParam.all { it in '0'..'9' }) return 1
         return pageParam.toIntOrNull()?.takeIf { it > 0 } ?: 1

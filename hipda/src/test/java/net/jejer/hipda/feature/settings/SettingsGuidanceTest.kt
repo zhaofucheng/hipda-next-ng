@@ -1,0 +1,225 @@
+package net.jejer.hipda.feature.settings
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
+import net.jejer.hipda.data.settings.DirectConnectMode
+import net.jejer.hipda.data.network.DirectConnectConfig
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import net.jejer.hipda.ui.designsystem.HiThemeMode
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.FakeSettingsRepository
+import net.jejer.hipda.data.settings.PostImageQuality
+import net.jejer.hipda.feature.common.SettingsGroup
+import net.jejer.hipda.service.NotificationScheduler
+import net.jejer.hipda.testing.withAnimatorDurationScale
+import net.jejer.hipda.ui.designsystem.HiTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34], qualifiers = "w340dp-h800dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SettingsGuidanceTest {
+    @Test
+    fun supportAppearsOnlyOnDemandAndClosesBackToAbout() = withAnimatorDurationScale(0f) {
+        showGroup(SettingsGroup.About, AppSettings())
+        onNodeWithContentDescription("微信赞赏码").assertDoesNotExist()
+        onNodeWithText("支持开发").performScrollTo().performClick()
+        onNodeWithText("Token", substring = true).assertIsDisplayed()
+        onNodeWithText("保存赞赏码").assertIsDisplayed()
+        onNodeWithContentDescription("微信赞赏码").assertIsDisplayed()
+        waitUntil(timeoutMillis = 5000) {
+            val code = onNodeWithContentDescription("微信赞赏码").captureToImage().asAndroidBitmap()
+            val sample = code.getPixel(code.width / 2, code.height / 2)
+            android.graphics.Color.red(sample) < 225 && android.graphics.Color.alpha(sample) > 0
+        }
+        onNodeWithText("关闭").performClick()
+        onNodeWithContentDescription("微信赞赏码").assertDoesNotExist()
+        onNodeWithText("支持开发").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w760dp-h340dp-xhdpi")
+    fun landscapeDarkSupportScrollsWithoutHidingSaveOrClose() = withAnimatorDurationScale(0f) {
+        setContent { HiTheme(themeMode = HiThemeMode.DARK) { SupportDialog {} } }
+        onNodeWithText("保存赞赏码").assertIsDisplayed()
+        onNodeWithText("关闭").assertIsDisplayed()
+        onNodeWithContentDescription("微信赞赏码").performScrollTo().assertIsDisplayed()
+        onNodeWithText("微信扫一扫", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun coldLaunchUsesIpv4BeforeDataStoreAndKeepsUserSelection() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val previous = DirectConnectConfig.mode
+        try {
+            assertEquals(DirectConnectMode.IPV4_ONLY, StartupSettingsSnapshotStore(app).read().directConnectMode)
+            assertEquals(DirectConnectMode.IPV4_ONLY, DirectConnectConfig.mode)
+            for (choice in DirectConnectMode.entries) {
+                StartupSettingsSnapshotStore(app).write(AppSettings(directConnectMode = choice))
+                assertEquals(choice, StartupSettingsSnapshotStore(app).read().directConnectMode)
+                assertEquals(choice, DirectConnectConfig.mode)
+            }
+        } finally {
+            DirectConnectConfig.mode = previous
+        }
+    }
+
+    @Test
+    fun defaultConnectionRowShowsIpv4AndRetainsManualSmart() = withAnimatorDurationScale(0f) {
+        val repo = showGroup(SettingsGroup.NetworkAndCache, AppSettings())
+        onNodeWithText("仅 IPv4").performScrollTo().assertIsSelected()
+        onNodeWithText("智能").performClick()
+        onNodeWithText("智能").assertIsSelected()
+        assertEquals(DirectConnectMode.SMART, repo.state.value.directConnectMode)
+    }
+
+    @Test
+    fun helpOpensScrollableLocalDocumentWithoutChangingGroup() = withAnimatorDurationScale(0f) {
+        var selection: SettingsGroup? = null
+        setContent {
+            HiTheme {
+                SettingsGroupsPane(
+                    selectedGroup = SettingsGroup.Notification,
+                    isSidebar = true,
+                    showBack = false,
+                    onBack = null,
+                    onSelectGroup = { selection = it },
+                    contentPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+        onNodeWithText("帮助").assertIsDisplayed().performClick()
+        onNodeWithText("使用帮助").assertIsDisplayed()
+        val body = hasText("速览首楼", substring = true) and hasText("发送超时", substring = true) and hasScrollAction()
+        waitUntil(timeoutMillis = 3_000L) { onAllNodes(body).fetchSemanticsNodes().isNotEmpty() }
+        onNode(body).assertIsDisplayed()
+        onNodeWithText("关闭").performClick()
+        onNodeWithText("使用帮助").assertDoesNotExist()
+        onNodeWithText("通知与免打扰").assertIsSelected()
+        assertNull(selection)
+    }
+
+    @Test
+    fun legacyQualityStaysSelectedUntilUserChoosesAnotherMode() = withAnimatorDurationScale(0f) {
+        val repo = showGroup(
+            SettingsGroup.NetworkAndCache,
+            AppSettings(postImageQuality = PostImageQuality.WIFI_ONLY_HIGH, threadPrefetchEnabled = true),
+        )
+        onNodeWithText("按网络").assertIsSelected()
+        onNodeWithText("自动高清").assertIsNotSelected()
+        onNodeWithText("仅在非计费网络", substring = true).assertIsDisplayed()
+        assertEquals(PostImageQuality.WIFI_ONLY_HIGH, repo.state.value.postImageQuality)
+
+        onNodeWithText("点击加载").performClick()
+        onNodeWithText("按网络").assertDoesNotExist()
+        onNodeWithText("点击加载").assertIsSelected()
+        onNodeWithText("帖子预加载").assertIsOn()
+        val description = onNodeWithText("论坛列表暂停预加载", substring = true, useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        description.performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertTrue(layout.lineCount > 2)
+        assertFalse(layout.hasVisualOverflow)
+        assertFalse(layout.isLineEllipsized(layout.lineCount - 1))
+        assertEquals(PostImageQuality.CLICK_TO_LOAD, repo.state.value.postImageQuality)
+        assertTrue(repo.state.value.threadPrefetchEnabled)
+
+        onNodeWithText("仅缩略图").performScrollTo().performClick()
+        onNodeWithText("没有缩略图时", substring = true).assertIsDisplayed()
+        onNodeWithText("最多 8 个帖子", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun equalQuietHoursExplainInactivityOnlyWhenEnabled() = withAnimatorDurationScale(0f) {
+        val repo = showGroup(
+            SettingsGroup.Notification,
+            AppSettings(silentModeEnabled = false, silentBeginMinutes = 60, silentEndMinutes = 60),
+        )
+        val warning = hasText("开始和结束时间相同", substring = true)
+        onNode(warning).assertDoesNotExist()
+        onNodeWithText("免打扰时段").performClick()
+        onNode(warning).assertIsDisplayed()
+        runOnIdle { repo.state.value = repo.state.value.copy(silentBeginMinutes = 23 * 60) }
+        onNode(warning).assertDoesNotExist()
+        onNodeWithText("可跨午夜", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun linkAloneDoesNotSatisfyTailTextRequirement() = withAnimatorDurationScale(0f) {
+        val repo = showGroup(
+            SettingsGroup.ForumAndPost,
+            AppSettings(tailEnabled = true, tailText = "", tailUrl = "https://example.invalid/"),
+        )
+        val warning = hasText("只填链接", substring = true)
+        onNode(warning).assertIsDisplayed()
+        runOnIdle { repo.state.value = repo.state.value.copy(tailText = "我的签名") }
+        onNode(warning).assertDoesNotExist()
+        onNodeWithText("我的签名").assertIsDisplayed()
+    }
+
+    private suspend fun ComposeUiTest.showGroup(group: SettingsGroup, settings: AppSettings): FakeSettingsRepository {
+        val repo = FakeSettingsRepository(settings)
+        val vm = SettingsViewModel(
+            settingsRepository = repo,
+            notificationScheduler = object : NotificationScheduler {
+                override fun syncSchedule(notificationsEnabled: Boolean) = Unit
+                override suspend fun syncFromSettings() = Unit
+                override fun schedule() = Unit
+                override fun cancel() = Unit
+            },
+            cacheManager = object : SettingsCacheManager {
+                override suspend fun getImageCacheSizeBytes() = 0L
+                override suspend fun clearImageCache() = 0L
+                override suspend fun clearWebCache() = 0L
+            },
+            errorLogStore = SettingsErrorLogStore { "" },
+        )
+        setContent {
+            HiTheme {
+                SettingsDetailPane(
+                    group = group,
+                    viewModel = vm,
+                    onOpenSystemNotificationSettings = { false },
+                    showBack = true,
+                    onBack = {},
+                    externalLinkOpener = { false },
+                    blacklistContent = { _, _ -> },
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.width(240.dp),
+                )
+            }
+        }
+        waitForIdle()
+        return repo
+    }
+}

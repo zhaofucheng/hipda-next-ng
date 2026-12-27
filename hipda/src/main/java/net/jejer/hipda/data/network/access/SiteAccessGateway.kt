@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.ChallengeSignal
 import okhttp3.Call
@@ -57,12 +58,13 @@ class SiteAccessGateway private constructor(
         client: OkHttpClient,
         detector: ChallengeDetector,
         solver: ChallengeSolver,
+        @ApplicationScope scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     ) : this(
         client = client,
         detector = detector,
         solver = solver,
         clock = System::currentTimeMillis,
-        gatewayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        gatewayScope = scope,
         solveTimeout = DEFAULT_SOLVE_TIMEOUT,
     )
 
@@ -94,7 +96,7 @@ class SiteAccessGateway private constructor(
         if (pendingSolve != null) epochAtSend = coordinator.awaitOutcome(pendingSolve)
 
         while (true) {
-            val response = executeCall(taggedRequest, timeout)
+            val response = retryGet(taggedRequest, timeout) { remaining -> executeCall(taggedRequest, remaining) }
             val signal = try {
                 coordinator.inspectResponse(response)
             } catch (t: Throwable) {

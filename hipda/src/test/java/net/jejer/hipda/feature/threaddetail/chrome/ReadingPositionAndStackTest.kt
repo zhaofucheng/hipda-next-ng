@@ -2,7 +2,6 @@ package net.jejer.hipda.feature.threaddetail.chrome
 
 import android.app.Application
 import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,12 +20,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import java.io.Closeable
@@ -410,8 +407,8 @@ class ReadingPositionAndStackTest {
         composeRule.waitForIdle()
         assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
-        // 2. 通过底部楼层入口展开楼层跳转条并跳到最新回复（压入 PositionStack）
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        // 2. 通过底部页码入口展开跳页条并跳到最新回复（压入 PositionStack）
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()
@@ -422,7 +419,7 @@ class ReadingPositionAndStackTest {
         composeRule.waitForIdle()
         assertEquals("PositionStack 非空时返回不得关闭右栏", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
         assertEquals(1, harness.createdDetailVms.single().uiState.value.page)
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
 
         // 4. 第二次系统返回：PositionStack 已空，按 E3 既有优先级清空右栏回到空占位
         composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
@@ -450,7 +447,7 @@ class ReadingPositionAndStackTest {
         // 1. 打开帖子 1001 并经内联跳页条跳至第 3 页建立非空 PositionStack（栈底第 1 页）
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()

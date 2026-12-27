@@ -1,7 +1,6 @@
 package net.jejer.hipda.feature.compose.emoji
 
 import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
@@ -43,6 +42,7 @@ import net.jejer.hipda.feature.compose.previousGraphemeOffset
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -106,7 +106,7 @@ fun EmojiPickerPanel(host: QuickReplyEmojiPanelHost, modifier: Modifier = Modifi
         EmojiCategoryTabBar(groups, safeIndex, darkTheme, { selectedGroupIndex = it }, host.onBackspace)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val columns = calculateEmojiGridColumns(maxWidth)
-            AnimatedContent(
+            HiAnimatedContent(
                 targetState = safeIndex,
                 transitionSpec = { (hiFadeIn(HiMotion.effectsDefault()) togetherWith hiFadeOut(HiMotion.exit(HiMotion.effectsDefault()))).using(null) },
                 label = "EmojiCategoryGrid",
@@ -129,8 +129,9 @@ private fun EmojiCategoryTabBar(
 ) {
     val cs = MaterialTheme.colorScheme
     val targetX = TAB_ITEM_WIDTH * selectedIndex
-    val animatedX by animateDpAsState(targetX, HiMotion.spatialFast(), label = "EmojiCategoryIndicatorOffset")
-    val effectiveX = if (HiTheme.isReducedMotion) targetX else animatedX
+    val effectiveX = if (HiTheme.isReducedMotion) targetX else {
+        animateDpAsState(targetX, HiMotion.spatialFast(), label = "EmojiCategoryIndicatorOffset").value
+    }
 
     Row(Modifier.fillMaxWidth().height(TAB_BAR_HEIGHT).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.height(TAB_BAR_HEIGHT)) {

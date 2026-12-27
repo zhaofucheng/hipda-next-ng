@@ -13,7 +13,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,11 +40,16 @@ import net.jejer.hipda.data.network.access.ChallengeRejectedException
 import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
+import net.jejer.hipda.data.network.cookie.isIpAddress
+import net.jejer.hipda.data.network.cookie.matchesHost
 import net.jejer.hipda.data.network.decodeBody
 import net.jejer.hipda.data.network.gbkFormBody
+import net.jejer.hipda.data.network.webview.EPOCH_HTTP_DATE
 import net.jejer.hipda.data.network.webview.WebViewCookieAccess
 import net.jejer.hipda.data.network.webview.WebViewCookieDispatcher
+import net.jejer.hipda.data.network.webview.buildWebViewExpirationHeader
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.auth.LoginFormParseResult
 import net.jejer.hipda.parser.auth.LoginParser
 import net.jejer.hipda.parser.auth.LoginSubmitResult
@@ -88,6 +92,7 @@ class DefaultAuthRepository internal constructor(
         siteAccessGateway: SiteAccessGateway,
         @RecoveryHttpClient recoveryHttpClient: OkHttpClient,
         loginErrorLogWriter: LoginErrorLogWriter,
+        @ApplicationScope scope: CoroutineScope,
     ) : this(
         credentialsStore = credentialsStore,
         siteCookieStore = siteCookieStore,
@@ -95,7 +100,7 @@ class DefaultAuthRepository internal constructor(
         siteAccessGateway = siteAccessGateway,
         recoveryGateway = siteAccessGateway.shareChallengeStateWith(recoveryHttpClient),
         clock = System::currentTimeMillis,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        scope = scope,
         webViewCookieAccess = webViewCookieAccess,
         cookieDispatcher = cookieDispatcher,
         loginErrorLogWriter = loginErrorLogWriter,
@@ -1306,51 +1311,6 @@ class DefaultAuthRepository internal constructor(
         }
     }
 
-    private fun buildWebViewExpirationHeader(
-        cookieName: String,
-        rawSetCookie: String,
-        fallbackPath: String,
-    ): String {
-        var domain: String? = null
-        var path: String? = null
-        var secure = false
-        var httpOnly = false
-        var sameSite: String? = null
-        var partitioned = false
-
-        for (segment in rawSetCookie.split(';').drop(1)) {
-            val trimmed = segment.trim()
-            if (trimmed.isEmpty()) continue
-            val eqIndex = trimmed.indexOf('=')
-            val attrName = (if (eqIndex >= 0) trimmed.substring(0, eqIndex) else trimmed).trim()
-            val attrValue = if (eqIndex >= 0) trimmed.substring(eqIndex + 1).trim() else ""
-            when (attrName.lowercase(Locale.ROOT)) {
-                "domain" -> if (attrValue.isNotEmpty()) domain = attrValue
-                "path" -> if (attrValue.isNotEmpty()) path = attrValue
-                "secure" -> secure = true
-                "httponly" -> httpOnly = true
-                "samesite" -> if (attrValue.isNotEmpty()) sameSite = attrValue
-                "partitioned" -> partitioned = true
-            }
-        }
-
-        return buildString {
-            append(cookieName)
-            append("=; Max-Age=0; Expires=")
-            append(EPOCH_HTTP_DATE)
-            if (domain != null) {
-                append("; Domain=").append(domain)
-            }
-            append("; Path=").append(path ?: fallbackPath)
-            if (secure) append("; Secure")
-            if (httpOnly) append("; HttpOnly")
-            if (sameSite != null) {
-                append("; SameSite=").append(sameSite)
-            }
-            if (partitioned) append("; Partitioned")
-        }
-    }
-
     private fun buildLegacyScopeDomains(url: HttpUrl): List<String?> {
         val domains = LinkedHashSet<String?>()
         domains.add(null) // host-only
@@ -1410,19 +1370,6 @@ class DefaultAuthRepository internal constructor(
     private fun isPreservedCloudflareCookie(name: String): Boolean =
         name.equals(COOKIE_CF_CLEARANCE, ignoreCase = true) ||
             name.equals(COOKIE_CF_BM, ignoreCase = true)
-
-    private fun Cookie.matchesHost(canonicalHost: String): Boolean {
-        val cookieDomain = domain.lowercase(Locale.ROOT)
-        if (cookieDomain == canonicalHost) return true
-        if (hostOnly) return false
-        return canonicalHost.endsWith(".$cookieDomain") && !isIpAddress(canonicalHost)
-    }
-
-    private fun isIpAddress(host: String): Boolean {
-        if (host.contains(':')) return true
-        val lastLabel = host.substringAfterLast('.')
-        return lastLabel.isNotEmpty() && lastLabel.all(Char::isDigit)
-    }
 
     private suspend fun readPersistentSnapshotFromStore(): PersistentSnapshot = PersistentSnapshot(
         accounts = credentialsStore.accounts.first(),
@@ -1502,7 +1449,6 @@ class DefaultAuthRepository internal constructor(
         private const val COOKIE_TIME_SECONDS = "2592000"
         private const val COOKIE_CF_CLEARANCE = "cf_clearance"
         private const val COOKIE_CF_BM = "__cf_bm"
-        private const val EPOCH_HTTP_DATE = "Thu, 01 Jan 1970 00:00:00 GMT"
         private val LEGACY_AUTH_COOKIE_PATHS: List<String> = listOf("/", "/forum", "/forum/")
         private val SENSITIVE_COOKIE_NAME_REGEX =
             Regex("""(?i)^(?:cf_clearance|__cf_bm|cf_chl_[a-z0-9_]*|phpsessid|.*(?:auth|sid|sess|token).*)$""")

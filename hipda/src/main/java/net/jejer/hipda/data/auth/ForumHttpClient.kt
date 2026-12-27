@@ -1,5 +1,6 @@
 package net.jejer.hipda.data.auth
 
+import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -12,6 +13,7 @@ import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.parser.common.DiscuzCommonParser
 import okhttp3.HttpUrl
 import okhttp3.Request
+import okhttp3.RequestBody
 import org.jsoup.Jsoup
 
 /**
@@ -81,6 +83,21 @@ class ForumHttpClient(
         },
     )
 
+    /** Submit a non-idempotent form once. The caller checks the returned session and handles recovery. */
+    internal suspend fun postFormOnce(
+        relativePath: String,
+        body: RequestBody,
+        priority: AccessPriority,
+        timeout: Duration,
+    ): ForumHtmlResponse {
+        require(body.isOneShot()) { "A single-attempt form requires a one-shot request body" }
+        return executeSingleAttempt(
+            relativePath, priority,
+            buildRequest = { url -> Request.Builder().url(url).post(body).build() },
+            timeout = timeout,
+        )
+    }
+
     private suspend fun executeWithAuthRetry(
         relativePath: String,
         priority: AccessPriority,
@@ -134,6 +151,7 @@ class ForumHttpClient(
         relativePath: String,
         priority: AccessPriority,
         buildRequest: (HttpUrl) -> Request,
+        timeout: Duration = SiteAccessGateway.DEFAULT_TIMEOUT,
     ): ForumHtmlResponse {
         val forumServer = settingsRepository.settings.first().forumServer
         val url = buildForumUrl(forumServer, relativePath)
@@ -146,7 +164,7 @@ class ForumHttpClient(
         } else {
             rawRequest
         }
-        siteAccessGateway.execute(request = request, priority = priority).use { response ->
+        siteAccessGateway.execute(request = request, priority = priority, timeout = timeout).use { response ->
             if (!response.isSuccessful) {
                 throw ForumHttpException(response.code, response.request.url.toString())
             }

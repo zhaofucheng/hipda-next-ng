@@ -21,6 +21,7 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     implementation(libs.jsoup)
+    compileOnly(libs.jspecify)
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(platform(libs.junit.bom))

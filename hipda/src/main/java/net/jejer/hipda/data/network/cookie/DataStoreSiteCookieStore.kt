@@ -36,6 +36,8 @@ class DataStoreSiteCookieStore internal constructor(
     private var completedVersion: Long = 0L
     private var drainScheduled: Boolean = false
 
+    override suspend fun prewarm(): Unit = ensureInitialized()
+
     override fun loadForRequest(url: HttpUrl): List<Cookie> =
         readActive { active -> active.filter { it.matches(url) }.sortedByDescending { it.path.length } }
 
@@ -177,21 +179,9 @@ class DataStoreSiteCookieStore internal constructor(
     private fun Cookie.toKey(): CookieKey = CookieKey(name, domain, path)
     private fun Cookie.isExpiredAt(nowMillis: Long): Boolean = expiresAt <= nowMillis
 
-    private fun Cookie.matchesHost(canonicalHost: String): Boolean {
-        if (domain == canonicalHost) return true
-        if (hostOnly) return false
-        return canonicalHost.endsWith(".$domain") && !isIpAddress(canonicalHost)
-    }
-
     private fun canonicalizeHost(rawHost: String): String? {
         val cleaned = rawHost.trim().trim('.').lowercase(Locale.ROOT)
         if (cleaned.isEmpty()) return null
         return runCatching { HttpUrl.Builder().scheme("https").host(cleaned).build().host }.getOrNull()
-    }
-
-    private fun isIpAddress(host: String): Boolean {
-        if (host.contains(':')) return true
-        val lastLabel = host.substringAfterLast('.')
-        return lastLabel.isNotEmpty() && lastLabel.all(Char::isDigit)
     }
 }

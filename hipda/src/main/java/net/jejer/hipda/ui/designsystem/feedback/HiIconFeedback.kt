@@ -1,6 +1,5 @@
 package net.jejer.hipda.ui.designsystem.feedback
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -42,7 +42,7 @@ fun HiIconSwitch(
     tint: Color = LocalContentColor.current,
     iconSize: Dp = 24.dp,
 ) {
-    AnimatedContent(
+    HiAnimatedContent(
         targetState = target,
         modifier = modifier,
         transitionSpec = {

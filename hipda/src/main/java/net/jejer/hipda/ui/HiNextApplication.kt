@@ -10,8 +10,8 @@ import dagger.hilt.android.HiltAndroidApp
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import net.jejer.hipda.data.network.cookie.SiteCookieStore
+import net.jejer.hipda.di.ApplicationScope
 import kotlinx.coroutines.launch
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
@@ -32,7 +32,11 @@ class HiNextApplication : Application(), Configuration.Provider, Application.Act
             .setWorkerFactory(workerFactory)
             .build()
 
-    private val appPrewarmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Inject @ApplicationScope
+    lateinit var appPrewarmScope: CoroutineScope
+
+    @Inject
+    lateinit var siteCookieStore: SiteCookieStore
 
     override fun onCreate() {
         super.onCreate()
@@ -40,6 +44,7 @@ class HiNextApplication : Application(), Configuration.Provider, Application.Act
         registerActivityLifecycleCallbacks(this)
         CrashLogExceptionHandler.install(this)
         // 并行预热冷启动设置镜像与自定义字体缓存，消除首帧磁盘 IO 等待
+        appPrewarmScope.launch { siteCookieStore.prewarm() }
         val snapshotStore = StartupSettingsSnapshotStore.forContext(this)
         appPrewarmScope.launch {
             val snapshot = runCatching { snapshotStore.prewarm() }.getOrNull()

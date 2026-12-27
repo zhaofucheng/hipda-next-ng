@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,9 +44,13 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.common.cachedImageSize
 import net.jejer.hipda.feature.common.currentHiImageLoader
-import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.feature.common.imageBytes
+import net.jejer.hipda.feature.common.previewThumbMemoryKey
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.rememberHiMotionCoroutineScope
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
@@ -89,9 +94,11 @@ private suspend fun executeBoundedImage(
     data: Any,
     maxWidthPx: Int,
     maxHeightPx: Int,
+    placeholderKey: MemoryCache.Key? = null,
 ): SuccessResult? {
     val req = ImageRequest.Builder(context)
         .data(data)
+        .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
         .size(Dimension.Pixels(maxWidthPx.coerceAtLeast(1)), Dimension.Pixels(maxHeightPx.coerceAtLeast(1)))
         .scale(Scale.FIT)
         .precision(Precision.INEXACT)
@@ -126,6 +133,9 @@ internal fun ImageViewerPage(
     onDismissDragUpdate: (Offset) -> Unit,
     onDismissDragEnd: (Offset, Offset) -> Unit,
     modifier: Modifier = Modifier,
+    placeholderMemoryCacheKey: MemoryCache.Key? = null,
+    onFileReady: (bytes: Long?, fullyDecoded: Boolean) -> Unit = { _, _ -> },
+    explicitDownload: Boolean = false,
 ) {
     val safeUrl = remember(rawUrl) { sanitizeViewerImageUrl(rawUrl) }
     val safeThumbUrl = remember(rawThumbnailUrl) { sanitizeViewerImageUrl(rawThumbnailUrl) }
@@ -136,19 +146,21 @@ internal fun ImageViewerPage(
     val motionScope = rememberHiMotionCoroutineScope()
 
     var retryToken by remember(safeUrl) { mutableIntStateOf(0) }
-    var thumbImage by remember(safeUrl, safeThumbUrl) {
-        val memCache = imageLoader.memoryCache
-        fun findCached(url: String?): CoilImage? {
-            if (url == null || memCache == null) return null
-            return memCache[MemoryCache.Key(url)]?.image
-                ?: memCache.keys.firstOrNull { it.key == url }?.let { memCache[it]?.image }
-        }
-        mutableStateOf(
-            findCached(safeThumbUrl)
-                ?: findCached(safeThumbUrl?.let { "preview_thumb:$it" })
-                ?: findCached(safeUrl),
-        )
+    val sourceKey = placeholderMemoryCacheKey?.takeIf { safeUrl != null }
+    val latestFileReady by rememberUpdatedState(onFileReady)
+    var placeholder by remember(safeUrl, safeThumbUrl, sourceKey, imageLoader) {
+        val cache = imageLoader.memoryCache
+        // execute() 没有 Target，需同步取一次占位图来绘制转场首帧。保留列表速览的固定缩略图键。
+        mutableStateOf(if (safeUrl == null || cache == null) null else {
+            val thumbKey = safeThumbUrl?.takeIf { it != safeUrl }?.let { MemoryCache.Key(it) }
+            val previewKey = thumbKey?.let { MemoryCache.Key(previewThumbMemoryKey(it.key)) }
+            val cachedImage = listOfNotNull(sourceKey, MemoryCache.Key(safeUrl), thumbKey, previewKey).firstNotNullOfOrNull { key ->
+                cache[key]?.let { key to it.image }
+            }
+            cachedImage?.let { (key, image) -> image to (key == thumbKey || key == previewKey) }
+        })
     }
+    val thumbImage = placeholder?.first
     var hdImage by remember(safeUrl) { mutableStateOf<CoilImage?>(null) }
     var originalImage by remember(safeUrl) { mutableStateOf<CoilImage?>(null) }
     var hdInstant by remember(safeUrl) { mutableStateOf(false) }
@@ -178,30 +190,35 @@ internal fun ImageViewerPage(
         onDragStart = onDismissDragStart; onDragUpdate = onDismissDragUpdate; onDragEnd = onDismissDragEnd
     }
 
-    LaunchedEffect(safeThumbUrl, safeUrl, imageLoader) {
-        if (safeUrl == null || safeThumbUrl == null || safeThumbUrl == safeUrl || thumbImage != null || hdImage != null || originalImage != null) return@LaunchedEffect
+    LaunchedEffect(safeThumbUrl, safeUrl, imageLoader, hdImage != null || originalImage != null) {
+        if (safeUrl == null || safeThumbUrl == null || safeThumbUrl == safeUrl || placeholder != null || hdImage != null || originalImage != null) return@LaunchedEffect
         val thumbBounds = computeOriginalDecodeBounds(viewportW, viewportH, widthMultiplier = 1, heightMultiplier = 1)
         val res = executeBoundedImage(context, imageLoader, safeThumbUrl, thumbBounds.width, thumbBounds.height) ?: return@LaunchedEffect
-        thumbImage = res.image
-        if (hdImage == null && res.image.width > 0 && res.image.height > 0) {
+        if (hdImage != null || originalImage != null) return@LaunchedEffect
+        placeholder = res.image to true
+        if (loadStatus == PageLoadStatus.Failed) loadStatus = PageLoadStatus.Ready
+        if (res.image.width > 0 && res.image.height > 0) {
             refs.onDecoded(IntSize(res.image.width, res.image.height), (res.image as? DrawableImage)?.drawable is Animatable)
         }
     }
 
-    LaunchedEffect(safeUrl, retryToken, imageLoader) {
+    LaunchedEffect(safeUrl, retryToken, imageLoader, pendingOriginal != null) {
+        if (pendingOriginal != null || hdImage != null) return@LaunchedEffect
         if (safeUrl == null) { loadStatus = PageLoadStatus.InvalidUrl; return@LaunchedEffect }
         loadStatus = PageLoadStatus.Loading
         val hdBounds = computeOriginalDecodeBounds(
             viewportW, viewportH, widthMultiplier = 1, heightMultiplier = 1, minHeightWidthMultiplier = 6,
         )
-        val res = executeBoundedImage(context, imageLoader, safeUrl, hdBounds.width, hdBounds.height)
+        val res = executeBoundedImage(context, imageLoader, safeUrl, hdBounds.width, hdBounds.height, sourceKey)
         if (res != null) {
             hdImage = res.image
             hdInstant = reducedMotion || (thumbImage == null && res.dataSource == DataSource.MEMORY_CACHE)
             loadStatus = PageLoadStatus.Ready
             refs.onDecoded(IntSize(res.image.width, res.image.height), (res.image as? DrawableImage)?.drawable is Animatable)
+            val bytes = imageLoader.cachedImageSize(safeUrl)
+            latestFileReady(bytes, !res.isSampled)
         } else {
-            loadStatus = if (thumbImage != null) PageLoadStatus.Ready else PageLoadStatus.Failed
+            loadStatus = if (placeholder != null) PageLoadStatus.Ready else PageLoadStatus.Failed
         }
     }
 
@@ -210,9 +227,12 @@ internal fun ImageViewerPage(
         val orig = pendingOriginal ?: return@LaunchedEffect
         if (safeUrl == null) { refs.onOriginalDecodeResult(false, null, false); return@LaunchedEffect }
         val maxBounds = computeOriginalDecodeBounds(viewportW, viewportH)
-        val res = executeBoundedImage(context, imageLoader, orig.file, maxBounds.width, maxBounds.height)
+        // 长图的预览可能比两屏更高。沿用已解码高度以免「查看原图」反而降低清晰度。
+        val height = max(maxBounds.height, hdImage?.height ?: 0).coerceAtMost(ImageViewerMotionSpec.MAX_ORIGINAL_DECODE_DIMENSION_PX)
+        val res = executeBoundedImage(context, imageLoader, orig.file, maxBounds.width, height)
         if (res != null) {
             originalImage = res.image
+            loadStatus = PageLoadStatus.Ready
             val isAnim = orig.mimeType.equals("image/gif", true) || (res.image as? DrawableImage)?.drawable is Animatable
             refs.onOriginalDecodeResult(true, IntSize(res.image.width, res.image.height), isAnim)
         } else {
@@ -256,13 +276,13 @@ internal fun ImageViewerPage(
     // 上层图像淡入完成后立即释放下层引用，避免缩略图/高清/原图三份 Bitmap 同时驻留内存。
     LaunchedEffect(hdImage, hdAlpha, hdInstant) {
         if (hdImage != null && (hdInstant || hdAlpha >= 0.999f)) {
-            thumbImage = null
+            placeholder = null
         }
     }
     LaunchedEffect(originalImage, originalAlpha, reducedMotion) {
         if (originalImage != null && (reducedMotion || originalAlpha >= 0.999f)) {
             hdImage = null
-            thumbImage = null
+            placeholder = null
         }
     }
 
@@ -382,11 +402,7 @@ internal fun ImageViewerPage(
             PageLoadStatus.InvalidUrl -> FailedViewerContent(false) {}
             PageLoadStatus.Failed -> FailedViewerContent(true) { retryToken++ }
             PageLoadStatus.Loading, PageLoadStatus.Ready -> {
-                if (loadStatus == PageLoadStatus.Loading && activeImage == null && !transitionFrame.active) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        HiLoadingSpinner(Modifier.size(36.dp), 3.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
-                    }
-                } else {
+                if (activeImage != null || transitionFrame.active) {
                     val useTransition = isCurrentPage && transitionFrame.active
                     val sx = if (useTransition) (transitionFrame.size.width / restRect.width.coerceAtLeast(1f)).coerceAtLeast(0.01f) else 1f
                     val sy = if (useTransition) (transitionFrame.size.height / restRect.height.coerceAtLeast(1f)).coerceAtLeast(0.01f) else 1f
@@ -432,7 +448,37 @@ internal fun ImageViewerPage(
                         originalImage?.let { ViewerImageLayer(it, context, imgMod, align, scale, if (reducedMotion) 1f else originalAlpha) }
                     }
                 }
+                if (!transitionFrame.active && hdImage == null && originalImage == null && isCurrentPage) {
+                    val thumb = placeholder?.second == true
+                    if (thumb || (activeImage == null && pendingOriginal == null && !explicitDownload)) {
+                        ViewerLoadingHint(
+                            url = safeUrl.takeIf { loadStatus == PageLoadStatus.Loading && pendingOriginal == null && !explicitDownload },
+                            thumbnail = thumb,
+                            modifier = if (thumb) Modifier.align(Alignment.BottomCenter).padding(bottom = 104.dp)
+                                .hiFullscreenOverlaySafePadding(includeTop = false, includeBottomNav = true)
+                            else Modifier.align(Alignment.Center),
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ViewerLoadingHint(url: String?, thumbnail: Boolean, modifier: Modifier) {
+    val bytes = imageBytes(url)
+    val fraction = bytes?.fraction
+    val progress = fraction?.let { "${(it * 100).toInt()}%" }
+    val text = if (thumbnail) listOfNotNull(stringResource(R.string.image_thumbnail), progress).joinToString(" · ") else progress
+    Surface(modifier, shape = HiShapeTokens.Full,
+        color = ImageViewerPalette.OriginalPillBackground) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (url != null && progress == null) {
+                HiLoadingSpinner(Modifier.size(if (thumbnail) 14.dp else 30.dp), 2.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
+            }
+            if (text != null) Text(text, style = MaterialTheme.typography.labelMedium, color = ImageViewerPalette.ForegroundPrimary)
         }
     }
 }

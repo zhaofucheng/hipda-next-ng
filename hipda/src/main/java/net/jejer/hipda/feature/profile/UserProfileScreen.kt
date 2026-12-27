@@ -1,13 +1,12 @@
 package net.jejer.hipda.feature.profile
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +38,8 @@ import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.forum.resolveThreadRowDividerStartIndent
 import net.jejer.hipda.feature.forum.resolveThreadRowZebraBackground
 import net.jejer.hipda.feature.mine.ListLoadMoreButton
+import net.jejer.hipda.feature.mine.MineTabPager
+import net.jejer.hipda.feature.mine.pullToRefreshTarget
 import net.jejer.hipda.feature.mine.MineThreadDivider
 import net.jejer.hipda.feature.mine.MineThreadRow
 import net.jejer.hipda.ui.designsystem.HI_HIGHLIGHTER_TAB_ROW_HEIGHT
@@ -46,13 +47,11 @@ import net.jejer.hipda.ui.designsystem.HiHighlighterTab
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
-import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
-import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
 import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.designsystem.topbar.HiSolidTopBar
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
 
-/** 用户资料页（纯色顶栏零毛玻璃；固定资料头 + `资料 | TA 的帖子` 双标签同级交叉淡入淡出）。 */
+/** 用户资料页（纯色顶栏零毛玻璃；固定资料头 + `资料 | TA 的帖子` 双标签滑动切换、独立刷新）。 */
 @Composable
 fun UserProfileScreen(
     viewModel: UserProfileViewModel,
@@ -68,7 +67,7 @@ fun UserProfileScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val addedFmt = stringResource(R.string.profile_blacklist_added)
     val removedFmt = stringResource(R.string.profile_blacklist_removed)
     val undoLabel = stringResource(R.string.settings_action_undo)
@@ -80,6 +79,14 @@ fun UserProfileScreen(
         activeSnackbarJob = scope.launch { snackbar.show(msg, PaneSnackbarTarget.DetailPane, action, onAction) }
     }
 
+    val latestOpenLogin by rememberUpdatedState(onOpenLogin)
+    LaunchedEffect(viewModel, resources, snackbar, loginPrompt, loginLabel) {
+        viewModel.refreshErrors.collect { error ->
+            if (error.isLoginRequired) showDetailSnackbar(loginPrompt, loginLabel, latestOpenLogin)
+            else showDetailSnackbar(resources.getString(error.messageRes, *error.formatArgs.toTypedArray()))
+        }
+    }
+
     UserProfileScreenContent(
         uiState, showBack, onBack, viewModel::selectTab, viewModel::loadProfile, viewModel::loadThreadsFirstPage, viewModel::loadNextThreadsPage,
         onOpenSms = { onOpenSmsConversation(SmsConversationArgs(uiState.uid, uiState.displayUsername.ifBlank { uiState.uid })) },
@@ -88,10 +95,10 @@ fun UserProfileScreen(
             viewModel.toggleBlacklist(
                 onSuccess = { token ->
                     showDetailSnackbar(String.format(if (token.wasAdded) addedFmt else removedFmt, token.username), undoLabel) {
-                        viewModel.undoBlacklistMutation(token) { showDetailSnackbar(context.getString(it.messageRes)) }
+                        viewModel.undoBlacklistMutation(token) { showDetailSnackbar(resources.getString(it.messageRes, *it.formatArgs.toTypedArray())) }
                     }
                 },
-                onError = { err -> if (err.action == UiErrorAction.Login) showDetailSnackbar(loginPrompt, loginLabel, onOpenLogin) else showDetailSnackbar(context.getString(err.messageRes)) },
+                onError = { err -> if (err.action == UiErrorAction.Login) showDetailSnackbar(loginPrompt, loginLabel, onOpenLogin) else showDetailSnackbar(resources.getString(err.messageRes, *err.formatArgs.toTypedArray())) },
             )
         },
         onOpenThread, onOpenLogin, contentPadding, onOpenExternalLink, modifier,
@@ -112,6 +119,7 @@ internal suspend fun evictProfileAvatarCache(imageLoader: ImageLoader, avatarUrl
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserProfileScreenContent(
     uiState: UserProfileUiState,
@@ -167,10 +175,24 @@ fun UserProfileScreenContent(
             HiHighlighterTab(stringResource(R.string.profile_tab_info), uiState.selectedTab == UserProfileTab.Info, { onSelectTab(UserProfileTab.Info) }, Modifier.weight(1f))
             HiHighlighterTab(stringResource(R.string.profile_tab_threads), uiState.selectedTab == UserProfileTab.Threads, { onSelectTab(UserProfileTab.Threads) }, Modifier.weight(1f))
         }
-        AnimatedContent(uiState.selectedTab, Modifier.weight(1f).widthIn(max = 680.dp).fillMaxWidth(), transitionSpec = { (hiFadeIn() togetherWith hiFadeOut()).using(null) }, label = "UserProfileTabContent") { tab ->
-            when (tab) {
-                UserProfileTab.Info -> ProfileInfoTab(uiState, infoListState, contentPadding, onRetryProfile, onOpenLogin, safeLinkOpener)
-                UserProfileTab.Threads -> ProfileThreadsTab(uiState, threadsListState, contentPadding, onRetryThreads, onLoadMoreThreads, onOpenThread, onOpenLogin)
+        MineTabPager(
+            tabs = UserProfileTab.entries,
+            selected = uiState.selectedTab,
+            onSelect = onSelectTab,
+            modifier = Modifier.weight(1f).widthIn(max = 680.dp),
+        ) { tab ->
+            val info = tab == UserProfileTab.Info
+            val refresh = if (info) onRetryProfile else onRetryThreads
+            PullToRefreshBox(
+                isRefreshing = if (info) uiState.isRefreshingProfile else uiState.isRefreshingThreads,
+                onRefresh = { refresh(AccessPriority.UserBlocking) },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (info) {
+                    ProfileInfoTab(uiState, infoListState, contentPadding, onRetryProfile, onOpenLogin, safeLinkOpener)
+                } else {
+                    ProfileThreadsTab(uiState, threadsListState, contentPadding, onRetryThreads, onLoadMoreThreads, onOpenThread, onOpenLogin)
+                }
             }
         }
     }
@@ -286,7 +308,7 @@ private fun ProfileFixedHeader(
 private fun ProfileInfoTab(uiState: UserProfileUiState, listState: LazyListState, contentPadding: PaddingValues, onRetry: (AccessPriority) -> Unit, onOpenLogin: () -> Unit, onLinkClick: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
     HiContentState(
-        state = uiState.profileLoadState, modifier = Modifier.fillMaxSize(),
+        state = uiState.profileLoadState, modifier = Modifier.fillMaxSize().pullToRefreshTarget(uiState.profileLoadState !is HiLoadState.Content),
         skeleton = { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { HiSkeletonBlock(120.dp, 18.dp); HiSkeletonBlock(240.dp, 16.dp); HiSkeletonBlock(200.dp, 16.dp) } },
         empty = { HiEmptyState(stringResource(R.string.profile_empty_info)) },
         error = { err -> HiErrorState(stringResource(uiState.profileError?.messageRes ?: R.string.common_error_load_failed), action = uiState.profileError?.toStateAction(onRetry, onOpenLogin), details = err.details) },
@@ -315,17 +337,19 @@ private fun ProfileInfoTab(uiState: UserProfileUiState, listState: LazyListState
 @Composable
 private fun ProfileThreadsTab(uiState: UserProfileUiState, listState: LazyListState, contentPadding: PaddingValues, onRetry: (AccessPriority) -> Unit, onLoadMore: () -> Unit, onOpenThread: (ThreadNavArgs) -> Unit, onOpenLogin: () -> Unit) {
     HiContentState(
-        state = uiState.threadsLoadState, modifier = Modifier.fillMaxSize(),
+        state = uiState.threadsLoadState, modifier = Modifier.fillMaxSize().pullToRefreshTarget(uiState.threadsLoadState !is HiLoadState.Content),
         skeleton = { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) { repeat(4) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { HiSkeletonBlock(260.dp, 18.dp); HiSkeletonBlock(140.dp, 14.dp) } } } },
         empty = { HiEmptyState(stringResource(R.string.profile_empty_threads)) },
         error = { err -> HiErrorState(stringResource(uiState.threadsError?.messageRes ?: R.string.common_error_load_failed), action = uiState.threadsError?.toStateAction(onRetry, onOpenLogin), details = err.details) },
     ) { items ->
         val latestOnLoadMore by rememberUpdatedState(onLoadMore)
-        val shouldLoadMore by remember(listState, uiState.hasNextThreadsPage, uiState.isLoadingNextThreadsPage, uiState.nextThreadsPageFailed, uiState.autoLoadMoreThreadsPaused) {
+        val canLoadMore = uiState.selectedTab == UserProfileTab.Threads && uiState.hasNextThreadsPage &&
+            !uiState.isRefreshingThreads && !uiState.isLoadingNextThreadsPage && !uiState.nextThreadsPageFailed && !uiState.autoLoadMoreThreadsPaused
+        val shouldLoadMore by remember(listState, canLoadMore, items.size) {
             derivedStateOf {
                 val total = listState.layoutInfo.totalItemsCount
                 val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                uiState.hasNextThreadsPage && !uiState.isLoadingNextThreadsPage && !uiState.nextThreadsPageFailed && !uiState.autoLoadMoreThreadsPaused && total > 0 && last >= total - 3
+                canLoadMore && total > 0 && last >= total - 3
             }
         }
         LaunchedEffect(shouldLoadMore) { if (shouldLoadMore) latestOnLoadMore() }

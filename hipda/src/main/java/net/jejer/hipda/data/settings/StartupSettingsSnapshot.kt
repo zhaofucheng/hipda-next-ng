@@ -62,7 +62,8 @@ private data class PersistedStartupSnapshot(
     val silentBeginMinutes: Int = AppSettings.DEFAULT_SILENT_BEGIN_MINUTES,
     val silentEndMinutes: Int = AppSettings.DEFAULT_SILENT_END_MINUTES,
     val forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
-    val autoDirectConnectEnabled: Boolean = true,
+    val autoDirectConnectEnabled: Boolean? = null, // v1.6.1 and older
+    val directConnectMode: String = "",
     val postImageQuality: String = PostImageQuality.HIGH_PROGRESSIVE.name,
     val threadPrefetchEnabled: Boolean = true,
     val openLinksInApp: Boolean = true,
@@ -74,6 +75,7 @@ private data class PersistedStartupSnapshot(
     val paneMiddleWidthLandscapeDp: Int? = null,
     val sidebarCollapsedPortrait: Boolean = false,
     val sidebarCollapsedLandscape: Boolean = false,
+    val sidebarQuickTogglesExpanded: Boolean = true,
 )
 
 /**
@@ -104,7 +106,7 @@ class StartupSettingsSnapshotStore(context: Context) {
                 null
             }
             val resolved = (decoded ?: AppSettings()).also {
-                DirectConnectConfig.enabled = it.autoDirectConnectEnabled
+                DirectConnectConfig.mode = it.directConnectMode
             }
             cached = resolved
             return resolved
@@ -226,7 +228,7 @@ class WarmSettingsRepository(
     override suspend fun setSilentEndMinutes(minutes: Int) = mutate { setSilentEndMinutes(minutes) }
 
     override suspend fun setForumServer(server: String) = mutate { setForumServer(server) }
-    override suspend fun setAutoDirectConnectEnabled(enabled: Boolean) = mutate { setAutoDirectConnectEnabled(enabled) }
+    override suspend fun setDirectConnectMode(mode: DirectConnectMode) = mutate { setDirectConnectMode(mode) }
     override suspend fun setPostImageQuality(quality: PostImageQuality) = mutate { setPostImageQuality(quality) }
     override suspend fun setThreadPrefetchEnabled(enabled: Boolean) = mutate { setThreadPrefetchEnabled(enabled) }
     override suspend fun setOpenLinksInApp(enabled: Boolean) = mutate { setOpenLinksInApp(enabled) }
@@ -239,6 +241,7 @@ class WarmSettingsRepository(
     override suspend fun setPaneMiddleWidthLandscapeDp(widthDp: Int?) = mutate { setPaneMiddleWidthLandscapeDp(widthDp) }
     override suspend fun setSidebarCollapsedPortrait(collapsed: Boolean) = mutate { setSidebarCollapsedPortrait(collapsed) }
     override suspend fun setSidebarCollapsedLandscape(collapsed: Boolean) = mutate { setSidebarCollapsedLandscape(collapsed) }
+    override suspend fun setSidebarQuickTogglesExpanded(expanded: Boolean) = mutate { setSidebarQuickTogglesExpanded(expanded) }
 }
 
 private fun <T : Enum<T>> enumOrDefault(raw: String, entries: List<T>, default: T): T =
@@ -299,7 +302,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         silentBeginMinutes = silentBeginMinutes.coerceIn(0, 1439),
         silentEndMinutes = silentEndMinutes.coerceIn(0, 1439),
         forumServer = forumServer.ifBlank { AppSettings.DEFAULT_FORUM_SERVER },
-        autoDirectConnectEnabled = autoDirectConnectEnabled,
+        directConnectMode = enumOrDefault(directConnectMode, DirectConnectMode.entries, DirectConnectMode.fromLegacy(autoDirectConnectEnabled)),
         postImageQuality = enumOrDefault(postImageQuality, PostImageQuality.entries, PostImageQuality.HIGH_PROGRESSIVE),
         threadPrefetchEnabled = threadPrefetchEnabled,
         openLinksInApp = openLinksInApp,
@@ -311,6 +314,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         paneMiddleWidthLandscapeDp = paneMiddleWidthLandscapeDp,
         sidebarCollapsedPortrait = sidebarCollapsedPortrait,
         sidebarCollapsedLandscape = sidebarCollapsedLandscape,
+        sidebarQuickTogglesExpanded = sidebarQuickTogglesExpanded,
     )
 }
 
@@ -360,7 +364,8 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     silentBeginMinutes = silentBeginMinutes,
     silentEndMinutes = silentEndMinutes,
     forumServer = forumServer,
-    autoDirectConnectEnabled = autoDirectConnectEnabled,
+    autoDirectConnectEnabled = directConnectMode != DirectConnectMode.SYSTEM,
+    directConnectMode = directConnectMode.name,
     postImageQuality = postImageQuality.name,
     threadPrefetchEnabled = threadPrefetchEnabled,
     openLinksInApp = openLinksInApp,
@@ -372,4 +377,5 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     paneMiddleWidthLandscapeDp = paneMiddleWidthLandscapeDp,
     sidebarCollapsedPortrait = sidebarCollapsedPortrait,
     sidebarCollapsedLandscape = sidebarCollapsedLandscape,
+    sidebarQuickTogglesExpanded = sidebarQuickTogglesExpanded,
 )

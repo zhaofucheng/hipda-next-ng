@@ -39,8 +39,7 @@ class TransportInterceptor internal constructor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         if (chain.call().isCanceled()) throw IOException("Canceled")
-        // 开启「自动直连（IPv4 优先 + DoH）」时，直走 OkHttp 引擎以确保 SmartDohDns 生效并规避国内 Cronet QUIC 丢包；
-        // 关闭开关时 100% 保留原有 Cronet 代理传输行为。
+        // 智能和仅 IPv4 通过 OkHttp 应用 DNS 策略。跟随系统时优先沿用设备可用的 Cronet。
         if (isDirectConnectEnabled()) {
             return chain.proceed(chain.request())
         }

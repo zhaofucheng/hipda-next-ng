@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -113,7 +114,7 @@ class QuoteAndHighlightTest {
         // 点击第 1 页第 2 楼的引用块，指向第 2 页第 18 项（前置存在大量删楼缺号，实际楼层号为 52 而非 18）
         composeRule.mainClock.autoAdvance = false
         try {
-            composeRule.onNodeWithText("目标作者 发表于 2026-11-26 09:00").performClick()
+            composeRule.onNodeWithText("跳楼").performClick()
             // 同步驱动 Main Looper（viewModelScope combine）与 Compose 帧时钟，让 loadByPostId 与单一滚动权威落位并进入高亮
             repeat(8) {
                 ShadowLooper.idleMainLooper()
@@ -163,6 +164,51 @@ class QuoteAndHighlightTest {
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun replyPreview_usesLoadedFloorAndOnlyJumpsOnExplicitAction() {
+        val repo = JumpTestRepository(targetPid = "pid_p2_gap_18")
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        lateinit var listState: LazyListState
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                listState = rememberLazyListState()
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "88001"), chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = listState, viewModel = vm,
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("预览被回复楼层").performClick()
+        composeRule.onNodeWithText("本页缺号目标第 39 楼正文内容").assertIsDisplayed()
+        assertEquals(0, listState.firstVisibleItemIndex)
+        assertFalse(vm.uiState.value.canPopPositionStack)
+        assertTrue(repo.loadByPidCalls.isEmpty())
+        composeRule.onNodeWithText("跳到该楼").performClick()
+        composeRule.waitForIdle()
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:pid_p1_gap_17" })
+        assertTrue(repo.loadByPidCalls.isEmpty())
+        composeRule.onNodeWithText("跳到该楼").assertDoesNotExist()
+    }
+
+    @Test
+    fun quoteActions_toggleAndBodyDoNotJumpAndHeaderDoesNotToggle() {
+        var jumps = 0
+        val text = (1..7).joinToString("\n") { "第 $it 行" }
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                QuoteBlock(ContentBlock.Quote("作者", text, text, "123", "456"), onJumpToFloor = { _, _ -> jumps++ })
+            }
+        }
+        composeRule.onNodeWithText("展开").performClick()
+        composeRule.onNodeWithText(text).performTouchInput { click() }
+        assertEquals(0, jumps)
+        composeRule.onNodeWithText("跳楼").performClick()
+        assertEquals(1, jumps)
+        composeRule.onNodeWithText("收起").performClick()
+        composeRule.onNodeWithText("展开").assertIsDisplayed()
+        assertEquals(1, jumps)
     }
 
     @Test
@@ -237,7 +283,7 @@ class QuoteAndHighlightTest {
 
         mainClock.autoAdvance = false
         try {
-            onNodeWithText("目标作者 发表于 2026-11-26 09:00").performClick()
+            onNodeWithText("跳楼").performClick()
             repeat(6) {
                 ShadowLooper.idleMainLooper()
                 Snapshot.sendApplyNotifications()
@@ -291,7 +337,7 @@ class QuoteAndHighlightTest {
 
         composeRule.mainClock.autoAdvance = false
         try {
-            composeRule.onNodeWithText("目标作者 发表于 2026-11-26 09:00").performClick()
+            composeRule.onNodeWithText("跳楼").performClick()
             repeat(6) {
                 ShadowLooper.idleMainLooper()
                 Snapshot.sendApplyNotifications()

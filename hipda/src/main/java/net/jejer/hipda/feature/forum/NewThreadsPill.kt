@@ -12,7 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -61,13 +61,15 @@ fun NewThreadsPill(
         val cs = MaterialTheme.colorScheme
         val themeState = HiTheme.state
         val darkTheme = themeState.darkTheme
+        val inkBorder = if (themeState.eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
         if (showNewCount) {
             val interaction = remember { MutableInteractionSource() }
             Surface(
                 onClick = onClick,
                 shape = HiShapeTokens.Full,
-                color = cs.primary,
-                contentColor = cs.onPrimary,
+                color = if (themeState.eInkMode) HiEInkTokens.PaperWhite else cs.primary,
+                contentColor = if (themeState.eInkMode) HiEInkTokens.InkBlack else cs.onPrimary,
+                border = inkBorder,
                 interactionSource = interaction,
                 modifier = Modifier.hiPressScale(interaction),
             ) {
@@ -77,14 +79,18 @@ fun NewThreadsPill(
                 }
             }
         } else if (!statusMessage.isNullOrBlank()) {
-            val pillBg = if (darkTheme) cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.92f else 0.86f) else Color.White.copy(alpha = 0.90f)
-            val pillBorder = BorderStroke(0.75.dp, hiFloatingBorderColor(cs, themeState))
+            val pillBg = when {
+                themeState.eInkMode -> HiEInkTokens.PaperWhite
+                darkTheme -> cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.92f else 0.86f)
+                else -> cs.surfaceContainerLowest.copy(alpha = 0.90f)
+            }
+            val pillBorder = inkBorder ?: BorderStroke(0.75.dp, hiFloatingBorderColor(cs, themeState))
             Surface(
                 shape = HiShapeTokens.Full,
                 color = pillBg,
                 contentColor = cs.onSurfaceVariant,
                 border = pillBorder,
-                shadowElevation = 2.dp,
+                shadowElevation = if (themeState.eInkMode) 0.dp else 2.dp,
             ) {
                 Text(
                     text = statusMessage,

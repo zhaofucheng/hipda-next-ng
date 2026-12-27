@@ -64,10 +64,7 @@ import net.jejer.hipda.data.search.ResolvedForumLink
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.search.SearchResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.threadlist.ThreadListBackfillStopReason
 import net.jejer.hipda.data.threadlist.ThreadListBatchResult
 import net.jejer.hipda.data.threadlist.ThreadListError
@@ -140,10 +137,8 @@ class ForumListBehaviorTest {
             sixModes.forEach { (mode, scheme, darkTheme) ->
                 checkedSchemes += 1
                 val unreadColor = resolveThreadTitleColor(scheme, isVisited = false, darkTheme = darkTheme)
-                val readColor = resolveThreadTitleColor(scheme, isVisited = true, darkTheme = darkTheme)
                 val foregroundRoles = listOf(
                     "unreadTitle(onSurface)" to unreadColor,
-                    "readTitle" to readColor,
                     "stickyPinIcon(onSurfaceVariant)" to scheme.onSurfaceVariant,
                     "metaAndSnippet(onSurfaceVariant)" to scheme.onSurfaceVariant,
                     "replyBubbleAndDeleteIcon(onSurfaceVariant)" to scheme.onSurfaceVariant,
@@ -155,6 +150,8 @@ class ForumListBehaviorTest {
                     "selected" to resolveThreadRowBackground(scheme, selected = true),
                 ).forEach { (bgName, rawBg) ->
                     val bg = if (rawBg.alpha < 1f) rawBg.compositeOver(scheme.background) else rawBg
+                    val readColor = resolveThreadTitleColor(scheme, isVisited = true, darkTheme = darkTheme, rowBackground = bg)
+                    assertWcagContrastAtLeast(4.5f, bg, readColor, "${preset.id}/$mode/$bgName readTitle")
                     foregroundRoles.forEach { (fgName, fgColor) ->
                         assertWcagContrastAtLeast(4.5f, bg, fgColor, "${preset.id}/$mode/$bgName $fgName")
                     }
@@ -166,6 +163,7 @@ class ForumListBehaviorTest {
                     "surfaceContainer" to scheme.surfaceContainer,
                 ).forEach { (bgName, backdrop) ->
                     val unreadRatio = wcagContrastRatio(backdrop, unreadColor.compositeOver(backdrop))
+                    val readColor = resolveThreadTitleColor(scheme, isVisited = true, darkTheme = darkTheme, rowBackground = backdrop)
                     val readRatio = wcagContrastRatio(backdrop, readColor.compositeOver(backdrop))
                     assertTrue("${preset.id}/$mode/$bgName 已读对比度($readRatio)应低于未读($unreadRatio)", readRatio < unreadRatio)
                     if (darkTheme) {
@@ -263,7 +261,7 @@ class ForumListBehaviorTest {
         composeRule.waitForIdle()
 
         val compactTitleBounds = composeRule.onNodeWithText(sample.summary.title, substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val compactMetaTime = composeRule.onNodeWithText("5分钟前", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val compactMetaTime = composeRule.onNodeWithText("2026-11-26", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val compactPanePx = with(composeRule.density) { 274.dp.toPx() }
         val compactTitleLeftDp = with(composeRule.density) { compactTitleBounds.left.toDp() }
         assertEquals("274dp 窄中栏下标题起点应为 16dp，实际 left=$compactTitleLeftDp", 16f, compactTitleLeftDp.value, 0.5f)
@@ -362,7 +360,7 @@ class ForumListBehaviorTest {
         assertFalse("已取消列表「新」标签，短标题末尾不得附加「新」：$shortTitleText", shortTitleText.endsWith("新"))
         composeRule.onNodeWithText("新", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("long_author_1 · 投票 · 手机", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("09:05", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed()
 
         // 2. 超长 2 行截断标题 + isNew=true：不渲染「新」标签；作者名不因 Spacer 被腰斩
         currentItem = longOverflowNewItem
@@ -497,7 +495,7 @@ class ForumListBehaviorTest {
         composeRule.onNodeWithText("linus_hi · 投票 · 讨论", useUnmergedTree = true).assertIsDisplayed()
         assertEquals("回复数与时间之间不得存在「·」文本节点", 0, composeRule.onAllNodesWithText("·", useUnmergedTree = true).fetchSemanticsNodes().size)
         val countBounds = composeRule.onNodeWithText("42/1280", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val timeBounds = composeRule.onNodeWithText("09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val timeBounds = composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val countToTimeGapDp = with(density) { (timeBounds.left - countBounds.right).toDp().value }
         assertEquals("回复数与时间之间间距必须为 8dp", 8f, countToTimeGapDp, 1.0f)
 
@@ -518,7 +516,7 @@ class ForumListBehaviorTest {
         currentItem = todayNewItem
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("·", useUnmergedTree = true).fetchSemanticsNodes().size)
-        val todayTimeBounds = composeRule.onNodeWithText("09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val todayTimeBounds = composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val bmpToday = composeRule.onRoot().captureToImage().asAndroidBitmap()
         val todayBg = bmpToday.getPixel(2, 2)
         val emptyLeftCheckRight = (todayTimeBounds.left - iconGapPx).roundToInt()
@@ -535,7 +533,7 @@ class ForumListBehaviorTest {
         assertEquals(0, composeRule.onAllNodesWithText("·", useUnmergedTree = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithText("42/1280", useUnmergedTree = true).assertDoesNotExist()
         val narrowCountBounds = composeRule.onNodeWithText("42", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val narrowTimeBounds = composeRule.onNodeWithText("09:05", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val narrowTimeBounds = composeRule.onNodeWithText("2026-11-28", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(8f, with(density) { (narrowTimeBounds.left - narrowCountBounds.right).toDp().value }, 1.0f)
         assertTrue("窄栏下时间不得溢出 274dp 右边界", narrowTimeBounds.right <= with(density) { 274.dp.toPx() } + 1f)
         val bmpNarrow = composeRule.onRoot().captureToImage().asAndroidBitmap()

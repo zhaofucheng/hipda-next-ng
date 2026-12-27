@@ -34,6 +34,9 @@ class AppCookieInterceptor(
         val request = chain.request()
         val cookies = siteCookieStore.loadForRequest(request.url)
         val requestWithCookies = request.newBuilder().apply {
+            if (cookies.isNotEmpty() || request.header("Authorization") != null || request.url.query != null) {
+                header("Cache-Control", "no-cache, no-store")
+            }
             if (cookies.isNotEmpty()) {
                 header("Cookie", formatCookieHeader(cookies))
             } else {

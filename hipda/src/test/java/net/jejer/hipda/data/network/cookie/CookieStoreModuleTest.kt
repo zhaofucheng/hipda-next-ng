@@ -2,6 +2,9 @@ package net.jejer.hipda.data.network.cookie
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import androidx.test.core.app.ApplicationProvider
 import com.google.crypto.tink.Aead
 import com.google.crypto.tink.KeysetHandle
@@ -46,7 +49,7 @@ class CookieStoreModuleTest {
 
         assertEquals(expectedFile, CookieStoreModule.cookieStoreFile(context, aeadProvider))
 
-        val store = CookieStoreModule.provideSiteCookieStore(context, aeadProvider) as DataStoreSiteCookieStore
+        val store = CookieStoreModule.provideSiteCookieStore(context, aeadProvider, CoroutineScope(SupervisorJob() + Dispatchers.IO)) as DataStoreSiteCookieStore
         val url = "https://www.4d4y.com/forum/".toHttpUrl()
         val secretValue = "robo_secret_cdb_auth_token"
 
@@ -66,7 +69,7 @@ class CookieStoreModuleTest {
         file.parentFile?.mkdirs()
         file.writeBytes(byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55))
 
-        val store = CookieStoreModule.provideSiteCookieStore(context, aeadProvider) as DataStoreSiteCookieStore
+        val store = CookieStoreModule.provideSiteCookieStore(context, aeadProvider, CoroutineScope(SupervisorJob() + Dispatchers.IO)) as DataStoreSiteCookieStore
         val url = "https://www.4d4y.com/forum/".toHttpUrl()
 
         assertTrue(store.loadForRequest(url).isEmpty())
@@ -82,6 +85,7 @@ class CookieStoreModuleTest {
             "provideSiteCookieStore",
             Context::class.java,
             AeadProvider::class.java,
+            CoroutineScope::class.java,
         )
 
         assertTrue(

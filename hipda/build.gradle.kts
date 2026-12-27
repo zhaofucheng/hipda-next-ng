@@ -194,7 +194,8 @@ dependencies {
     // Network & Parsing
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging.interceptor)
+    implementation(libs.okhttp.brotli)
+    implementation(libs.okhttp.dnsoverhttps)
     implementation(libs.cronet.okhttp)
     implementation(libs.play.services.cronet)
     implementation(libs.androidx.browser)

@@ -39,7 +39,7 @@ import org.robolectric.annotation.Config
  * 大小写/空白/Unicode 空白/ISO 控制字符绕过及空 host：
  * - URL 策略单元测试；
  * - 看图 UI（含缩略图、主图、原图下载、保存、分享）发起 0 次 Coil 请求、0 次下载请求、0 次保存分享；
- * - `OkHttpOriginalImageDownloader` 与 `AndroidImageViewerMediaActions` 直接调用层同样 0 请求拒绝。
+ * - `CoilOriginalImageDownloader` 与 `AndroidImageViewerMediaActions` 直接调用层同样 0 请求拒绝。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
@@ -144,10 +144,10 @@ class ImageViewerSchemeSecurityTest {
             throw AssertionError("严禁对非法 URL 创建 HTTP Call")
         }
         val context: Context = ApplicationProvider.getApplicationContext()
-        val downloader = OkHttpOriginalImageDownloader(
-            callFactory = countingFactory,
-            cacheDir = context.cacheDir,
-        )
+        val loader = coil3.ImageLoader.Builder(context).components {
+            add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { countingFactory }))
+        }.build()
+        val downloader = CoilOriginalImageDownloader(context, loader)
         val mediaActions = AndroidImageViewerMediaActions(
             context = context,
             originalDownloader = downloader,
@@ -159,6 +159,7 @@ class ImageViewerSchemeSecurityTest {
             assertFalse("非法 URL 保存必须返回 false: $bad", mediaActions.saveImage(bad))
             assertFalse("非法 URL 分享必须返回 false: $bad", mediaActions.shareImage(bad))
         }
+        loader.shutdown()
         assertEquals("全套危险 scheme 必须发起 0 次 HTTP Call", 0, httpCalls)
     }
 

@@ -170,7 +170,7 @@ class FavoriteCacheStoreTest {
         storeFile.writeBytes(byteArrayOf(0x00, 0xFF.toByte(), 0x22, 0x33, 0x7F, 0x55))
 
         // Directly invoke production SearchAndFavoriteModule provider
-        val productionDataStore = SearchAndFavoriteModule.provideFavoriteCacheDataStore(context)
+        val productionDataStore = SearchAndFavoriteModule.provideFavoriteCacheDataStore(context, scope)
         assertEquals(emptyPreferences(), productionDataStore.data.first())
 
         val store = FavoriteCacheStore(productionDataStore)

@@ -17,8 +17,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -42,6 +40,7 @@ import net.jejer.hipda.data.auth.computeLegacyPasswordMd5
 import net.jejer.hipda.data.message.DefaultNotifyRepository
 import net.jejer.hipda.data.message.DefaultSmsRepository
 import net.jejer.hipda.data.message.NotifyReadStateStore
+import net.jejer.hipda.data.message.testSmsPreviewStore
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.HttpClientModule
 import net.jejer.hipda.data.network.InMemorySiteCookieStore
@@ -51,10 +50,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.common.SmsConversationArgs
 import net.jejer.hipda.feature.common.UiErrorAction
 import net.jejer.hipda.parser.SampleTestLoader
@@ -66,7 +61,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -160,7 +154,10 @@ class MessagesViewModelMockWebServerTest {
             produceFile = { storeFile },
         )
         val notifyRepo = DefaultNotifyRepository(forumClient, settingsRepo, authRepo, NotifyReadStateStore(dataStore), { virtualClockMs.get() }, repoScope)
-        val smsRepo = DefaultSmsRepository(forumClient, settingsRepo, authRepo, notifyRepo, { virtualClockMs.get() }, repoScope)
+        val smsRepo = DefaultSmsRepository(
+            forumClient, settingsRepo, authRepo, notifyRepo, { virtualClockMs.get() }, repoScope,
+            testSmsPreviewStore(tempFolder.newFolder(), repoScope),
+        )
         return MockStack(authRepo, notifyRepo, smsRepo, primaryGateway)
     }
 
@@ -179,13 +176,14 @@ class MessagesViewModelMockWebServerTest {
 
         // 2. 失败发送（HTTP 500）-> 气泡立即乐观入列，失败后转 Failed 且不触发冷却
         server.enqueue(gbkHtmlResponse(smsPrefetchHtml("fh_fail")))
-        server.enqueue(MockResponse.Builder().code(500).body("Server Error").build())
+        // Hold the POST response until the optimistic state is observed, even on a fast loopback.
         vm.onInputChange("第一条待重发消息")
         vm.sendMessage()
         assertEquals("", vm.uiState.value.inputText)
         assertEquals(10, vm.uiState.value.messages.size)
         assertEquals(SmsBubbleDeliveryStatus.Sending, vm.uiState.value.messages.last().deliveryStatus)
 
+        server.enqueue(MockResponse.Builder().code(500).body("Server Error").build())
         waitUntil { vm.uiState.value.messages.last().deliveryStatus == SmsBubbleDeliveryStatus.Failed }
         assertEquals(0, vm.uiState.value.cooldownSeconds)
         val failedId = vm.uiState.value.messages.last().id
@@ -200,9 +198,9 @@ class MessagesViewModelMockWebServerTest {
 
         // 4. 点击重发 -> MockWebServer 返回成功 XML -> 转 Delivered 并启动 15 秒冷却
         server.enqueue(gbkHtmlResponse(smsPrefetchHtml("fh_ok")))
-        server.enqueue(gbkXmlResponse("""<?xml version="1.0" encoding="gbk"?><root><![CDATA[<li class="s_clear self"><div class="summary">第一条待重发消息</div></li>]]></root>"""))
         vm.resendMessage(failedId)
         assertEquals(SmsBubbleDeliveryStatus.Sending, vm.uiState.value.messages.last().deliveryStatus)
+        server.enqueue(gbkXmlResponse("""<?xml version="1.0" encoding="gbk"?><root><![CDATA[<li class="s_clear self"><div class="summary">第一条待重发消息</div></li>]]></root>"""))
         waitUntil { vm.uiState.value.messages.last().deliveryStatus == SmsBubbleDeliveryStatus.Delivered }
         assertEquals(15, vm.uiState.value.cooldownSeconds)
 
@@ -427,7 +425,7 @@ class MessagesViewModelMockWebServerTest {
         <html><head><meta http-equiv="Content-Type" content="text/html; charset=gbk"></head><body>
           <div id="umenu"><cite><a href="space.php?uid=10000" class="noborder">HiUser</a></cite></div>
           <ul class="feed">
-            <li><div class="f_thread"><a href="space.php?uid=20001">Alice</a> 回复了您的帖子 <a href="redirect.php?goto=findpost&amp;ptid=1001&amp;pid=9001">第一篇帖子</a> <em>10 分钟前</em></div></li>
+            <li><div class="f_thread"><a href="space.php?uid=20001">Alice</a> 回复了您的帖子 <a href="redirect.php?goto=findpost&amp;ptid=1001&amp;pid=9001">第一篇帖子</a> <em>10 分钟前</em> <img src="images/default/notice_newpm.gif" /></div></li>
             <li><div class="f_quote"><a href="space.php?uid=20002">Bob</a> 引用了您在 <a href="viewthread.php?tid=1002">第二篇帖子</a> 的发言 <a href="redirect.php?goto=findpost&amp;ptid=1002&amp;pid=9002">查看</a> <em>5 分钟前</em> <img src="images/default/notice_newpm.gif" /><dl class="summary"><dd>原帖内容</dd><dd>引用回复内容</dd></dl></div></li>
             <li><div class="f_manage">系统通知：您的帖子已被加精 <a href="viewthread.php?tid=1003">第三篇帖子</a> <img src="images/default/notice_newpm.gif" /></div></li>
           </ul>

@@ -45,6 +45,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -53,17 +54,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.ui.designsystem.CustomFontImportResult
 import net.jejer.hipda.ui.designsystem.FontCategory
 import net.jejer.hipda.ui.designsystem.FontDownloadState
@@ -87,6 +94,9 @@ fun OnlineFontLibrarySheet(
     onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val accent = remember(cs.primary, cs.surfaceContainerHigh) {
+        TextColorContrastAdjuster.adjustForBackground(cs.primary, cs.surfaceContainerHigh)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalPaneSnackbarController.current
@@ -107,15 +117,24 @@ fun OnlineFontLibrarySheet(
     val importInvalidMsg = stringResource(R.string.settings_font_import_invalid)
     val importFailedMsg = stringResource(R.string.settings_font_import_failed)
     val deletedFmt = stringResource(R.string.settings_font_deleted)
+    val deleteFailed = stringResource(R.string.online_font_delete_failed)
 
-    val installedIds by produceState<Set<String>>(initialValue = emptySet(), context, fontVersion) {
+    val bundledSamples by produceState(initialValue = emptySet<String>(), context) {
+        value = withContext(Dispatchers.IO) { context.assets.list("font_samples").orEmpty().toSet() }
+    }
+    val installedFonts by produceState<Map<String, Long>>(initialValue = emptyMap(), context, fontVersion) {
         value = withContext(Dispatchers.IO) {
-            HiLocalFontStore.listCustomFonts(context).mapTo(HashSet()) { it.id }
+            HiLocalFontStore.listCustomFonts(context).associate { it.id to it.lastModifiedMs }
         }
     }
 
     LaunchedEffect(fontManager, context) {
         fontManager.loadFullCatalog(context, forceRefresh = false)
+    }
+
+    fun selectFont(id: String) {
+        fontManager.clearPendingSelection()
+        onSelectFont(id)
     }
 
     val fontPickerLauncher = if (LocalActivityResultRegistryOwner.current != null) {
@@ -127,7 +146,7 @@ fun OnlineFontLibrarySheet(
                 isImporting = false
                 when (result) {
                     is CustomFontImportResult.Success -> {
-                        onSelectFont(result.entry.id)
+                        selectFont(result.entry.id)
                         snackbar.show(String.format(importSuccessFmt, result.entry.displayName), PaneSnackbarTarget.ContentArea)
                     }
                     CustomFontImportResult.InvalidFormat ->
@@ -141,16 +160,13 @@ fun OnlineFontLibrarySheet(
         null
     }
 
-    val filtered = remember(catalog, query, activeCategory, selectedFontId, installedIds) {
+    val filtered = remember(catalog, query, activeCategory) {
         val kw = query.trim().lowercase()
         catalog.filter { item ->
             val catOk = activeCategory == FontCategory.ALL || item.category == activeCategory
             val kwOk = kw.isEmpty() || item.displayName.lowercase().contains(kw) || item.familyTag.lowercase().contains(kw)
             catOk && kwOk
-        }.sortedWith(
-            compareByDescending<OnlineFontItem> { it.fontId == selectedFontId }
-                .thenByDescending { it.fontId in installedIds },
-        )
+        }
     }
 
     ModalBottomSheet(
@@ -187,7 +203,7 @@ fun OnlineFontLibrarySheet(
                         },
                         enabled = !isImporting && fontPickerLauncher != null,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(36.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                     ) {
                         if (isImporting) {
                             HiLoadingSpinner(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -220,7 +236,7 @@ fun OnlineFontLibrarySheet(
                     trailingIcon = if (query.isNotEmpty()) {
                         {
                             IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.search_action_clear_input), modifier = Modifier.size(16.dp))
                             }
                         }
                     } else null,
@@ -234,8 +250,8 @@ fun OnlineFontLibrarySheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     FontCategory.entries.forEach { category ->
                         FilterChip(
@@ -244,7 +260,7 @@ fun OnlineFontLibrarySheet(
                                 haptics.tap()
                                 activeCategory = category
                             },
-                            label = { Text(category.label, maxLines = 1) },
+                            label = { Text(category.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                         )
                     }
                 }
@@ -268,7 +284,7 @@ fun OnlineFontLibrarySheet(
                             },
                             enabled = !isLoading,
                         ) {
-                            Text(stringResource(R.string.typography_retry_catalog))
+                            Text(stringResource(R.string.typography_retry_catalog), color = accent)
                         }
                     }
                 }
@@ -280,36 +296,41 @@ fun OnlineFontLibrarySheet(
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     items(filtered, key = { it.fontId }) { item ->
+                        val installedAt = installedFonts[item.fontId]
+                        val family = fontPreviewFamily(item, installedAt)
+                        val invalid = installedAt != null && family == FontFamily.Default
+                        val installed = installedAt != null && !invalid
+                        val state = downloadStates[item.fontId] ?: if (invalid) {
+                            FontDownloadState.Failed(stringResource(R.string.online_font_unreadable))
+                        } else null
                         OnlineFontLibraryRow(
                             item = item,
-                            installed = item.fontId in installedIds,
-                            isActive = selectedFontId == item.fontId,
-                            downloadState = downloadStates[item.fontId],
+                            installed = installed,
+                            previewFamily = family,
+                            hasSample = installedAt == null && "${item.fontId}.png" in bundledSamples,
+                            accent = accent,
+                            isActive = selectedFontId == item.fontId && installed,
+                            downloadState = state,
                             onClick = {
                                 haptics.tap()
-                                val dl = downloadStates[item.fontId]
                                 when {
-                                    dl is FontDownloadState.Downloading -> fontManager.cancelDownload(item.fontId)
-                                    item.fontId in installedIds -> onSelectFont(item.fontId)
-                                    else -> {
-                                        fontManager.clearFailure(item.fontId)
-                                        fontManager.startDownload(context, item) { installedId ->
-                                            onSelectFont(installedId)
-                                        }
-                                    }
+                                    fontManager.downloadStates.value[item.fontId] is FontDownloadState.Downloading ->
+                                        fontManager.cancelDownload(item.fontId)
+                                    installed -> selectFont(item.fontId)
+                                    else -> fontManager.startDownload(context, item, onSelectFont)
                                 }
                             },
-                            onDelete = if (item.fontId in installedIds) {
+                            onDelete = if (installedAt != null && state !is FontDownloadState.Downloading) {
                                 {
                                     haptics.tap()
                                     scope.launch {
-                                        safeDeleteInstalledFont(
+                                        val deleted = safeDeleteInstalledFont(
                                             context = context,
                                             fontId = item.fontId,
                                             isActive = selectedFontId == item.fontId,
-                                            onResetToDefault = { onSelectFont(AppSettings.READING_FONT_SYSTEM_DEFAULT) },
+                                            onResetToDefault = { selectFont(AppSettings.READING_FONT_SYSTEM_DEFAULT) },
                                         )
-                                        snackbar.show(String.format(deletedFmt, item.displayName), PaneSnackbarTarget.ContentArea)
+                                        snackbar.show(if (deleted) String.format(deletedFmt, item.displayName) else deleteFailed, PaneSnackbarTarget.ContentArea)
                                     }
                                 }
                             } else null,
@@ -325,17 +346,21 @@ fun OnlineFontLibrarySheet(
 private fun OnlineFontLibraryRow(
     item: OnlineFontItem,
     installed: Boolean,
+    previewFamily: FontFamily?,
+    hasSample: Boolean,
+    accent: Color,
     isActive: Boolean,
     downloadState: FontDownloadState?,
     onClick: () -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
+    val loading = installed && previewFamily == null && downloadState == null
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 58.dp)
-            .clickable(onClick = onClick)
+            .clickable(enabled = !loading, onClick = onClick)
             .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -344,9 +369,10 @@ private fun OnlineFontLibraryRow(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = item.displayName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (isActive) cs.primary else cs.onSurface,
-                    maxLines = 1,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Default,
+                    color = if (isActive) accent else cs.onSurface,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
@@ -359,6 +385,26 @@ private fun OnlineFontLibraryRow(
                     Text(item.familyTag, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                 }
             }
+            // 加载时预留一行，避免把当前阅读字体当成目标样张展示。
+            if (hasSample) {
+                AsyncImage(
+                    model = "file:///android_asset/font_samples/${item.fontId}.png",
+                    imageLoader = currentHiImageLoader(),
+                    contentDescription = item.sampleText,
+                    colorFilter = ColorFilter.tint(cs.onSurface),
+                    modifier = Modifier.size(width = 82.dp, height = 26.dp),
+                )
+            } else if (previewFamily != FontFamily.Default) {
+                Text(
+                    text = if (previewFamily == null) "" else item.sampleText,
+                    fontFamily = previewFamily,
+                    fontSize = 20.sp,
+                    lineHeight = 26.sp,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             when (downloadState) {
                 is FontDownloadState.Downloading -> {
                     LinearProgressIndicator(
@@ -366,9 +412,9 @@ private fun OnlineFontLibraryRow(
                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(HiShapeTokens.Full),
                     )
                     Text(
-                        text = "下载中 ${(downloadState.progress * 100).roundToInt()}% · 点击取消",
+                        text = stringResource(R.string.online_font_progress, (downloadState.progress * 100).roundToInt()),
                         style = MaterialTheme.typography.labelSmall,
-                        color = cs.primary,
+                        color = accent,
                     )
                 }
                 is FontDownloadState.Failed -> {
@@ -376,8 +422,13 @@ private fun OnlineFontLibraryRow(
                 }
                 else -> {
                     val statusText = when {
-                        isActive -> "当前使用"
-                        installed -> "已下载 · 点击启用"
+                        loading -> stringResource(R.string.online_font_loading)
+                        isActive -> stringResource(R.string.online_font_active)
+                        installed -> stringResource(R.string.online_font_installed)
+                        previewFamily == FontFamily.Default && !hasSample -> stringResource(
+                            R.string.online_font_preview_after_download,
+                            OnlineFontManager.formatFileSizeMb(item.sizeBytes),
+                        )
                         else -> OnlineFontManager.formatFileSizeMb(item.sizeBytes)
                     }
                     Text(statusText, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
@@ -386,12 +437,21 @@ private fun OnlineFontLibraryRow(
         }
 
         when {
-            isActive -> Icon(Icons.Rounded.Check, contentDescription = null, tint = cs.primary, modifier = Modifier.padding(end = 8.dp).size(20.dp))
-            downloadState is FontDownloadState.Downloading -> Icon(Icons.Rounded.Close, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp).size(20.dp))
+            downloadState is FontDownloadState.Downloading -> Icon(
+                Icons.Rounded.Close, contentDescription = null, tint = cs.onSurfaceVariant,
+                modifier = Modifier.padding(end = 8.dp).size(20.dp),
+            )
+            isActive && !loading -> Icon(
+                Icons.Rounded.Check, contentDescription = null, tint = accent,
+                modifier = Modifier.padding(end = 8.dp).size(20.dp),
+            )
             !installed -> Text(
-                text = stringResource(R.string.typography_download_action),
+                text = stringResource(
+                    if (downloadState is FontDownloadState.Failed) R.string.common_action_retry
+                    else R.string.typography_download_action,
+                ),
                 style = MaterialTheme.typography.labelLarge,
-                color = cs.primary,
+                color = accent,
                 modifier = Modifier.padding(end = 10.dp),
             )
         }
@@ -406,5 +466,24 @@ private fun OnlineFontLibraryRow(
                 )
             }
         }
+    }
+}
+
+/** null 表示正在加载，Default 表示没有可用的真实字样。 */
+@Composable
+private fun fontPreviewFamily(item: OnlineFontItem, installedAt: Long?): FontFamily? {
+    if (installedAt == null && item.specimenAssetPath == null) return FontFamily.Default
+    val context = LocalContext.current
+    return key(context, item.fontId, installedAt, item.specimenAssetPath) {
+        val family by produceState<FontFamily?>(initialValue = null) {
+            value = withContext(Dispatchers.IO) {
+                if (installedAt != null) {
+                    HiLocalFontStore.resolveFontFamily(context, item.fontId)
+                } else {
+                    HiLocalFontStore.resolveSpecimenFontFamily(context, item.specimenAssetPath) ?: FontFamily.Default
+                }
+            }
+        }
+        family
     }
 }
