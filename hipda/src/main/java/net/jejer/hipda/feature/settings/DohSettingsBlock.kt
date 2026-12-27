@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -425,7 +426,7 @@ private fun DohTest(
                 Measurement(candidateLabel, comparison.candidate)
             }
             if (running == null && interrupted == null) {
-                SettingSummary(stringResource(R.string.settings_doh_times_hint))
+                SettingSummary(stringResource(R.string.settings_doh_times_hint, DOH_ROUNDS))
                 if (candidate != selected) {
                     if (results.first().second.candidate.passed) {
                         if (results.drop(1).any { !it.second.candidate.passed }) {
@@ -438,7 +439,7 @@ private fun DohTest(
                             Text(stringResource(R.string.settings_doh_enable, candidate.name.ifBlank { candidateLabel }))
                         }
                     } else {
-                        HiFilledFieldError(stringResource(R.string.settings_doh_not_passed))
+                        HiFilledFieldError(stringResource(R.string.settings_doh_not_passed, DOH_ROUNDS))
                     }
                 }
             }
@@ -452,7 +453,7 @@ private fun DohTest(
             title = { Text(stringResource(R.string.settings_doh_test)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.settings_doh_scope, baseline, candidateLabel, targets.first()))
+                    Text(stringResource(R.string.settings_doh_scope, baseline, candidateLabel, targets.first(), DOH_ROUNDS))
                     if (targets.size > 1) {
                         DohCheckbox(stringResource(R.string.settings_doh_images), images) { images = it }
                         SettingSummary(targets.drop(1).joinToString("、"))
@@ -475,7 +476,7 @@ private fun DohTest(
 @Composable
 private fun Measurement(label: String, measurement: DohMeasurement) {
     val value = if (measurement.passed) {
-        stringResource(R.string.settings_doh_times, measurement.millis.sorted()[DOH_ROUNDS / 2])
+        stringResource(R.string.settings_doh_times, measurement.millis.average().roundToLong())
     } else {
         stringResource((measurement.error ?: DohError.CONNECTION).messageId)
     }

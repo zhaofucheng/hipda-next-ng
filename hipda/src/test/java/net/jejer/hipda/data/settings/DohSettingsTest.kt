@@ -42,9 +42,9 @@ class DohSettingsTest {
     @Test fun onlyThreePublicProvidersUseTheSpecifiedEndpoints() {
         assertEquals(
             listOf(
+                "Alibaba" to "https://dns.alidns.com/dns-query",
                 "Cloudflare" to "https://1.1.1.1/dns-query",
                 "Google" to "https://dns.google/dns-query",
-                "Alibaba" to "https://dns.alidns.com/dns-query",
             ),
             DohServer.presets.map { it.name to it.url },
         )

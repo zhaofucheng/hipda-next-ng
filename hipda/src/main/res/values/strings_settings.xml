@@ -217,14 +217,14 @@
     <string name="settings_doh_running">正在测试 %1$s</string>
     <string name="settings_doh_cancel_test">取消测速</string>
     <string name="settings_doh_start">开始测速</string>
-    <string name="settings_doh_scope">分别通过 %1$s 和 %2$s 连接 %3$s，各测 3 次。服务商会看到你的 IP 地址和查询的域名。不会下载帖子或自动切换。</string>
+    <string name="settings_doh_scope">同时用 %1$s 和 %2$s 连接 %3$s，各测 %4$d 次。服务商会看到你的 IP 地址和查询的域名。不会下载帖子或自动切换。</string>
     <string name="settings_doh_images">同时测试站内图片</string>
     <string name="settings_doh_enable_scope">仅用于 %1$s。外链图片和字体下载不受影响。</string>
     <string name="settings_doh_enable">启用 %1$s</string>
     <string name="settings_doh_count">%1$d/%2$d 成功</string>
     <string name="settings_doh_times">%1$d 毫秒</string>
-    <string name="settings_doh_times_hint">耗时取 3 次解析和建立连接的中位数，不代表读帖速度。</string>
-    <string name="settings_doh_not_passed">主站需连续 3 次成功才能启用，请重试或更换提供商。</string>
+    <string name="settings_doh_times_hint">显示 %1$d 次解析和建立连接的平均耗时，不代表读帖速度。</string>
+    <string name="settings_doh_not_passed">主站需连续 %1$d 次成功才能启用，请重试或更换提供商。</string>
     <string name="settings_doh_error_dns">解析失败</string>
     <string name="settings_doh_error_tls">TLS 连接失败</string>
     <string name="settings_doh_error_timeout">连接超时</string>

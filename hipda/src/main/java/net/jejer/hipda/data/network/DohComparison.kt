@@ -9,6 +9,8 @@ import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -25,7 +27,7 @@ import okhttp3.Response
 
 internal enum class DohError { DNS, TLS, TIMEOUT, CONNECTION, CHANGED, CANCELLED }
 
-internal const val DOH_ROUNDS = 3
+internal const val DOH_ROUNDS = 2
 
 internal data class DohMeasurement(val millis: List<Long> = emptyList(), val error: DohError? = null) {
     val passed: Boolean get() = millis.size == DOH_ROUNDS && error == null
@@ -51,26 +53,43 @@ internal suspend fun compareConnections(
         .port(if (host == forum.host) forum.port else 443).build()
     val ipv4 = config.mode == DirectConnectMode.IPV4_ONLY
     val baseline = config.selected?.takeUnless { it == candidate.copy(name = "") }
-    val results = arrayOf(DohMeasurement(), DohMeasurement())
-    repeat(DOH_ROUNDS) { round ->
-        for (index in listOf(round % 2, 1 - round % 2)) {
-            if (!active()) return@withContext DohComparison.changed()
-            val endpoint = if (index == 0) baseline else candidate
-            // Cold app caches for each attempt. Android's own DNS and TLS caches remain in effect.
-            val resolver = endpoint?.let { DohResolver(it, ipv4) }
-            val dns = if (resolver == null) {
-                SmartDohDns(isDirectConnectEnabled = { true }, ipv4Only = { ipv4 })
-            } else Dns { resolver.lookup(it) }
-            val attempt = try {
-                measureHandshake(target, dns)
-            } finally {
-                resolver?.close()
-            }
-            val previous = results[index]
-            results[index] = DohMeasurement(previous.millis + attempt.millis, attempt.error ?: previous.error)
+    compareDohRoutes(baseline, candidate, active) { endpoint ->
+        // Cold app caches for each attempt. Android's own DNS and TLS caches remain in effect.
+        val resolver = endpoint?.let { DohResolver(it, ipv4) }
+        val dns = if (resolver == null) {
+            SmartDohDns(isDirectConnectEnabled = { true }, ipv4Only = { ipv4 })
+        } else Dns { resolver.lookup(it) }
+        try {
+            measureHandshake(target, dns)
+        } finally {
+            resolver?.close()
         }
     }
-    if (active()) DohComparison(results[0], results[1]) else DohComparison.changed()
+}
+
+// Compare both routes concurrently, with only one handshake in flight per route.
+internal suspend fun compareDohRoutes(
+    baseline: DohServer?,
+    candidate: DohServer,
+    active: () -> Boolean,
+    measure: suspend (DohServer?) -> DohMeasurement,
+): DohComparison = coroutineScope {
+    suspend fun sample(endpoint: DohServer?): DohMeasurement {
+        val times = mutableListOf<Long>()
+        var error: DohError? = null
+        repeat(DOH_ROUNDS) {
+            if (!active()) return DohMeasurement(error = DohError.CHANGED)
+            val attempt = measure(endpoint)
+            times += attempt.millis
+            error = attempt.error ?: error
+        }
+        return DohMeasurement(times, error)
+    }
+
+    val reference = async { sample(baseline) }
+    val proposed = sample(candidate)
+    val original = reference.await()
+    if (active()) DohComparison(original, proposed) else DohComparison.changed()
 }
 
 // A network interceptor runs after certificate and hostname checks, before CallServerInterceptor.

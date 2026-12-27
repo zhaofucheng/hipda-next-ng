@@ -42,7 +42,7 @@ class DohSettingsBlockTest {
     private var settings by mutableStateOf(AppSettings())
     private var visible by mutableStateOf(true)
     private var targets by mutableStateOf(listOf("forum.example.org", "img.example.org"))
-    private val success = DohMeasurement(listOf(21L, 27L, 24L), null)
+    private val success = DohMeasurement(listOf(21L, 27L), null)
     private val failure = DohMeasurement(emptyList(), DohError.TIMEOUT)
 
     private suspend fun ComposeUiTest.show(compare: suspend (DohServer, String) -> DohComparison) {
@@ -67,20 +67,20 @@ class DohSettingsBlockTest {
     @Test
     fun consentOnlySendsChosenHostsAndOnlyMainCandidateGatesEnable() = withAnimatorDurationScale(0f) {
         val calls = mutableListOf<Pair<DohServer, String>>()
-        val server = DohServer.presets.last()
+        val server = DohServer.cloudflare
         show { candidate, host ->
             calls += candidate to host
             if (host == targets.first()) DohComparison(failure, success) else DohComparison(success, failure)
         }
-        onNodeWithText("提供商").performClick()
+        onNode(hasText("提供商") and hasText("Alibaba")).performClick()
         onAllNodes(isSelectable()).assertCountEquals(4)
         for (preset in DohServer.presets) {
             onNode(hasText(preset.name) and hasText(preset.url)).assertExists()
         }
         onNodeWithText(server.url).performScrollTo().performClick()
-        onNodeWithText("启用 Alibaba").assertDoesNotExist()
+        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
         onNodeWithText("论坛连接测速").performScrollTo().performClick()
-        onNode(hasText("IP 地址和查询的域名", true) and hasText("Alibaba", true) and hasText(targets.first(), true)).assertExists()
+        onNode(hasText("IP 地址和查询的域名", true) and hasText("Cloudflare", true) and hasText(targets.first(), true) and hasText("各测 2 次", true)).assertExists()
         onNodeWithText("同时测试站内图片", substring = true).assertIsOff()
         onNodeWithText("取消").performClick()
         assertTrue(calls.isEmpty())
@@ -88,18 +88,18 @@ class DohSettingsBlockTest {
         start()
         assertEquals(listOf(server to targets.first()), calls)
         onNodeWithText("连接超时").assertExists()
-        onNodeWithText("0/3 成功").assertExists()
-        onNodeWithText("3/3 成功").assertExists()
+        onNodeWithText("0/2 成功").assertExists()
+        onNodeWithText("2/2 成功").assertExists()
         onNodeWithText("24 毫秒").assertExists()
         onNodeWithText("不代表读帖速度", substring = true).performScrollTo().assertIsDisplayed()
-        onNodeWithText("启用 Alibaba").assertIsEnabled()
+        onNodeWithText("启用 Cloudflare").assertIsEnabled()
         assertNull(settings.doh.selected)
 
         start("重新测速", images = true)
         assertEquals(listOf(server to targets.first(), server to targets.first(), server to targets.last()), calls)
         onAllNodesWithText("连接超时").assertCountEquals(2)
         onNodeWithText("图片连接未全部成功", substring = true).assertExists()
-        onNodeWithText("启用 Alibaba").performScrollTo().assertIsEnabled().performClick()
+        onNodeWithText("启用 Cloudflare").performScrollTo().assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(server, settings.doh.selected)
         onNodeWithText("外链图片和字体下载不受影响", substring = true).assertExists()
@@ -110,25 +110,25 @@ class DohSettingsBlockTest {
         var mainFails = true
         show { _, host -> DohComparison(success, if (mainFails && host == targets.first()) failure else success) }
         start(images = true)
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         mainFails = false
         start("重新测速")
-        onNodeWithText("启用 Cloudflare").assertIsEnabled()
+        onNodeWithText("启用 Alibaba").assertIsEnabled()
         runOnIdle { network.value = DohStatus(generation = 1) }
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         start()
         runOnIdle { settings = settings.copy(directConnectMode = DirectConnectMode.SMART) }
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         start()
         onNodeWithText("提供商").performScrollTo().performClick()
-        onNodeWithText(DohServer.presets[1].host, substring = true).performScrollTo().performClick()
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText(DohServer.presets.last().host, substring = true).performScrollTo().performClick()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         assertNull(settings.doh.selected)
     }
 
     @Test
     fun selectedSurvivesReentryFallbackPauseAndFailedRetestUntilReset() = withAnimatorDurationScale(0f) {
-        val server = DohServer.presets[1]
+        val server = DohServer.presets.last()
         settings = settings.copy(doh = settings.doh.select(server))
         val calls = mutableListOf<DohServer>()
         show { candidate, _ -> calls += candidate; DohComparison(success, failure) }
@@ -182,7 +182,7 @@ class DohSettingsBlockTest {
         onNodeWithText("提供商").performScrollTo().performClick()
         onNodeWithText(DohServer.presets.first().url).performScrollTo().performClick()
         onNodeWithText("自定义 URL").assertDoesNotExist()
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         assertEquals(servers.last(), settings.doh.selected)
     }
 
@@ -207,7 +207,7 @@ class DohSettingsBlockTest {
 
     @Test
     fun restoredSelectionIsDistinctFromPendingChoiceAndScopeIsShownOnlyOnce() = withAnimatorDurationScale(0f) {
-        val active = DohServer.presets[1]
+        val active = DohServer.presets.last()
         val pending = DohServer.presets.first()
         show { _, _ -> DohComparison(success, success) }
         onNodeWithText("当前使用默认策略", substring = true).assertExists()
@@ -217,7 +217,7 @@ class DohSettingsBlockTest {
         onNodeWithText(pending.url).performScrollTo().performClick()
         start()
         onNodeWithText("已启用 Google").assertExists()
-        onNodeWithText("启用 Cloudflare").assertIsEnabled()
+        onNodeWithText("启用 Alibaba").assertIsEnabled()
         onAllNodesWithText("外链图片和字体下载不受影响", substring = true).assertCountEquals(1)
         assertEquals(active, settings.doh.selected)
     }
@@ -230,10 +230,10 @@ class DohSettingsBlockTest {
         start(images = true)
         onNodeWithText("正在测试 img.example.org").assertExists()
         onNodeWithText("forum.example.org").assertExists()
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         onNodeWithText("取消测速").performScrollTo().performClick()
         onNodeWithText("forum.example.org").assertDoesNotExist()
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         assertNull(settings.doh.selected)
     }
 
@@ -256,9 +256,9 @@ class DohSettingsBlockTest {
         runOnIdle { late.complete(Unit) }
         waitForIdle()
         onNodeWithText("取消测速").assertExists()
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         runOnIdle { network.value = DohStatus(generation = 1) }
-        onNodeWithText("启用 Cloudflare").assertDoesNotExist()
+        onNodeWithText("启用 Alibaba").assertDoesNotExist()
         assertEquals(1, cancelled)
         start()
         runOnIdle { visible = false }

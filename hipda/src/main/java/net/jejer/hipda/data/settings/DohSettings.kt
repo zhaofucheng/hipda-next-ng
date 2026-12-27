@@ -22,9 +22,9 @@ data class DohServer(
         internal val cloudflare = DohServer("Cloudflare", "https://1.1.1.1/dns-query")
         internal val ali = DohServer("Alibaba", "https://dns.alidns.com/dns-query")
         val presets = listOf(
+            ali,
             cloudflare,
             DohServer("Google", "https://dns.google/dns-query"),
-            ali,
         )
 
         fun create(name: String, url: String, bootstrapIps: String = "", post: Boolean = false): DohServer? {
