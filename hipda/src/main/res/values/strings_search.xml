@@ -2,7 +2,7 @@
 <resources>
     <!-- 搜索页文案 -->
     <string name="search_paste_link_action">粘贴</string>
-    <string name="search_input_hint">搜标题、正文，或粘贴帖子链接</string>
+    <string name="search_input_hint">关键词或帖子链接</string>
     <string name="search_open_thread_id">直达帖子 #%1$s</string>
     <string name="search_open_thread_last_page">直达帖子 #%1$s 最新回复</string>
     <string name="search_open_post_floor">直达指定楼层</string>

@@ -328,37 +328,37 @@ class U10TabsAndFiltersTest {
         }
         waitForIdle()
 
-        val forumChip = onNodeWithText("版块")
-        val scopeChip = onNodeWithText("标题")
-        val authorChip = onNodeWithText("作者")
-
-        // 初始均未选中，且触控区 >= 48x48dp
-        listOf(forumChip, scopeChip, authorChip).forEach { chip ->
-            chip.assertIsDisplayed()
-                .assertIsNotSelected()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
+        val forumChip = onNodeWithText("全部版块")
+        val titleTab = onNodeWithText("标题")
+        val fullTextTab = onNodeWithText("全文")
+        val filters = onNodeWithText("筛选")
+        val minTouch = with(density) { 48.dp.toPx() } - 1f
+        fun SemanticsNodeInteraction.assertTouchTarget() {
+            val bounds = assertIsDisplayed().fetchSemanticsNode().touchBoundsInRoot
+            assertTrue("触控区域应至少 48 × 48dp", bounds.width >= minTouch && bounds.height >= minTouch)
         }
+        listOf(forumChip, titleTab, fullTextTab, filters).forEach { it.assertTouchTarget() }
+        titleTab.assertIsSelected()
+        fullTextTab.assertIsNotSelected()
+        filters.assertIsNotSelected()
+        forumChip.assertIsNotSelected().performClick()
+        waitForIdle()
 
-        // 点击「版块」展开面板：「版块」变为选中，展开项「全部」默认选中、「Discovery」未选中
-        forumChip.performClick()
+        // 展开时入口与「全部版块」选项同名，按角色区分。
+        val allForums = hasText("全部版块")
+        onNode(allForums and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).assertIsSelected()
+        onNode(allForums and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertIsSelected().assertTouchTarget()
+        val discovery = onNodeWithText("Discovery")
+        discovery.assertIsNotSelected().assertTouchTarget()
+        discovery.performClick()
         waitForIdle()
-        forumChip.assertIsSelected()
-        onNodeWithText("全部").assertIsDisplayed().assertIsSelected().assertHeightIsAtLeast(48.dp)
-        onNodeWithText("Discovery").assertIsDisplayed().assertIsNotSelected().assertHeightIsAtLeast(48.dp)
+        onNodeWithText("Discovery").assertIsDisplayed().assertIsSelected()
 
-        // 选择「Discovery」后收起面板，顶部胶囊更新为「版块 · Discovery」并保持 selected = true
-        onNodeWithText("Discovery").performClick()
+        fullTextTab.performClick()
         waitForIdle()
-        onNodeWithText("版块 · Discovery").assertIsDisplayed().assertIsSelected()
-
-        // 点击「标题」展开范围面板 -> 选择「全文」 -> 顶部胶囊切为「全文」并保持 selected = true
-        scopeChip.performClick()
-        waitForIdle()
-        onAllNodesWithText("标题").onFirst().assertIsSelected()
-        onNodeWithText("全文").assertIsDisplayed().assertIsNotSelected().performClick()
-        waitForIdle()
-        onNodeWithText("全文").assertIsDisplayed().assertIsSelected()
+        titleTab.assertIsNotSelected()
+        fullTextTab.assertIsSelected()
         assertGlassSurfaceCountAtMost(0)
     }
 

@@ -793,11 +793,12 @@ private fun ScopeSegmentButton(
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
+            .widthIn(min = 48.dp)
             .height(28.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bgColor)
             .selectable(selected = selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
