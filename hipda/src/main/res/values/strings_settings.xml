@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 设置 7 组与子页文案 -->
+    <!-- 设置分组与子页文案 -->
     <string name="settings_title">设置</string>
     <string name="settings_help_action">帮助</string>
     <string name="settings_help_title">使用帮助</string>
@@ -9,7 +9,8 @@
     <string name="settings_group_reading_interaction">阅读与交互</string>
     <string name="settings_group_forum_post">论坛与发帖</string>
     <string name="settings_group_notification">通知与免打扰</string>
-    <string name="settings_group_network_cache">网络与存储</string>
+    <string name="settings_group_network_dns">网络与 DNS（DoH）</string>
+    <string name="settings_group_network_cache">图片与存储</string>
     <string name="settings_group_about">关于</string>
 
     <!-- 外观与阅读 -->
@@ -162,7 +163,7 @@
     <string name="settings_quiet_hours_begin">开始时间</string>
     <string name="settings_quiet_hours_end">结束时间</string>
 
-    <!-- 网络与缓存 -->
+    <!-- 网络与 DNS、图片与存储 -->
     <string name="settings_auto_direct_connect_title">连接方式</string>
     <string name="settings_connection_smart">智能</string>
     <string name="settings_connection_ipv4">仅 IPv4</string>
@@ -170,6 +171,61 @@
     <string name="settings_connection_smart_summary">根据连接情况调整 IPv4 和 IPv6 地址的顺序。使用 VPN 或代理时跟随系统</string>
     <string name="settings_connection_ipv4_summary">有 IPv4 地址时只用 IPv4，否则仍可用 IPv6。使用 VPN 或代理时跟随系统</string>
     <string name="settings_connection_system_summary">直接使用系统的域名解析结果，保留原有的地址顺序</string>
+    <string name="settings_doh_title">加密 DNS（DoH）</string>
+    <string name="settings_doh_default">默认策略</string>
+    <string name="settings_doh_default_hint">论坛默认使用系统解析，必要时尝试备用服务。连接不稳定时可对比其他服务。外链图片和字体下载不受影响。</string>
+    <string name="settings_doh_selected">已选：%1$s</string>
+    <string name="settings_doh_failed_hosts">%1$s 解析失败，请重新测试或恢复默认。</string>
+    <string name="settings_doh_fallback">暂用系统解析：%1$s</string>
+    <string name="settings_doh_quad9">Quad9 会过滤已知的恶意域名。</string>
+    <string name="settings_doh_reset">恢复默认</string>
+    <string name="settings_doh_candidate">待测服务</string>
+    <string name="settings_doh_pick">选择待测服务</string>
+    <string name="settings_doh_add">添加服务</string>
+    <string name="settings_doh_edit">编辑</string>
+    <string name="settings_doh_delete">删除</string>
+    <string name="settings_doh_delete_action">确认删除</string>
+    <string name="settings_doh_delete_confirm">删除「%1$s」？</string>
+    <string name="settings_doh_delete_selected">删除后将恢复默认解析。</string>
+    <string name="settings_doh_edit_selected">修改地址、IP 或请求方式后，需重新测试并启用。</string>
+    <string name="settings_doh_name">名称（可选）</string>
+    <string name="settings_doh_url">DoH 地址（HTTPS）</string>
+    <string name="settings_doh_ips">引导 IP（可选，用逗号分隔）</string>
+    <string name="settings_doh_post">使用 POST 请求</string>
+    <string name="settings_doh_save">保存</string>
+    <string name="settings_doh_invalid">请检查名称、HTTPS 地址和引导 IP。地址不能包含账号、查询参数或片段。</string>
+    <string name="settings_doh_conflict">地址已存在，或自定义服务已达 16 个。</string>
+    <string name="settings_doh_write_failed">DoH 设置保存失败，请重试</string>
+    <string name="settings_doh_unavailable">%1$s，暂不能测试或启用 DoH。</string>
+    <string name="settings_doh_paused">%1$s，已暂停自选 DoH。条件恢复后会自动继续使用所选服务。</string>
+    <string name="settings_doh_unsupported">论坛地址不支持 DoH</string>
+    <string name="settings_doh_system">连接方式为「跟随系统」</string>
+    <string name="settings_doh_offline">网络未连接</string>
+    <string name="settings_doh_proxy">正在使用 VPN 或代理</string>
+    <string name="settings_doh_private_dns">已开启私人 DNS</string>
+    <string name="settings_doh_ipv6_only">当前网络仅支持 IPv6</string>
+    <string name="settings_doh_unknown">无法确认网络状态</string>
+    <string name="settings_doh_fake_ip">检测到虚拟 IP</string>
+    <string name="settings_doh_test">对比测试</string>
+    <string name="settings_doh_retest">重新测试</string>
+    <string name="settings_doh_retest_hint">本次与默认策略对比，测试结果不会更改当前选择。</string>
+    <string name="settings_doh_images_failed">图片连接测试有失败。启用后该服务也会用于站内图片，建议换一项再试。</string>
+    <string name="settings_doh_running">正在对比解析和安全连接，请稍候…</string>
+    <string name="settings_doh_cancel_test">取消测试</string>
+    <string name="settings_doh_start">开始测试</string>
+    <string name="settings_doh_scope">将分别通过 %1$s 和 %2$s 查询主站域名 %3$s 并测试连接。DoH 服务方会看到你的 IP 地址和查询的域名。每种方案各测 3 次。主站连续 3 次成功后可手动启用。</string>
+    <string name="settings_doh_images">另测图片域名：%1$s</string>
+    <string name="settings_doh_enable_scope">仅用于 %1$s。外链图片和字体下载仍使用系统解析。</string>
+    <string name="settings_doh_enable">启用此服务</string>
+    <string name="settings_doh_result">%1$s：%2$s</string>
+    <string name="settings_doh_times">%1$s 毫秒</string>
+    <string name="settings_doh_times_hint">每种方案测试 3 次，只列出成功轮次的解析和建连耗时，不代表读帖速度。</string>
+    <string name="settings_doh_error_dns">解析失败</string>
+    <string name="settings_doh_error_tls">TLS 连接失败</string>
+    <string name="settings_doh_error_timeout">连接超时</string>
+    <string name="settings_doh_error_connection">连接失败</string>
+    <string name="settings_doh_error_changed">网络或配置已变化，请重新测试</string>
+    <string name="settings_doh_error_cancelled">测试已取消</string>
     <string name="settings_post_image_quality_title">帖内图片加载</string>
     <string name="settings_post_image_quality_high">自动高清</string>
     <string name="settings_post_image_quality_thumb">仅缩略图</string>
@@ -192,7 +248,7 @@
     <string name="settings_section_connection">连接与服务器</string>
     <string name="settings_section_cache_storage">缓存与存储</string>
     <string name="settings_forum_server_title">论坛服务器</string>
-    <string name="settings_forum_server_hint">填写以 http:// 或 https:// 开头的站点地址，末尾可省略 /forum。请去掉账号、密码以及 ? 或 # 开头的部分</string>
+    <string name="settings_forum_server_hint">填写以 http:// 或 https:// 开头的站点地址，末尾可省略 /forum。请去掉账号、密码以及 ? 或 # 开头的部分。更换站点后会恢复默认解析，保留自定义服务。</string>
     <string name="settings_image_cache_limit_title">图片缓存上限</string>
     <string name="settings_image_cache_limit_summary">限制图片缓存占用的磁盘空间，重启应用后生效</string>
     <string name="settings_clear_image_cache_title">清除图片缓存</string>

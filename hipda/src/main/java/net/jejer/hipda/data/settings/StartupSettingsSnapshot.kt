@@ -3,16 +3,20 @@ package net.jejer.hipda.data.settings
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import java.io.IOException
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import net.jejer.hipda.data.network.DirectConnectConfig
 
 @Serializable
@@ -82,8 +86,7 @@ private data class PersistedStartupSnapshot(
 /**
  * 极轻量冷启动设置同步镜像：
  * - 在 `Application.onCreate` 提前触发 `SharedPreferences` 异步预加载；
- * - 让 `NextAppRoot` 首帧直接拿到 `StateFlow<AppSettings>.value` 立即渲染并发起首页网络请求，
- *   消除等待 `DataStore` 冷流首次磁盘 IO 导致的首帧空白 `Box` 与闪烁。
+ * - 首帧直接使用镜像渲染。网络请求通过 [SettingsRepository.awaitNetworkSettings] 取得解析配置。
  */
 class StartupSettingsSnapshotStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -102,11 +105,13 @@ class StartupSettingsSnapshotStore(context: Context) {
             cached?.let { return it }
             val raw = runCatching { prefs.getString(KEY_SNAPSHOT_JSON, null) }.getOrNull()
             val decoded = if (!raw.isNullOrBlank()) {
-                runCatching { snapshotJson.decodeFromString<PersistedStartupSnapshot>(raw).toAppSettings() }.getOrNull()
+                runCatching { settingsJson.decodeFromString<PersistedStartupSnapshot>(raw).toAppSettings() }.getOrNull()
             } else {
                 null
             }
-            val resolved = (decoded ?: AppSettings()).also {
+            // 单独保存等待标记，镜像 JSON 损坏时也不会把已选服务误判为关闭。
+            val pending = runCatching { prefs.getBoolean(KEY_DOH_PENDING, false) }.getOrDefault(true)
+            val resolved = (decoded ?: AppSettings()).copy(dohPending = pending).also {
                 DirectConnectConfig.mode = it.directConnectMode
             }
             cached = resolved
@@ -114,21 +119,36 @@ class StartupSettingsSnapshotStore(context: Context) {
         }
     }
 
+    // 启用前先落盘标记。若进程在两次写入之间退出，下次启动仍会先核对 DataStore。
+    internal suspend fun markDohPending() = withContext(Dispatchers.IO) {
+        synchronized(stateLock) {
+            // KTX edit(commit = true) 不返回写入结果，无法在落盘失败时中止启用。
+            val saved = prefs.edit().putBoolean(KEY_DOH_PENDING, true).commit()
+            if (!saved) throw IOException("Failed to persist DoH startup marker")
+            cached = cached?.copy(dohPending = true)
+        }
+    }
+
     fun write(settings: AppSettings) {
         synchronized(stateLock) {
-            cached = settings
-            val encoded = runCatching { snapshotJson.encodeToString(settings.toPersistedSnapshot()) }.getOrNull() ?: return
-            prefs.edit { putString(KEY_SNAPSHOT_JSON, encoded) }
+            // 同一进程重建仓库也必须等 DataStore 确认 DoH，内存镜像和磁盘镜像保持一致。
+            val snapshot = settings.copy(
+                doh = DohSettings(),
+                dohPending = settings.dohPending || settings.doh.selected != null,
+            )
+            cached = snapshot
+            val encoded = runCatching { settingsJson.encodeToString(snapshot.toPersistedSnapshot()) }.getOrNull()
+            prefs.edit {
+                putBoolean(KEY_DOH_PENDING, snapshot.dohPending)
+                if (encoded != null) putString(KEY_SNAPSHOT_JSON, encoded)
+            }
         }
     }
 
     companion object {
         private const val PREFS_NAME = "hi_startup_settings_snapshot"
         private const val KEY_SNAPSHOT_JSON = "snapshot_v15"
-        private val snapshotJson = Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-        }
+        private const val KEY_DOH_PENDING = "doh_pending"
 
         private val lock = Any()
         private var activeRef: Pair<WeakReference<Context>, StartupSettingsSnapshotStore>? = null
@@ -162,20 +182,32 @@ class WarmSettingsRepository(
 ) : SettingsRepository {
 
     private val state = MutableStateFlow(snapshotStore.read())
+    private val refreshMutex = Mutex()
+    private var hasLocalWrite = false
     override val settings: StateFlow<AppSettings> = state.asStateFlow()
 
     init {
         scope.launch {
-            delegate.settings.collect { latest ->
-                state.value = latest
-                snapshotStore.write(latest)
+            delegate.settings.collect { observed ->
+                refreshMutex.withLock {
+                    // 冷启动直接用首个权威值。发生过本地写入后，迟到的通知只能触发重读。
+                    if (observed != state.value) {
+                        publish(if (hasLocalWrite) delegate.settings.first() else observed)
+                    }
+                }
             }
         }
     }
 
     private suspend inline fun mutate(block: SettingsRepository.() -> Unit) {
-        delegate.block()
-        val latest = delegate.settings.first()
+        refreshMutex.withLock {
+            hasLocalWrite = true
+            delegate.block()
+            publish(delegate.settings.first())
+        }
+    }
+
+    private fun publish(latest: AppSettings) {
         state.value = latest
         snapshotStore.write(latest)
     }
@@ -231,6 +263,10 @@ class WarmSettingsRepository(
 
     override suspend fun setForumServer(server: String) = mutate { setForumServer(server) }
     override suspend fun setDirectConnectMode(mode: DirectConnectMode) = mutate { setDirectConnectMode(mode) }
+    override suspend fun setDoh(value: DohSettings, forumServer: String) = mutate {
+        if (value.selectedUrl != null && !snapshotStore.read().dohPending) snapshotStore.markDohPending()
+        setDoh(value, forumServer)
+    }
     override suspend fun setPostImageQuality(quality: PostImageQuality) = mutate { setPostImageQuality(quality) }
     override suspend fun setThreadPrefetchEnabled(enabled: Boolean) = mutate { setThreadPrefetchEnabled(enabled) }
     override suspend fun setOpenLinksInApp(enabled: Boolean) = mutate { setOpenLinksInApp(enabled) }

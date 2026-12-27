@@ -198,8 +198,17 @@ open class FakeSettingsRepository(
     override suspend fun setSilentEndMinutes(minutes: Int) =
         state.update { it.copy(silentEndMinutes = minutes) }
 
-    override suspend fun setForumServer(server: String) =
-        state.update { it.copy(forumServer = server) }
+    override suspend fun setForumServer(server: String) {
+        val next = normalizeForumServer(server) ?: AppSettings.DEFAULT_FORUM_SERVER
+        state.update {
+            if (it.forumServer == next) it else it.copy(forumServer = next, doh = it.doh.select(null))
+        }
+    }
+
+    override suspend fun setDoh(value: DohSettings, forumServer: String) {
+        val expected = normalizeForumServer(forumServer) ?: return
+        state.update { if (it.forumServer == expected) it.copy(doh = value.normalized()) else it }
+    }
 
     override suspend fun setDirectConnectMode(mode: DirectConnectMode) =
         state.update { it.copy(directConnectMode = mode) }

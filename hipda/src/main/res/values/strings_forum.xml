@@ -37,6 +37,6 @@
     <string name="forum_digest_expand_cd">展开摘要</string>
     <string name="forum_digest_collapse_cd">收起摘要</string>
     <string name="forum_digest_tip_expanded">已开启摘要预览，加载后会显示在标题下方</string>
-    <string name="forum_digest_tip_expanded_no_prefetch">已开启摘要预览。可在「设置 › 网络与存储」开启帖子预加载</string>
+    <string name="forum_digest_tip_expanded_no_prefetch">已开启摘要预览。可在「设置 › 图片与存储」开启帖子预加载</string>
     <string name="forum_digest_tip_collapsed">已收起帖子摘要</string>
 </resources>

@@ -67,13 +67,14 @@ data class SmsConversationArgs(
     val username: String,
 )
 
-/** 设置 7 个顶层分组。 */
+/** 设置顶层分组，名称用于恢复导航状态。 */
 enum class SettingsGroup {
     Appearance,
     Typography,
     ReadingAndInteraction,
     ForumAndPost,
     Notification,
+    NetworkAndDns,
     NetworkAndCache,
     About,
 }

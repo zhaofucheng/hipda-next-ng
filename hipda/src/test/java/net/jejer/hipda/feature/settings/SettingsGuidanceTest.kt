@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,6 +27,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -36,6 +39,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DirectConnectMode
+import net.jejer.hipda.data.settings.DohServer
 import net.jejer.hipda.data.settings.FakeSettingsRepository
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
@@ -186,11 +190,59 @@ class SettingsGuidanceTest {
 
     @Test
     fun defaultConnectionRowShowsIpv4AndRetainsManualSmart() = withAnimatorDurationScale(0f) {
-        val repo = showGroup(SettingsGroup.NetworkAndCache, AppSettings())
+        val repo = showGroup(SettingsGroup.NetworkAndDns, AppSettings())
+        onNodeWithText("加密 DNS（DoH）").assertExists()
+        onNodeWithText("帖子预加载").assertDoesNotExist()
         onNodeWithText("仅 IPv4").performScrollTo().assertIsSelected()
         onNodeWithText("智能").performClick()
         onNodeWithText("智能").assertIsSelected()
         assertEquals(DirectConnectMode.SMART, repo.state.value.directConnectMode)
+    }
+
+    @Test
+    fun systemConnectionStillAllowsCustomDohManagementWithoutEnablingIt() = withAnimatorDurationScale(0f) {
+        val repo = showGroup(SettingsGroup.NetworkAndDns, AppSettings(directConnectMode = DirectConnectMode.SYSTEM))
+        onNodeWithText("暂不能测试或启用", substring = true).performScrollTo().assertIsDisplayed()
+        onNodeWithText("对比测试").assertDoesNotExist()
+        onNodeWithText("启用此服务").assertDoesNotExist()
+        onNodeWithText("添加服务").performScrollTo().performClick()
+        // SetText exercises the editor without Robolectric polling the focused IME cursor.
+        fun SemanticsNodeInteraction.replaceText(text: String) =
+            performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(text)) }
+        val url = onNode(hasSetTextAction() and hasText("DoH 地址（HTTPS）"))
+        url.replaceText("http://dns.example.org/query")
+        onNodeWithText("保存").performClick()
+        onNodeWithText("请检查名称", substring = true).assertExists()
+        url.replaceText(DohServer.presets.first().url)
+        onNodeWithText("保存").performClick()
+        onNodeWithText("地址已存在", substring = true).assertExists()
+        assertTrue(repo.state.value.doh.custom.isEmpty())
+
+        val endpoint = "https://dns.example.org/private-path"
+        url.replaceText(endpoint)
+        onNode(hasSetTextAction() and hasText("引导 IP", substring = true)).replaceText("1.1.1.1")
+        onNodeWithText("使用 POST 请求").performScrollTo().performClick()
+        onNodeWithText("保存").performClick()
+        runOnIdle {
+            val saved = repo.state.value
+            assertNull(saved.doh.selected)
+            repo.state.value = saved.copy(doh = saved.doh.select(saved.doh.custom.single()))
+        }
+        onNodeWithText("编辑").performScrollTo().performClick()
+        onNode(hasSetTextAction() and hasText("名称（可选）")).replaceText("自定义")
+        onNodeWithText("保存").performClick()
+        onNodeWithText("自定义 · dns.example.org").assertExists()
+        onNodeWithText("private-path", substring = true).assertDoesNotExist()
+        assertEquals(DohServer("自定义", endpoint, listOf("1.1.1.1"), true), repo.state.value.doh.selected)
+        onNodeWithText("编辑").performScrollTo().performClick()
+        onNodeWithText("使用 POST 请求").performScrollTo().assertIsOn().performClick()
+        onNodeWithText("保存").performClick()
+        waitForIdle()
+        assertNull(repo.state.value.doh.selected)
+        onNodeWithText("删除").performScrollTo().performClick()
+        onNodeWithText("确认删除").performClick()
+        waitForIdle()
+        assertTrue(repo.state.value.doh.custom.isEmpty())
     }
 
     @Test
@@ -227,6 +279,8 @@ class SettingsGuidanceTest {
             AppSettings(postImageQuality = PostImageQuality.WIFI_ONLY_HIGH, threadPrefetchEnabled = true),
         )
         onNodeWithText("按网络").assertIsSelected()
+        onNodeWithText("连接方式").assertDoesNotExist()
+        onNodeWithText("论坛服务器").assertDoesNotExist()
         onNodeWithText("自动高清").assertIsNotSelected()
         onNodeWithText("仅在非计费网络", substring = true).assertIsDisplayed()
         assertEquals(PostImageQuality.WIFI_ONLY_HIGH, repo.state.value.postImageQuality)

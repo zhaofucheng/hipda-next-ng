@@ -8,8 +8,7 @@ import org.junit.Test
 class SidebarAndTabsSwitchTest {
 
     @Test
-    fun settingsGroup_hasSevenEntriesWithTypographyAtIndex1() {
-        assertEquals(7, SettingsGroup.entries.size)
+    fun settingsGroup_separatesNetworkFromImageStorage() {
         assertEquals(
             listOf(
                 SettingsGroup.Appearance,
@@ -17,6 +16,7 @@ class SidebarAndTabsSwitchTest {
                 SettingsGroup.ReadingAndInteraction,
                 SettingsGroup.ForumAndPost,
                 SettingsGroup.Notification,
+                SettingsGroup.NetworkAndDns,
                 SettingsGroup.NetworkAndCache,
                 SettingsGroup.About,
             ),

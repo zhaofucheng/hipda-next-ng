@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +53,14 @@ class DataStoreSettingsRepositoryTest {
 
     private fun newSettingsFile(name: String = "settings.preferences_pb"): File =
         File(tempFolder.newFolder(), name)
+
+    private val customDoh = DohServer(
+        name = "自定义 DNS",
+        url = "https://dns.example.org/personal/dns-query",
+        bootstrapIps = listOf("1.1.1.1", "2606:4700:4700::1111"),
+        post = true,
+    )
+    private val selectedDoh = DohSettings(custom = listOf(customDoh)).select(customDoh)
 
     @Test
     fun freshInstall_emitsAllDefaultSettings() = runTest {
@@ -96,6 +105,7 @@ class DataStoreSettingsRepositoryTest {
 
             // 网络与缓存
             assertEquals("https://www.4d4y.com", settings.forumServer)
+            assertEquals(DohSettings(), settings.doh)
             assertEquals(500, settings.imageCacheLimitMb)
 
             // 界面状态
@@ -260,6 +270,9 @@ class DataStoreSettingsRepositoryTest {
             assertEquals(DirectConnectMode.IPV4_ONLY, repo.settings.first().directConnectMode)
             store.edit { it[SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED] = true }
             assertEquals(DirectConnectMode.SMART, repo.settings.first().directConnectMode)
+            repo.setDoh(selectedDoh, AppSettings.DEFAULT_FORUM_SERVER)
+            assertEquals(DirectConnectMode.SMART, repo.settings.first().directConnectMode)
+            assertEquals(DirectConnectMode.SMART, net.jejer.hipda.data.network.DirectConnectConfig.mode)
             store.edit { it[SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED] = false }
             assertEquals(DirectConnectMode.SYSTEM, repo.settings.first().directConnectMode)
             for (mode in DirectConnectMode.entries) {
@@ -299,6 +312,7 @@ class DataStoreSettingsRepositoryTest {
             repo1.setSilentBeginMinutes(21 * 60)
             repo1.setSilentEndMinutes(6 * 60 + 30)
             repo1.setForumServer("https://alt.4d4y.com")
+            repo1.setDoh(selectedDoh, "https://alt.4d4y.com")
             repo1.setPostImageQuality(PostImageQuality.WIFI_ONLY_HIGH)
             repo1.setThreadPrefetchEnabled(false)
             repo1.setImageCacheLimitMb(300)
@@ -320,6 +334,8 @@ class DataStoreSettingsRepositoryTest {
             val repo2: SettingsRepository = DataStoreSettingsRepository(createDataStore(file, scope2))
             val restored = repo2.settings.first()
             assertEquals(expected, restored)
+            assertEquals(selectedDoh, restored.doh)
+            assertEquals(customDoh, restored.doh.selected)
             assertEquals(DarkBackground.GRAY, restored.darkBackground)
             assertFalse(restored.pureBlack)
             assertFalse(restored.navBarTinted)
@@ -340,6 +356,115 @@ class DataStoreSettingsRepositoryTest {
             advanceUntilIdle()
             scope2.coroutineContext[Job]?.join()
         }
+    }
+
+    @Test
+    fun doh_switchingEditingAndDeletingDoNotRestoreAnOldSelection() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        val forum = AppSettings.DEFAULT_FORUM_SERVER
+        val preset = DohServer.presets.first()
+        repo.setDoh(selectedDoh.select(preset), forum)
+        assertEquals(preset, repo.settings.first().doh.selected)
+        assertEquals(listOf(customDoh), repo.settings.first().doh.custom)
+
+        repo.setDoh(selectedDoh, forum)
+        val renamed = customDoh.copy(name = "新名称")
+        repo.setDoh(requireNotNull(repo.settings.first().doh.save(renamed, customDoh)), forum)
+        assertEquals(renamed, repo.settings.first().doh.selected)
+
+        val edited = renamed.copy(post = false)
+        repo.setDoh(requireNotNull(repo.settings.first().doh.save(edited, renamed)), forum)
+        assertEquals(DohSettings(custom = listOf(edited)), repo.settings.first().doh)
+        repo.setDoh(repo.settings.first().doh.select(edited), forum)
+        repo.setDoh(repo.settings.first().doh.remove(edited), forum)
+        assertEquals(DohSettings(), DataStoreSettingsRepository(store).settings.first().doh)
+        val prefs = store.data.first()
+        assertNull(prefs[SettingsPreferenceKeys.DOH])
+        assertNull(prefs[SettingsPreferenceKeys.DOH_FORUM_SERVER])
+    }
+
+    @Test
+    fun doh_forumChangeClearsSelectionAndRejectsLateWritesFromOldForum() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        val original = AppSettings.DEFAULT_FORUM_SERVER
+        val mirror = "https://mirror.example.org"
+        repo.setDoh(selectedDoh, " $original/ ")
+        repo.setForumServer("$original//")
+        assertEquals(selectedDoh, repo.settings.first().doh)
+
+        repo.setForumServer("$mirror/")
+        repo.setDoh(DohSettings().select(DohServer.presets.first()), original)
+        val switched = repo.settings.first()
+        assertEquals(mirror, switched.forumServer)
+        assertEquals(selectedDoh.select(null), switched.doh)
+
+        repo.setDoh(selectedDoh.select(DohServer.presets.last()), mirror)
+        repo.setDoh(DohSettings(), original)
+        assertEquals(DohServer.presets.last(), repo.settings.first().doh.selected)
+        repo.setForumServer(original)
+        assertEquals(selectedDoh.select(null), repo.settings.first().doh)
+    }
+
+    @Test
+    fun doh_concurrentForumAndPreferenceWritesCannotCarrySelectionToNewForum() = runTest {
+        val repo = DataStoreSettingsRepository(createDataStore(newSettingsFile(), backgroundScope))
+        val original = AppSettings.DEFAULT_FORUM_SERVER
+        val mirror = "https://mirror.example.org"
+        repo.setDoh(selectedDoh.select(null), original)
+        coroutineScope {
+            launch { repo.setForumServer(mirror) }
+            launch { repo.setDoh(selectedDoh, original) }
+            launch { repo.setThemeMode(ThemeMode.DARK) }
+        }
+        val current = repo.settings.first()
+        assertEquals(mirror, current.forumServer)
+        assertEquals(selectedDoh.select(null), current.doh)
+        assertEquals(ThemeMode.DARK, current.themeMode)
+    }
+
+    @Test
+    fun doh_missingOrMismatchedForumBindingKeepsOnlyCustomServers() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        repo.setDoh(selectedDoh, AppSettings.DEFAULT_FORUM_SERVER)
+        store.edit { it[SettingsPreferenceKeys.FORUM_SERVER] = "https://other.example.org" }
+        assertEquals(selectedDoh.select(null), repo.settings.first().doh)
+        store.edit {
+            it.remove(SettingsPreferenceKeys.FORUM_SERVER)
+            it.remove(SettingsPreferenceKeys.DOH_FORUM_SERVER)
+        }
+        assertEquals(selectedDoh.select(null), repo.settings.first().doh)
+    }
+
+    @Test
+    fun doh_corruptJsonAndDanglingSelectionsFailClosedWithoutLosingOtherSettings() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        val forum = AppSettings.DEFAULT_FORUM_SERVER
+        repo.setThemeMode(ThemeMode.DARK)
+        repo.setDoh(selectedDoh, forum)
+        for (raw in listOf("{", """{"custom":42}""", """{"selectedUrl":"${customDoh.url}"}""")) {
+            store.edit { it[SettingsPreferenceKeys.DOH] = raw }
+            assertEquals(AppSettings(themeMode = ThemeMode.DARK), repo.settings.first())
+        }
+        store.edit {
+            it[SettingsPreferenceKeys.DOH] = """
+                {"custom":[{"name":"bad","url":"http://bad.example.org"},
+                           {"name":"good","url":"${customDoh.url}"}],
+                 "selectedUrl":"http://bad.example.org","futureField":true}
+            """.trimIndent()
+        }
+        val valid = DohServer("good", customDoh.url)
+        assertEquals(DohSettings(custom = listOf(valid)), repo.settings.first().doh)
+
+        val invalid = DohServer("bad", "http://bad.example.org")
+        repo.setDoh(DohSettings(listOf(valid, invalid), invalid.url), forum)
+        val persisted = requireNotNull(store.data.first()[SettingsPreferenceKeys.DOH])
+        assertEquals(DohSettings(custom = listOf(valid)), settingsJson.decodeFromString<DohSettings>(persisted))
+        repo.setDoh(selectedDoh, forum)
+        assertEquals(selectedDoh, repo.settings.first().doh)
     }
 
     @Test
@@ -439,6 +564,7 @@ class DataStoreSettingsRepositoryTest {
             // Wrong primitive types stored under known preference key names.
             prefs[stringPreferencesKey(SettingsPreferenceKeys.FONT_STEP.name)] = "corrupt_int"
             prefs[intPreferencesKey(SettingsPreferenceKeys.THEME_MODE.name)] = 999
+            prefs[intPreferencesKey(SettingsPreferenceKeys.DOH.name)] = 123
             prefs[stringPreferencesKey(SettingsPreferenceKeys.PURE_BLACK.name)] = "true"
             prefs[intPreferencesKey(SettingsPreferenceKeys.LIGHT_BACKGROUND.name)] = 42
             prefs[stringPreferencesKey(SettingsPreferenceKeys.SIDEBAR_COLLAPSED_PORTRAIT.name)] = "yes"

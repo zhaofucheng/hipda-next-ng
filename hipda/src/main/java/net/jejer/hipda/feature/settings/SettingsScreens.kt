@@ -68,6 +68,7 @@ import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.designsystem.topbar.HiSolidTopBar
 import net.jejer.hipda.ui.shell.ForumMetadata
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
+import net.jejer.hipda.ui.shell.ForumVectorIcons
 
 private enum class SettingsSubPage { ManageForums, Blacklist }
 private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, Support, ErrorLogs }
@@ -108,7 +109,7 @@ internal fun HiExpandableSection(visible: Boolean, content: @Composable () -> Un
     ) { content() }
 }
 
-/** 7 组设置主目录页（首行独立账号入口 + 7 组设置；单栏点进二级详情，宽屏/铰链作为分组栏常显并高亮当前组，零毛玻璃）。 */
+/** 设置主目录页（首行独立账号入口，单栏点进二级详情，宽屏/铰链作为分组栏常显并高亮当前组，零毛玻璃）。 */
 @Composable
 fun SettingsGroupsPane(
     selectedGroup: SettingsGroup,
@@ -230,7 +231,7 @@ private fun SettingsAccountEntryRow(
     }
 }
 
-/** 7 组设置详情页（含管理版块、黑名单下钻子页；纯色顶栏零毛玻璃；主题切换与旋转均保留滚动位置与未提交文本）。 */
+/** 设置详情页（含管理版块、黑名单下钻子页，主题切换与旋转均保留滚动位置与未提交文本）。 */
 @Composable
 fun SettingsDetailPane(
     group: SettingsGroup,
@@ -395,8 +396,19 @@ fun SettingsDetailPane(
                         onPickBegin = { activeDialog = SettingsDialogKind.QuietBegin },
                         onPickEnd = { activeDialog = SettingsDialogKind.QuietEnd },
                     )
-                    SettingsGroup.NetworkAndCache -> networkAndCacheItems(
-                        uiState, viewModel, { activeDialog = SettingsDialogKind.ForumServer }, { activeDialog = SettingsDialogKind.CacheLimit },
+                    SettingsGroup.NetworkAndDns -> item("network") {
+                        val settings = uiState.settings
+                        Column {
+                            ConnectionSettings(settings, viewModel) { activeDialog = SettingsDialogKind.ForumServer }
+                            SettingsSectionHeader(stringResource(R.string.settings_doh_title), showTopDivider = true)
+                            val saveError = stringResource(R.string.settings_doh_write_failed)
+                            DohSettingsBlock(settings, onChange = { value ->
+                                viewModel.setDoh(value, settings.forumServer) { showContentSnackbar(saveError) }
+                            })
+                        }
+                    }
+                    SettingsGroup.NetworkAndCache -> imageAndStorageItems(
+                        uiState, viewModel, { activeDialog = SettingsDialogKind.CacheLimit },
                         onClearImageCache = { viewModel.clearImageCache { showContentSnackbar(String.format(clearedFmt, it)) } },
                         onClearWebCache = { viewModel.clearWebCache { showContentSnackbar(String.format(clearedFmt, it)) } },
                     )
@@ -779,10 +791,9 @@ private fun NotificationPermissionDeniedBanner(onOpenSettings: () -> Unit) {
     }
 }
 
-private fun LazyListScope.networkAndCacheItems(
+private fun LazyListScope.imageAndStorageItems(
     uiState: SettingsUiState,
     vm: SettingsViewModel,
-    onEditForumServer: () -> Unit,
     onPickCacheLimit: () -> Unit,
     onClearImageCache: () -> Unit,
     onClearWebCache: () -> Unit,
@@ -825,35 +836,35 @@ private fun LazyListScope.networkAndCacheItems(
             vm::setThreadPrefetchEnabled,
         )
     }
-    item("section_connection") {
-        SettingsSectionHeader(stringResource(R.string.settings_section_connection), showTopDivider = true)
-    }
-    item("auto_direct_connect") {
-        SegmentedSettingBlock(
-            stringResource(R.string.settings_auto_direct_connect_title),
-            listOf(
-                DirectConnectMode.SMART to stringResource(R.string.settings_connection_smart),
-                DirectConnectMode.IPV4_ONLY to stringResource(R.string.settings_connection_ipv4),
-                DirectConnectMode.SYSTEM to stringResource(R.string.settings_connection_system),
-            ),
-            uiState.settings.directConnectMode,
-            vm::setDirectConnectMode,
-            summary = stringResource(
-                when (uiState.settings.directConnectMode) {
-                    DirectConnectMode.SMART -> R.string.settings_connection_smart_summary
-                    DirectConnectMode.IPV4_ONLY -> R.string.settings_connection_ipv4_summary
-                    DirectConnectMode.SYSTEM -> R.string.settings_connection_system_summary
-                },
-            ),
-        )
-    }
-    item("forum_server") { ClickableSettingRow(stringResource(R.string.settings_forum_server_title), uiState.settings.forumServer, summaryMaxLines = 2, onClick = onEditForumServer) }
     item("section_cache_storage") {
         SettingsSectionHeader(stringResource(R.string.settings_section_cache_storage), showTopDivider = true)
     }
     item("image_cache_limit") { ClickableSettingRow(stringResource(R.string.settings_image_cache_limit_title), formatCacheLimitMb(uiState.settings.imageCacheLimitMb), onClick = onPickCacheLimit) }
     cacheClearRow("clear_image_cache", R.string.settings_clear_image_cache_title, uiState.isClearingImageCache, { stringResource(R.string.settings_cache_used, formatCacheSizeBytes(uiState.imageCacheSizeBytes)) }, onClearImageCache)
     cacheClearRow("clear_web_cache", R.string.settings_clear_web_cache_title, uiState.isClearingWebCache, { null }, onClearWebCache)
+}
+
+@Composable
+private fun ConnectionSettings(settings: AppSettings, vm: SettingsViewModel, onEditForumServer: () -> Unit) {
+    SettingsSectionHeader(stringResource(R.string.settings_section_connection), showTopDivider = false)
+    SegmentedSettingBlock(
+        stringResource(R.string.settings_auto_direct_connect_title),
+        listOf(
+            DirectConnectMode.SMART to stringResource(R.string.settings_connection_smart),
+            DirectConnectMode.IPV4_ONLY to stringResource(R.string.settings_connection_ipv4),
+            DirectConnectMode.SYSTEM to stringResource(R.string.settings_connection_system),
+        ),
+        settings.directConnectMode,
+        vm::setDirectConnectMode,
+        summary = stringResource(
+            when (settings.directConnectMode) {
+                DirectConnectMode.SMART -> R.string.settings_connection_smart_summary
+                DirectConnectMode.IPV4_ONLY -> R.string.settings_connection_ipv4_summary
+                DirectConnectMode.SYSTEM -> R.string.settings_connection_system_summary
+            },
+        ),
+    )
+    ClickableSettingRow(stringResource(R.string.settings_forum_server_title), settings.forumServer, summaryMaxLines = 2, onClick = onEditForumServer)
 }
 
 private fun LazyListScope.cacheClearRow(key: String, titleRes: Int, clearing: Boolean, idleSummary: @Composable () -> String?, onClick: () -> Unit) {
@@ -966,7 +977,7 @@ private fun <T> SegmentedSettingBlock(
 }
 
 @Composable
-private fun SettingChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun SettingChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
@@ -978,7 +989,7 @@ private fun SettingChoiceRow(label: String, selected: Boolean, onClick: () -> Un
 }
 
 @Composable
-private fun SettingSummary(text: String, maxLines: Int = Int.MAX_VALUE) {
+internal fun SettingSummary(text: String, maxLines: Int = Int.MAX_VALUE) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
@@ -1232,7 +1243,7 @@ private fun SwitchSettingRow(title: String, summary: String?, checked: Boolean, 
 }
 
 @Composable
-private fun ClickableSettingRow(
+internal fun ClickableSettingRow(
     title: String,
     summary: String?,
     summaryMaxLines: Int = Int.MAX_VALUE,
@@ -1427,6 +1438,7 @@ internal fun settingsGroupTitle(group: SettingsGroup): String = stringResource(
         SettingsGroup.ReadingAndInteraction -> R.string.settings_group_reading_interaction
         SettingsGroup.ForumAndPost -> R.string.settings_group_forum_post
         SettingsGroup.Notification -> R.string.settings_group_notification
+        SettingsGroup.NetworkAndDns -> R.string.settings_group_network_dns
         SettingsGroup.NetworkAndCache -> R.string.settings_group_network_cache
         SettingsGroup.About -> R.string.settings_group_about
     },
@@ -1438,6 +1450,7 @@ private fun settingsGroupIcon(group: SettingsGroup): ImageVector = when (group) 
     SettingsGroup.ReadingAndInteraction -> Icons.Rounded.Edit
     SettingsGroup.ForumAndPost -> Icons.AutoMirrored.Rounded.List
     SettingsGroup.Notification -> Icons.Rounded.Notifications
+    SettingsGroup.NetworkAndDns -> ForumVectorIcons.Globe
     SettingsGroup.NetworkAndCache -> Icons.Rounded.Build
     SettingsGroup.About -> Icons.Rounded.Info
 }

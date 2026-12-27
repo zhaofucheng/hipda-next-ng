@@ -1,6 +1,7 @@
 package net.jejer.hipda.data.settings
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +27,14 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.ui.shell.SHELL_MIDDLE_PANE_DRAG_MIN_WIDTH_DP
+
+internal val settingsJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+internal fun normalizeForumServer(raw: String?): String? =
+    raw?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
 
 internal object SettingsPreferenceKeys {
     // 外观与阅读
@@ -83,6 +93,8 @@ internal object SettingsPreferenceKeys {
     val FORUM_SERVER = stringPreferencesKey("forum_server")
     val DIRECT_CONNECT_MODE = stringPreferencesKey("direct_connect_mode")
     val AUTO_DIRECT_CONNECT_ENABLED = booleanPreferencesKey("auto_direct_connect_enabled")
+    val DOH = stringPreferencesKey("doh")
+    val DOH_FORUM_SERVER = stringPreferencesKey("doh_forum_server")
     val POST_IMAGE_QUALITY = stringPreferencesKey("post_image_quality")
     val THREAD_PREFETCH_ENABLED = booleanPreferencesKey("thread_prefetch_enabled")
     val OPEN_LINKS_IN_APP = booleanPreferencesKey("open_links_in_app")
@@ -302,12 +314,28 @@ class DataStoreSettingsRepository(
     override suspend fun setSilentEndMinutes(minutes: Int) =
         setPreference(SettingsPreferenceKeys.SILENT_END_MINUTES, clampMinutesOfDay(minutes))
 
-    override suspend fun setForumServer(server: String) =
-        setPreference(SettingsPreferenceKeys.FORUM_SERVER, sanitizeForumServer(server))
+    override suspend fun setForumServer(server: String) {
+        val next = normalizeForumServer(server) ?: AppSettings.DEFAULT_FORUM_SERVER
+        dataStore.edit { prefs ->
+            if (prefs.forumServer() != next) {
+                prefs.writeDoh(prefs.readDoh().select(null), next)
+            }
+            prefs[SettingsPreferenceKeys.FORUM_SERVER] = next
+        }
+    }
 
     override suspend fun setDirectConnectMode(mode: DirectConnectMode) {
         setPreference(SettingsPreferenceKeys.DIRECT_CONNECT_MODE, mode.name)
         DirectConnectConfig.mode = mode
+    }
+
+    override suspend fun setDoh(value: DohSettings, forumServer: String) {
+        val expected = normalizeForumServer(forumServer) ?: return
+        dataStore.edit { prefs ->
+            if (prefs.forumServer() == expected) {
+                prefs.writeDoh(value.normalized(), expected)
+            }
+        }
     }
 
     override suspend fun setPostImageQuality(quality: PostImageQuality) =
@@ -497,12 +525,13 @@ class DataStoreSettingsRepository(
             value = prefs.safeInt(SettingsPreferenceKeys.SILENT_END_MINUTES),
             default = AppSettings.DEFAULT_SILENT_END_MINUTES,
         ),
-        forumServer = sanitizeForumServer(prefs.safeString(SettingsPreferenceKeys.FORUM_SERVER)),
+        forumServer = prefs.forumServer(),
         directConnectMode = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.DIRECT_CONNECT_MODE),
             entries = DirectConnectMode.entries,
             default = DirectConnectMode.fromLegacy(prefs.safeBoolean(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED)),
         ).also { DirectConnectConfig.mode = it },
+        doh = prefs.readDoh(),
         postImageQuality = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.POST_IMAGE_QUALITY),
             entries = PostImageQuality.entries,
@@ -575,8 +604,29 @@ class DataStoreSettingsRepository(
         minutes?.takeIf { it in AppSettings.ALLOWED_NOTIFICATION_POLL_INTERVALS }
             ?: AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES
 
-    private fun sanitizeForumServer(raw: String?): String =
-        raw?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: AppSettings.DEFAULT_FORUM_SERVER
+    private fun Preferences.forumServer(): String =
+        normalizeForumServer(safeString(SettingsPreferenceKeys.FORUM_SERVER)) ?: AppSettings.DEFAULT_FORUM_SERVER
+
+    private fun Preferences.readDoh(): DohSettings {
+        val raw = safeString(SettingsPreferenceKeys.DOH) ?: return DohSettings()
+        val value = runCatching { settingsJson.decodeFromString<DohSettings>(raw).normalized() }
+            .getOrNull() ?: return DohSettings()
+        // 旧版本可能只改了论坛地址，不能沿用其他论坛的选择。
+        return if (safeString(SettingsPreferenceKeys.DOH_FORUM_SERVER) == forumServer()) value else value.select(null)
+    }
+
+    private fun MutablePreferences.writeDoh(value: DohSettings, forumServer: String) {
+        if (value == DohSettings()) {
+            remove(SettingsPreferenceKeys.DOH)
+        } else {
+            this[SettingsPreferenceKeys.DOH] = settingsJson.encodeToString(value)
+        }
+        if (value.selectedUrl == null) {
+            remove(SettingsPreferenceKeys.DOH_FORUM_SERVER)
+        } else {
+            this[SettingsPreferenceKeys.DOH_FORUM_SERVER] = forumServer
+        }
+    }
 
     private fun sanitizeImageCacheLimitMb(limitMb: Int?): Int =
         if (limitMb != null && limitMb > 0) limitMb else AppSettings.DEFAULT_IMAGE_CACHE_LIMIT_MB

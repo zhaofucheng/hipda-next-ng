@@ -185,6 +185,9 @@ data class AppSettings(
     // 网络与缓存
     val forumServer: String = DEFAULT_FORUM_SERVER,
     val directConnectMode: DirectConnectMode = DirectConnectMode.Default,
+    val doh: DohSettings = DohSettings(),
+    // 仅启动镜像可能为 true，此时空的 doh 不代表用户关闭了解析服务。
+    val dohPending: Boolean = false,
     val postImageQuality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
     val threadPrefetchEnabled: Boolean = true,
     val openLinksInApp: Boolean = true,

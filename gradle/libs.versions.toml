@@ -113,6 +113,7 @@ androidx-work-testing = { module = "androidx.work:work-testing", version.ref = "
 # Network & Parsing
 okhttp-bom = { module = "com.squareup.okhttp3:okhttp-bom", version.ref = "okhttp" }
 okhttp = { module = "com.squareup.okhttp3:okhttp" }
+okhttp-tls = { module = "com.squareup.okhttp3:okhttp-tls" }
 okhttp-brotli = { module = "com.squareup.okhttp3:okhttp-brotli" }
 okhttp-dnsoverhttps = { module = "com.squareup.okhttp3:okhttp-dnsoverhttps" }
 okhttp-mockwebserver3 = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }

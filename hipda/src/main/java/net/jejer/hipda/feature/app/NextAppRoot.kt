@@ -65,7 +65,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
-import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
@@ -695,9 +694,6 @@ fun NextAppRoot(
         }
         SyncHiEdgeToEdge(darkTheme = useLightSystemBarIcons)
         val appContext = LocalContext.current
-        LaunchedEffect(settings.directConnectMode) {
-            DirectConnectConfig.mode = settings.directConnectMode
-        }
         // Don't expose the previous account's pins or accept edits while reading the new account.
         val pinOwner = account?.uid
         var pinsReady by remember(appContext, pinOwner) { mutableStateOf(false) }

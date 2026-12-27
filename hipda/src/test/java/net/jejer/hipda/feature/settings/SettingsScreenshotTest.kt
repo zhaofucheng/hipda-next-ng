@@ -208,7 +208,7 @@ class SettingsScreenshotTest {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 val vm = remember { previewVm(AppSettings()) }
                 SettingsDetailPane(
-                    group = SettingsGroup.NetworkAndCache, viewModel = vm,
+                    group = SettingsGroup.NetworkAndDns, viewModel = vm,
                     onOpenSystemNotificationSettings = { false }, showBack = true, onBack = {},
                     blacklistContent = { _, _ -> }, contentPadding = PaddingValues(0.dp),
                     externalLinkOpener = { false },

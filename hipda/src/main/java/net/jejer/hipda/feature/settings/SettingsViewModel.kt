@@ -13,6 +13,7 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.DirectConnectMode
+import net.jejer.hipda.data.settings.DohSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.LightBackground
@@ -87,6 +88,8 @@ class SettingsViewModel(
     fun setRefreshOnForumSwitch(enabled: Boolean) = persist { settingsRepository.setRefreshOnForumSwitch(enabled) }
     fun setFloatingRefreshEnabled(enabled: Boolean) = persist { settingsRepository.setFloatingRefreshEnabled(enabled) }
     fun setDirectConnectMode(mode: DirectConnectMode) = persist { settingsRepository.setDirectConnectMode(mode) }
+    fun setDoh(value: DohSettings, forumServer: String, onFailure: () -> Unit = {}) =
+        persist(onFailure) { settingsRepository.setDoh(value, forumServer) }
     fun setPostImageQuality(quality: PostImageQuality) = persist { settingsRepository.setPostImageQuality(quality) }
     fun setThreadPrefetchEnabled(enabled: Boolean) = persist { settingsRepository.setThreadPrefetchEnabled(enabled) }
     fun setOpenLinksInApp(enabled: Boolean) = persist { settingsRepository.setOpenLinksInApp(enabled) }
@@ -185,7 +188,7 @@ class SettingsViewModel(
         }
     }
 
-    private fun persist(block: suspend () -> Unit) {
-        viewModelScope.launch { try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
+    private fun persist(onFailure: () -> Unit = {}, block: suspend () -> Unit) {
+        viewModelScope.launch { try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) { onFailure() } }
     }
 }

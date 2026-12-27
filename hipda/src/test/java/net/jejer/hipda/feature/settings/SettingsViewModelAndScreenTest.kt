@@ -363,8 +363,8 @@ class SettingsViewModelAndScreenTest {
         onNodeWithText("开始时间").assertIsDisplayed()
         onNodeWithText("结束时间").assertIsDisplayed()
 
-        // 3. 网络与缓存（含 S1 校验拦截 ?query/#fragment/userinfo）
-        currentGroup = SettingsGroup.NetworkAndCache
+        // 3. 网络与 DNS（含 S1 校验拦截 ?query/#fragment/userinfo）
+        currentGroup = SettingsGroup.NetworkAndDns
         waitForIdle()
         onNodeWithText("论坛服务器").performClick()
         waitForIdle()
@@ -379,6 +379,8 @@ class SettingsViewModelAndScreenTest {
         waitForIdle()
         assertEquals("https://bbs.example.com", repo.state.value.forumServer)
 
+        currentGroup = SettingsGroup.NetworkAndCache
+        waitForIdle()
         onNodeWithText("图片缓存上限").performClick()
         waitForIdle()
         onNodeWithText("1 GB").performClick()
@@ -497,8 +499,8 @@ class SettingsViewModelAndScreenTest {
         val topAfter = onNodeWithText("显示用户头像").fetchSemanticsNode().boundsInRoot.top
         assertEquals("旋转恢复后设置详情页滚动位置应保持不变", topBefore, topAfter, 4f)
 
-        // 2. 切至网络与缓存 -> 打开“论坛服务器”对话框输入未提交草稿 -> 模拟旋转保存与恢复
-        group = SettingsGroup.NetworkAndCache
+        // 2. 切至网络与 DNS -> 打开“论坛服务器”对话框输入未提交草稿 -> 模拟旋转保存与恢复
+        group = SettingsGroup.NetworkAndDns
         waitForIdle()
         onNodeWithText("论坛服务器").performClick()
         waitForIdle()
@@ -672,7 +674,7 @@ class SettingsViewModelAndScreenTest {
         }
 
     @Test
-    fun settingsGroupsPane_displaysAllSevenGroupsAndNotifiesSelection() = withAnimatorDurationScale(0f) {
+    fun settingsGroupsPane_displaysAllGroupsAndNotifiesSelection() = withAnimatorDurationScale(0f) {
         val clicked = mutableListOf<SettingsGroup>()
         setContent {
             HiTheme {
@@ -689,11 +691,11 @@ class SettingsViewModelAndScreenTest {
         }
         waitForIdle()
         assertGlassSurfaceCountAtMost(0)
-        listOf("外观", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与存储", "关于").forEach { label ->
-            onNodeWithText(label).assertIsDisplayed()
+        val labels = listOf("外观", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与 DNS（DoH）", "图片与存储", "关于")
+        labels.forEach { label ->
+            onNodeWithText(label).assertIsDisplayed().performClick()
         }
-        onNodeWithText("字号与排版").performClick()
-        assertEquals(listOf(SettingsGroup.Typography), clicked)
+        assertEquals(SettingsGroup.entries, clicked)
     }
 
     @Test

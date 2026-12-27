@@ -39,11 +39,11 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import net.jejer.hipda.data.network.HttpClientModule
 import net.jejer.hipda.data.network.OnlineFontHttpClient
 import net.jejer.hipda.di.ApplicationScope
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -358,11 +358,7 @@ class OnlineFontManager internal constructor(
 
         internal fun fallbackInstance(): OnlineFontManager = fallback ?: synchronized(this) {
             fallback ?: OnlineFontManager(
-                httpClient = OkHttpClient.Builder()
-                    .followRedirects(true)
-                    .followSslRedirects(true)
-                    .cookieJar(CookieJar.NO_COOKIES)
-                    .build(),
+                httpClient = HttpClientModule.provideOnlineFontOkHttpClient(),
                 clock = System::currentTimeMillis,
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             ).also { fallback = it }

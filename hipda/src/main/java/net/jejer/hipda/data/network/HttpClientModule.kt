@@ -7,6 +7,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.File
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
 import java.util.Locale
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -88,30 +91,39 @@ object HttpClientModule {
         // WarmSettingsRepository exposes the startup snapshot without another disk read.
         val initial = (settingsRepository.settings as? StateFlow<AppSettings>)?.value
         val activeBaseDomain = AtomicReference(initial?.let { extractCookieBaseDomain(it.forumServer) })
-        scope.launch {
-            settingsRepository.settings
-                .map { extractCookieBaseDomain(it.forumServer) }
-                .distinctUntilChanged()
-                .collect { activeBaseDomain.set(it) }
-        }
+        val startup = if (initial?.dohPending == true) CountDownLatch(1) else null
         return buildOkHttpClient(
             siteCookieStore = siteCookieStore,
             userAgentProvider = userAgentProvider,
             transportInterceptor = transportInterceptor,
             shouldPersistCookiesForUrl = { url -> matchesBaseDomain(url.host, activeBaseDomain.get()) },
+            startup = startup,
             cache = Cache(File(context.cacheDir, "forum_http_cache"), 40L * 1024 * 1024),
         ).also { client ->
+            var active = ForumNetworkConfig(initial ?: AppSettings())
+            val lock = Any()
             fun resetRoutes() {
+                ForumDoh.reset(active, networkPause(context))
                 transportInterceptor.smartDohDns.clearCache()
                 client.connectionPool.evictAll()
             }
-            observeNetworkChanges(context) { resetRoutes() }
-            // 模式切换后复用旧的空闲 HTTP/2 连接会跳过新 DNS 策略。已在传输的请求继续完成。
+            ForumDoh.reset(active, networkPause(context))
+            observeNetworkChanges(context) { synchronized(lock) { resetRoutes() } }
+            // Only effective changes invalidate routes. Leave in-flight uploads and media caches alone.
             scope.launch {
-                var previous = initial?.directConnectMode
-                settingsRepository.settings.map { it.directConnectMode }.distinctUntilChanged().collect { mode ->
-                    if (previous != null && previous != mode) resetRoutes()
-                    previous = mode
+                settingsRepository.settings.map { settings ->
+                    ForumNetworkConfig(if (settings.dohPending) settingsRepository.awaitNetworkSettings() else settings)
+                }.distinctUntilChanged().collect { next ->
+                    synchronized(lock) {
+                        if (next.server != active.server || activeBaseDomain.get() == null) {
+                            activeBaseDomain.set(extractCookieBaseDomain(next.server))
+                        }
+                        if (next != active) {
+                            active = next
+                            resetRoutes()
+                        }
+                        startup?.countDown()
+                    }
                 }
             }
         }
@@ -134,6 +146,7 @@ object HttpClientModule {
         transportInterceptor: TransportInterceptor,
         shouldPersistCookiesForUrl: (HttpUrl) -> Boolean,
         cache: Cache? = null,
+        startup: CountDownLatch? = null,
     ): OkHttpClient =
         OkHttpClient.Builder()
             .dispatcher(
@@ -150,7 +163,7 @@ object HttpClientModule {
                 ),
             )
             .dns(transportInterceptor.smartDohDns)
-            .eventListener(transportInterceptor.smartDohDns.connectionListener())
+            .eventListenerFactory { transportInterceptor.smartDohDns.connectionListener() }
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .fastFallback(true)
             .cache(cache)
@@ -162,6 +175,21 @@ object HttpClientModule {
             .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
+            .apply {
+                // Only selected DoH users may need to wait for the authoritative cold-start snapshot.
+                if (startup != null) addInterceptor { chain ->
+                    if (ForumDoh.route?.isForumHost(chain.request().url.host) != true) {
+                        return@addInterceptor chain.proceed(chain.request())
+                    }
+                    try {
+                        if (!startup.await(2, TimeUnit.SECONDS)) throw SocketTimeoutException()
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw InterruptedIOException()
+                    }
+                    chain.proceed(chain.request())
+                }
+            }
             .addInterceptor(ManualRedirectInterceptor())
             .addInterceptor(BrowserHeaderInterceptor(userAgentProvider))
             .addInterceptor(
@@ -202,10 +230,7 @@ object HttpClientModule {
     @Provides
     @Singleton
     @OnlineFontHttpClient
-    fun provideOnlineFontOkHttpClient(
-        transportInterceptor: TransportInterceptor,
-    ): OkHttpClient = OkHttpClient.Builder()
-        .dns(transportInterceptor.smartDohDns)
+    fun provideOnlineFontOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(60L, TimeUnit.SECONDS)
         .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
