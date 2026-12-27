@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 import net.jejer.hipda.feature.threaddetail.ThreadDetailFilterUi
 
 /**
- * 帖子详情阅读锚点快照，供 [PositionStack] 在跳页、引用跳楼或查看新回复前入栈，
+ * 帖子详情阅读锚点快照，由 [PositionStack] 在跳转成功后保存，
  * 并在用户按系统返回时出栈经单一滚动权威 `PrependAnchorController` 精确回位。
  */
 @Immutable
@@ -23,7 +23,7 @@ data class ReadingPositionAnchor(
 
 /**
  * 帖子详情阅读位置返回栈（有界后进先出）：
- * - 执行跳页（含 `首页`/`末页`/滑块/输入）、点击引用/跳楼或查看新回复前压入跳前锚点；
+ * - 跳页、跳楼或查看新回复成功时保存跳转前的阅读位置；
  * - 用户按系统返回时优先于 `E3` 多栏返回栈逐级出栈回位，栈空后再交由外层离开帖子；
  * - 连续压入完全相同的栈顶锚点时自动去重，防止重复点击堆积无意义历史。
  */

@@ -193,6 +193,79 @@ class ThreadReadingActionsTest {
     }
 
     @Test
+    fun distantAndLastPage_failuresKeepPosition_andOnlySuccessfulRetryAddsBackEntry() = readingTest(5) { vm, repo ->
+        vm.onReadingPositionChanged(1, "104", 25)
+        repo.fail = true
+        vm.jumpToPage(3)
+        runCurrent()
+        assertNotNull(vm.uiState.value.notice)
+        assertFalse(vm.popPosition())
+        vm.jumpToLastPage()
+        runCurrent()
+        assertEquals(1, vm.uiState.value.page)
+        assertEquals(10, vm.uiState.value.floors.size)
+        assertFalse(vm.uiState.value.canPopPositionStack)
+
+        repo.fail = false
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        vm.jumpToLastPage()
+        vm.jumpToLastPage()
+        runCurrent()
+        assertEquals(2, repo.lastPageRequests)
+        assertTrue(vm.uiState.value.isLoading)
+        assertFalse(vm.uiState.value.canPopPositionStack)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("510", vm.uiState.value.pendingScroll?.postId)
+        assertTrue(vm.popPosition())
+        runCurrent()
+        assertEquals("104", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(25, vm.uiState.value.pendingScroll?.scrollOffset)
+        assertFalse(vm.popPosition())
+    }
+
+    @Test
+    fun latestReply_joinsLastPageBeingAppended_andLandsAtEnd() = readingTest { vm, repo ->
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        vm.loadNextPage()
+        runCurrent()
+        vm.jumpToLastPage()
+        runCurrent()
+        assertEquals(0, repo.lastPageRequests)
+        assertFalse(vm.uiState.value.canPopPositionStack)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(1, 2), repo.pages)
+        assertEquals(20, vm.uiState.value.floors.size)
+        assertEquals("210", vm.uiState.value.pendingScroll?.postId)
+        assertTrue(vm.uiState.value.pendingScroll!!.alignToEnd)
+        assertTrue(vm.popPosition())
+        assertFalse(vm.popPosition())
+    }
+
+    @Test
+    fun backDuringDistantJump_cancelsPendingLoad_andRestoresPreviousPage() = readingTest(5) { vm, repo ->
+        vm.jumpToPage(2)
+        runCurrent()
+        vm.consumePendingScroll(vm.uiState.value.pendingScroll!!.id)
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        vm.jumpToPage(4)
+        runCurrent()
+        assertTrue(vm.uiState.value.isLoading)
+        assertTrue(vm.popPosition())
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals(1, vm.uiState.value.page)
+        assertEquals("101", vm.uiState.value.pendingScroll?.postId)
+        assertFalse(vm.popPosition())
+        assertEquals(listOf(1, 2, 4), repo.pages)
+    }
+
+    @Test
     fun prefetch_singlePageDoesNothing() = readingTest(1) { vm, repo ->
         backgroundScope.launch { vm.prefetchWhileReading("111") }
         runCurrent()
@@ -350,6 +423,8 @@ class ThreadReadingActionsTest {
             tid: String, recordHistory: Boolean, forumName: String?, priority: AccessPriority,
         ): ThreadDetailLoadResult {
             lastPageRequests++
+            gate?.also { gate = null }?.await()
+            if (fail) return ThreadDetailError.NetworkError("offline")
             return source.loadLastPage(tid, recordHistory, forumName, priority)
         }
 
