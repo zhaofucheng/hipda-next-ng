@@ -26567,7 +26567,6 @@ PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->copy$default(Lnet/jejer
 PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->copy(Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIIIILnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Ljava/util/List;ZZZZLnet/jejer/hipda/feature/common/UiError;Lnet/jejer/hipda/feature/common/UiError;Lnet/jejer/hipda/feature/common/UiError;Lnet/jejer/hipda/ui/challenge/ChallengeFailureKind;Lnet/jejer/hipda/feature/threaddetail/PendingScrollTarget;JJLjava/lang/String;Lnet/jejer/hipda/feature/threaddetail/HighlightedFloor;ZLnet/jejer/hipda/feature/common/UiError;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailNotice;ZZZLjava/lang/String;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailSnackbarEvent;JLnet/jejer/hipda/feature/threaddetail/FloorDeleteDialogState;Z)Lnet/jejer/hipda/feature/threaddetail/DetailMetaState;
 PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->equals(Ljava/lang/Object;)Z
 PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->getAppendError()Lnet/jejer/hipda/feature/common/UiError;
-PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->getCanPopPositionStack()Z
 PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->getChallengeFailure()Lnet/jejer/hipda/ui/challenge/ChallengeFailureKind;
 PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->getCurrentUserUid()Ljava/lang/String;
 PLnet/jejer/hipda/feature/threaddetail/DetailMetaState;->getDeleteDialog()Lnet/jejer/hipda/feature/threaddetail/FloorDeleteDialogState;
@@ -26605,10 +26604,6 @@ PLnet/jejer/hipda/feature/threaddetail/FilterCapsuleBarKt;-><clinit>()V
 PLnet/jejer/hipda/feature/threaddetail/FilterCapsuleBarKt;->FilterCapsuleBar(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 PLnet/jejer/hipda/feature/threaddetail/FilterCapsuleBarKt$$ExternalSyntheticLambda2;-><init>(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lkotlin/jvm/functions/Function0;)V
 PLnet/jejer/hipda/feature/threaddetail/FilterCapsuleBarKt$$ExternalSyntheticLambda3;-><init>(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;II)V
-PLnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;-><init>(ILjava/lang/String;I)V
-PLnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;->getPage()I
-PLnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;->getPostId()Ljava/lang/String;
-PLnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;->getScrollOffset()I
 PLnet/jejer/hipda/feature/threaddetail/PendingScrollTarget;-><clinit>()V
 PLnet/jejer/hipda/feature/threaddetail/PendingScrollTarget;-><init>(JLjava/lang/String;ILjava/lang/String;Z)V
 PLnet/jejer/hipda/feature/threaddetail/PendingScrollTarget;-><init>(JLjava/lang/String;ILjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -26900,7 +26895,6 @@ PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;-><init>(Ljava/lang/S
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IILnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Ljava/util/List;ZLnet/jejer/hipda/feature/common/UiError;Lnet/jejer/hipda/ui/challenge/ChallengeFailureKind;Lnet/jejer/hipda/data/network/access/ChallengeState;Lnet/jejer/hipda/feature/threaddetail/PendingScrollTarget;IIZZLnet/jejer/hipda/feature/common/UiError;Lnet/jejer/hipda/feature/common/UiError;JJILjava/lang/String;Lnet/jejer/hipda/feature/threaddetail/HighlightedFloor;ZLnet/jejer/hipda/feature/common/UiError;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailNotice;ZZZLjava/lang/String;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailSnackbarEvent;JLnet/jejer/hipda/feature/threaddetail/FloorDeleteDialogState;ZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;->equals(Ljava/lang/Object;)Z
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;->getAppendError()Lnet/jejer/hipda/feature/common/UiError;
-PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;->getCanPopPositionStack()Z
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;->getChallengeFailure()Lnet/jejer/hipda/ui/challenge/ChallengeFailureKind;
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;->getChallengeState()Lnet/jejer/hipda/data/network/access/ChallengeState;
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailUiState;->getCurrentUserUid()Ljava/lang/String;
@@ -26943,7 +26937,7 @@ PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->access$resolveAut
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->access$setPendingHydrationSnapshot$p(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;Lnet/jejer/hipda/feature/threaddetail/chrome/ReadingPositionSnapshot;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->attachFavoriteRepository(Lnet/jejer/hipda/data/favorite/FavoriteRepository;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->attachSettingsRepository(Lnet/jejer/hipda/data/settings/SettingsRepository;)V
-PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->bindArgs(Lnet/jejer/hipda/feature/common/ThreadNavArgs;Lkotlin/jvm/functions/Function0;)V
+PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->bindArgs(Lnet/jejer/hipda/feature/common/ThreadNavArgs;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->cancelPagingJobs()V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->commitSinglePageSuccess$default(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;Ljava/lang/String;Lnet/jejer/hipda/data/threaddetail/ThreadDetailLoadResult$Success;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lnet/jejer/hipda/feature/threaddetail/PendingScrollTarget;Lnet/jejer/hipda/feature/threaddetail/HighlightedFloor;ILjava/lang/Object;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->commitSinglePageSuccess(Ljava/lang/String;Lnet/jejer/hipda/data/threaddetail/ThreadDetailLoadResult$Success;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lnet/jejer/hipda/feature/threaddetail/PendingScrollTarget;Lnet/jejer/hipda/feature/threaddetail/HighlightedFloor;)V
@@ -26951,9 +26945,6 @@ PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->consumePendingScr
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->getUiState()Lkotlinx/coroutines/flow/StateFlow;
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->initOptionalRepositories(Lnet/jejer/hipda/data/auth/AuthRepository;Lnet/jejer/hipda/data/favorite/FavoriteRepository;Lnet/jejer/hipda/data/settings/SettingsRepository;Lnet/jejer/hipda/data/post/PostRepository;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->launchSinglePageLoad(Ljava/lang/Integer;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;ZLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;)V
-PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->loadInternal$default(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;ILnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lnet/jejer/hipda/data/network/access/AccessPriority;ZZLnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;ZILjava/lang/Object;)V
-PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->loadInternal$lambda$0(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;ZZLnet/jejer/hipda/feature/threaddetail/DetailMetaState;Lnet/jejer/hipda/data/threaddetail/ThreadDetailLoadResult$Success;)Lkotlin/Unit;
-PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->loadInternal(ILnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lnet/jejer/hipda/data/network/access/AccessPriority;ZZLnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;Z)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->markHydratedIfNeeded(Ljava/lang/String;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->observeAuthRecovery(Lnet/jejer/hipda/data/auth/AuthRepository;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->onReadingPositionChanged(ILjava/lang/String;I)V
@@ -26961,9 +26952,7 @@ PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->onVisiblePageChan
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->resolveAuthUid(Lnet/jejer/hipda/data/account/SavedAccount;Lnet/jejer/hipda/data/auth/AuthState;)Ljava/lang/String;
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->resolveAuthorUid(Lnet/jejer/hipda/data/threaddetail/ThreadDetailLoadResult$Success;Ljava/util/List;)Ljava/lang/String;
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;->resolvePageUserUid(Lnet/jejer/hipda/data/threaddetail/ThreadDetailLoadResult$Success;)Ljava/lang/String;
-PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel$$ExternalSyntheticLambda0;-><init>(Lnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;ZZ)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel$$ExternalSyntheticLambda0;->invoke(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
-PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel$$ExternalSyntheticLambda1;-><init>(ZLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;JILnet/jejer/hipda/feature/threaddetail/ThreadDetailFilterUi;Lnet/jejer/hipda/data/network/access/AccessPriority;ZZLnet/jejer/hipda/feature/threaddetail/FilterReturnAnchor;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel$attachFavoriteRepository$1;-><init>(Lnet/jejer/hipda/data/favorite/FavoriteRepository;Lnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel;Lkotlin/coroutines/Continuation;)V
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel$attachFavoriteRepository$1;->create(Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Lkotlin/coroutines/Continuation;
 PLnet/jejer/hipda/feature/threaddetail/ThreadDetailViewModel$attachFavoriteRepository$1;->invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;
@@ -27056,12 +27045,6 @@ PLnet/jejer/hipda/feature/threaddetail/body/ResolvedForumEmoji$Drawable;->getDra
 PLnet/jejer/hipda/feature/threaddetail/chrome/InlinePageJumpBarKt;-><clinit>()V
 PLnet/jejer/hipda/feature/threaddetail/chrome/InlinePageJumpBarKt;->getInlinePageJumpCompactBreakpoint()F
 PLnet/jejer/hipda/feature/threaddetail/chrome/InlinePageJumpBarKt;->getInlinePageJumpTwoRowHeight()F
-PLnet/jejer/hipda/feature/threaddetail/chrome/PositionStack;-><clinit>()V
-PLnet/jejer/hipda/feature/threaddetail/chrome/PositionStack;-><init>(I)V
-PLnet/jejer/hipda/feature/threaddetail/chrome/PositionStack;-><init>(IILkotlin/jvm/internal/DefaultConstructorMarker;)V
-PLnet/jejer/hipda/feature/threaddetail/chrome/PositionStack;->clear()V
-PLnet/jejer/hipda/feature/threaddetail/chrome/PositionStack$Companion;-><init>()V
-PLnet/jejer/hipda/feature/threaddetail/chrome/PositionStack$Companion;-><init>(Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 PLnet/jejer/hipda/feature/threaddetail/chrome/ProgressCapsuleColors;-><clinit>()V
 PLnet/jejer/hipda/feature/threaddetail/chrome/ProgressCapsuleColors;-><init>(JJ)V
 PLnet/jejer/hipda/feature/threaddetail/chrome/ProgressCapsuleColors;-><init>(JJLkotlin/jvm/internal/DefaultConstructorMarker;)V

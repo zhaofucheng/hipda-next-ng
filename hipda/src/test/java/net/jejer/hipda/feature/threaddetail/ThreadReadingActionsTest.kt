@@ -3,6 +3,7 @@ package net.jejer.hipda.feature.threaddetail
 import androidx.lifecycle.viewModelScope
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -120,7 +121,6 @@ class ThreadReadingActionsTest {
         vm.jumpToPage(2)
         runCurrent()
         assertTrue(vm.uiState.value.isAppending)
-        assertFalse(vm.uiState.value.canPopPositionStack)
         gate.complete(Unit)
         runCurrent()
         assertEquals(2, vm.uiState.value.page)
@@ -168,7 +168,7 @@ class ThreadReadingActionsTest {
     }
 
     @Test
-    fun nextPageTap_joinOngoingAppend_andRetryWithoutPhantomBackEntry() = readingTest(3) { vm, repo ->
+    fun nextPageTap_joinOngoingAppend_andRetryOnceWithoutMovingOnFailure() = readingTest(3) { vm, repo ->
         val gate = CompletableDeferred<Unit>()
         repo.gate = gate
         repo.fail = true
@@ -181,30 +181,27 @@ class ThreadReadingActionsTest {
         runCurrent()
         assertEquals(1, vm.uiState.value.page)
         assertNotNull(vm.uiState.value.notice)
-        assertFalse(vm.uiState.value.canPopPositionStack)
         repo.fail = false
         vm.jumpToPage(2)
         runCurrent()
         assertEquals(2, vm.uiState.value.page)
         assertEquals("201", vm.uiState.value.pendingScroll?.postId)
         assertEquals(listOf(1, 2, 2), repo.pages)
-        assertTrue(vm.popPosition())
-        assertFalse(vm.popPosition())
     }
 
     @Test
-    fun distantAndLastPage_failuresKeepPosition_andOnlySuccessfulRetryAddsBackEntry() = readingTest(5) { vm, repo ->
-        vm.onReadingPositionChanged(1, "104", 25)
+    fun distantAndLastPage_failuresKeepPosition_andRepeatedTapSharesRetry() = readingTest(5) { vm, repo ->
+        val initialFloors = vm.uiState.value.floors
         repo.fail = true
         vm.jumpToPage(3)
         runCurrent()
         assertNotNull(vm.uiState.value.notice)
-        assertFalse(vm.popPosition())
+        assertEquals(initialFloors, vm.uiState.value.floors)
+        assertNull(vm.uiState.value.pendingScroll)
         vm.jumpToLastPage()
         runCurrent()
         assertEquals(1, vm.uiState.value.page)
         assertEquals(10, vm.uiState.value.floors.size)
-        assertFalse(vm.uiState.value.canPopPositionStack)
 
         repo.fail = false
         val gate = CompletableDeferred<Unit>()
@@ -214,15 +211,12 @@ class ThreadReadingActionsTest {
         runCurrent()
         assertEquals(2, repo.lastPageRequests)
         assertTrue(vm.uiState.value.isLoading)
-        assertFalse(vm.uiState.value.canPopPositionStack)
         gate.complete(Unit)
         runCurrent()
         assertEquals("510", vm.uiState.value.pendingScroll?.postId)
-        assertTrue(vm.popPosition())
-        runCurrent()
-        assertEquals("104", vm.uiState.value.pendingScroll?.postId)
-        assertEquals(25, vm.uiState.value.pendingScroll?.scrollOffset)
-        assertFalse(vm.popPosition())
+        assertTrue(vm.uiState.value.pendingScroll!!.alignToEnd)
+        assertEquals(5, vm.uiState.value.page)
+        assertEquals(listOf(1, 3), repo.pages)
     }
 
     @Test
@@ -234,19 +228,16 @@ class ThreadReadingActionsTest {
         vm.jumpToLastPage()
         runCurrent()
         assertEquals(0, repo.lastPageRequests)
-        assertFalse(vm.uiState.value.canPopPositionStack)
         gate.complete(Unit)
         runCurrent()
         assertEquals(listOf(1, 2), repo.pages)
         assertEquals(20, vm.uiState.value.floors.size)
         assertEquals("210", vm.uiState.value.pendingScroll?.postId)
         assertTrue(vm.uiState.value.pendingScroll!!.alignToEnd)
-        assertTrue(vm.popPosition())
-        assertFalse(vm.popPosition())
     }
 
     @Test
-    fun backDuringDistantJump_cancelsPendingLoad_andRestoresPreviousPage() = readingTest(5) { vm, repo ->
+    fun exitDuringDistantJump_cancelsLoadWithoutFetchingEarlierPages() = readingTest(5) { vm, repo ->
         vm.jumpToPage(2)
         runCurrent()
         vm.consumePendingScroll(vm.uiState.value.pendingScroll!!.id)
@@ -255,13 +246,13 @@ class ThreadReadingActionsTest {
         vm.jumpToPage(4)
         runCurrent()
         assertTrue(vm.uiState.value.isLoading)
-        assertTrue(vm.popPosition())
+        vm.viewModelScope.cancel()
+        runCurrent()
+        assertEquals(4, repo.cancelledPage)
         gate.complete(Unit)
         runCurrent()
-        assertFalse(vm.uiState.value.isLoading)
-        assertEquals(1, vm.uiState.value.page)
-        assertEquals("101", vm.uiState.value.pendingScroll?.postId)
-        assertFalse(vm.popPosition())
+        assertEquals(2, vm.uiState.value.page)
+        assertNull(vm.uiState.value.pendingScroll)
         assertEquals(listOf(1, 2, 4), repo.pages)
     }
 
@@ -418,6 +409,7 @@ class ThreadReadingActionsTest {
         var fail = false
         var nextPageExists = false
         var lastPageRequests = 0
+        var cancelledPage: Int? = null
 
         override suspend fun loadLastPage(
             tid: String, recordHistory: Boolean, forumName: String?, priority: AccessPriority,
@@ -435,7 +427,12 @@ class ThreadReadingActionsTest {
             pages += page
             this.priority = priority
             this.recordHistory = recordHistory
-            gate?.also { gate = null }?.await()
+            try {
+                gate?.also { gate = null }?.await()
+            } catch (cancelled: CancellationException) {
+                cancelledPage = page
+                throw cancelled
+            }
             if (fail) return ThreadDetailError.NetworkError("offline")
             val result = source.loadPage(tid, page, filter, recordHistory, forumName, priority) as ThreadDetailLoadResult.Success
             return if (nextPageExists) result.copy(page = result.page.copy(lastPage = 3)) else result

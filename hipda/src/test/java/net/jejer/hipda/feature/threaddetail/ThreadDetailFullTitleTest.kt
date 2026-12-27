@@ -1,8 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
 import android.app.Application
-import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
@@ -527,21 +525,20 @@ class ThreadDetailFullTitleTest {
     }
 
     @Test
-    fun jumpToPage2AndBack_andReminderTargetFloor_andHighlightedFloor1() {
-        val title = "跳楼位置栈与提醒定位测试标题"
+    fun crossPageJumps_topShowsTitle_refreshPreservesOffset_andHighlightedFirstFloorSkipsTitle() {
+        val title = "跨页跳楼与完整标题定位测试"
         val repo = FullTitleTestRepository(title = title, totalPages = 3)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         lateinit var listState: LazyListState
-        var backDispatcher: OnBackPressedDispatcher? = null
+        var backCount = 0
 
         composeRule.setContent {
-            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 listState = rememberLazyListState()
                 ThreadDetailPane(
                     args = ThreadNavArgs(tid = "3806", title = title, fid = 2),
                     chromeSpec = DetailChromeSpec(showBack = true),
-                    onBack = {},
+                    onBack = { backCount++ },
                     onOpenLogin = {},
                     listState = listState,
                     viewModel = vm,
@@ -550,50 +547,53 @@ class ThreadDetailFullTitleTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 从顶部 (0, 0) 跳到第 2 页某楼，再按返回 → 应回到 (0, 0) 露出完整标题
+        // 跨页跳楼时顶栏显示标题，主动点「顶楼」才回到正文标题。
         composeRule.runOnIdle { vm.jumpToFloor("3806_p2_5") }
         composeRule.waitForIdle()
         assertEquals(2, vm.uiState.value.page)
         assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:3806_p2_5" })
+        assertEquals(1f, findTopBarTitleAlpha(title), 0.001f)
 
-        composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
+        composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").performClick()
+        composeRule.onNodeWithText("顶楼").performClick()
         composeRule.waitForIdle()
         assertEquals(1, vm.uiState.value.page)
-        assertEquals("从 1 楼顶部跳转后按返回应回到 (0, 0) 露出完整标题", 0, listState.firstVisibleItemIndex)
+        assertEquals("顶楼应露出完整标题", 0, listState.firstVisibleItemIndex)
         assertEquals(0, listState.firstVisibleItemScrollOffset)
         assertEquals(0f, findTopBarTitleAlpha(title), 0.001f)
 
-        // 2. 滚到第 1 页第 4 楼（index = 4, offset = 32），跳到第 2 页第 6 楼再按返回 → 回到原楼 postId 与偏移
+        // 标题占据第 0 项，刷新后应保持第 4 楼的实际阅读偏移。
         composeRule.runOnIdle { listState.requestScrollToItem(index = 4, scrollOffset = 32) }
         composeRule.waitForIdle()
-        val beforeJumpFloor = listState.layoutInfo.visibleItemsInfo.first {
+        val beforeRefresh = listState.layoutInfo.visibleItemsInfo.first {
             it.offset + it.size > 0 && (it.key as? String)?.startsWith("floor:") == true
         }
-        assertEquals("floor:3806_p1_4", beforeJumpFloor.key)
-        val beforeJumpOffset = beforeJumpFloor.offset
+        assertEquals("floor:3806_p1_4", beforeRefresh.key)
+        assertEquals(-32, beforeRefresh.offset)
+        val pageOneLoads = repo.requestedPages.count { it == 1 }
+        composeRule.runOnIdle { vm.refreshCurrentPage() }
+        composeRule.waitForIdle()
+        assertEquals(pageOneLoads + 1, repo.requestedPages.count { it == 1 })
+        val afterRefresh = listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }
+        assertEquals(beforeRefresh.key, afterRefresh.key)
+        assertTrue("刷新后楼层偏移应保持不变", abs(afterRefresh.offset - beforeRefresh.offset) <= 1)
 
+        // 显式跳到第 1 楼时，楼层本身应对齐顶部。
         composeRule.runOnIdle { vm.jumpToFloor("3806_p2_6") }
         composeRule.waitForIdle()
         assertEquals(2, vm.uiState.value.page)
         assertEquals("floor:3806_p2_6", listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }.key)
-
-        composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
-        composeRule.waitForIdle()
-        assertEquals(1, vm.uiState.value.page)
-        val afterBackFloor = listState.layoutInfo.visibleItemsInfo.first {
-            it.offset + it.size > 0 && (it.key as? String)?.startsWith("floor:") == true
-        }
-        assertEquals("按返回后首可见楼层 postId 必须还原为跳前楼层", "floor:3806_p1_4", afterBackFloor.key)
-        assertTrue(
-            "按返回后楼层偏移必须还原（before=$beforeJumpOffset, after=${afterBackFloor.offset}）",
-            abs(afterBackFloor.offset - beforeJumpOffset) <= 1,
-        )
-
-        // 3. 带高亮跳 1 楼 → 应落 1 楼（index = 1），不落到 (0, 0)
         composeRule.runOnIdle { vm.jumpToFloor("3806_p1_1") }
         composeRule.waitForIdle()
         assertEquals("带高亮的跳 1 楼仍应落在 1 楼本身（index = 1）", 1, listState.firstVisibleItemIndex)
         assertEquals(0, listState.firstVisibleItemScrollOffset)
+        assertEquals("floor:3806_p1_1", listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }.key)
+        assertEquals(1f, findTopBarTitleAlpha(title), 0.001f)
+
+        assertEquals(0, backCount)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.waitForIdle()
+        assertEquals("多次跳楼后点击顶栏返回应直接通知宿主", 1, backCount)
     }
 
     @Test

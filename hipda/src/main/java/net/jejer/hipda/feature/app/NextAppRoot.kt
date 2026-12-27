@@ -972,7 +972,7 @@ fun NextAppRoot(
                     }
                 }
 
-                // 兜底拦截：位于登录浮层之后确保 LIFO 返回优先级严格满足「看图 > 登录 > 完整编辑器(全屏/模态) > 抽屉 > 表情 > 快速回复 > 位置栈 > 多栏返回栈」；
+                // 兜底拦截：位于登录浮层之后确保 LIFO 返回优先级严格满足「看图 > 登录 > 完整编辑器(全屏/模态) > 抽屉 > 表情 > 快速回复 > 多栏返回栈」；
                 // 在看图浮层自持 BackHandler 之前注册，退场动画结束前全程吞掉重复返回（V-E14 probeM3b / R-E-slots S3）。
                 BackHandler(enabled = isImageViewerOpen) { activeImageViewerArgs = null }
                 if (imageViewerArgs != null && imageViewerRenderer != null) {

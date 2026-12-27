@@ -1,7 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -535,7 +534,7 @@ fun ThreadDetailPane(
     val resolvedTitle = uiState.title.ifBlank { args.title }
     val latestResolvedTitle by rememberUpdatedState(resolvedTitle)
     LaunchedEffect(args.tid, args.targetPid, args.openLastPage, args.navSeq) {
-        viewModel.bindArgs(args) { resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true) }
+        viewModel.bindArgs(args)
     }
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -594,12 +593,6 @@ fun ThreadDetailPane(
         onDispose { onInlineOverlayStateChanged?.invoke(args.tid, false) }
     }
     val effectiveSuppressBottomGlass = chromeSpec.suppressBottomGlass || isQuickReplyOpen
-
-    // 返回优先级（Addendum #3）：PositionStack 仅在非空时拦截，且优先于 E3 多栏返回栈，
-    // 晚于内联跳页条收起与楼层长按菜单关闭（Compose BackHandler 后进先出）。
-    BackHandler(enabled = uiState.canPopPositionStack) {
-        viewModel.popPosition()
-    }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, viewModel, args.tid) {
@@ -955,8 +948,7 @@ fun ThreadDetailPane(
                     if (isNearLastPageTail(snap, latestResolvedTitle, listState)) {
                         viewModel.onReplySuccessAtTail(submitted.redirectedPage, submitted.targetPid)
                     } else {
-                        val anchor = resolveViewportAnchor(snap, latestResolvedTitle, listState, fallbackToFirst = true)
-                        viewModel.jumpToNewReply(submitted.targetPid, anchor, submitted.redirectedPage)
+                        viewModel.jumpToNewReply(submitted.targetPid, submitted.redirectedPage)
                     }
                 }
             }
@@ -1047,12 +1039,7 @@ fun ThreadDetailPane(
                         SideEffect { anchorController.syncBeforeMeasure(uiState, resolvedTitle, listState, viewModel::consumePendingScroll) }
                         val threadImageGallery = remember(uiState.floors) { extractThreadGalleryItems(uiState.floors) }
                         val imageRequests = rememberThreadImageRequests(args.tid, listState, uiState.floors, threadImageGallery)
-                        val jumpToImageFloor: (Int) -> Unit = remember(viewModel, listState) {
-                            { number ->
-                                val from = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
-                                viewModel.jumpToFloorNumber(number, from)
-                            }
-                        }
+                        val jumpToImageFloor = remember(viewModel) { viewModel::jumpToFloorNumber }
                         val highlightKeywords = remember(args.highlightQuery) { parseSearchHighlightKeywords(args.highlightQuery) }
                         CompositionLocalProvider(
                             LocalAboveViewportHeightCompensationAuthority provides scrollCompensationAuthority,
@@ -1118,9 +1105,7 @@ fun ThreadDetailPane(
                                         onOpenImageViewer = onOpenImageViewer,
                                         onAuthorClick = onOpenUserProfile,
                                         modifier = floorPositionedModifier,
-                                        onJumpToFloor = { targetPid, targetTid ->
-                                            viewModel.jumpToFloor(targetPid, targetTid, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
-                                        },
+                                        onJumpToFloor = viewModel::jumpToFloor,
                                         onReplyClick = openReplyForFloor,
                                         onLongPress = onOpenFloorMenu,
                                         onWarningClick = onOpenFloorWarning,
@@ -1289,7 +1274,7 @@ fun ThreadDetailPane(
                             feedback = uiState.refreshFeedback,
                             onJumpToLatest = {
                                 viewModel.dismissRefreshFeedback()
-                                viewModel.jumpToLastPage(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
+                                viewModel.jumpToLastPage()
                             },
                             onDismiss = viewModel::dismissRefreshFeedback,
                             modifier = Modifier.padding(top = 8.dp),
@@ -1318,17 +1303,13 @@ fun ThreadDetailPane(
                             ReplyRequest(tid = uiState.tid),
                         )
                     },
-                    onJumpToPage = { targetPage -> viewModel.jumpToPage(targetPage, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)) },
+                    onJumpToPage = viewModel::jumpToPage,
                     bottomInset = bottomInset,
                     pageLoading = uiState.lastPage > 1 && (uiState.isLoading || uiState.isAppending || uiState.isPrepending),
                     isAtTop = isAtTop,
                     isAtBottom = isAtBottom,
-                    onJumpToFirstFloor = {
-                        viewModel.jumpToFirstFloor(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
-                    },
-                    onJumpToLatestReply = {
-                        viewModel.jumpToLastPage(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
-                    },
+                    onJumpToFirstFloor = viewModel::jumpToFirstFloor,
+                    onJumpToLatestReply = viewModel::jumpToLastPage,
                     scrollController = toolbarScrollController,
                 )
             }

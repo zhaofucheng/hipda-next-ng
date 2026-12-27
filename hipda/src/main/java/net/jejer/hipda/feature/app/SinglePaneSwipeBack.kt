@@ -265,7 +265,7 @@ internal fun Modifier.singlePaneTransitionLayer(
         .then(touchGuard)
 }
 
-/** 供单栏跟手预览底层与退场层隔离返回调度器，防止底层页面（如带 `PositionStack` 的帖子详情）劫持宿主 LIFO 返回栈。 */
+/** 供单栏跟手预览底层与退场层隔离返回调度器，防止底层页面劫持宿主 LIFO 返回栈。 */
 @Composable
 internal fun rememberInertBackDispatcherOwner(): InertBackDispatcherOwner {
     val lifecycle = LocalLifecycleOwner.current.lifecycle

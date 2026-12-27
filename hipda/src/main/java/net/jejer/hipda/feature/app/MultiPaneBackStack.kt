@@ -90,7 +90,8 @@ fun resolveMultiPaneBackAction(
     isSidebarNav: Boolean = layoutMode == ShellPaneLayoutMode.SidebarSinglePane,
 ): MultiPaneBackAction {
     if (state.loginOverlayMode != null) return MultiPaneBackAction.CloseLoginOverlay
-    if (state.isFullScreenReading) return MultiPaneBackAction.ExitFullScreen
+    // 帖子在全屏下也直接返回来源。只想恢复分栏时可点顶栏的「显示列表」。
+    if (state.isFullScreenReading && state.visibleThread == null) return MultiPaneBackAction.ExitFullScreen
     if (state.detailDrilldownStack.isNotEmpty()) return MultiPaneBackAction.PopDetailDrilldown
     val hasRootDetail = state.selectedThread != null || state.selectedSmsConversation != null
     when (layoutMode) {

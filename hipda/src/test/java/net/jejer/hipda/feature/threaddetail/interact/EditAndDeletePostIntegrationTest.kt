@@ -2,6 +2,7 @@ package net.jejer.hipda.feature.threaddetail.interact
 
 import android.app.Application
 import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -128,7 +129,7 @@ import org.robolectric.shadows.ShadowLooper
 /**
  * E6b 端到端离线集成测试（0 访问真实站点）：
  * 1. 删除自己楼层全量 `MockWebServer` + 真实 `DefaultPostRepository` 三路径：
- *    - 取消（点「取消」与按 Back 均 0 网络请求、不误弹 `PositionStack`）；
+ *    - 取消（点「取消」或按返回只关闭确认框，保留阅读位置且不发送请求）；
  *    - 成功（普通楼层移除保持阅读位置、清理 `edit:<pid>` 草稿、严禁弹“撤销”Snackbar；首楼整帖删除关闭详情并刷新列表）；
  *    - 失败（服务端错误、30s 冷却、网络错误 -> 保留楼层、原地提示、允许重试成功）；
  * 2. 真实 `NextAppRoot` 全链路（`411dp` / `749dp` / `1280dp`）：
@@ -259,17 +260,19 @@ class EditAndDeletePostIntegrationTest {
         val recordedSnackbars = RecordingPaneSnackbarController()
         var threadDeletedCallbacks = 0
         var backDispatcher: OnBackPressedDispatcher? = null
+        var hostBackCount = 0
         lateinit var listState: LazyListState
 
         composeRule.setContent {
             backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler { hostBackCount++ }
             CompositionLocalProvider(LocalPaneSnackbarController provides recordedSnackbars) {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     listState = rememberLazyListState()
                     ThreadDetailPane(
                         args = ThreadNavArgs(tid = "77001", title = "删除楼层集成测试", fid = 2),
                         chromeSpec = DetailChromeSpec(showBack = true),
-                        onBack = {},
+                        onBack = { hostBackCount++ },
                         onOpenLogin = {},
                         listState = listState,
                         viewModel = vm,
@@ -280,16 +283,17 @@ class EditAndDeletePostIntegrationTest {
         }
         composeRule.waitForIdle()
 
-        // 滚至第 5 楼（index=4, offset=24）并压一次 PositionStack 验证 BackHandler 优先级
+        // 定位到第 5 楼并设置非零偏移，再对下方第 7 楼执行删除。
         composeRule.runOnIdle { vm.jumpToFloor(targetPid = "5005", targetTid = "77001") }
         composeRule.waitForIdle()
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 4, scrollOffset = 24) }
+        composeRule.runOnIdle { listState.requestScrollToItem(listState.firstVisibleItemIndex, scrollOffset = 24) }
         composeRule.waitForIdle()
-        assertTrue(vm.uiState.value.canPopPositionStack)
+        assertEquals("floor:5005", listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }.key)
         val anchorIndexBefore = listState.firstVisibleItemIndex
         val anchorOffsetBefore = listState.firstVisibleItemScrollOffset
+        assertEquals(24, anchorOffsetBefore)
 
-        // --- 路径 1：取消（点击「取消」与系统 Back，均 0 网络请求，不误弹 PositionStack）---
+        // 路径 1：点取消或按系统返回都应保留帖子和阅读位置。
         composeRule.onNodeWithText("第 7 楼本人正文内容", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("删除").performClick()
@@ -307,17 +311,22 @@ class EditAndDeletePostIntegrationTest {
         composeRule.waitForIdle()
         assertEquals("取消删除不得发起任何网络请求", 0, server.requestCount)
         assertEquals(0, composeRule.onAllNodesWithText("删除这条回复？").fetchSemanticsNodes().size)
+        assertEquals(anchorIndexBefore, listState.firstVisibleItemIndex)
+        assertEquals(anchorOffsetBefore, listState.firstVisibleItemScrollOffset)
 
-        // 再打开按系统 Back -> 关闭确认框，0 网络请求，不误弹 PositionStack
+        // 再次打开确认框后，通过系统返回取消。
         composeRule.onNodeWithText("第 7 楼本人正文内容", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("删除").performClick()
         composeRule.waitForIdle()
+        composeRule.onNode(hasText("删除这条回复？") and dialogPane).assertIsDisplayed()
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertEquals("按返回取消删除不得发起任何网络请求", 0, server.requestCount)
         assertEquals(0, composeRule.onAllNodesWithText("删除这条回复？").fetchSemanticsNodes().size)
-        assertTrue("关闭删除确认框不得误弹 PositionStack", vm.uiState.value.canPopPositionStack)
+        assertEquals("确认框应优先处理系统返回", 0, hostBackCount)
+        assertEquals(anchorIndexBefore, listState.firstVisibleItemIndex)
+        assertEquals(anchorOffsetBefore, listState.firstVisibleItemScrollOffset)
 
         // --- 路径 2：失败（确认中显示「正在删除…」并禁用重复点击；服务端错误 + 网络错误均保留楼层并原地提示）---
         composeRule.onNodeWithText("第 7 楼本人正文内容", substring = true).performTouchInput { longClick() }
@@ -430,13 +439,13 @@ class EditAndDeletePostIntegrationTest {
         }
         composeRule.waitForIdle()
 
-        // 打开帖子并定位到第 7 楼压入 PositionStack
+        // 打开帖子并定位到第 7 楼。
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
         val detailVm = detailVms.single()
         composeRule.runOnIdle { detailVm.jumpToFloor("5007", "1001") }
         composeRule.waitForIdle()
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
         // 长按第 7 楼 -> 点「编辑」-> 1280dp 右栏（680dp ≥ 560dp）内展开纯色编辑器，玻璃预算 ≤ 3
         composeRule.onNodeWithText("第 7 楼本人正文内容", substring = true).performTouchInput { longClick() }
@@ -462,11 +471,12 @@ class EditAndDeletePostIntegrationTest {
         composeRule.waitForIdle()
         assertTrue(editorVm.uiState.value.body.serialize().contains("追加修改内容"))
 
-        // 返回优先关闭编辑页（保存草稿并弹「已保存草稿 | 放弃」），绝不误弹 PositionStack
+        // 返回优先关闭编辑页，保留当前帖子和草稿。
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertFalse(editorVm.uiState.value.isOpen)
-        assertTrue("关闭编辑页后 PositionStack 必须保持完好", detailVm.uiState.value.canPopPositionStack)
+        assertEquals("关闭编辑页应保留当前帖子", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
+        composeRule.onNodeWithText("第 7 楼本人正文内容", substring = true).assertIsDisplayed()
         assertNotNull(postRepo.draftFor(DraftKey.edit("5007")))
         composeRule.onNodeWithText("已保存草稿").assertIsDisplayed()
         composeRule.onNodeWithText("放弃").assertIsDisplayed()
@@ -485,7 +495,8 @@ class EditAndDeletePostIntegrationTest {
         assertFalse(editorVm.uiState.value.isOpen)
         assertNull("编辑提交成功后必须清除 edit:5007 草稿", postRepo.draftFor(DraftKey.edit("5007")))
         assertNull("原地刷新楼层不得触发滚动跳转", detailVm.uiState.value.pendingScroll)
-        assertTrue("原地刷新后 PositionStack 必须保持完好", detailVm.uiState.value.canPopPositionStack)
+        assertEquals("编辑提交后应留在当前帖子", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
+        assertEquals("原地刷新应复用详情", detailVm, detailVms.single())
         composeRule.onNodeWithText("第 7 楼刷新后的全新正文内容", substring = true).assertIsDisplayed()
     }
 

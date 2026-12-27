@@ -93,7 +93,7 @@ import org.robolectric.annotation.GraphicsMode
  * - 单例 `FullEditorRequestBus`（`FullEditorLauncher`）消费打开编辑器；
  * - `ForumPane` `发新帖`（含 `今日新帖` R-D1 选版块/分类）提交刷新列表并弹 `帖子已发出 | 查看` 打开新帖；
  * - 多栏投放几何验证（`411` 全屏、`640` 2 栏居中、`749`/`933` 三栏居中、`1280` 右栏含空右栏发新帖）；
- * - 返回优先级（`LoginOverlay`/`ImageViewer` > `FullEditor` > `PositionStack` > `MultiPaneBackStack`）；
+ * - 返回先关闭登录或看图浮层，再关闭编辑器并保存草稿，回到正文后再按一次退出帖子。
  * - 跨宽缩放与 `StateRestorationTester` 进程回收保活、可选 E7 表情插槽显隐与无引用/粗体按钮。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -123,8 +123,10 @@ class FullEditorIntegrationTest {
         }
         var bindEmoji by mutableStateOf(false)
         var emojiHostSeen: QuickReplyEmojiPanelHost? = null
+        var backDispatcher: OnBackPressedDispatcher? = null
 
         composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(
                 LocalViewModelStoreOwner provides owner,
                 LocalActivityResultRegistryOwner provides fakeRegistryOwner,
@@ -219,7 +221,7 @@ class FullEditorIntegrationTest {
         val attachTagNodes = composeRule.onAllNodesWithText("[attachimg]", substring = true).fetchSemanticsNodes()
         assertEquals("编辑器 UI 严禁向用户暴露原始 [attachimg] 标签文本", 0, attachTagNodes.size)
 
-        // 在当前帖发送成功后自动跳至新回复，保留返回原阅读位置的入口。
+        // 发送成功后自动跳至新回复，从正文按一次返回即可回到帖子列表
         composeRule.onNodeWithContentDescription("发送").performClick()
         composeRule.waitForIdle()
         assertFalse(editorVm.uiState.value.isOpen)
@@ -227,10 +229,14 @@ class FullEditorIntegrationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("回复已发送").assertIsDisplayed()
         composeRule.onNodeWithText("查看").assertDoesNotExist()
-        val detail = harness.createdDetailVms.single().uiState.value
-        assertEquals(3, detail.page)
-        assertTrue(detail.canPopPositionStack)
+        assertEquals(3, harness.createdDetailVms.single().uiState.value.page)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
         assertEquals(1, postRepo.submitRequests.size)
+
+        composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
+        composeRule.waitForIdle()
+        assertNull(harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
     }
 
     @Test
@@ -375,14 +381,14 @@ class FullEditorIntegrationTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 打开帖子并建立 PositionStack（第 1 页 -> 末页）
+        // 1. 打开帖子并长按「下一页」跳至末页
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("下一页").performTouchInput { longClick() }
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
         assertEquals(3, detailVm.uiState.value.page)
-        assertTrue(detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
 
         // 2. 经单例 FullEditorRequestBus (FullEditorLauncher) 打开完整编辑器 -> 749dp 右栏 411 < 560 -> 全三栏水平居中模态（宽 680dp）
         composeRule.runOnIdle {
@@ -396,7 +402,7 @@ class FullEditorIntegrationTest {
         assertTrue("749dp 三栏居中模态应跨左中右居中（左缘约 34.5dp，实际=$modalLeftDp）", modalLeftDp in 20f..80f)
         assertTrue("749dp 三栏居中模态宽应 ≤ 680dp（右缘约 714.5dp，实际=$modalRightDp）", modalRightDp - modalLeftDp <= 682f)
 
-        // 3. 在完整编辑器上方打开 LoginOverlay -> 按返回优先级：LoginOverlay > FullEditor(静默存草稿) > PositionStack > MultiPane
+        // 3. 在完整编辑器上方打开登录浮层
         composeRule.runOnIdle { harness.hostViewModel.openLoginOverlay(LoginOverlayMode.Login) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("模拟登录浮层").assertIsDisplayed()
@@ -406,19 +412,22 @@ class FullEditorIntegrationTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("模拟登录浮层").fetchSemanticsNodes().size)
         assertTrue(editorVm.uiState.value.isOpen)
+        assertEquals(3, detailVm.uiState.value.page)
 
-        // 返回 2：关完整编辑器并静默保存草稿，不误出 PositionStack
+        // 第二次返回关闭编辑器并保存草稿，仍显示原帖第 3 页
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertFalse(editorVm.uiState.value.isOpen)
         assertEquals("总线触发待存草稿", postRepo.draftFor(DraftKey.reply("1001"))?.content)
-        assertTrue("关闭完整编辑器不得误弹 PositionStack", detailVm.uiState.value.canPopPositionStack)
+        assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
+        assertEquals(3, detailVm.uiState.value.page)
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
 
-        // 返回 3：PositionStack 回第 1 页
+        // 第三次返回从末页直接退出帖子
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
-        assertEquals(1, detailVm.uiState.value.page)
-        assertFalse(detailVm.uiState.value.canPopPositionStack)
+        assertNull(harness.hostViewModel.state.value.selectedThread)
+        composeRule.onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
     }
 
     @Test

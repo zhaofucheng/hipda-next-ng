@@ -844,7 +844,7 @@ class ForumSidebarSwitchTest {
 
     @Test
     @Config(qualifiers = "w749dp-h559dp-xhdpi")
-    fun hingeTwoPane_backHandlerLifo_closesDrawerBeforePoppingDetailPositionStack_andGlassBudgetAtMost3() = withAnimatorDurationScale(0f) {
+    fun hingeTwoPane_afterPageJump_backClosesDrawerThenThread_andGlassBudgetAtMost3() = withAnimatorDurationScale(0f) {
         val hingeInfo = verticalHingeLayoutInfo(leftDp = 371f, rightDp = 378f, heightDp = 559f, density = 2f, isSeparating = true)
         withWindowLayoutFlow(flowOf(hingeInfo)) {
             val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR))
@@ -856,7 +856,7 @@ class ForumSidebarSwitchTest {
             }
             waitForIdle()
 
-            // 打开帖子 1001 并在右栏跳至最新回复，建立非空 PositionStack
+            // 打开帖子 1001 并在右栏跳至最新回复。
             onNodeWithText("测试帖子标题 1001").performClick()
             waitForIdle()
             onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
@@ -865,7 +865,7 @@ class ForumSidebarSwitchTest {
             waitForIdle()
             val detailVm = harness.createdDetailVms.single()
             assertEquals(3, detailVm.uiState.value.page)
-            assertTrue(detailVm.uiState.value.canPopPositionStack)
+            onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
             assertGlassSurfaceCountAtMost(3)
 
             // 点击左栏菜单按钮打开 240dp 浮层
@@ -874,20 +874,22 @@ class ForumSidebarSwitchTest {
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
             assertGlassSurfaceCountAtMost(3)
 
-            // 第一次返回：LIFO 抢占先关闭浮层，右栏帖子与 PositionStack 不受影响
+            // 第一次返回只关抽屉，右栏仍显示原帖末页。
             runOnUiThread { requireNotNull(backDispatcher).onBackPressed() }
             waitForIdle()
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
             assertEquals("关闭浮层不得退出右栏帖子", "1001", harness.hostViewModel.state.value.selectedThread?.tid)
-            assertEquals("关闭浮层不得弹出 PositionStack", 3, detailVm.uiState.value.page)
-            assertTrue("关闭浮层后 PositionStack 仍应非空", detailVm.uiState.value.canPopPositionStack)
+            assertEquals("关闭抽屉不得改变当前页", 3, detailVm.uiState.value.page)
+            onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
+            assertGlassSurfaceCountAtMost(3)
 
-            // 第二次返回：此时才弹出 PositionStack 回到第 1 页
+            // 抽屉关闭后，一次返回直接关闭帖子，左栏列表保留。
             runOnUiThread { requireNotNull(backDispatcher).onBackPressed() }
             waitForIdle()
-            assertEquals(1, detailVm.uiState.value.page)
-            assertFalse(detailVm.uiState.value.canPopPositionStack)
-            assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
+            assertNull(harness.hostViewModel.state.value.selectedThread)
+            onNodeWithText("选一篇帖子开始阅读").assertIsDisplayed()
+            onNodeWithText("测试帖子标题 1001").assertIsDisplayed()
+            assertGlassSurfaceCountAtMost(3)
         }
     }
 

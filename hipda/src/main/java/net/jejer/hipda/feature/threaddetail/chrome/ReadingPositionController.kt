@@ -11,6 +11,15 @@ import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.feature.threaddetail.ThreadDetailFilterUi
 
+/** 当前视口的阅读位置，供刷新、切换筛选和重新打开帖子时恢复。 */
+@Immutable
+data class ReadingPositionAnchor(
+    val page: Int,
+    val postId: String?,
+    val scrollOffsetPx: Int,
+    val filter: ThreadDetailFilterUi = ThreadDetailFilterUi.All,
+)
+
 /** 帖子阅读位置持久化快照，与 `ReadingPositionDao` / `ThreadDetailRepository.saveReadingPosition` 字段一一对应。 */
 @Immutable
 data class ReadingPositionSnapshot(
