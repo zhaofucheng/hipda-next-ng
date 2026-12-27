@@ -27,6 +27,7 @@ interface SettingsRepository {
     suspend fun setLandscapeCompactThreePane(enabled: Boolean) {}
     suspend fun setThreadListLayout(layout: ThreadListLayout)
     suspend fun setThreadListOrder(order: ThreadListOrder) {}
+    suspend fun setThreadListTime(time: ThreadListTime)
     suspend fun setThreadListZebra(enabled: Boolean)
     suspend fun setShowAvatars(enabled: Boolean) {}
     suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) {}

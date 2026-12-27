@@ -625,7 +625,8 @@ class ThreadDetailViewModel(
     /** 单次回拉已知末页。若有跨页新增，只更新总页数，后续仍由用户滚动触发加载。 */
     internal fun checkNewReplies() {
         val cur = metaState.value
-        if (cur.rawFloors.isEmpty() || cur.lastLoadedPage != cur.lastPage || cur.isLoading || cur.isPrepending ||
+        val tail = cur.rawFloors.lastOrNull() ?: return
+        if (cur.lastLoadedPage != cur.lastPage || cur.isLoading || cur.isPrepending ||
             cur.isAppending || cur.error != null || cur.appendError != null || cur.prependError != null ||
             cur.pendingScroll != null || cur.replyCheck != ReplyCheckState.Idle
         ) return
@@ -647,7 +648,6 @@ class ThreadDetailViewModel(
                     val incoming = result.page.floors
                     val ids = state.rawFloors.mapTo(HashSet()) { it.postId }
                     // 删楼后楼号可能复用，优先按原末楼 PID 判定新增区间。
-                    val tail = state.rawFloors.last()
                     val anchor = incoming.indexOfFirst { it.postId == tail.postId }
                     val added = incoming.filterIndexed { index, floor ->
                         (if (anchor >= 0) index > anchor else floor.floor > tail.floor) && ids.add(floor.postId)
@@ -1108,18 +1108,28 @@ class ThreadDetailViewModel(
         }
     }
 
+    // 只保留阅读会话内的跨页预览，重新打开时依然按最新黑名单映射。
+    private val previewFloors = object : LinkedHashMap<String, PostFloor>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PostFloor>): Boolean = size > 12
+    }
+
     /** 只读预览，不切换详情区间，不写浏览记录或跳楼栈。 */
     internal suspend fun loadReplyPreview(pid: String, tid: String?): ThreadDetailFloorItem? {
         val cur = metaState.value
         if (pid.isBlank() || cur.tid.isBlank() || (!tid.isNullOrBlank() && tid != cur.tid)) return null
         val generation = sessionGeneration
-        val floor = cur.rawFloors.firstOrNull { it.postId == pid } ?: run {
+        val floor = cur.rawFloors.firstOrNull { it.postId == pid } ?: previewFloors[pid] ?: run {
             val result = threadDetailRepository.loadByPostId(
                 pid = pid, tid = cur.tid, recordHistory = false, forumName = cur.forumName,
                 priority = AccessPriority.BackgroundSilent,
             ) as? ThreadDetailLoadResult.Success ?: return null
-            if (generation != sessionGeneration || result.tid != cur.tid) return null
-            result.page.findFloorByPostId(pid) ?: return null
+            val latest = metaState.value
+            if (generation != sessionGeneration || result.tid != cur.tid ||
+                latest.currentUserUid != cur.currentUserUid || latest.forumServer != cur.forumServer
+            ) return null
+            val found = result.page.findFloorByPostId(pid) ?: return null
+            previewFloors[pid] = found
+            found
         }
         return threadDetailRepository.mapFloorsWithBlacklist(listOf(floor)).firstOrNull()
     }
@@ -1253,6 +1263,7 @@ class ThreadDetailViewModel(
     }
 
     private fun handleDeleteFloorSuccess(floor: PostFloor, result: PostSubmitResult.Success) {
+        previewFloors.clear()
         cancelNextPagePrefetch()
         cancelReplyCheck()
         threadDetailRepository.invalidatePrefetchCache(metaState.value.tid)
@@ -1462,6 +1473,7 @@ class ThreadDetailViewModel(
     }
 
     private fun cancelPagingJobs() {
+        previewFloors.clear()
         cancelNextPagePrefetch()
         cancelReplyCheck()
         prependJob?.cancel(); prependJob = null
@@ -1563,6 +1575,7 @@ class ThreadDetailViewModel(
                     val epoch = auth.sessionEpoch
                     val activeUid = resolveAuthUid(account, state)
                     if (account?.uid != prevAccount?.uid) {
+                        previewFloors.clear()
                         cancelNextPagePrefetch()
                         cancelReplyCheck()
                     }
@@ -1817,7 +1830,10 @@ class ThreadDetailViewModel(
                 .collect { (server, blacklistMode, enabled) ->
                     prefetchEnabled = enabled
                     if (metaState.value.forumServer != server || !enabled) cancelNextPagePrefetch()
-                    if (metaState.value.forumServer != server) cancelReplyCheck()
+                    if (metaState.value.forumServer != server) {
+                        previewFloors.clear()
+                        cancelReplyCheck()
+                    }
                     metaState.update { cur ->
                         if (cur.forumServer == server && cur.blacklistDisplayMode == blacklistMode) cur
                         else cur.copy(forumServer = server, blacklistDisplayMode = blacklistMode)

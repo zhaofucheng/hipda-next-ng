@@ -577,6 +577,33 @@ class ThreadDetailRepositoryTest {
     }
 
     @Test
+    fun browseHistory_oldListCannotRegressReadCountAndNewerListAdvancesIt() = runBlocking {
+        val repo = createRepository()
+        val tid = "7002"
+        browseHistoryDao.upsert(BrowseHistoryEntity(tid, "旧标题", "2", "Discovery", "Author", 1L, 120))
+        fun page(last: Int) = gbkHtmlResponse(syntheticThreadPageHtml(
+            tidInDom = tid, fid = 2, forumName = "Discovery", title = "测试帖子", page = 1, lastPage = last,
+            floors = listOf(SyntheticFloor(pid = "7102", floor = 1, uid = "5002", author = "Author", text = "内容")),
+        ))
+        server.enqueue(page(4))
+        val result = repo.loadPage(tid, page = 1, recordHistory = false) as ThreadDetailLoadResult.Success
+        suspend fun open(listCount: Int, expected: Int, snapshot: ThreadDetailLoadResult.Success = result) {
+            val visitedAt = nowMs.incrementAndGet()
+            repo.scheduleRecordBrowseHistory(snapshot, null, listCount)
+            val entry = kotlinx.coroutines.withTimeout(3_000L) {
+                browseHistoryDao.observeRecent(1).first { it.firstOrNull()?.lastVisitedAt == visitedAt }.single()
+            }
+            assertEquals(expected, entry.lastReadReplies)
+        }
+        open(86, 120)
+        open(0, 120, result.copy(page = result.page.copy(lastPage = 1)))
+        open(130, 130)
+        server.enqueue(page(1))
+        repo.loadPage(tid, page = 1)
+        assertEquals(0, browseHistoryDao.get(tid)?.lastReadReplies)
+    }
+
+    @Test
     fun browseHistory_autoUpsertsAndTrimsToLimitAndRespectsRecordHistoryFlag() = runBlocking {
         val repo = createRepository(maxBrowseHistory = 3)
 
@@ -2171,7 +2198,8 @@ class ThreadDetailRepositoryTest {
         assertNull(repo.previewDigests.value["5001"])
         assertNull(repo.previewDigests.value["5002"])
         assertNotNull(repo.previewDigests.value["5003"])
-        assertNotNull(repo.previewDigests.value["5042"])
+        assertEquals("2026-11-25 10:00", repo.previewDigests.value["5042"]?.firstPostTime)
+        assertEquals(42, server.requestCount)
 
         // 推进时钟超过 5 分钟 TTL：再读取时自动清理过期项并同步 prefetchedTids 与 previewDigests
         nowMs.addAndGet(301_000L)

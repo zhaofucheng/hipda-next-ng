@@ -39,6 +39,7 @@ internal object SettingsPreferenceKeys {
     val LANDSCAPE_COMPACT_THREE_PANE = booleanPreferencesKey("landscape_compact_three_pane")
     val THREAD_LIST_LAYOUT = stringPreferencesKey("thread_list_layout")
     val THREAD_LIST_ORDER = stringPreferencesKey("thread_list_order")
+    val THREAD_LIST_TIME = stringPreferencesKey("thread_list_time")
     val THREAD_LIST_ZEBRA = booleanPreferencesKey("thread_list_zebra")
     val SHOW_AVATARS = booleanPreferencesKey("show_avatars")
     val BLACKLIST_DISPLAY_MODE = stringPreferencesKey("blacklist_display_mode")
@@ -149,6 +150,9 @@ class DataStoreSettingsRepository(
 
     override suspend fun setThreadListOrder(order: ThreadListOrder) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_ORDER, order.name)
+
+    override suspend fun setThreadListTime(time: ThreadListTime) =
+        setPreference(SettingsPreferenceKeys.THREAD_LIST_TIME, time.name)
 
     override suspend fun setThreadListZebra(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_ZEBRA, enabled)
@@ -420,6 +424,11 @@ class DataStoreSettingsRepository(
                 raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_ORDER),
                 entries = ThreadListOrder.entries,
                 default = ThreadListOrder.AUTHOR_TOP,
+            ),
+            threadListTime = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_TIME),
+                entries = ThreadListTime.entries,
+                default = ThreadListTime.LAST_REPLY,
             ),
             threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: false,
             showAvatars = prefs.safeBoolean(SettingsPreferenceKeys.SHOW_AVATARS) ?: true,

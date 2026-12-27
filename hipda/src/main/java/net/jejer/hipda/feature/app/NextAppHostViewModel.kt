@@ -975,11 +975,6 @@ class NextAppHostViewModel internal constructor(
         viewModelScope.launch { repo.setVolumeKeyPagingEnabled(enabled) }
     }
 
-    fun persistShowAvatars(enabled: Boolean) {
-        val repo = settingsRepository ?: return
-        viewModelScope.launch { repo.setShowAvatars(enabled) }
-    }
-
     fun persistHapticFeedbackLevel(level: HapticFeedbackLevel) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setHapticFeedbackLevel(level) }

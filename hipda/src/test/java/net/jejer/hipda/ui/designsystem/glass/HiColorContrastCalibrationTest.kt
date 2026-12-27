@@ -72,6 +72,25 @@ class HiColorContrastCalibrationTest {
     }
 
     @Test
+    fun ngClassic_allPresets_keepReadableSeedsAndMeetWhiteTextContrast() {
+        assertEquals(20, HiColorPresets.ALL.size)
+        HiColorPresets.ALL.forEach { preset ->
+            val scheme = hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = HiLightBackground.NG_CLASSIC)
+            assertEquals(Color.White, scheme.background)
+            assertEquals(Color.White, scheme.onPrimary)
+            assertEquals(scheme.primary, scheme.surfaceTint)
+            assertWcagContrastAtLeast(4.5f, scheme.background, scheme.primary, "${preset.id} primary")
+            assertWcagContrastAtLeast(4.5f, scheme.primary, scheme.onPrimary, "${preset.id} onPrimary")
+            assertWcagContrastAtLeast(4.5f, scheme.primaryContainer, scheme.onPrimaryContainer, "${preset.id} container")
+            if (wcagContrastRatio(Color.White, preset.color) >= 4.5f) {
+                assertEquals("${preset.id} already readable", preset.color, scheme.primary)
+            }
+        }
+        val custom = Color(0xFF512638)
+        assertEquals(custom, hiColorSchemeFromSeed(custom, false, lightBackground = HiLightBackground.NG_CLASSIC).primary)
+    }
+
+    @Test
     fun oklchToneCalibration_matchesTargetCieLightnessLuminance() {
         val targetY40 = ((40f + 16f) / 116f).pow(3)
         val targetY80 = ((80f + 16f) / 116f).pow(3)
@@ -81,7 +100,8 @@ class HiColorContrastCalibrationTest {
             val standardLight = hiColorSchemeFromSeed(preset.color, darkTheme = false)
             val dark = hiColorSchemeFromSeed(preset.color, darkTheme = true)
 
-            HiLightBackground.entries.forEach { lightBg ->
+            // 经典浅色保留可读种子，其他四档使用统一的 L*40。
+            HiLightBackground.entries.filterNot { it == HiLightBackground.NG_CLASSIC }.forEach { lightBg ->
                 val light = hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = lightBg)
                 if (lightBg == HiLightBackground.STANDARD || lightBg == HiLightBackground.PURE_WHITE) {
                     assertEquals(

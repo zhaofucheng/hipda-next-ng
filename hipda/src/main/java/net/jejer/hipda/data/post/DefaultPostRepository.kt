@@ -383,8 +383,8 @@ class DefaultPostRepository internal constructor(
         val resolvedTid = DiscuzUrlHelper.extractQueryParam(response.url, "tid")
             ?: DiscuzUrlHelper.extractQueryParam(response.url, "ptid")
 
-        if (isThreadRedirect && DiscuzUrlHelper.isValidId(resolvedTid)) {
-            val tid = resolvedTid!!.trim()
+        if (isThreadRedirect && resolvedTid != null && DiscuzUrlHelper.isValidId(resolvedTid)) {
+            val tid = resolvedTid.trim()
             val parsedPage = parseRedirectedThreadPage(
                 html = response.html,
                 tid = tid,

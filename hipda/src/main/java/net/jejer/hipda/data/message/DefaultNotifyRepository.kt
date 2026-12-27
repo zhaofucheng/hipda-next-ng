@@ -130,8 +130,9 @@ class DefaultNotifyRepository internal constructor(
         }
 
         val page = NotifyParser.parseNotifyList(response.parsedDocumentOrParse(), avatarBaseUrl = avatarBaseUrl)
-        if (!page.hasFeedContainer && !page.meta.errorMessage.isNullOrBlank()) {
-            return MessageResult.Error(page.meta.errorMessage!!)
+        val siteError = page.meta.errorMessage
+        if (!page.hasFeedContainer && !siteError.isNullOrBlank()) {
+            return MessageResult.Error(siteError)
         }
 
         val (currentUid, currentGen) = ensureAccountSynchronized()
@@ -348,8 +349,9 @@ class DefaultNotifyRepository internal constructor(
         }
 
         val smsPage = SmsParser.parseSmsList(response.parsedDocumentOrParse())
-        if (!smsPage.hasContainer && !smsPage.meta.errorMessage.isNullOrBlank()) {
-            return NotificationPollResult.Failed(message = smsPage.meta.errorMessage!!)
+        val smsError = smsPage.meta.errorMessage
+        if (!smsPage.hasContainer && !smsError.isNullOrBlank()) {
+            return NotificationPollResult.Failed(message = smsError)
         }
         val unreadSmsItems = smsPage.items
         val smsCount = unreadSmsItems.size

@@ -68,11 +68,13 @@ data class ProfileDetailSection(val title: String?, val lines: List<String>)
 @Immutable
 data class ParsedProfileDetails(val headerStats: List<String>, val sections: List<ProfileDetailSection>)
 
+private val PROFILE_SECTION_BREAK = Regex("\n{2,}")
+
 fun parseProfileDetails(detail: String): ParsedProfileDetails {
     if (detail.isBlank()) return ParsedProfileDetails(emptyList(), emptyList())
     val sections = mutableListOf<ProfileDetailSection>()
     var pendingTitle: String? = null
-    for (block in detail.split(Regex("\n{2,}")).map(String::trim).filter(String::isNotEmpty)) {
+    for (block in detail.split(PROFILE_SECTION_BREAK).map(String::trim).filter(String::isNotEmpty)) {
         val lines = block.lines().map(String::trim).filter(String::isNotEmpty)
         if (lines.size == 1 && ':' !in lines[0] && '：' !in lines[0]) {
             if (pendingTitle != null) sections += ProfileDetailSection(pendingTitle, emptyList())

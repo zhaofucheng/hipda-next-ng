@@ -25,7 +25,7 @@ class SimpleListParserTest {
         val first = page.items[0]
         assertEquals("3410683", first.tid)
         assertEquals("已出", first.title)
-        assertEquals("HiUser 2025-10-29 11:26", first.time)
+        assertEquals("2025-10-29 11:26", first.time)
         assertEquals("Buy & Sell 交易服务区", first.forumName)
     }
 

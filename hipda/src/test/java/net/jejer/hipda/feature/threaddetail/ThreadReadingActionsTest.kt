@@ -171,10 +171,22 @@ class ThreadReadingActionsTest {
         assertNull(vm.loadReplyPreview("201", "222"))
         assertTrue(repo.lookups.isEmpty())
         assertEquals(11, vm.loadReplyPreview("201", "111")?.floor?.floor)
+        assertEquals(11, vm.loadReplyPreview("201", null)?.floor?.floor)
         assertEquals(listOf("201"), repo.lookups)
         assertNull(vm.loadReplyPreview("999", null))
+        assertNull(vm.loadReplyPreview("999", null))
+        assertEquals(listOf("201", "999", "999"), repo.lookups)
         runCurrent()
         assertEquals(before, vm.uiState.value)
+    }
+
+    @Test
+    fun replyPreview_rebindDropsCrossPageCache() = readingTest { vm, repo ->
+        assertNotNull(vm.loadReplyPreview("201", null))
+        vm.bindArgs(ThreadNavArgs("222"))
+        runCurrent()
+        vm.loadReplyPreview("201", null)
+        assertEquals(listOf("201", "201"), repo.lookups)
     }
 
     private fun readingTest(body: suspend TestScope.(ThreadDetailViewModel, RecordingRepository) -> Unit) = runTest {

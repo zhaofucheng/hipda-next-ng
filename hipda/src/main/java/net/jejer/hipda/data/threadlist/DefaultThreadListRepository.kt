@@ -528,9 +528,8 @@ class DefaultThreadListRepository @Inject constructor(
         }
 
         internal fun isValidThreadId(id: String?): Boolean {
-            if (!DiscuzUrlHelper.isValidId(id)) return false
-            val trimmed = id!!.trim()
-            return trimmed.all { it in '0'..'9' }
+            val trimmed = id?.trim() ?: return false
+            return DiscuzUrlHelper.isValidId(trimmed) && trimmed.all { it in '0'..'9' }
         }
 
         internal fun isAuthorInBlacklist(

@@ -1,7 +1,5 @@
 package net.jejer.hipda.feature.threaddetail.interact
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -29,6 +27,7 @@ import net.jejer.hipda.emoji.EmojiMap
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
@@ -40,7 +39,7 @@ import net.jejer.hipda.ui.designsystem.motion.*
 private const val MENU_SCRIM_ALPHA = 0.36f
 private val MenuSheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
-/** 从楼层结构化内容块提取纯文本（零 HTML 标签），专供 [ClipData.newPlainText] 复制。 */
+/** 从楼层结构化内容块提取纯文本（零 HTML 标签），供复制与预览使用。 */
 fun extractFloorPlainText(floor: PostFloor): String = buildList {
     for (block in floor.blocks) {
         when (block) {
@@ -70,11 +69,6 @@ fun extractFloorPlainText(floor: PostFloor): String = buildList {
 /** 将楼层正文严格以 `ClipData.newPlainText` 写入系统剪贴板（闭合 `R-E2a R2-S2`）。 */
 fun copyFloorPlainTextToClipboard(context: Context, label: String, floor: PostFloor): Boolean =
     copyPlainTextToClipboard(context, label, extractFloorPlainText(floor))
-
-internal fun copyPlainTextToClipboard(context: Context, label: String, text: String): Boolean {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    return runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, text)) }.isSuccess
-}
 
 /**
  * 帖子楼层长按菜单浮层：

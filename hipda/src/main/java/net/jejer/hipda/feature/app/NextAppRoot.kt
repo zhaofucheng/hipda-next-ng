@@ -43,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
@@ -144,6 +143,7 @@ import net.jejer.hipda.ui.designsystem.feedback.rememberConfiguredHapticFeedback
 import net.jejer.hipda.ui.designsystem.findComponentActivity
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.resolveSystemBarTintColor
+import net.jejer.hipda.ui.designsystem.hasWhiteTextContrast
 import net.jejer.hipda.ui.designsystem.glass.LocalHiGlassSuspended
 import net.jejer.hipda.ui.designsystem.state.HiEmptyState
 import net.jejer.hipda.ui.designsystem.state.HiStateAction
@@ -609,7 +609,6 @@ fun NextAppRoot(
         settings.floatingRefreshEnabled,
         settings.floatingPagingEnabled,
         settings.volumeKeyPagingEnabled,
-        settings.showAvatars,
         settings.hapticFeedbackLevel,
         settings.landscapeCompactThreePane,
         settings.forumSwitchStyle,
@@ -624,7 +623,6 @@ fun NextAppRoot(
             floatingRefreshEnabled = settings.floatingRefreshEnabled,
             floatingPagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = settings.volumeKeyPagingEnabled,
-            showAvatars = settings.showAvatars,
             hapticFeedbackLevel = settings.hapticFeedbackLevel,
             landscapeCompactThreePane = settings.landscapeCompactThreePane,
             forumSwitchStyle = settings.forumSwitchStyle,
@@ -643,10 +641,9 @@ fun NextAppRoot(
                 hostViewModel.persistVolumeKeyPagingEnabled(next)
                 showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_volume_paging_on else R.string.shell_tip_volume_paging_off))
             },
-            onToggleShowAvatars = {
-                val next = !settings.showAvatars
-                hostViewModel.persistShowAvatars(next)
-                showQuickToggleTip(resources.getString(if (next) R.string.shell_tip_avatars_on else R.string.shell_tip_avatars_off))
+            onEInkModeChange = { enabled ->
+                hostViewModel.persistEInkModeEnabled(enabled)
+                showQuickToggleTip(resources.getString(if (enabled) R.string.shell_tip_eink_on else R.string.shell_tip_eink_off))
             },
             onCycleHapticFeedback = {
                 val next = when (settings.hapticFeedbackLevel) {
@@ -700,7 +697,7 @@ fun NextAppRoot(
     ) {
         val systemBarTintColor = resolveSystemBarTintColor(MaterialTheme.colorScheme, HiTheme.state)
         val useLightSystemBarIcons = isImageViewerOpen || if (systemBarTintColor != null) {
-            systemBarTintColor.luminance() < 0.55f
+            systemBarTintColor.hasWhiteTextContrast()
         } else {
             HiTheme.state.darkTheme
         }

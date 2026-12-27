@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 class ThreadImageRequestsTest {
     @Test
-    fun prefetch_filtersByFloorDeduplicatesAndHonorsThumbnailOnlyPolicy() {
+    fun prefetch_filtersByFloorDeduplicatesAndHonorsThumbnailOnlyPolicy() = runTest {
         fun item(index: Int, thumb: String?, pid: String = "next") = ThreadGalleryItem(
             url = "https://img.example.invalid/$index.jpg", floorPostId = pid,
             floorNumber = 2, author = "tester", thumbnailUrl = thumb,
@@ -33,11 +33,31 @@ class ThreadImageRequestsTest {
             item(0, null, "visible"), item(1, thumb), item(2, thumb), item(3, null),
             item(4, "file:///ignored"), item(5, null), item(6, null),
         ).groupBy { it.floorPostId }
-        assertEquals(setOf(thumb), prefetchImageUrls(listOf("next"), items, allowFull = false))
+        assertEquals(setOf(thumb), prefetchImageUrls(listOf("next"), items, allowFull = { false }))
         assertEquals(
             listOf(thumb, "https://img.example.invalid/3.jpg", "https://img.example.invalid/4.jpg", "https://img.example.invalid/5.jpg"),
-            prefetchImageUrls(listOf("next"), items, allowFull = true).toList(),
+            prefetchImageUrls(listOf("next"), items, allowFull = { true }).toList(),
         )
+    }
+
+    @Test
+    fun scrolling_keepsInFlightOriginalAndWarmsOnlyNewThumbnailsOutsideVisibleRows() = runTest {
+        val requests = ThreadImageRequests()
+        val active = "https://img.example.invalid/active"
+        val next = "https://img.example.invalid/next"
+        val thumb = "https://img.example.invalid/thumb"
+        val visible = "https://img.example.invalid/visible"
+        val pending = Pending()
+        requests.updatePrefetch(setOf(active), { pending })
+        val items = listOf(active, next, thumb, visible).map { url ->
+            ThreadGalleryItem(url, "p", 2, "author", thumbnailUrl = url.takeIf { it == thumb || it == visible })
+        }
+        val urls = prefetchImageUrls(listOf("p"), mapOf("p" to items), allowFull = requests::isPrefetching)
+        val launched = mutableListOf<String>()
+        requests.updatePrefetch(urls, { launched += it; Pending() }, visibleUrls = setOf(visible))
+        assertEquals(listOf(thumb), launched)
+        assertFalse(pending.isDisposed)
+        requests.cancelPrefetch()
     }
 
     @Test

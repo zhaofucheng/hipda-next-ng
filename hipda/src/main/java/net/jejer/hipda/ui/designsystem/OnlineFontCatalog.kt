@@ -218,10 +218,18 @@ class OnlineFontManager internal constructor(
             }
         } else if (_catalogItems.value === BuiltInSeedCatalog) {
             // 先展示随包目录，慢网或限流时不阻塞搜索、分类和下载。
-            val bundled = context.assets.open("font_catalog.json").bufferedReader().use {
-                catalogJson.decodeFromString<List<BundledFont>>(it.readText())
+            val bundled = try {
+                context.assets.open("font_catalog.json").bufferedReader().use {
+                    catalogJson.decodeFromString<List<BundledFont>>(it.readText())
+                }
+            } catch (_: IOException) {
+                null
+            } catch (_: kotlinx.serialization.SerializationException) {
+                null
             }
-            _catalogItems.value = BuiltInSeedCatalog + bundled.map { remoteEntry(it.name, it.path, it.size) }
+            if (!bundled.isNullOrEmpty()) {
+                _catalogItems.value = BuiltInSeedCatalog + bundled.map { remoteEntry(it.name, it.path, it.size) }
+            }
         }
 
         _isLoadingCatalog.value = true

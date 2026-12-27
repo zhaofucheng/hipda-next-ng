@@ -29,7 +29,9 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.data.network.AppCookieInterceptor
 import net.jejer.hipda.data.network.HttpClientModule
 import net.jejer.hipda.data.network.ImageTransfers
+import net.jejer.hipda.data.network.allowsImageStorage
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
+import net.jejer.hipda.data.network.isImageErrorType
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
 import net.jejer.hipda.feature.threaddetail.media.ImageAspectRatioCache
@@ -63,13 +65,13 @@ object ImageLoaderModule {
             .cache(null)
             .apply {
                 networkInterceptors().remove(HttpClientModule.publicMediaCachePolicy)
-                val readOnlyCookieInterceptor = AppCookieInterceptor(siteCookieStore, persistResponseCookies = false)
-                val updated = interceptors().map { interceptor ->
-                    if (interceptor is AppCookieInterceptor) readOnlyCookieInterceptor else interceptor
+                val chain = interceptors()
+                val cookieIndex = chain.indexOfFirst { it is AppCookieInterceptor }
+                if (cookieIndex >= 0) {
+                    chain[cookieIndex] = AppCookieInterceptor(siteCookieStore, persistResponseCookies = false)
                 }
-                interceptors().clear()
-                interceptors().add(ImageTransfers)
-                interceptors().addAll(updated)
+                // 每跳按实际 URL 和只读 Cookie 匹配断点，避免把上一跳的 If-Range 发给重定向目标。
+                chain.add(cookieIndex + 1, ImageTransfers)
             }
             .dispatcher(
                 Dispatcher().apply {
@@ -106,17 +108,9 @@ object ImageLoaderModule {
 
 /** 旧的错误页会被当成图片一直读取。读写时都过滤它们，保留 CDN 的正常 JPEG 和二进制附件。 */
 private object ForumImageCacheStrategy : CacheStrategy {
-    private fun NetworkResponse.canCache(): Boolean {
-        if (code != 200 || headers["Set-Cookie"] != null) return false
-        val type = headers["Content-Type"]?.substringBefore(';')?.trim()?.lowercase()
-        if (type?.startsWith("text/") == true || type == "application/json" || type == "application/xhtml+xml") return false
-        return headers.getAll("Cache-Control").none { value ->
-            value.split(',').any {
-                val directive = it.substringBefore('=').trim()
-                directive.equals("no-store", ignoreCase = true) || directive.equals("private", ignoreCase = true)
-            }
-        }
-    }
+    private fun NetworkResponse.canCache(): Boolean =
+        code == 200 && !isImageErrorType(headers["Content-Type"]) &&
+            allowsImageStorage(headers["Set-Cookie"], headers.getAll("Cache-Control"))
 
     override suspend fun read(
         cacheResponse: NetworkResponse,

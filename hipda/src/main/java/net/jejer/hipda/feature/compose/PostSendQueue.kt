@@ -41,10 +41,13 @@ internal data class PendingPost(
 
 internal data class PostAttempt(
     val id: Long,
-    val uid: String,
+    val session: PostSendSession,
     val post: PendingPost,
     val result: PostSubmitResult? = null,
-)
+) {
+    val uid get() = session.uid
+    val failed get() = result != null && result !is PostSubmitResult.Success
+}
 
 /** Application-scoped, in-memory only. A process restart can restore drafts but never submits them. */
 @Singleton
@@ -59,6 +62,19 @@ class PostSendQueue @Inject constructor(
     private val _attempts = MutableStateFlow<List<PostAttempt>>(emptyList())
     internal val attempts = _attempts.asStateFlow()
     internal val account = auth.currentAccount
+
+    init {
+        // Account changes also matter while the feedback host is stopped or being recreated.
+        scope.launch {
+            account.collect {
+                _attempts.update { list ->
+                    list.filterNot { it.result is PostSubmitResult.Success && !isCurrent(it) }
+                }
+            }
+        }
+    }
+
+    internal fun isCurrent(attempt: PostAttempt) = attempt.session.isCurrent(auth)
 
     /** Await only the local save. The application owns both the save and the network worker. */
     internal suspend fun enqueue(post: PendingPost, ownerUid: String?, previousSave: Job?): UiError? {
@@ -100,7 +116,7 @@ class PostSendQueue @Inject constructor(
     }
 
     internal suspend fun canRecover(attempt: PostAttempt): Boolean {
-        if (attempt.result == null || attempt.result is PostSubmitResult.Success) return false
+        if (!attempt.failed) return false
         val draft = try {
             posts.observeDraft(attempt.post.key).first()
         } catch (e: CancellationException) {
@@ -124,8 +140,10 @@ class PostSendQueue @Inject constructor(
     }
 
     private fun dispatch(post: PendingPost, session: PostSendSession) {
-        val attempt = PostAttempt(ids.incrementAndGet(), session.uid, post)
-        _attempts.update { previous -> previous.filterNot { it.post.key == post.key && it.uid == session.uid } + attempt }
+        val attempt = PostAttempt(ids.incrementAndGet(), session, post)
+        _attempts.update { previous ->
+            previous.filterNot { it.uid == session.uid && it.post.key == post.key && it.failed } + attempt
+        }
         scope.launch {
             val result = try {
                 sending.withLock {
@@ -152,7 +170,11 @@ class PostSendQueue @Inject constructor(
                 }
             }
             release(post.key)
-            _attempts.update { list -> list.map { if (it.id == attempt.id) it.copy(result = result) else it } }
+            _attempts.update { list ->
+                // The account may have changed during the request or draft cleanup.
+                if (result is PostSubmitResult.Success && !session.isCurrent(auth)) list - attempt
+                else list.map { if (it.id == attempt.id) it.copy(result = result) else it }
+            }
         }.invokeOnCompletion { cause ->
             if (cause != null) {
                 release(post.key)

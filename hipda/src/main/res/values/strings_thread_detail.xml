@@ -116,6 +116,8 @@
     <string name="thread_video_open_external">打开应用</string>
     <string name="thread_video_fullscreen">全屏</string>
     <string name="thread_video_close">收起视频</string>
+    <string name="thread_video_load_failed">暂时无法在帖子里播放此视频</string>
+    <string name="thread_video_open_link">打开原链接</string>
     <string name="in_app_web_copy_link">复制链接</string>
     <string name="in_app_web_open_external">外部浏览器打开</string>
     <string name="in_app_web_refresh">刷新网页</string>

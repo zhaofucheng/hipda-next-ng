@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
 import coil3.decode.DataSource
+import coil3.memory.MemoryCache
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
@@ -13,22 +14,39 @@ import coil3.request.SuccessResult
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import net.jejer.hipda.data.network.AppCookieInterceptor
 import net.jejer.hipda.data.network.HttpClientModule
+import net.jejer.hipda.data.network.ImageTransfers
 import net.jejer.hipda.data.network.InMemorySiteCookieStore
+import net.jejer.hipda.data.network.ManualRedirectInterceptor
+import net.jejer.hipda.feature.common.hasCachedOriginal
 import net.jejer.hipda.feature.settings.AndroidSettingsCacheManager
+import net.jejer.hipda.feature.threaddetail.media.postImageRequest
 import okhttp3.Cache
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
+import okhttp3.brotli.BrotliInterceptor
 import okio.Buffer
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -48,15 +66,20 @@ class ForumImageTransferTest {
     private lateinit var client: OkHttpClient
     private lateinit var httpCache: Cache
     private lateinit var png: ByteArray
+    private val imageETag = "\"photo-v1\""
 
     @Before
     fun start() {
         OkHttp.initialize(app)
         server.start()
         httpCache = Cache(File(app.cacheDir, "http-test"), 1_048_576)
-        client = OkHttpClient.Builder().cache(httpCache)
+        val cookies = InMemorySiteCookieStore()
+        client = OkHttpClient.Builder().cache(httpCache).followRedirects(false)
+            .addInterceptor(ManualRedirectInterceptor())
+            .addInterceptor(AppCookieInterceptor(cookies))
+            .addInterceptor(BrotliInterceptor)
             .addNetworkInterceptor(HttpClientModule.publicMediaCachePolicy).build()
-        loader = ImageLoaderModule.provideImageLoader(app, client, InMemorySiteCookieStore())
+        loader = ImageLoaderModule.provideImageLoader(app, client, cookies)
         png = ByteArrayOutputStream().use { bytes ->
             Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, bytes)
             bytes.toByteArray()
@@ -76,25 +99,142 @@ class ForumImageTransferTest {
             .bodyDelay(60, TimeUnit.MILLISECONDS).build())
     }
 
-    private fun load(path: String, vararg sizes: Int): List<ImageResult> = runBlocking {
+    private fun load(path: String, vararg sizes: Int): List<ImageResult> {
         val url = server.url(path).toString()
-        val jobs = sizes.map { size ->
-            async(Dispatchers.IO) {
-                loader.execute(ImageRequest.Builder(app).data(url).size(size, size).memoryCacheKey("$url#$size").build())
-            }
-        }
+        return execute(sizes.map { size ->
+            ImageRequest.Builder(app).data(url).size(size, size).memoryCacheKey("$url#$size").build()
+        })
+    }
+
+    private fun execute(requests: List<ImageRequest>): List<ImageResult> = runWithMainLooper {
+        requests.map { request -> async { loader.execute(request) } }.awaitAll()
+    }
+
+    private fun <T> runWithMainLooper(block: suspend CoroutineScope.() -> T): T = runBlocking {
         withTimeout(10_000L) {
-            while (jobs.any { !it.isCompleted }) {
+            val task = async(Dispatchers.IO, block = block)
+            while (!task.isCompleted) {
                 shadowOf(Looper.getMainLooper()).idle()
                 delay(5)
             }
-            jobs.map { it.await() }
+            task.await()
         }
     }
 
     private fun success(result: ImageResult): SuccessResult {
         if (result is ErrorResult) throw AssertionError("Image request failed", result.throwable)
         return result as SuccessResult
+    }
+
+    private fun rangeStart(request: RecordedRequest): Int? =
+        Regex("""bytes=(\d+)-""").matchEntire(request.headers["Range"].orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun takeImageGet(url: String, expectedCount: Int): RecordedRequest {
+        assertEquals(expectedCount, server.requestCount)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals(url, request.url.toString())
+        return request
+    }
+
+    private fun serveResumableImage(bytes: ByteArray) {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val response = MockResponse.Builder()
+                    .addHeader("Content-Type", "image/png")
+                    .addHeader("Cache-Control", "public, max-age=600")
+                    .addHeader("Accept-Ranges", "bytes")
+                    .addHeader("ETag", imageETag)
+                if (server.requestCount == 1) {
+                    return response.body(Buffer().write(bytes)).throttleBody(8192L, 30L, TimeUnit.MILLISECONDS).build()
+                }
+                val start = rangeStart(request) ?: return response.body(Buffer().write(bytes)).build()
+                if (start !in bytes.indices) return response.code(416).build()
+                return response.code(206)
+                    .addHeader("Content-Range", "bytes $start-${bytes.lastIndex}/${bytes.size}")
+                    .body(Buffer().write(bytes, start, bytes.size - start))
+                    .build()
+            }
+        }
+    }
+
+    private fun cancelPartialDownload(url: String): ByteArray {
+        val original = png + Random(0).nextBytes(512 * 1024 - png.size)
+        serveResumableImage(original)
+        runWithMainLooper {
+            val download = async { loader.execute(postImageRequest(app, url, 1080)) }
+            val progress = ImageTransfers.observe(url).filterNotNull().first { it.read >= 64 * 1024L }
+            download.cancelAndJoin()
+            assertTrue(download.isCancelled)
+            assertEquals(original.size.toLong(), progress.total)
+            assertTrue(progress.read < original.size)
+            assertFalse(loader.hasCachedOriginal(url))
+        }
+        val first = takeImageGet(url, expectedCount = 1)
+        assertNull(first.headers["Range"])
+        assertNull(first.headers["If-Range"])
+        return original
+    }
+
+    private fun reloadAndCheckDiskCache(url: String, original: ByteArray): RecordedRequest {
+        fun loadImage(cacheOnly: Boolean): SuccessResult {
+            val request = postImageRequest(app, url, 1080, cacheOnly)
+            return success(execute(listOf(request)).single())
+        }
+        assertEquals(DataSource.NETWORK, loadImage(cacheOnly = false).dataSource)
+        val second = takeImageGet(url, expectedCount = 2)
+        loader.memoryCache!!.clear()
+        checkNotNull(loader.diskCache!!.openSnapshot(url)).use {
+            assertArrayEquals(original, it.data.toFile().readBytes())
+        }
+        assertEquals(DataSource.DISK, loadImage(cacheOnly = true).dataSource)
+        assertEquals(2, server.requestCount)
+        return second
+    }
+
+    @Test
+    fun cancelledImageResumesWithRangeAndCachesCompleteOriginal() {
+        val url = server.url("/resume.png?aid=12").toString()
+        val original = cancelPartialDownload(url)
+        val localOnly = postImageRequest(app, url, 1080, cacheOnly = true)
+        assertTrue(execute(listOf(localOnly)).single() is ErrorResult)
+        assertEquals(1, server.requestCount)
+        val resumed = reloadAndCheckDiskCache(url, original)
+        val start = rangeStart(resumed)
+        assertTrue("Range: ${resumed.headers["Range"]}", start != null && start in 64 * 1024 until original.size)
+        assertEquals(imageETag, resumed.headers["If-Range"])
+    }
+
+    @Test
+    fun clearingImageCacheAfterCancellationRestartsDownloadWithoutRange() {
+        val url = server.url("/clear.png").toString()
+        val original = cancelPartialDownload(url)
+        runBlocking { AndroidSettingsCacheManager(app, loader).clearImageCache() }
+        val restarted = reloadAndCheckDiskCache(url, original)
+        assertNull(restarted.headers["Range"])
+        assertNull(restarted.headers["If-Range"])
+    }
+
+    @Test
+    fun reenterPost_restoresSmallOriginalFromMemoryThenDiskAndNeverDownloadsOnCacheMiss() {
+        val url = server.url("/original.jpg?aid=12").toString()
+        val request = postImageRequest(app, url, 1080)
+        val localOnly = postImageRequest(app, url, 1080, cacheOnly = true)
+        fun get(req: ImageRequest) = execute(listOf(req)).single()
+        repeat(2) { respondImage() }
+        val first = success(get(request))
+        assertEquals(DataSource.NETWORK, first.dataSource)
+        assertTrue(first.image.width < 1080 && !first.isSampled)
+        assertEquals(MemoryCache.Key(url), first.memoryCacheKey)
+        assertEquals(DataSource.MEMORY_CACHE, success(get(localOnly)).dataSource)
+        loader.memoryCache!!.clear()
+        assertTrue(runBlocking { loader.hasCachedOriginal(url) })
+        assertEquals(DataSource.DISK, success(get(localOnly)).dataSource)
+        loader.memoryCache!!.clear()
+        loader.diskCache!!.clear()
+        assertFalse(runBlocking { loader.hasCachedOriginal(url) })
+        assertTrue(get(localOnly) is ErrorResult)
+        assertEquals(1, server.requestCount)
     }
 
     @Test

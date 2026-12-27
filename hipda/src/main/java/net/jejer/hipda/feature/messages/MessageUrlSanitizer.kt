@@ -35,7 +35,24 @@ sealed interface SmsBubbleSegment {
 }
 
 @Immutable
-data class SmsBubbleContent(val segments: List<SmsBubbleSegment>)
+data class SmsBubbleContent(val segments: List<SmsBubbleSegment>) {
+    val copyText: String = extractSmsBubblePlainText()
+    internal val compareText: String = normalizeSmsCompareText()
+}
+
+/** 复制只包含可见文本，图片不写入剪贴板。 */
+private fun SmsBubbleContent.extractSmsBubblePlainText(): String {
+    return segments.filterIsInstance<SmsBubbleSegment.Text>().mapNotNull { seg ->
+        buildString {
+            for (part in seg.parts) when (part) {
+                is SmsTextPart.Plain -> append(part.text)
+                is SmsTextPart.Link -> append(part.label)
+                is SmsTextPart.Emoji -> append(part.code ?: part.imageSrc?.let(EmojiMap::codeForImageSrc) ?: part.imageSrc?.let { "[$it]" }.orEmpty())
+                SmsTextPart.LineBreak -> append('\n')
+            }
+        }.trim().takeIf { it.isNotEmpty() }
+    }.joinToString("\n")
+}
 
 /** 直接解析本地纯文本短消息（免 HTML 转义往返），同样走安全链接与 `:emoji` C1b 扫描。 */
 fun parseSmsBubblePlainText(plainText: String): SmsBubbleContent {
@@ -90,9 +107,8 @@ fun parseSmsBubbleContent(contentHtml: String): SmsBubbleContent {
 }
 
 /** 将服务端 HTML 或本地纯文本归一化为一致的可比对键，供本地乐观气泡与服务端返回去重对齐。 */
-internal fun normalizeSmsCompareText(content: String, isPlainText: Boolean): String = buildString {
-    val parsed = if (isPlainText) parseSmsBubblePlainText(content) else parseSmsBubbleContent(content)
-    for (seg in parsed.segments) when (seg) {
+private fun SmsBubbleContent.normalizeSmsCompareText(): String = buildString {
+    for (seg in segments) when (seg) {
         is SmsBubbleSegment.Image -> append("[img:${seg.safeUrl}]")
         is SmsBubbleSegment.Text -> for (p in seg.parts) append(when (p) {
             is SmsTextPart.Plain -> p.text; is SmsTextPart.Link -> p.label; is SmsTextPart.Emoji -> p.code ?: p.imageSrc.orEmpty(); SmsTextPart.LineBreak -> "\n"

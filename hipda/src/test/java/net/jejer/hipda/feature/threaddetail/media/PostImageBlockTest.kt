@@ -235,13 +235,13 @@ class PostImageBlockTest {
         }
         composeRule.waitForIdle()
 
+        // 两张图各自查缓存，跨图不保证先后。同一张图先取缩略图，再且仅取一次原图。
+        val standalone = "http://img.example.invalid/http_only.jpg"
+        composeRule.waitUntil(4_000) { loader.requestCount >= 3 }
+        assertEquals(1, loader.requestedUrls.count { it == standalone })
         assertEquals(
-            listOf(
-                "https://img.example.invalid/thumb_1.jpg",
-                "http://img.example.invalid/http_only.jpg",
-                "https://img.example.invalid/full_1.jpg", // 高清升级只请求一次原图
-            ),
-            loader.requestedUrls,
+            listOf("https://img.example.invalid/thumb_1.jpg", "https://img.example.invalid/full_1.jpg"),
+            loader.requestedUrls.filterNot { it == standalone },
         )
 
         // 验证按容器像素显示尺寸请求解码（严禁无界 Size.ORIGINAL / Dimension.Undefined）

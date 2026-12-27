@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import net.jejer.hipda.R
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.threaddetail.interact.extractFloorPlainText
@@ -44,9 +45,17 @@ internal fun ReplyPreviewButton(
         if (!expanded) return@Box
         var loading by remember { mutableStateOf(true) }
         var preview by remember { mutableStateOf<ThreadDetailFloorItem?>(null) }
-        LaunchedEffect(pid, tid) {
-            preview = load(pid, tid)
-            loading = false
+        LaunchedEffect(pid, tid, load) {
+            loading = true
+            preview = try {
+                load(pid, tid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                loading = false
+            }
         }
         DropdownMenu(
             expanded = true,

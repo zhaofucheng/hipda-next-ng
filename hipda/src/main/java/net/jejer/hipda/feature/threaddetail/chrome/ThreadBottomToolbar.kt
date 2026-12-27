@@ -1,8 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -46,6 +44,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.routing.AndroidExternalLinkOpener
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -93,8 +92,7 @@ fun buildSafeThreadUrl(forumServer: String, tid: String, page: Int = 1): String?
 /** 严格仅使用 `ClipData.newPlainText` 复制经白名单校验的帖子纯文本链接。 */
 fun copyThreadLinkPlainText(context: Context, label: String, rawUrl: String?): Boolean {
     val safeUrl = sanitizeExternalHttpUrl(rawUrl) ?: return false
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    return runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, safeUrl)) }.isSuccess
+    return copyPlainTextToClipboard(context, label, safeUrl)
 }
 
 /** 仅允许经 [sanitizeExternalHttpUrl] 校验的 `http`/`https` URL 经 [AndroidExternalLinkOpener] 交给系统浏览器，危险 scheme 直接拦截。 */

@@ -27,6 +27,7 @@ private data class PersistedStartupSnapshot(
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: String = ThreadListLayout.AVATAR.name,
     val threadListOrder: String = ThreadListOrder.AUTHOR_TOP.name,
+    val threadListTime: String = ThreadListTime.LAST_REPLY.name,
     val threadListZebra: Boolean = false,
     val showAvatars: Boolean = true,
     val blacklistDisplayMode: String = BlacklistDisplayMode.HIDE.name,
@@ -190,6 +191,7 @@ class WarmSettingsRepository(
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) = mutate { setLandscapeCompactThreePane(enabled) }
     override suspend fun setThreadListLayout(layout: ThreadListLayout) = mutate { setThreadListLayout(layout) }
     override suspend fun setThreadListOrder(order: ThreadListOrder) = mutate { setThreadListOrder(order) }
+    override suspend fun setThreadListTime(time: ThreadListTime) = mutate { setThreadListTime(time) }
     override suspend fun setThreadListZebra(enabled: Boolean) = mutate { setThreadListZebra(enabled) }
     override suspend fun setShowAvatars(enabled: Boolean) = mutate { setShowAvatars(enabled) }
     override suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = mutate { setBlacklistDisplayMode(mode) }
@@ -264,6 +266,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         landscapeCompactThreePane = landscapeCompactThreePane,
         threadListLayout = enumOrDefault(threadListLayout, ThreadListLayout.entries, ThreadListLayout.AVATAR),
         threadListOrder = enumOrDefault(threadListOrder, ThreadListOrder.entries, ThreadListOrder.AUTHOR_TOP),
+        threadListTime = enumOrDefault(threadListTime, ThreadListTime.entries, ThreadListTime.LAST_REPLY),
         threadListZebra = threadListZebra,
         showAvatars = showAvatars,
         blacklistDisplayMode = enumOrDefault(blacklistDisplayMode, BlacklistDisplayMode.entries, BlacklistDisplayMode.HIDE),
@@ -329,6 +332,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     landscapeCompactThreePane = landscapeCompactThreePane,
     threadListLayout = threadListLayout.name,
     threadListOrder = threadListOrder.name,
+    threadListTime = threadListTime.name,
     threadListZebra = threadListZebra,
     showAvatars = showAvatars,
     blacklistDisplayMode = blacklistDisplayMode.name,

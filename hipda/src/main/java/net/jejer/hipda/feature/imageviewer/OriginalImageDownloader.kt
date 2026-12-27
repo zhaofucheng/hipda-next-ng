@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import net.jejer.hipda.data.network.ImageTransfers
+import net.jejer.hipda.data.network.isImageErrorType
 
 @Immutable
 sealed interface OriginalDownloadState {
@@ -59,8 +60,8 @@ class CoilOriginalImageDownloader @Inject constructor(
                 .memoryCachePolicy(CachePolicy.DISABLED)
                 .decoderFactory(Decoder.Factory { result, options, loader ->
                     val source = result.source
-                    val type = result.mimeType?.substringBefore(';')?.lowercase()
-                    if (type?.startsWith("text/") == true || type == "application/json" || type == "application/xhtml+xml") {
+                    val type = result.mimeType
+                    if (isImageErrorType(type)) {
                         throw IOException("Unexpected image content type")
                     }
                     val file = source.fileOrNull()?.toFile() ?: run {

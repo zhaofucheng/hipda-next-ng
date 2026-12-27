@@ -5,6 +5,7 @@
     <string name="mine_tab_favorites">收藏</string>
     <string name="mine_tab_attention">关注</string>
     <string name="mine_tab_threads">主题</string>
+    <string name="mine_last_activity">更新 %1$s</string>
     <string name="mine_tab_replies">回复</string>
     <string name="mine_empty_favorites">还没有收藏</string>
     <string name="mine_empty_attention">还没有关注</string>

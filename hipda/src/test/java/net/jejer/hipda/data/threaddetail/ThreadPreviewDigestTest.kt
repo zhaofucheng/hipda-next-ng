@@ -70,6 +70,7 @@ class ThreadPreviewDigestTest {
         val digest = extractThreadPreviewDigest(page)
         assertNotNull(digest)
         assertEquals("9001", digest!!.tid)
+        assertEquals("2026-01-01 12:00", digest.firstPostTime)
         assertEquals("第一段 正文内容 查看详情", digest.snippet)
         assertEquals(
             listOf(
@@ -77,16 +78,19 @@ class ThreadPreviewDigestTest {
                     thumbUrl = "https://img.example.com/1_thumb.jpg",
                     fallbackUrl = "https://img.example.com/1.jpg",
                     viewerUrl = "https://img.example.com/1.jpg",
+                    fileSizeBytes = 1024L,
                 ),
                 DigestThumbImage(
                     thumbUrl = "https://img.example.com/2.jpg",
                     fallbackUrl = null,
                     viewerUrl = "https://img.example.com/2.jpg",
+                    fileSizeBytes = 2048L,
                 ),
                 DigestThumbImage(
                     thumbUrl = "https://img.example.com/3_thumb.jpg",
                     fallbackUrl = "https://img.example.com/3.jpg",
                     viewerUrl = "https://img.example.com/3.jpg",
+                    fileSizeBytes = 3072L,
                 ),
             ),
             digest.thumbImages,
@@ -103,9 +107,14 @@ class ThreadPreviewDigestTest {
     }
 
     @Test
-    fun extractThreadPreviewDigest_returnsNullWhenEmpty() {
+    fun extractThreadPreviewDigest_keepsFirstPostTimeWithoutRenderingEmptyPreview() {
         val page = makePage(tid = "9002", blocks = emptyList())
-        assertNull(extractThreadPreviewDigest(page))
+        val first = page.floors.single()
+        val digest = requireNotNull(extractThreadPreviewDigest(page))
+        assertEquals("2026-01-01 12:00", digest.firstPostTime)
+        assertEquals(false, digest.hasPreview)
+        assertNull(extractThreadPreviewDigest(page.copy(floors = listOf(first.copy(timePost = "")))))
+        assertNull(extractThreadPreviewDigest(page.copy(floors = listOf(first.copy(floor = 2)))))
     }
 
     @Test

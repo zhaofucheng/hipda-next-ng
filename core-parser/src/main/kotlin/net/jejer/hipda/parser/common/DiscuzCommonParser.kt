@@ -2,12 +2,24 @@ package net.jejer.hipda.parser.common
 
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 /**
  * Discuz! 通用页头与公共元信息纯 JVM 解析器。
  * 所有方法均为纯函数，绝不修改调用方传入的 [Document] DOM。
  */
 object DiscuzCommonParser {
+    private val postTimestamp = Regex("""\d{4}-\d{1,2}-\d{1,2}\s+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?""")
+
+    /** 部分模板只显示日期或相对时间，完整时间放在对应时间栏的 title 中。 */
+    internal fun listTime(em: Element): String {
+        val visible = em.text()
+        if (postTimestamp.matches(visible)) return visible
+        val title = em.attr("title").ifBlank {
+            if (em.childrenSize() == 0) "" else em.selectFirst("[title]")?.attr("title").orEmpty()
+        }
+        return title.trim().takeIf(postTimestamp::matches) ?: visible
+    }
 
     fun parsePageMeta(html: String): DiscuzPageMeta = parsePageMeta(Jsoup.parse(html))
 

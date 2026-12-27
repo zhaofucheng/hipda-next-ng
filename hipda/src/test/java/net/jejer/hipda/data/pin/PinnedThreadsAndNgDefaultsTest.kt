@@ -7,6 +7,7 @@ import net.jejer.hipda.data.settings.ThreadListLayout
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
+import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
 import net.jejer.hipda.ui.designsystem.hiColorSchemeFromSeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,7 +58,8 @@ class PinnedThreadsAndNgDefaultsTest {
             darkTheme = false,
             lightBackground = HiLightBackground.NG_CLASSIC,
         )
-        assertEquals(HiNgClassicTokens.BrandBlue, scheme.primary)
+        assertEquals(HiNgClassicTokens.BrandBlue, HiColorPresets.Brand.color)
+        assertWcagContrastAtLeast(4.5f, scheme.background, scheme.primary, "NG brand primary")
         assertEquals(HiNgClassicTokens.WindowBackground, scheme.background)
         assertEquals(HiNgClassicTokens.TextPrimary, scheme.onSurface)
         assertEquals(HiNgClassicTokens.TopBarBackground, scheme.surfaceContainer)

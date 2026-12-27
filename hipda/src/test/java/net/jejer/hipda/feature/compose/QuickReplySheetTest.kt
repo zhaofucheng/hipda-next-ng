@@ -514,7 +514,7 @@ class QuickReplySheetTest {
         postRepo.submitHandler = { submitGate.await() }
         composeRule.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
         composeRule.waitForIdle()
-        assertTrue(snackbars.events.any { it.message == "正在发送…" })
+        composeRule.onNodeWithText("正在发送…").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithContentDescription("输入回复内容").fetchSemanticsNodes().isEmpty())
         submitGate.complete(PostSubmitResult.NetworkError("timeout"))
         composeRule.waitForIdle()

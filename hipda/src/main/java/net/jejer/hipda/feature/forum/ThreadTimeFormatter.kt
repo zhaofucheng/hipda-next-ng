@@ -3,28 +3,59 @@ package net.jejer.hipda.feature.forum
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
-import java.util.Locale
+import net.jejer.hipda.data.settings.ThreadListTime
+import net.jejer.hipda.parser.threadlist.ThreadSummary
 
-private val DISCUZ_DATE_TIME_REGEX = Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$""")
+private val DISCUZ_DATE_TIME_REGEX = Regex("""(?:(\d{4})-(\d{1,2})-(\d{1,2})|(今天|昨天|前天))(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?""")
 
-/** Forum rows always show the original publication date. Preserve unknown site labels. */
-fun formatFullThreadDate(raw: String, referenceDate: LocalDate? = null): String {
-    val text = raw.trim()
-    if (referenceDate != null) {
-        when (text.substringBefore(' ')) {
-            "今天" -> return referenceDate.toString()
-            "昨天" -> return referenceDate.minusDays(1).toString()
-            "前天" -> return referenceDate.minusDays(2).toString()
-        }
-    }
-    val match = DISCUZ_DATE_TIME_REGEX.matchEntire(text) ?: return text
-    val (year, month, day) = match.destructured
+private data class ThreadDate(val date: LocalDate, val time: LocalTime?) {
+    val minutes: String? get() = time?.withSecond(0)?.toString()
+    fun fullText(): String = if (time == null) date.toString() else "$date $minutes"
+}
+
+private fun parseThreadDate(text: String, referenceDate: LocalDate? = null): ThreadDate? {
+    val match = DISCUZ_DATE_TIME_REGEX.matchEntire(text.trim()) ?: return null
+    val (year, month, day, relative, hour, minute, second) = match.destructured
     return try {
-        LocalDate.of(year.toInt(), month.toInt(), day.toInt()).toString()
+        val date = when (relative) {
+            "今天" -> referenceDate ?: return null
+            "昨天" -> referenceDate?.minusDays(1) ?: return null
+            "前天" -> referenceDate?.minusDays(2) ?: return null
+            else -> LocalDate.of(year.toInt(), month.toInt(), day.toInt())
+        }
+        val time = if (hour.isEmpty()) null else LocalTime.of(hour.toInt(), minute.toInt(), second.toIntOrNull() ?: 0)
+        ThreadDate(date, time)
     } catch (_: java.time.DateTimeException) {
-        text
+        null
     }
+}
+
+/** 按站点精度显示时间。只有日期时不补午夜，未知格式原样保留。 */
+fun formatFullThreadDate(raw: String, referenceDate: LocalDate? = null): String =
+    parseThreadDate(raw, referenceDate)?.fullText() ?: raw.trim()
+
+internal fun ThreadSummary.listTime(mode: ThreadListTime, firstPostTime: String?, referenceDate: LocalDate?): String {
+    val last = timeUpdate
+    return if (mode == ThreadListTime.LAST_REPLY && !last.isNullOrBlank()) {
+        formatFullThreadDate(last, referenceDate)
+    } else {
+        creationTime(firstPostTime, referenceDate)
+    }
+}
+
+/** 版块只给日期时复用首楼。仅当楼主为唯一发言人且日期一致时，末帖才是首帖。 */
+internal fun ThreadSummary.creationTime(firstPostTime: String?, referenceDate: LocalDate?): String {
+    val listed = parseThreadDate(timeCreate, referenceDate)
+    if (listed?.time != null) return listed.fullText()
+    val first = firstPostTime?.let { parseThreadDate(it, referenceDate) }
+    if (first?.time != null && (listed == null || first.date == listed.date)) return first.fullText()
+    if (listed != null && replyCount == 0 && author.isNotBlank() && lastPostAuthor == author) {
+        val last = timeUpdate?.let { parseThreadDate(it, referenceDate) }
+        if (last?.date == listed.date && last.time != null) return last.fullText()
+    }
+    return listed?.fullText() ?: timeCreate.trim()
 }
 
 /** 论坛列表精简绝对时间（今日 `HH:mm`、昨日 [yesterdayLabel]、前日 [dayBeforeYesterdayLabel]、当年 `MM-dd`、跨年 `yyyy-MM-dd`；无法解析原文透传）。 */
@@ -34,23 +65,14 @@ fun formatThreadTime(
     yesterdayLabel: String,
     dayBeforeYesterdayLabel: String = "前天",
 ): String {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return ""
-    val m = DISCUZ_DATE_TIME_REGEX.matchEntire(trimmed) ?: return trimmed
-    val date = runCatching { LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.getOrNull() ?: return trimmed
-    val timeText = if (m.groupValues[4].isNotEmpty() && m.groupValues[5].isNotEmpty()) {
-        val hour = m.groupValues[4].toIntOrNull() ?: return trimmed
-        val minute = m.groupValues[5].toIntOrNull() ?: return trimmed
-        val secOk = m.groupValues[6].isEmpty() || (m.groupValues[6].toIntOrNull() in 0..59)
-        if (hour !in 0..23 || minute !in 0..59 || !secOk) return trimmed
-        String.format(Locale.US, "%02d:%02d", hour, minute)
-    } else null
+    val parsed = parseThreadDate(raw) ?: return raw.trim()
+    val date = parsed.date
     return when {
-        date == referenceDate -> timeText ?: trimmed
+        date == referenceDate -> parsed.minutes ?: raw.trim()
         date == referenceDate.minusDays(1) -> yesterdayLabel
         date == referenceDate.minusDays(2) -> dayBeforeYesterdayLabel
-        date.year == referenceDate.year -> String.format(Locale.US, "%02d-%02d", date.monthValue, date.dayOfMonth)
-        else -> String.format(Locale.US, "%04d-%02d-%02d", date.year, date.monthValue, date.dayOfMonth)
+        date.year == referenceDate.year -> date.toString().substring(5)
+        else -> date.toString()
     }
 }
 
@@ -66,23 +88,12 @@ fun formatRelativePostTime(
     yesterdayLabel: String = "昨天",
     dayBeforeYesterdayLabel: String = "前天",
 ): String {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return ""
-    val m = DISCUZ_DATE_TIME_REGEX.matchEntire(trimmed) ?: return trimmed
-    val date = runCatching {
-        LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
-    }.getOrNull() ?: return trimmed
-
-    val hasTime = m.groupValues[4].isNotEmpty() && m.groupValues[5].isNotEmpty()
-    val hour = if (hasTime) m.groupValues[4].toIntOrNull() ?: return trimmed else 0
-    val minute = if (hasTime) m.groupValues[5].toIntOrNull() ?: return trimmed else 0
-    val second = if (m.groupValues[6].isNotEmpty()) m.groupValues[6].toIntOrNull() ?: return trimmed else 0
-    if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) return trimmed
-
-    val postDateTime = date.atTime(hour, minute, second)
+    val parsed = parseThreadDate(raw) ?: return raw.trim()
+    val date = parsed.date
     val today = now.toLocalDate()
 
-    if (hasTime) {
+    if (parsed.time != null) {
+        val postDateTime = date.atTime(parsed.time)
         val diffMinutes = Duration.between(postDateTime, now).toMinutes()
         if (diffMinutes < 1L && date >= today) return justNowLabel
         if (diffMinutes in 1L..59L) return "${diffMinutes}分钟前"
@@ -93,13 +104,13 @@ fun formatRelativePostTime(
         }
     }
 
-    val hhMm = if (hasTime) String.format(Locale.US, " %02d:%02d", hour, minute) else ""
+    val hhMm = parsed.minutes?.let { " $it" }.orEmpty()
     if (date == today.minusDays(1)) return "$yesterdayLabel$hhMm"
     if (date == today.minusDays(2)) return "$dayBeforeYesterdayLabel$hhMm"
 
     val daysBetween = ChronoUnit.DAYS.between(date, today)
     return when {
-        daysBetween <= 0L -> if (hasTime) String.format(Locale.US, "%02d:%02d", hour, minute) else justNowLabel
+        daysBetween <= 0L -> parsed.minutes ?: justNowLabel
         daysBetween < 30L -> "${daysBetween}天前"
         daysBetween < 365L -> "${(daysBetween / 30L).coerceAtLeast(1L)}个月前"
         else -> "${(daysBetween / 365L).coerceAtLeast(1L)}年前"

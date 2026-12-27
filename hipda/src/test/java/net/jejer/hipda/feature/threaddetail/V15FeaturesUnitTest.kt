@@ -25,6 +25,7 @@ import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.settings.ThreadLongPressAction
 import net.jejer.hipda.data.settings.WarmSettingsRepository
 import net.jejer.hipda.data.search.ForumLinkResolver
@@ -403,6 +404,7 @@ class V15FeaturesUnitTest {
 
             warmRepo.setEInkModeEnabled(true)
             warmRepo.setShowAvatars(false)
+            warmRepo.setThreadListTime(ThreadListTime.CREATED)
             warmRepo.setLandscapeCompactThreePane(false)
             warmRepo.setScreenOrientation(ScreenOrientationMode.LANDSCAPE)
             warmRepo.setFloatingPagingEnabled(true)
@@ -416,6 +418,7 @@ class V15FeaturesUnitTest {
             val saved = dataStoreRepo.settings.first { it.postImageQuality == PostImageQuality.CLICK_TO_LOAD }
             assertTrue(saved.eInkModeEnabled)
             assertFalse(saved.showAvatars)
+            assertEquals(ThreadListTime.CREATED, saved.threadListTime)
             assertFalse(saved.landscapeCompactThreePane)
             assertEquals(ScreenOrientationMode.LANDSCAPE, saved.screenOrientation)
             assertTrue(saved.floatingPagingEnabled)
@@ -430,6 +433,7 @@ class V15FeaturesUnitTest {
             val coldStartImmediate = StartupSettingsSnapshotStore(context).read()
             assertEquals(saved.eInkModeEnabled, coldStartImmediate.eInkModeEnabled)
             assertEquals(saved.showAvatars, coldStartImmediate.showAvatars)
+            assertEquals(saved.threadListTime, coldStartImmediate.threadListTime)
             assertEquals(saved.landscapeCompactThreePane, coldStartImmediate.landscapeCompactThreePane)
             assertEquals(saved.screenOrientation, coldStartImmediate.screenOrientation)
             assertEquals(saved.floatingPagingEnabled, coldStartImmediate.floatingPagingEnabled)

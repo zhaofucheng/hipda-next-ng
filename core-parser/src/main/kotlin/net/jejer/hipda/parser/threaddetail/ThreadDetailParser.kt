@@ -38,9 +38,13 @@ object ThreadDetailParser {
     private const val NEW_FORUM_DOMAIN = ".4d4y.com"
     private const val POST_ID_PREFIX = "post_"
 
-    /** 与旧 `Utils.URL_REGEX` 语义对齐的纯文本 URL/邮箱匹配模式。 */
+    // 仅匹配邮箱或 URL 的主机部分。用 ASCII 边界，允许中文紧贴链接两侧。
+    private const val DOMAIN = """(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,126}[a-z]{2,63}"""
+    private const val EMAIL_PREFIX = """[a-z0-9_%+-][a-z0-9._%+-]{0,63}@"""
     private val URL_REGEX = Regex(
-        """[(http(s)?):\/\/(www\.)?a-zA-Z0-9@:%._\+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_\+.~#?&//=]*)""",
+        """(?<![a-z0-9_./@%+-])(?:($EMAIL_PREFIX)$DOMAIN|(?:https?://|(?<!:)//)?$DOMAIN(?::[0-9]{1,5})?)""" +
+            """(?![a-z0-9_@%-]|\.[a-z0-9-]|:[0-9])""",
+        RegexOption.IGNORE_CASE,
     )
 
     private val SAFE_CSS_ID_REGEX = Regex("""^[A-Za-z0-9_-]+$""")
@@ -754,6 +758,46 @@ object ThreadDetailParser {
         return inheritedFormat.copy(bold = true)
     }
 
+    data class PlainTextLink(val start: Int, val value: String, val isEmail: Boolean = false)
+
+    /** 正文与分享卡片共用原文边界，保留链接内的成对括号，外层标点交还正文。 */
+    fun findPlainTextLinks(text: String): Sequence<PlainTextLink> = sequence {
+        var cursor = 0
+        while (cursor < text.length) {
+            val match = URL_REGEX.find(text, cursor) ?: break
+            val start = match.range.first
+            val isEmail = match.groups[1] != null
+            cursor = match.range.last + 1
+            if (!isEmail && cursor < text.length && text[cursor] in "/?#") {
+                cursor = urlEnd(text, cursor)
+            }
+            yield(PlainTextLink(start, text.substring(start, cursor), isEmail))
+        }
+    }
+
+    private fun urlEnd(text: String, start: Int): Int {
+        val closers = ArrayDeque<Char>()
+        var end = start
+        for (i in start until text.length) {
+            val ch = text[i]
+            when (ch) {
+                '(' -> closers.addLast(')')
+                '[' -> closers.addLast(']')
+                ')', ']' -> if (closers.removeLastOrNull() != ch) break
+                in ".,;:!?" -> {
+                    if (text.startsWith("https://", i + 1, ignoreCase = true) ||
+                        text.startsWith("http://", i + 1, ignoreCase = true)
+                    ) break
+                    continue
+                }
+                in 'a'..'z', in 'A'..'Z', in '0'..'9', in "-_~/%+#@&=$*" -> Unit
+                else -> break
+            }
+            if (closers.isEmpty()) end = i + 1
+        }
+        return end
+    }
+
     private fun processTextNode(
         textNode: TextNode,
         format: TextFormat,
@@ -768,15 +812,15 @@ object ThreadDetailParser {
         }
 
         var lastPos = 0
-        for (match in URL_REGEX.findAll(decoded)) {
-            val prefix = decoded.substring(lastPos, match.range.first)
+        for (match in findPlainTextLinks(decoded)) {
+            val prefix = decoded.substring(lastPos, match.start)
             if (prefix.trim().isNotEmpty()) {
                 builder.addPlainText(prefix, format)
             } else if (prefix.isNotEmpty()) {
                 builder.markInlineSpace(format)
             }
             val token = match.value
-            if (token.contains("@") && !token.contains("/")) {
+            if (match.isEmail) {
                 builder.addSpan(InlineSpan.Email(token))
             } else {
                 val url = normalizeLinkUrl(
@@ -792,7 +836,7 @@ object ThreadDetailParser {
                     ),
                 )
             }
-            lastPos = match.range.last + 1
+            lastPos = match.start + token.length
         }
         if (lastPos < decoded.length) {
             val tail = decoded.substring(lastPos)

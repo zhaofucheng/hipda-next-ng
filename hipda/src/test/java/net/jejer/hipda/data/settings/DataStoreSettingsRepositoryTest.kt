@@ -70,6 +70,7 @@ class DataStoreSettingsRepositoryTest {
             assertFalse(settings.navBarTinted)
             assertEquals(ThreadListLayout.AVATAR, settings.threadListLayout)
             assertEquals(ThreadListOrder.AUTHOR_TOP, settings.threadListOrder)
+            assertEquals(ThreadListTime.LAST_REPLY, settings.threadListTime)
             assertFalse(settings.threadListZebra)
             assertEquals(BlacklistDisplayMode.HIDE, settings.blacklistDisplayMode)
             assertEquals(2, settings.fontStep)
@@ -406,6 +407,7 @@ class DataStoreSettingsRepositoryTest {
         val dataStore = createDataStore(newSettingsFile(), backgroundScope)
         dataStore.edit { prefs ->
             prefs[SettingsPreferenceKeys.THEME_MODE] = "SEPIA_MODE"
+            prefs[SettingsPreferenceKeys.THREAD_LIST_TIME] = "INVALID"
             prefs[SettingsPreferenceKeys.LIGHT_BACKGROUND] = "BEAN_PASTE_GREEN"
             prefs[SettingsPreferenceKeys.LINE_SPACING] = "EXTRA_WIDE"
             prefs[SettingsPreferenceKeys.PANE_SPLIT_PORTRAIT] = "UNKNOWN_SPLIT"
@@ -416,6 +418,7 @@ class DataStoreSettingsRepositoryTest {
         val settings = repository.settings.first()
 
         assertEquals(ThemeMode.SYSTEM, settings.themeMode)
+        assertEquals(ThreadListTime.LAST_REPLY, settings.threadListTime)
         assertEquals(LightBackground.NG_CLASSIC, settings.lightBackground)
         assertEquals(LineSpacing.STANDARD, settings.lineSpacing)
         assertEquals(PaneSplit.DEFAULT, settings.paneSplitPortrait)

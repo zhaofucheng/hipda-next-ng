@@ -200,14 +200,13 @@ data class SidebarQuickTogglesState(
     val floatingRefreshEnabled: Boolean,
     val floatingPagingEnabled: Boolean,
     val volumeKeyPagingEnabled: Boolean,
-    val showAvatars: Boolean,
     val hapticFeedbackLevel: HapticFeedbackLevel,
     val landscapeCompactThreePane: Boolean,
     val forumSwitchStyle: ForumSwitchStyle = ForumSwitchStyle.SIDEBAR,
     val onToggleFloatingRefresh: () -> Unit,
     val onToggleFloatingPaging: () -> Unit,
     val onToggleVolumeKeyPaging: () -> Unit,
-    val onToggleShowAvatars: () -> Unit,
+    val onEInkModeChange: (Boolean) -> Unit,
     val onCycleHapticFeedback: () -> Unit,
     val onToggleLandscapeThreePane: () -> Unit,
     val onToggleForumSwitchStyle: () -> Unit = {},
@@ -1205,11 +1204,13 @@ private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
                         onClick = state.onToggleVolumeKeyPaging,
                         modifier = Modifier.weight(1f),
                     )
+                    val eInkMode = HiTheme.state.eInkMode
+                    val eInkTitle = stringResource(R.string.settings_eink_mode_title)
                     SidebarQuickToggleChip(
-                        label = stringResource(R.string.shell_sidebar_toggle_avatars),
-                        checked = state.showAvatars,
-                        onClick = state.onToggleShowAvatars,
-                        modifier = Modifier.weight(1f),
+                        label = stringResource(R.string.shell_sidebar_toggle_eink),
+                        checked = eInkMode,
+                        onClick = { state.onEInkModeChange(!eInkMode) },
+                        modifier = Modifier.weight(1f).semantics { contentDescription = eInkTitle },
                     )
                 }
                 Row(
@@ -1324,7 +1325,8 @@ private fun SidebarQuickToggleChip(
         else -> BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.45f))
     }
     Surface(
-        onClick = {
+        checked = checked,
+        onCheckedChange = {
             if (hapticOnClick) haptics.tap()
             onClick()
         },
@@ -1336,10 +1338,7 @@ private fun SidebarQuickToggleChip(
         modifier = modifier
             .height(34.dp)
             .hiPressScale(interaction)
-            .semantics {
-                this.selected = checked
-                role = Role.Switch
-            },
+            .semantics { role = Role.Switch },
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
@@ -1599,23 +1598,7 @@ private fun SidebarExpandedForumRow(
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(22.dp))
         } else {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(HiShapeTokens.Small)
-                    .background(if (selected) cs.primary else cs.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = forum.badgeMonogram,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.clearAndSetSemantics {},
-                )
-            }
+            SidebarForumBadge(forum.badgeMonogram, selected, 22.dp)
         }
         Text(
             text = forum.fullName,
@@ -1653,25 +1636,29 @@ private fun SidebarCollapsedForumItem(
                 modifier = Modifier.size(22.dp),
             )
 
-            is CollapsedForumDisplay.MonogramBadge -> Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(HiShapeTokens.Small)
-                    .background(if (selected) cs.primary else cs.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = display.badgeText,
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.clearAndSetSemantics {},
-                )
-            }
+            is CollapsedForumDisplay.MonogramBadge -> SidebarForumBadge(display.badgeText, selected, 28.dp)
         }
+    }
+}
+
+@Composable
+private fun SidebarForumBadge(text: String, selected: Boolean, size: Dp) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier.size(size).clip(HiShapeTokens.Small)
+            .background(if (selected) HiTheme.primaryFill else cs.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) HiTheme.onPrimaryFill else cs.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 

@@ -157,7 +157,7 @@ class MessageUrlSanitizerTest {
                     HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                         Box(Modifier.fillMaxWidth()) {
                             SmsBubbleBody(
-                                contentHtml = html,
+                                parsed = parsed,
                                 textColor = Color.Black,
                                 linkColor = Color.Blue,
                                 onLinkClick = { raw -> sanitizeMessageLinkUrl(raw)?.let(recordingUriHandler::openUri) },
@@ -210,13 +210,14 @@ class MessageUrlSanitizerTest {
         )
         assertEquals(EmojiMap.drawableForImageSrc("grapeman_08", dark = true), darkBuilt.inlineDrawables["sms_emoji:grapeman_08"]?.drawableResId)
 
+        val body = parseSmsBubbleContent("""<a href="https://example.com/ok">合法外链</a> <img src="images/smilies/default/lol.gif" /> <img src="https://img.example.invalid/safe_photo.jpg" />""")
         try {
             composeRule.setContent {
                 CompositionLocalProvider(LocalHiImageLoader provides recordingLoader) {
                     HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                         Box(Modifier.fillMaxWidth()) {
                             SmsBubbleBody(
-                                contentHtml = """<a href="https://example.com/ok">合法外链</a> <img src="images/smilies/default/lol.gif" /> <img src="https://img.example.invalid/safe_photo.jpg" />""",
+                                parsed = body,
                                 textColor = Color.Black,
                                 linkColor = Color.Blue,
                                 onLinkClick = { openedUris += it },

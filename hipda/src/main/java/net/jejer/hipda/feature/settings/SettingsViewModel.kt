@@ -23,6 +23,7 @@ import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.settings.ThreadListLayout
 import net.jejer.hipda.data.settings.ThreadListOrder
+import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.settings.ThreadLongPressAction
 import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
@@ -64,6 +65,7 @@ class SettingsViewModel(
     fun setLandscapeCompactThreePane(enabled: Boolean) = persist { settingsRepository.setLandscapeCompactThreePane(enabled) }
     fun setThreadListLayout(layout: ThreadListLayout) = persist { settingsRepository.setThreadListLayout(layout) }
     fun setThreadListOrder(order: ThreadListOrder) = persist { settingsRepository.setThreadListOrder(order) }
+    fun setThreadListTime(time: ThreadListTime) = persist { settingsRepository.setThreadListTime(time) }
     fun setThreadListZebra(enabled: Boolean) = persist { settingsRepository.setThreadListZebra(enabled) }
     fun setShowAvatars(enabled: Boolean) = persist { settingsRepository.setShowAvatars(enabled) }
     fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = persist { settingsRepository.setBlacklistDisplayMode(mode) }

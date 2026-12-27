@@ -15,8 +15,14 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.addCallback
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsCompat.Type
+import androidx.core.view.WindowInsetsControllerCompat
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.findComponentActivity
 
@@ -24,14 +30,37 @@ import net.jejer.hipda.ui.designsystem.findComponentActivity
 internal class InlineVideoFullscreen(
     val inlineHost: FrameLayout,
     val webView: WebView,
+    private val directVideo: Boolean = false,
 ) : WebChromeClient() {
     private val activity = inlineHost.context.findComponentActivity()
     private var overlay: FrameLayout? = null
     private var customCallback: CustomViewCallback? = null
     private var backCallback: OnBackPressedCallback? = null
     private var previousOrientation: Int? = null
+    private var restoreSystemBars: (() -> Unit)? = null
     var isReleased = false
         private set
+    var loadState by mutableStateOf(VideoLoadState.Loading)
+        private set
+
+    // 仅本地生成的直链页面通过标题通知媒体事件。第三方嵌入页的标题不参与判断。
+    override fun onReceivedTitle(view: WebView?, title: String?) {
+        if (!directVideo || view !== webView) return
+        when (title) {
+            DIRECT_VIDEO_READY -> markReady()
+            DIRECT_VIDEO_FAILED -> markFailed()
+        }
+    }
+
+    fun markReady() {
+        if (!isReleased && loadState == VideoLoadState.Loading) loadState = VideoLoadState.Ready
+    }
+
+    fun markFailed() {
+        if (isReleased || loadState == VideoLoadState.Failed) return
+        loadState = VideoLoadState.Failed
+        exitFullscreen()
+    }
 
     // 工具栏全屏也兼容不提供 HTML5 全屏按钮的嵌入页。由此处独占两个容器，不让两个 AndroidView 争抢 WebView。
     fun enterFullscreen() {
@@ -59,7 +88,9 @@ internal class InlineVideoFullscreen(
 
     private fun showOverlay(): FrameLayout? {
         val host = activity ?: return null
-        if (isReleased || host.isFinishing || host.isDestroyed || !inlineHost.isAttachedToWindow) return null
+        if (isReleased || loadState == VideoLoadState.Failed || host.isFinishing || host.isDestroyed ||
+            !inlineHost.isAttachedToWindow
+        ) return null
         overlay?.let { return it }
         val root = host.findViewById<ViewGroup>(android.R.id.content) ?: return null
         if (root.rootView !== inlineHost.rootView) return null
@@ -80,7 +111,7 @@ internal class InlineVideoFullscreen(
         val size = (48 * host.resources.displayMetrics.density).toInt()
         container.addView(close, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END))
         ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
-            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val safe = insets.getInsets(Type.systemBars() or Type.displayCutout())
             val params = close.layoutParams as FrameLayout.LayoutParams
             params.setMargins(safe.left + size / 4, safe.top + size / 4, safe.right + size / 4, 0)
             close.layoutParams = params
@@ -89,6 +120,18 @@ internal class InlineVideoFullscreen(
         root.addView(container, MATCH_PARENT, MATCH_PARENT)
         overlay = container
         backCallback = host.onBackPressedDispatcher.addCallback { exitFullscreen() }
+        // 工具栏全屏和 HTML 全屏复用同一个 overlay，只在首次进入时记录窗口状态。
+        val controller = WindowCompat.getInsetsController(host.window, host.window.decorView)
+        val behavior = controller.systemBarsBehavior
+        val visible = visibleVideoSystemBars(ViewCompat.getRootWindowInsets(root))
+        restoreSystemBars = {
+            controller.systemBarsBehavior = behavior
+            val hidden = Type.systemBars() and visible.inv()
+            if (visible != 0) controller.show(visible)
+            if (hidden != 0) controller.hide(hidden)
+        }
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(Type.systemBars())
         if (!host.isInMultiWindowMode) {
             previousOrientation = host.requestedOrientation
             runCatching { host.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
@@ -96,20 +139,23 @@ internal class InlineVideoFullscreen(
         return container
     }
 
-    private fun exitFullscreen() {
+    fun exitFullscreen() {
         val container = overlay ?: return
         val callback = customCallback
         val orientation = previousOrientation
+        val restoreBars = restoreSystemBars
         // 先清空所有权，回调可能再次触发 onHideCustomView。
         overlay = null
         customCallback = null
         previousOrientation = null
+        restoreSystemBars = null
         backCallback?.remove()
         backCallback = null
         container.removeAllViews()
         (container.parent as? ViewGroup)?.removeView(container)
         if (!isReleased && webView.parent == null) inlineHost.addView(webView)
         activity?.let { host ->
+            if (!host.isDestroyed) restoreBars?.invoke()
             if (orientation != null && !host.isDestroyed && !host.isChangingConfigurations) {
                 runCatching { host.requestedOrientation = orientation }
             }
@@ -129,4 +175,13 @@ internal class InlineVideoFullscreen(
         inlineHost.removeView(webView)
         webView.destroy()
     }
+}
+
+internal fun visibleVideoSystemBars(insets: WindowInsetsCompat?): Int {
+    if (insets == null) return Type.systemBars()
+    var visible = 0
+    for (bar in intArrayOf(Type.statusBars(), Type.navigationBars(), Type.captionBar(), Type.systemOverlays())) {
+        if (insets.isVisible(bar)) visible = visible or bar
+    }
+    return visible
 }

@@ -1,8 +1,5 @@
 package net.jejer.hipda.feature.messages
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -169,7 +166,7 @@ fun SmsConversationScreen(
                                     onLinkClick = onSafeLinkClick,
                                     onCopy = {
                                         val copiedLabel = resources.getString(R.string.messages_action_copy)
-                                        if (copySmsBubblePlainTextToClipboard(context, copiedLabel, bubble.rawMessage ?: bubble.contentHtml, isPlainText = bubble.rawMessage != null)) {
+                                        if (copyPlainTextToClipboard(context, copiedLabel, bubble.content.copyText)) {
                                             activeSnackbarJob?.cancel()
                                             activeSnackbarJob = coroutineScope.launch {
                                                 snackbarController.show(resources.getString(R.string.messages_snackbar_copied), PaneSnackbarTarget.DetailPane)
@@ -256,29 +253,6 @@ fun SmsConversationScreen(
     if (showClearDialog) ClearConversationConfirmDialog(peerName, { showClearDialog = false }) { showClearDialog = false; activeSnackbarJob?.cancel(); viewModel.clearConversation() }
 }
 
-/** 提取短消息气泡纯文本（剥离 HTML 标签并将论坛表情转回规范代码），专供 [ClipData.newPlainText] 复制。 */
-fun extractSmsBubblePlainText(content: String, isPlainText: Boolean): String {
-    if (content.isBlank()) return ""
-    val parsed = if (isPlainText) parseSmsBubblePlainText(content) else parseSmsBubbleContent(content)
-    return parsed.segments.filterIsInstance<SmsBubbleSegment.Text>().mapNotNull { seg ->
-        buildString {
-            for (part in seg.parts) when (part) {
-                is SmsTextPart.Plain -> append(part.text)
-                is SmsTextPart.Link -> append(part.label)
-                is SmsTextPart.Emoji -> append(part.code ?: part.imageSrc?.let(EmojiMap::codeForImageSrc) ?: part.imageSrc?.let { "[$it]" }.orEmpty())
-                SmsTextPart.LineBreak -> append('\n')
-            }
-        }.trim().takeIf { it.isNotEmpty() }
-    }.joinToString("\n")
-}
-
-/** 将短消息气泡纯文本严格以 `ClipData.newPlainText` 写入系统剪贴板；内容为空时安全返回 `false`。 */
-fun copySmsBubblePlainTextToClipboard(context: Context, label: String, content: String, isPlainText: Boolean): Boolean {
-    val plainText = extractSmsBubblePlainText(content, isPlainText).ifEmpty { return false }
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
-    return runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, plainText)) }.isSuccess
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmsBubbleRow(
@@ -292,9 +266,7 @@ private fun SmsBubbleRow(
     var copyMenuExpanded by remember(item.id) { mutableStateOf(false) }
     val bubbleInteraction = remember { MutableInteractionSource() }
     val copyLabel = stringResource(R.string.messages_action_copy)
-    val rawContent = item.rawMessage ?: item.contentHtml
-    val isPlainText = item.rawMessage != null
-    val canCopy = remember(rawContent, isPlainText) { extractSmsBubblePlainText(rawContent, isPlainText).isNotEmpty() }
+    val canCopy = item.content.copyText.isNotEmpty()
 
     Row(modifier.fillMaxWidth(), horizontalArrangement = if (item.isMine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
         if (!item.isMine) MessageAvatar(item.avatarUrl, avatarName, 32.dp, Modifier.padding(end = 8.dp), onClick = onPeerAvatarClick)
@@ -310,7 +282,7 @@ private fun SmsBubbleRow(
                     } else {
                         Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                     }
-                    SmsBubbleBody(rawContent, bubbleFg, cs.primary, onLinkClick, bodyModifier, isPlainText = isPlainText)
+                    SmsBubbleBody(item.content, bubbleFg, cs.primary, onLinkClick, bodyModifier)
                 }
                 if (canCopy) {
                     DropdownMenu(expanded = copyMenuExpanded, onDismissRequest = { copyMenuExpanded = false }, modifier = Modifier.background(cs.surfaceContainerHigh)) {
@@ -353,10 +325,9 @@ private fun SmsDeliveryStatusSlot(status: SmsBubbleDeliveryStatus, onResend: () 
 
 @Composable
 internal fun SmsBubbleBody(
-    contentHtml: String, textColor: Color, linkColor: Color, onLinkClick: (String) -> Unit,
-    modifier: Modifier = Modifier, isPlainText: Boolean = false,
+    parsed: SmsBubbleContent, textColor: Color, linkColor: Color, onLinkClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val parsed = remember(contentHtml, isPlainText) { if (isPlainText) parseSmsBubblePlainText(contentHtml) else parseSmsBubbleContent(contentHtml) }
     val darkTheme = HiTheme.state.darkTheme
     val bodyStyle = HiTheme.typography.postBody
     val context = LocalContext.current

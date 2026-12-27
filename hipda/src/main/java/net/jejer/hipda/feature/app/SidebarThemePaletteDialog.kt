@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,11 +50,13 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.ThemeMode
+import net.jejer.hipda.feature.common.HiThemeSettingsAdapter
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.contrastingContent
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.hiColorSchemeFromSeed
@@ -80,13 +82,8 @@ internal fun SidebarThemePaletteDialog(
     isDynamicColorSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
 ) {
     val cs = MaterialTheme.colorScheme
-    val isWallpaperSaved = settings.themeSeed.equals(AppSettings.THEME_SEED_WALLPAPER, ignoreCase = true)
-    val isWallpaperActive = isDynamicColorSupported && isWallpaperSaved
-    val effectiveSeedId = when {
-        isWallpaperActive -> null
-        isWallpaperSaved -> HiColorPresets.Brand.id
-        else -> settings.themeSeed
-    }
+    val effectiveSeedId = HiThemeSettingsAdapter.selectedPresetId(settings.themeSeed, isDynamicColorSupported)
+    val isWallpaperActive = effectiveSeedId == null
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -125,8 +122,8 @@ internal fun SidebarThemePaletteDialog(
                     ThemeModeTile(
                         label = stringResource(R.string.settings_theme_system),
                         selected = settings.themeMode == ThemeMode.SYSTEM,
-                        containerColor = cs.primary,
-                        contentColor = if (cs.primary.luminance() > 0.55f) Color(0xFF1A1A1A) else Color.White,
+                        containerColor = HiTheme.primaryFill,
+                        contentColor = HiTheme.onPrimaryFill,
                         onClick = { onSelectThemeMode(ThemeMode.SYSTEM) },
                         modifier = Modifier.weight(1f),
                     )
@@ -188,9 +185,9 @@ internal fun SidebarThemePaletteDialog(
                         )
                         if (isDynamicColorSupported) {
                             FilterChip(
-                                selected = isWallpaperSaved,
+                                selected = isWallpaperActive,
                                 onClick = {
-                                    onSelectThemeSeed(if (isWallpaperSaved) HiColorPresets.Brand.id else AppSettings.THEME_SEED_WALLPAPER)
+                                    onSelectThemeSeed(if (isWallpaperActive) HiColorPresets.Brand.id else AppSettings.THEME_SEED_WALLPAPER)
                                 },
                                 label = { Text(stringResource(R.string.settings_theme_color_wallpaper), style = MaterialTheme.typography.labelSmall) },
                             )
@@ -211,7 +208,6 @@ internal fun SidebarThemePaletteDialog(
                                 rowPresets.forEach { preset ->
                                     val isSelected = effectiveSeedId == preset.id
                                     val interaction = remember { MutableInteractionSource() }
-                                    val checkTint = if (preset.color.luminance() > 0.55f) Color(0xFF1A1A1A) else Color.White
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -235,7 +231,7 @@ internal fun SidebarThemePaletteDialog(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (isSelected) {
-                                            Icon(Icons.Rounded.Check, null, tint = checkTint, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Check, null, tint = preset.color.contrastingContent(), modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
@@ -265,7 +261,7 @@ internal fun SidebarThemePaletteDialog(
                                 color = cs.onSurface,
                             )
                         }
-                        Switch(checked = settings.eInkModeEnabled, onCheckedChange = null)
+                        Switch(checked = settings.eInkModeEnabled, onCheckedChange = null, colors = HiTheme.switchColors)
                     }
                 }
                 Row(
@@ -287,10 +283,11 @@ internal fun SidebarThemePaletteDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurface,
                         )
-                        Switch(checked = settings.navBarTinted, onCheckedChange = null)
+                        Switch(checked = settings.navBarTinted, onCheckedChange = null, colors = HiTheme.switchColors)
                     }
                     Button(
                         onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = HiTheme.primaryFill, contentColor = HiTheme.onPrimaryFill),
                         shape = HiShapeTokens.Small,
                         modifier = Modifier.defaultMinSize(minWidth = 72.dp, minHeight = 40.dp),
                     ) {
@@ -320,7 +317,7 @@ private fun ThemeModeTile(
         contentColor = contentColor,
         shadowElevation = if (selected) 3.dp else 1.dp,
         border = if (selected) {
-            androidx.compose.foundation.BorderStroke(1.5.dp, cs.primary)
+            androidx.compose.foundation.BorderStroke(1.5.dp, HiTheme.primaryFill)
         } else {
             androidx.compose.foundation.BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.6f))
         },
@@ -398,13 +395,13 @@ private fun <T> BackgroundSelector(
                             .background(swatchColor)
                             .border(
                                 width = if (isSelected) 2.dp else 0.75.dp,
-                                color = if (isSelected) cs.primary else cs.outlineVariant,
+                                color = if (isSelected) HiTheme.primaryFill else cs.outlineVariant,
                                 shape = HiShapeTokens.Small,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (isSelected) {
-                            Icon(Icons.Rounded.Check, null, tint = if (swatchColor.luminance() > 0.55f) Color.Black else Color.White, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Check, null, tint = swatchColor.contrastingContent(), modifier = Modifier.size(18.dp))
                         }
                     }
                     Text(

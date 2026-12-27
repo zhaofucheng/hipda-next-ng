@@ -6,6 +6,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.atan2
@@ -134,11 +135,11 @@ fun resolveSystemBarTintColor(colorScheme: ColorScheme, themeState: HiThemeState
     return if (themeState.darkTheme) {
         colorScheme.primary.copy(alpha = 0.24f).compositeOver(colorScheme.surfaceContainer)
     } else {
-        colorScheme.primary
+        themeState.ngClassicFill ?: colorScheme.primary
     }
 }
 
-/** 主题配色种子：Android 12+ 默认跟随壁纸，或使用预设/自定义种子色。 */
+/** 主题配色种子：默认 HiPDA 蓝，Android 12+ 可选跟随壁纸。 */
 @Immutable
 sealed interface HiThemeSeed {
     /** 跟随系统壁纸取色；Android 11 及以下或取色不可用时回退至 HiPDA 品牌色。 */
@@ -151,6 +152,14 @@ sealed interface HiThemeSeed {
         val color: Color,
     ) : HiThemeSeed
 }
+
+/** Android 11 及以下仍可保留壁纸偏好，显示时按默认预设处理。 */
+internal fun HiThemeSeed.effectiveSeed(dynamicColorSupported: Boolean): HiThemeSeed =
+    if (this == HiThemeSeed.Wallpaper && !dynamicColorSupported) HiColorPresets.Brand.toSeed() else this
+
+internal fun Color.hasWhiteTextContrast(): Boolean = 1.05f / (luminance() + 0.05f) >= 4.5f
+
+internal fun Color.contrastingContent(): Color = if (hasWhiteTextContrast()) Color.White else Color.Black
 
 /** 预设主题色条目，记录旧版主题色出处。 */
 @Immutable
@@ -179,7 +188,7 @@ object HiColorPresets {
     val Brand = HiColorPreset(
         id = "hipda",
         label = "HiPDA 蓝",
-        color = Color(0xFF33B6EA),
+        color = HiNgClassicTokens.BrandBlue,
         legacySource = "res/values/colors.xml:@color/hipda (@color/colorAccent)",
     )
 
@@ -374,15 +383,16 @@ fun hiColorSchemeFromSeed(
         darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
         darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
         !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
-            val ngPrimary = seedColor
-            val ngOnPrimary = if (ngPrimary.cieLightness() > 74f) Color(0xFF1A1A1A) else Color.White
-            val ngPrimaryContainer = ngPrimary.copy(alpha = 0.14f).compositeOver(Color.White)
-            val ngOnPrimaryContainer = p(20f)
+            // primary 同时用作白底小字，保留 4.5:1 门槛。经典实色填充单独使用种子色。
+            val ngPrimary = if (seedColor.hasWhiteTextContrast()) {
+                seedColor.copy(alpha = 1f)
+            } else {
+                oklchTone(48f, seedChroma, seedHue)
+            }
             base.toLightBackground(HiLightBackground.NG_CLASSIC).copy(
                 primary = ngPrimary,
-                onPrimary = ngOnPrimary,
-                primaryContainer = ngPrimaryContainer,
-                onPrimaryContainer = ngOnPrimaryContainer,
+                primaryContainer = seedColor.copy(alpha = 0.14f).compositeOver(Color.White),
+                onPrimaryContainer = p(20f),
                 surfaceTint = ngPrimary,
             )
         }
