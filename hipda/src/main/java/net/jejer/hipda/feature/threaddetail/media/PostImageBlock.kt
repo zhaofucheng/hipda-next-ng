@@ -65,8 +65,9 @@ import net.jejer.hipda.feature.common.LocalImageViewerBoundsRegistry
 import net.jejer.hipda.feature.common.cachedImageSize
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.common.imageBytes
-import net.jejer.hipda.feature.common.previewThumbMemoryKey
+import net.jejer.hipda.feature.common.imageProgressPercent
 import net.jejer.hipda.feature.common.imageViewerBoundsKey
+import net.jejer.hipda.feature.common.previewThumbMemoryKey
 import net.jejer.hipda.feature.imageviewer.ImageViewerSources
 import net.jejer.hipda.feature.imageviewer.LocalImageFloorJump
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerSources
@@ -280,8 +281,9 @@ fun PostImageBlock(
             cacheOnly: Boolean = false,
         ): PostImageLoadState.Loaded? {
             val original = preferHighRes && targetUrl == displayUrl
+            val needsSlot = upgrade || cacheOnly
             var deferred = false
-            var started = false
+            var inFlight = false
             suspend fun fetch(): PostImageLoadState.Loaded? {
                 // 屏外等待、高清排队、缩略图失败回退期间可能换网，实际发起时重新检查。
                 if (!cacheOnly && !manual && (deferred || original)) {
@@ -293,12 +295,15 @@ fun PostImageBlock(
                         return null
                     }
                 }
+                // 等待停滚或高清名额时还未发起请求，不能按在途下载保留。
+                inFlight = true
                 if (!cacheOnly) loadingUrl = targetUrl
                 val result = try {
                     requests.load(targetUrl, widthPx, cacheOnly) {
                         imageLoader.execute(postImageRequest(context, targetUrl, widthPx, cacheOnly)) as? SuccessResult
                     } ?: return null
                 } finally {
+                    inFlight = false
                     if (loadingUrl == targetUrl) loadingUrl = null
                 }
                 return PostImageLoadState.Loaded(
@@ -308,25 +313,34 @@ fun PostImageBlock(
                     instant = upgrade || result.dataSource == DataSource.DISK || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
                 )
             }
-            if (!upgrade && manual && !cacheOnly) return fetch()
+            if (manual && !needsSlot) return fetch()
 
-            return snapshotFlow {
+            fun canLoad(): Boolean {
                 val position = layoutTracker.position
-                // 缩略图提前一屏。无缩略图时需可见才启动，已开始的首图在邻屏内允许完成滚动补偿。
-                val nearby = position == ImagePosition.Nearby && !upgrade && (!original || started)
-                // 点击仍在升级的图时，让已开始的传输交给查看器复用，其他屏下请求继续暂停。
-                val handingOff = started && original && openingUrl == targetUrl
-                (position == ImagePosition.Visible || nearby) && (!viewerVisible || handingOff) &&
-                    (!upgrade || !listState.isScrollInProgress)
-            }.transformLatest { ready ->
-                started = ready
-                if (!ready) {
+                if (position == ImagePosition.Far) return false
+                // 看图时只保留正交给查看器复用的在途原图。
+                if (viewerVisible) return inFlight && original && openingUrl == targetUrl
+                // 缩略图提前一屏，已发起的原图（含高清升级）可在邻屏完成。
+                if (inFlight || !original) return true
+                return position == ImagePosition.Visible && (!upgrade || !listState.isScrollInProgress)
+            }
+
+            val readiness = snapshotFlow { canLoad() }
+            suspend fun loadWhenReady(): PostImageLoadState.Loaded? {
+                if (!needsSlot) return fetch()
+                while (true) {
+                    if (upgrade && deferred) delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
+                    requests.hdSlots.withPermit {
+                        if (canLoad()) return fetch()
+                    }
+                    // 名额可能先于同帧的视口变更通知到达。先归还名额，再等待可启动状态。
                     deferred = true
-                    return@transformLatest
+                    readiness.first { it }
                 }
+            }
+            return readiness.transformLatest { ready ->
                 // 退出范围取消排队和下载，不发结果。失败或策略拒绝发出 null，结束本次尝试。
-                if (upgrade && deferred) delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
-                emit(if (upgrade || cacheOnly) requests.hdSlots.withPermit { fetch() } else fetch())
+                if (ready) emit(loadWhenReady()) else deferred = true
             }.first()
         }
 
@@ -630,12 +644,11 @@ private fun TapToLoadContent(fileSizeBytes: Long, onTapLoad: () -> Unit) {
 
 @Composable
 private fun ThumbnailBadge(modifier: Modifier, upgradingUrl: String?, retry: Boolean, onRetry: () -> Unit) {
-    val progress = imageBytes(upgradingUrl)
     val label = stringResource(R.string.image_thumbnail)
-    val fraction = progress?.fraction
+    val fraction = imageBytes(upgradingUrl)?.fraction
     val text = when {
         retry -> stringResource(R.string.image_thumbnail_retry)
-        fraction != null -> "$label · ${(fraction * 100).toInt()}%"
+        fraction != null -> "$label · ${imageProgressPercent(fraction)}"
         else -> label
     }
     Box(modifier.then(if (retry) Modifier.defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClick = onRetry) else Modifier)
@@ -665,7 +678,7 @@ private fun InlineImageProgress(url: String?, cancel: Boolean = false) {
             else HiLoadingSpinner(modifier = Modifier.size(40.dp), strokeWidth = 2.5.dp)
             if (cancel) Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        val text = fraction?.let { "${(it * 100).toInt()}%" } ?: bytes?.read?.let(ImageSizeFormatter::formatOrNull)
+        val text = fraction?.let(::imageProgressPercent) ?: bytes?.read?.let(ImageSizeFormatter::formatOrNull)
         if (text != null) Text(text, style = MaterialTheme.typography.labelMedium)
     }
 }

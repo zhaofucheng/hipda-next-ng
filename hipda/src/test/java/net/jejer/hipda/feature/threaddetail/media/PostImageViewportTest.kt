@@ -11,13 +11,19 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
@@ -40,6 +46,7 @@ import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -77,11 +84,12 @@ class PostImageViewportTest {
         context, value, ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED,
     )
 
-    // 七张 4:3 图片同属一个 LazyColumn item，视口恰好容纳一张。
+    // 所有 4:3 图片同属一个 LazyColumn item，默认视口恰好容纳一张。
     private fun show(
         loader: ImageLoader,
         quality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
         blocks: List<ContentBlock.Image> = images,
+        width: Dp = 320.dp,
     ) {
         val floor = PostFloor(
             postId = "p", floor = 1, page = 1, uid = "1", author = "a", avatarUrl = null,
@@ -100,7 +108,7 @@ class PostImageViewportTest {
                 val requests = rememberThreadImageRequests("t", list, floors, gallery)
                 CompositionLocalProvider(LocalThreadImageRequests provides requests) {
                     HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
-                        LazyColumn(state = list, modifier = Modifier.size(320.dp, 240.dp)) {
+                        LazyColumn(state = list, modifier = Modifier.size(width, 240.dp)) {
                             item(key = "floor:p") {
                                 Column { blocks.forEach { PostImageBlock(it, "p", list, {}) } }
                             }
@@ -201,6 +209,81 @@ class PostImageViewportTest {
         assertEquals(2, attempts)
         assertEquals(1, loader.requestedUrls.count { it == images[0].thumbUrl })
         compose.onNodeWithText("缩略图", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun drag_keepsVisibleUpgradesAndDefersQueuedAndNewlyVisibleImagesUntilIdle() {
+        val gate = CompletableDeferred<Unit>()
+        val blocks = images.take(6)
+        val fullUrls = blocks.map { it.fullUrl }
+        val loader = OfflineTestImageLoader { request ->
+            if (request.data.toString() in fullUrls) gate.await()
+            SuccessResult(createSyntheticBitmap(160, 120).asImage(), request, DataSource.NETWORK)
+        }
+        fun upgrades() = loader.requestedUrls.filter { it in fullUrls }
+
+        // 恰好显示五张图：四张正在升级，一张等待名额，第六张仍在邻屏。
+        show(loader, blocks = blocks, width = 64.dp)
+        val started = upgrades()
+        assertEquals(4, started.size)
+        assertTrue(fullUrls.last() !in started)
+        assertTrue(loader.requestedUrls.containsAll(blocks.mapNotNull { it.thumbUrl }))
+
+        val column = compose.onNode(hasScrollAction())
+        column.performTouchInput {
+            down(center)
+            repeat(2) { moveBy(Offset(0f, -centerY / 8)) }
+        }
+        settle()
+        compose.runOnIdle {
+            assertTrue(list.isScrollInProgress)
+            assertTrue(list.firstVisibleItemScrollOffset in 1 until list.layoutInfo.viewportSize.height / 5)
+        }
+        assertEquals(0, loader.cancelledCount.get())
+        gate.complete(Unit)
+        settle()
+        // 按住不松手，名额已释放，但排队和刚进入视口的两张仍只显示缩略图。
+        assertEquals(started, upgrades())
+        compose.onAllNodesWithText("缩略图", substring = true).assertCountEquals(2)
+
+        column.performTouchInput {
+            advanceEventTime(200L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        settle()
+        assertEquals(fullUrls.sorted(), upgrades().sorted())
+        assertEquals(0, loader.cancelledCount.get())
+        compose.onNodeWithText("缩略图", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun upgrade_finishesNearbyButCancelsBeyondOneScreenAndRestartsOnlyInView() {
+        val gate = CompletableDeferred<Unit>()
+        val loader = OfflineTestImageLoader { request ->
+            when (request.data) {
+                images[0].fullUrl -> gate.await()
+                images[1].fullUrl -> awaitCancellation()
+            }
+            SuccessResult(createSyntheticBitmap(800, 600).asImage(), request, DataSource.NETWORK)
+        }
+        show(loader)
+        scrollToImage(1)
+        assertEquals(0, loader.cancelledCount.get())
+        assertEquals(listOf(images[0].fullUrl, images[1].fullUrl), loader.requestedUrls.filter { "/full" in it })
+        gate.complete(Unit)
+        settle()
+
+        scrollToImage(2)
+        assertEquals(0, loader.cancelledCount.get())
+        scrollToImage(3)
+        assertEquals(1, loader.cancelledCount.get())
+        scrollToImage(2)
+        assertEquals(1, loader.requestedUrls.count { it == images[1].fullUrl })
+        scrollToImage(1)
+        assertEquals(2, loader.requestedUrls.count { it == images[1].fullUrl })
+        scrollToImage(0)
+        assertEquals(1, loader.requestedUrls.count { it == images[0].fullUrl })
     }
 
     @Test

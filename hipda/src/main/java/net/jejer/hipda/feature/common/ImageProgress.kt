@@ -11,6 +11,8 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.ImageBytes
 import net.jejer.hipda.data.network.ImageTransfers
 
+internal fun imageProgressPercent(fraction: Float): String = "${(fraction * 100).toInt().coerceIn(0, 100)}%"
+
 /** 切图即清空旧值。只有显示进度的子组件订阅，避免更新整条楼层。 */
 @Composable
 internal fun imageBytes(url: String?): ImageBytes? {
