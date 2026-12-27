@@ -366,20 +366,12 @@ class TargetSdk36ManifestEdgeToEdgeAndBackTest {
                     ThreadBottomToolbar(
                         page = 2,
                         lastPage = 10,
-                        isFavorited = false,
-                        isAttention = false,
                         glassState = glassState,
                         suppressBottomGlass = false,
                         isJumpBarExpanded = jumpExpanded,
                         onExpandedChange = { jumpExpanded = it },
                         onReplyClick = {},
                         onJumpToPage = {},
-                        onToggleFavorite = {},
-                        onRefreshClick = {},
-                        onToggleAttention = {},
-                        onCopyLinkClick = {},
-                        onOpenInBrowserClick = {},
-                        onShareClick = {},
                         bottomInset = 48.dp,
                     )
                 }
@@ -413,7 +405,7 @@ class TargetSdk36ManifestEdgeToEdgeAndBackTest {
         val expectedMinTopPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cutoutTopPx else statusPx
         assertTrue("顶栏标题必须避开顶部安全区，实际 top=${with(density) { titleBounds.top.toDp() }}", titleBounds.top >= expectedMinTopPx - 1f)
 
-        val replyBounds = composeRule.onNodeWithText("回复").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val replyBounds = composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val gapFromRootBottomDp = with(density) { (rootHeightPx - replyBounds.bottom).toDp() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // 底部三段工具条必须仅避让 280dp IME + 8dp 间距（= 288dp），严禁叠加 48dp navBar 造成 336dp 双倍留白

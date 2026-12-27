@@ -579,8 +579,10 @@ class ContinuousPagingAnchorTest {
     }
 
     @Test
-    fun downwardPrefetchWithin5Floors_singleFlightDedupAndEndFooter() {
+    fun entryPrefetch_singleFlightDedupAndEndFooter() {
         val repo = PagingFakeThreadDetailRepository(totalPages = 3, overlapLastFloorOnNextPage = true)
+        val page2Gate = CompletableDeferred<Unit>()
+        repo.gateForPage[2] = page2Gate
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         lateinit var listState: LazyListState
 
@@ -598,23 +600,17 @@ class ContinuousPagingAnchorTest {
             }
         }
         composeRule.waitForIdle()
-        assertEquals(listOf(1), repo.requestedPages.toList())
+        assertEquals("进帖后应预读第 2 页和末页", listOf(1, 2, 3), repo.requestedPages.toList())
+        assertEquals(20, vm.uiState.value.floors.size)
 
-        // 滚至 index=2 时距页尾仍大于 5 楼，不得提前预取第 2 页
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 2, scrollOffset = 0) }
-        composeRule.waitForIdle()
-        assertEquals("距页尾超过 5 楼时不应触发下一页预取", listOf(1), repo.requestedPages.toList())
-
-        // 挂起第 2 页响应，滚至距页尾 5 楼内触发自动预取，并反复滚动验证单飞防重入
-        val page2Gate = CompletableDeferred<Unit>()
-        repo.gateForPage[2] = page2Gate
-        for (index in 3..19) {
+        // 已经提前预读，进入页尾范围时不能重复请求或提前追加。
+        for (index in 2..19) {
             composeRule.runOnIdle { listState.requestScrollToItem(index) }
             composeRule.waitForIdle()
-            if (repo.requestedPages.size > 1) break
+            if (20 - listState.layoutInfo.visibleItemsInfo.last().index in 1..5) break
         }
-        assertEquals("进入距页尾 5 楼内应自动发起第 2 页请求", listOf(1, 2), repo.requestedPages.toList())
         assertTrue(20 - listState.layoutInfo.visibleItemsInfo.last().index in 1..5)
+        assertEquals(listOf(1, 2, 3), repo.requestedPages.toList())
         assertFalse(vm.uiState.value.isAppending)
         assertEquals(1, vm.uiState.value.lastLoadedPage)
         composeRule.runOnIdle { listState.requestScrollToItem(index = 20) }
@@ -622,7 +618,7 @@ class ContinuousPagingAnchorTest {
         assertTrue(vm.uiState.value.isAppending)
         scrollContainer().performTouchInput { swipeUp() }
         composeRule.waitForIdle()
-        assertEquals("第 2 页在途期间重复滚动不得重复发包", listOf(1, 2), repo.requestedPages.toList())
+        assertEquals("第 2 页在途期间重复滚动不得重复发包", listOf(1, 2, 3), repo.requestedPages.toList())
 
         // 放行第 2 页：校验重复 postId 已去重（20 + 20 = 40，不含重复的 p1_20）
         page2Gate.complete(Unit)
@@ -632,7 +628,7 @@ class ContinuousPagingAnchorTest {
         assertEquals(40, vm.uiState.value.floors.size)
         assertEquals(40, vm.uiState.value.floors.map { it.postId }.distinct().size)
 
-        // 继续滚至第 2 页尾 5 楼内自动预取第 3 页（末页），滚到底部展示“已到末页 · 点击检查新回复”
+        // 继续滚至第 2 页尾复用已预读的第 3 页（末页），滚到底部展示“已到末页 · 点击检查新回复”
         composeRule.runOnIdle { listState.requestScrollToItem(index = 40) }
         composeRule.waitForIdle()
         assertEquals(listOf(1, 2, 3), repo.requestedPages.toList())
@@ -702,9 +698,9 @@ class ContinuousPagingAnchorTest {
         }
         composeRule.waitForIdle()
 
+        repo.failPagesOnce += setOf(1, 3)
         composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
-        repo.failPagesOnce += setOf(1, 3)
 
         // 1. 前台触底加载第 3 页失败，保留已载第 2 页楼层并展示重试入口。
         composeRule.runOnIdle { listState.requestScrollToItem(index = 19) }
@@ -853,13 +849,13 @@ class ContinuousPagingAnchorTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.runOnIdle { vm.loadPage(2) }
-        composeRule.waitForIdle()
-
         val page1Gate = CompletableDeferred<Unit>()
         val page3Gate = CompletableDeferred<Unit>()
         repo.gateForPage[1] = page1Gate
         repo.gateForPage[3] = page3Gate
+        val start = repo.requestedPages.size
+        composeRule.runOnIdle { vm.loadPage(2) }
+        composeRule.waitForIdle()
 
         composeRule.runOnIdle {
             vm.loadPreviousPage()
@@ -870,8 +866,8 @@ class ContinuousPagingAnchorTest {
         composeRule.waitForIdle()
         assertTrue(vm.uiState.value.isPrepending)
         assertTrue(vm.uiState.value.isAppending)
-        assertEquals(1, repo.requestedPages.drop(2).count { it == 1 })
-        assertEquals(1, repo.requestedPages.drop(2).count { it == 3 })
+        assertEquals(1, repo.requestedPages.drop(start).count { it == 1 })
+        assertEquals(1, repo.requestedPages.drop(start).count { it == 3 })
 
         page3Gate.complete(Unit)
         composeRule.waitForIdle()
@@ -893,6 +889,8 @@ class ContinuousPagingAnchorTest {
     @Test
     fun nonAdjacentJumpAndAuthorFilter_resetLoadedRangeAndDropStaleInFlightPages() {
         val repo = PagingFakeThreadDetailRepository(totalPages = 5)
+        val stalePage2Gate = CompletableDeferred<Unit>()
+        repo.gateForPage[2] = stalePage2Gate
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         lateinit var listState: LazyListState
 
@@ -912,11 +910,7 @@ class ContinuousPagingAnchorTest {
         composeRule.waitForIdle()
 
         // 挂起第 2 页自动预取，在途期间直接跨页跳至第 4 页，随后放行旧第 2 页不得污染第 4 页区间
-        val stalePage2Gate = CompletableDeferred<Unit>()
-        repo.gateForPage[2] = stalePage2Gate
-        composeRule.runOnIdle { vm.prefetchNextPage() }
-        composeRule.waitForIdle()
-        assertEquals(listOf(1, 2), repo.requestedPages.toList())
+        assertEquals(listOf(1, 2, 5), repo.requestedPages.toList())
         assertFalse(vm.uiState.value.isAppending)
 
         composeRule.runOnIdle { vm.loadPage(4) }
@@ -1553,7 +1547,7 @@ class ContinuousPagingAnchorTest {
         ): ThreadDetailLoadResult {
             requestedPages += page
             gateForPage.remove(page)?.await()
-            if (failPagesOnce.remove(page)) {
+            if (page in failPagesOnce && (priority == AccessPriority.BackgroundSilent || failPagesOnce.remove(page))) {
                 return ThreadDetailError.NetworkError("simulated page $page failure")
             }
             val baseFloors = (1..20).map { idx ->

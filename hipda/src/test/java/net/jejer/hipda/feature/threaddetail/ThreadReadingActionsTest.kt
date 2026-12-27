@@ -1,6 +1,8 @@
 package net.jejer.hipda.feature.threaddetail
 
 import androidx.lifecycle.viewModelScope
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,8 +33,8 @@ class ThreadReadingActionsTest {
     fun prefetch_isSilentAndJoinedAtTail_withoutDuplicateRequests() = readingTest { vm, repo ->
         val gate = CompletableDeferred<Unit>()
         repo.gate = gate
-        vm.prefetchNextPage()
-        vm.prefetchNextPage()
+        vm.prefetchReadingPages()
+        vm.prefetchReadingPages()
         vm.checkNewReplies()
         runCurrent()
         assertEquals(listOf(1, 2), repo.pages)
@@ -54,7 +56,7 @@ class ThreadReadingActionsTest {
     @Test
     fun prefetch_failureIsSilentAndForegroundCanRetry() = readingTest { vm, repo ->
         repo.fail = true
-        vm.prefetchNextPage()
+        vm.prefetchReadingPages()
         runCurrent()
         assertNull(vm.uiState.value.appendError)
         assertNull(vm.uiState.value.notice)
@@ -70,13 +72,13 @@ class ThreadReadingActionsTest {
     fun prefetch_respectsSettingEvenWhenDisabledDuringHandoff() = readingTest { vm, repo ->
         repo.settings.setThreadPrefetchEnabled(false)
         runCurrent()
-        vm.prefetchNextPage()
+        vm.prefetchReadingPages()
         runCurrent()
         assertEquals(listOf(1), repo.pages)
         repo.settings.setThreadPrefetchEnabled(true)
         runCurrent()
         repo.gate = CompletableDeferred()
-        vm.prefetchNextPage()
+        vm.prefetchReadingPages()
         vm.loadNextPage()
         runCurrent()
         repo.settings.setThreadPrefetchEnabled(false)
@@ -84,6 +86,132 @@ class ThreadReadingActionsTest {
         assertFalse(vm.uiState.value.isAppending)
         assertEquals(2, vm.uiState.value.lastLoadedPage)
         assertEquals(AccessPriority.UserBlocking, repo.priority)
+    }
+
+    @Test
+    fun prefetch_entryAndPageJumps_reuseNextAndLastWithoutChangingVisibleContent() = readingTest(5) { vm, repo ->
+        val reader = backgroundScope.launch { vm.prefetchWhileReading("111") }
+        runCurrent()
+        assertEquals(listOf(1, 2, 5), repo.pages)
+        assertEquals(10, vm.uiState.value.floors.size)
+        assertEquals(1, vm.uiState.value.page)
+        assertFalse(repo.recordHistory)
+        vm.jumpToPage(2)
+        runCurrent()
+        assertEquals(2, vm.uiState.value.page)
+        assertEquals("201", vm.uiState.value.pendingScroll?.postId)
+        vm.consumePendingScroll(vm.uiState.value.pendingScroll!!.id)
+        runCurrent()
+        assertEquals(listOf(1, 2, 5, 3), repo.pages)
+        vm.jumpToLastPage()
+        runCurrent()
+        assertEquals(5, vm.uiState.value.page)
+        assertEquals("510", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(0, repo.lastPageRequests)
+        assertEquals(listOf(1, 2, 5, 3), repo.pages)
+        reader.cancel()
+    }
+
+    @Test
+    fun prefetch_jumpWhileInFlight_andLoadedRangeNavigationNeverRefetch() = readingTest(4) { vm, repo ->
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        vm.prefetchReadingPages()
+        vm.jumpToPage(2)
+        runCurrent()
+        assertTrue(vm.uiState.value.isAppending)
+        assertFalse(vm.uiState.value.canPopPositionStack)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, vm.uiState.value.page)
+        assertEquals(listOf(1, 2, 4), repo.pages)
+        vm.consumePendingScroll(vm.uiState.value.pendingScroll!!.id)
+        vm.loadNextPage()
+        runCurrent()
+        vm.jumpToPage(3)
+        runCurrent()
+        assertEquals("301", vm.uiState.value.pendingScroll?.postId)
+        vm.jumpToPage(2)
+        runCurrent()
+        assertEquals("201", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(30, vm.uiState.value.floors.size)
+        vm.jumpToFirstFloor()
+        runCurrent()
+        assertEquals("101", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(listOf(1, 2, 4, 3), repo.pages)
+    }
+
+    @Test
+    fun prefetch_disposeRefreshAndReplyDiscardOldTail() = readingTest(4) { vm, repo ->
+        val reader = backgroundScope.launch { vm.prefetchWhileReading("111") }
+        runCurrent()
+        reader.cancel()
+        runCurrent()
+        vm.jumpToPage(2)
+        runCurrent()
+        assertEquals(listOf(1, 2, 4, 2), repo.pages)
+        vm.consumePendingScroll(vm.uiState.value.pendingScroll!!.id)
+        vm.prefetchReadingPages()
+        vm.refreshCurrentPage()
+        runCurrent()
+        assertTrue(repo.bypassCache)
+        vm.jumpToLastPage()
+        runCurrent()
+        assertEquals(1, repo.lastPageRequests)
+        vm.loadPage(1)
+        runCurrent()
+        vm.consumePendingScroll(vm.uiState.value.pendingScroll!!.id)
+        vm.prefetchReadingPages()
+        vm.jumpToNewReply()
+        runCurrent()
+        assertEquals(2, repo.lastPageRequests)
+    }
+
+    @Test
+    fun nextPageTap_joinOngoingAppend_andRetryWithoutPhantomBackEntry() = readingTest(3) { vm, repo ->
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        repo.fail = true
+        vm.loadNextPage()
+        vm.jumpToPage(2)
+        vm.jumpToPage(2)
+        runCurrent()
+        assertEquals(listOf(1, 2), repo.pages)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, vm.uiState.value.page)
+        assertNotNull(vm.uiState.value.notice)
+        assertFalse(vm.uiState.value.canPopPositionStack)
+        repo.fail = false
+        vm.jumpToPage(2)
+        runCurrent()
+        assertEquals(2, vm.uiState.value.page)
+        assertEquals("201", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(listOf(1, 2, 2), repo.pages)
+        assertTrue(vm.popPosition())
+        assertFalse(vm.popPosition())
+    }
+
+    @Test
+    fun prefetch_singlePageDoesNothing() = readingTest(1) { vm, repo ->
+        backgroundScope.launch { vm.prefetchWhileReading("111") }
+        runCurrent()
+        vm.prefetchReadingPages()
+        assertEquals(listOf(1), repo.pages)
+    }
+
+    @Test
+    fun prefetch_tailExpiresSoonerAndNewerPagePreventsStaleLatestJump() = readingTest(4) { _, repo ->
+        val clock = TestTimeSource()
+        val cache = ReadingPagePrefetch(backgroundScope, clock)
+        cache.prepare(2, 4) { repo.source.loadPage("111", it) }
+        runCurrent()
+        clock += 31.seconds
+        assertNull(cache.take(4, requireLast = true))
+        assertEquals(2, cache.take(2)?.pageNumber)
+        cache.prepare(3, 3) { repo.source.loadPage("111", it) }
+        runCurrent()
+        assertNull(cache.take(3, requireLast = true))
     }
 
     @Test
@@ -189,9 +317,9 @@ class ThreadReadingActionsTest {
         assertEquals(listOf("201", "201"), repo.lookups)
     }
 
-    private fun readingTest(body: suspend TestScope.(ThreadDetailViewModel, RecordingRepository) -> Unit) = runTest {
+    private fun readingTest(totalPages: Int = 2, body: suspend TestScope.(ThreadDetailViewModel, RecordingRepository) -> Unit) = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-        val repo = RecordingRepository()
+        val repo = RecordingRepository(FakeComposeThreadDetailRepository(totalPages = totalPages))
         val vm = ThreadDetailViewModel(repo, createIdleComposeGateway(), authRepository = null, settingsRepository = repo.settings)
         try {
             backgroundScope.launch { vm.uiState.collect {} }
@@ -205,7 +333,7 @@ class ThreadReadingActionsTest {
     }
 
     private class RecordingRepository(
-        val source: FakeComposeThreadDetailRepository = FakeComposeThreadDetailRepository(totalPages = 2),
+        val source: FakeComposeThreadDetailRepository,
     ) : ThreadDetailRepository by source {
         val settings = FakeSettingsRepository()
         val pages = mutableListOf<Int>()
@@ -216,6 +344,14 @@ class ThreadReadingActionsTest {
         var bypassCache = false
         var fail = false
         var nextPageExists = false
+        var lastPageRequests = 0
+
+        override suspend fun loadLastPage(
+            tid: String, recordHistory: Boolean, forumName: String?, priority: AccessPriority,
+        ): ThreadDetailLoadResult {
+            lastPageRequests++
+            return source.loadLastPage(tid, recordHistory, forumName, priority)
+        }
 
         override suspend fun loadPage(
             tid: String, page: Int, filter: ThreadDetailFilter, recordHistory: Boolean,

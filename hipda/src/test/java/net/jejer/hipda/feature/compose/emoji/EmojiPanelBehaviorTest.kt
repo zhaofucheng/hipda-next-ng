@@ -531,7 +531,7 @@ class EmojiPanelBehaviorTest {
         // 1. 打开帖子并跳末页建立非空 PositionStack（栈底第 1 页）
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()
@@ -540,7 +540,7 @@ class EmojiPanelBehaviorTest {
         assertTrue(detailVm.uiState.value.canPopPositionStack)
 
         // 2. QuickReplySheet 光标中间插入 & 选区替换，随后 Back 1 先关表情面板，Back 2 再关快速回复，均不误出 PositionStack
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val qrInput = composeRule.onNodeWithContentDescription("输入回复内容")
         qrInput.performTextInput("你好世界")
@@ -601,7 +601,7 @@ class EmojiPanelBehaviorTest {
         assertTrue(detailVm.uiState.value.canPopPositionStack)
 
         // 重新打开快速回复时表情面板展开态已重置
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithContentDescription("默认表情").fetchSemanticsNodes().size)
         composeRule.onNodeWithContentDescription("收起回复面板").performClick()
@@ -1083,7 +1083,7 @@ class EmojiPanelBehaviorTest {
         composeRule.mainClock.advanceTimeBy(250L)
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250L))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
         composeRule.waitForIdle()

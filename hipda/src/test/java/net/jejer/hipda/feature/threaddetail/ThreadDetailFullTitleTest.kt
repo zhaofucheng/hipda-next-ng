@@ -342,6 +342,62 @@ class ThreadDetailFullTitleTest {
     }
 
     @Test
+    fun twoPages_shortLastPage_showsCorrectArrowsAndReturnsWithoutRefetch() {
+        val repo = FullTitleTestRepository(title = "短末页", totalPages = 2, floorsPerPage = 1, page1FloorCount = 20)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        lateinit var list: LazyListState
+        composeRule.setContent {
+            HiTheme {
+                list = rememberLazyListState()
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "3820"), chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = list, viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("顶楼").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("下一页").performClick()
+        composeRule.waitForIdle()
+        assertFalse(list.canScrollForward)
+        assertTrue(list.layoutInfo.visibleItemsInfo.any { it.key == "floor:3820_p2_1" })
+        composeRule.onNodeWithContentDescription("第 2 / 2 页，点按展开跳页").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("最新回复").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("上一页").performClick()
+        composeRule.waitForIdle()
+        assertFalse(list.canScrollBackward)
+        composeRule.onNodeWithContentDescription("第 1 / 2 页，点按展开跳页").assertIsDisplayed()
+        assertEquals(listOf(1, 2), repo.requestedPages.toList())
+    }
+
+    @Test
+    fun singlePage_oversizedLastFloor_goesToPhysicalEndAndBackToTitle() {
+        val repo = FullTitleTestRepository(title = "超长单楼", totalPages = 1, floorsPerPage = 1, tallFloor = true)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        lateinit var list: LazyListState
+        composeRule.setContent {
+            HiTheme {
+                list = rememberLazyListState()
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "3821"), chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = list, viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(list.canScrollForward)
+        composeRule.onNodeWithContentDescription("顶楼").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("最新回复").performClick()
+        composeRule.waitForIdle()
+        assertFalse(list.canScrollForward)
+        composeRule.onNodeWithContentDescription("最新回复").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("顶楼").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertFalse(list.canScrollBackward)
+        assertEquals(listOf(1), repo.requestedPages.toList())
+    }
+
+    @Test
     fun pageIndicator_staysOnFirstPageAcrossTitleAndFifthFloor() {
         val repo = FullTitleTestRepository(title = "楼层指示对齐测试标题", totalPages = 2)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
@@ -616,10 +672,12 @@ class ThreadDetailFullTitleTest {
 
     @Test
     fun shortPage1SlightlyOverViewport_noAutoLoadAtTop_andSingleManualSwipeFetchesAtMostOneBatch() {
-        val title = "短页防自动续载测试标题：确保打开停在顶部不偷跑第 2 页"
+        val title = "短页防自动续载测试标题：确保打开停在顶部不自动追加第 2 页"
         // 第 1 页 7 楼略超 891dp 单屏高度（canScrollForward == true），且 lastPage == 3（hasNextPage == true），
         // 顶部时最后可见楼层已落入距尾 5 楼内，验证不会因标题项插入而绕过首屏防续载守卫；第 2/3 页按常规 20 楼配置。
         val repo = FullTitleTestRepository(title = title, totalPages = 3, floorsPerPage = 20, page1FloorCount = 7)
+        val page2Gate = CompletableDeferred<Unit>()
+        repo.gateForPage[2] = page2Gate
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         lateinit var listState: LazyListState
 
@@ -651,23 +709,24 @@ class ThreadDetailFullTitleTest {
             "前提：顶部时最后可见楼层($lastVisibleFloorAtTop)应已进入距尾 5 楼阈值内，真正检验首屏防续载守卫",
             lastVisibleFloorAtTop >= vm.uiState.value.floors.size - 1 - 5,
         )
-        assertEquals("打开停在顶部期间页面请求总数必须严格为 1", listOf(1), repo.requestedPages.toList())
+        assertEquals(listOf(1, 2, 3), repo.requestedPages.toList())
+        assertEquals(1, vm.uiState.value.lastLoadedPage)
+        assertFalse(vm.uiState.value.isAppending)
 
-        // 手动滑近末尾（模拟真实异步网络在途期间完成整次滑动手势）：单次动作最多补发 1 批第 2 页请求
-        val page2Gate = CompletableDeferred<Unit>()
-        repo.gateForPage[2] = page2Gate
+        // 手动滑近末尾，应复用在途预读。
         composeRule.onNode(
             SemanticsMatcher("hasVerticalScroll") { SemanticsProperties.VerticalScrollAxisRange in it.config },
         ).performTouchInput { swipeUp(startY = bottom * 0.72f, endY = bottom * 0.48f, durationMillis = 350L) }
         composeRule.waitForIdle()
-        assertEquals("在途期间单次滑动只能发出 1 批第 2 页请求", listOf(1, 2), repo.requestedPages.toList())
+        assertEquals("滑动不能重复请求", listOf(1, 2, 3), repo.requestedPages.toList())
 
         page2Gate.complete(Unit)
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(1_000L)
         composeRule.waitForIdle()
 
-        assertEquals("第 2 页落地静止后不得继续自动请求第 3 页", listOf(1, 2), repo.requestedPages.toList())
+        assertEquals("第 2 页落地静止后不得继续自动追加第 3 页", 2, vm.uiState.value.lastLoadedPage)
+        assertEquals(listOf(1, 2, 3), repo.requestedPages.toList())
     }
 
     // region Helpers
@@ -797,6 +856,7 @@ class ThreadDetailFullTitleTest {
         private val totalPages: Int,
         private val floorsPerPage: Int = 20,
         private val page1FloorCount: Int = floorsPerPage,
+        private val tallFloor: Boolean = false,
         private val savedPosition: ReadingPositionEntity? = null,
     ) : ThreadDetailRepository {
         val requestedPages = CopyOnWriteArrayList<Int>()
@@ -828,6 +888,7 @@ class ThreadDetailFullTitleTest {
                         buildFloor(
                             tid = tid,
                             page = resolvedPage,
+                            tall = tallFloor,
                             idxInPage = idx,
                             floorNum = floorNum,
                             uid = if (floorNum == 1) "1001" else "${1000 + idx}",
@@ -910,6 +971,7 @@ class ThreadDetailFullTitleTest {
             tid: String,
             page: Int,
             idxInPage: Int,
+            tall: Boolean = false,
             floorNum: Int,
             uid: String,
             author: String,
@@ -929,7 +991,7 @@ class ThreadDetailFullTitleTest {
                 ContentBlock.Text(
                     listOf(
                         InlineSpan.Plain(
-                            "第 $page 页第 $idxInPage 楼正文内容（共第 $floorNum 楼）：用于验证帖子详情正文顶部完整标题显示、顶栏淡入淡出、楼层锚定与短页防自动续载。",
+                            "第 $page 页第 $idxInPage 楼正文内容（共第 $floorNum 楼）：用于验证帖子详情正文顶部完整标题显示、顶栏淡入淡出、楼层锚定与短页防自动续载。".repeat(if (tall) 40 else 1),
                         ),
                     ),
                 ),

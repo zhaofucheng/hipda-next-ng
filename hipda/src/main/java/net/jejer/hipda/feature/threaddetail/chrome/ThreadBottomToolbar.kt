@@ -9,6 +9,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.routing.AndroidExternalLinkOpener
@@ -56,6 +58,7 @@ import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
 import net.jejer.hipda.ui.designsystem.motion.*
+import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.shell.ScrollHideBarController
 
 /** 帖子详情底部紧凑双胶囊高度。 */
@@ -130,50 +133,33 @@ fun shareExternalHttpUrl(
 
 /**
  * 精简版帖子详情底部高透悬浮控制栏：
- * - 不显示易有偏差的楼层号，统一紧凑呈现 `[ ⤒ | 1/5 | ⤓ ]` + `[ ✎ ]`；
- * - 左翼直达顶楼、右翼直达最新回复；中段显示服务端精确页码（单页柔和显示 `1/1`，多页点按立即展开 [InlinePageJumpBar] 滑块/输入选页）；
+ * - 左右键按可见页 [page] 翻页，长按直达顶楼或最新回复。没有相邻页时，点按直达对应首尾，抵达后禁用。
+ * - 多页时点按中间页码展开 [InlinePageJumpBar]，单页静态显示 `1`。
  * - 展开态切换为单块 `HiGlassRegion` + `HiGlassSurface` 承载 [InlinePageJumpBar]。
  */
 @Composable
 fun ThreadBottomToolbar(
     page: Int,
     lastPage: Int,
-    @Suppress("UNUSED_PARAMETER") isFavorited: Boolean = false,
-    @Suppress("UNUSED_PARAMETER") isAttention: Boolean = false,
     glassState: HiGlassState,
     suppressBottomGlass: Boolean,
     isJumpBarExpanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onReplyClick: () -> Unit,
     onJumpToPage: (Int) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggleFavorite: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onRefreshClick: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onToggleAttention: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onCopyLinkClick: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onOpenInBrowserClick: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") onShareClick: () -> Unit = {},
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
-    currentFloor: Int = 1,
-    totalFloors: Int = currentFloor.coerceAtLeast(1),
-    @Suppress("UNUSED_PARAMETER") isAuthorOnly: Boolean = false,
-    isAtTop: Boolean = page <= 1 && currentFloor <= 1,
-    isAtBottom: Boolean = if (lastPage > 1) page >= lastPage else currentFloor >= totalFloors.coerceAtLeast(1),
-    @Suppress("UNUSED_PARAMETER") onToggleAuthorOnly: () -> Unit = {},
+    pageLoading: Boolean = false,
+    isAtTop: Boolean = page <= 1,
+    isAtBottom: Boolean = page >= lastPage,
     onJumpToFirstFloor: () -> Unit = { onJumpToPage(1) },
     onJumpToLatestReply: () -> Unit = { onJumpToPage(lastPage.coerceAtLeast(1)) },
-    onJumpToFloorNumber: (Int) -> Unit = {},
     scrollController: ScrollHideBarController? = null,
-    @Suppress("UNUSED_PARAMETER") onMoreMenuExpandedChange: (Boolean) -> Unit = {},
-    @Suppress("UNUSED_PARAMETER") isPinned: Boolean = false,
-    @Suppress("UNUSED_PARAMETER") onTogglePin: (() -> Unit)? = null,
 ) {
     if (suppressBottomGlass) return
 
     val safeLastPage = lastPage.coerceAtLeast(1)
     val safePage = page.coerceIn(1, safeLastPage)
-    val safeFloor = currentFloor.coerceAtLeast(1)
-    val safeTotalFloors = totalFloors.coerceAtLeast(1)
     val isMultiPage = safeLastPage > 1
     var toolbarHasFocus by remember { mutableStateOf(false) }
     val haptics = rememberHiHaptics()
@@ -189,8 +175,14 @@ fun ThreadBottomToolbar(
     val replyLabel = stringResource(R.string.thread_detail_toolbar_reply)
     val firstFloorDesc = stringResource(R.string.thread_detail_jump_first_floor)
     val latestReplyDesc = stringResource(R.string.thread_detail_jump_latest_reply)
-    val pageLabel = "$safePage/$safeLastPage"
-    val pageCapsuleDesc = stringResource(R.string.thread_detail_page_capsule_description_jumpable, safePage, safeLastPage)
+    val pageLabel = if (isMultiPage) "$safePage/$safeLastPage" else "1"
+    // 只提示实际翻页的等待，命中预读或很快返回时不闪动、不改变胶囊宽度。
+    val showProgress by produceState(false, pageLoading) {
+        if (pageLoading) delay(200)
+        value = pageLoading
+    }
+    val pageCapsuleDesc = if (showProgress) stringResource(R.string.state_loading)
+        else stringResource(R.string.thread_detail_page_capsule_description_jumpable, safePage, safeLastPage)
     val tabularLabelStyle = MaterialTheme.typography.labelLarge.let { style ->
         remember(style) { style.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium) }
     }
@@ -271,20 +263,16 @@ fun ThreadBottomToolbar(
                                             containerWidth = containerWidth,
                                             onJumpToPage = { targetPage -> onExpandedChange(false); onJumpToPage(targetPage) },
                                             onCollapse = { onExpandedChange(false) },
-                                            currentFloor = safeFloor,
-                                            totalFloors = safeTotalFloors,
                                             isAtTop = isAtTop,
                                             isAtBottom = isAtBottom,
                                             onJumpToFirstFloor = { onExpandedChange(false); onJumpToFirstFloor() },
                                             onJumpToLatestReply = { onExpandedChange(false); onJumpToLatestReply() },
-                                            onJumpToFloorNumber = { targetFloor -> onExpandedChange(false); onJumpToFloorNumber(targetFloor) },
                                         )
                                     }
                                 }
                             }
                         } else {
-                            // 底部居中高透悬浮控制栏：[ ⤒ | 楼层/页码 | ⤓ ]   [ ✎ ]
-                            // 严格 1 个 HiGlassRegion + 1 个 HiGlassSurface（楼层主胶囊享实时液态毛玻璃，回复圆钮高透磨砂匹配，严守玻璃预算与单测拓扑）
+                            // 导航胶囊和回复圆钮共用一个 HiGlassRegion，仅导航胶囊挂载 HiGlassSurface。
                             HiGlassRegion(
                                 contentAlignment = Alignment.BottomCenter,
                             ) {
@@ -292,7 +280,6 @@ fun ThreadBottomToolbar(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    // 胶囊一：实时液态玻璃快速导航 [ ⤒ | 1/5 | ⤓ ]（无楼层号；多页点按中段展开选页条，单页柔和显示 1/1）
                                     HiGlassSurface(
                                         state = glassState,
                                         style = HiGlassStyle.Toolbar,
@@ -306,25 +293,16 @@ fun ThreadBottomToolbar(
                                                 .padding(horizontal = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            val topInteraction = remember { MutableInteractionSource() }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(width = 40.dp, height = ThreadBottomToolbarHeight)
-                                                    .hiPressScale(topInteraction)
-                                                    .clip(CircleShape)
-                                                    .clickable(topInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtTop, role = Role.Button) {
-                                                        haptics.tap()
-                                                        onJumpToFirstFloor()
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = ToolbarVectorIcons.QuickJumpToTop,
-                                                    contentDescription = firstFloorDesc,
-                                                    tint = cs.onSurface.copy(alpha = if (isAtTop) 0.30f else 0.85f),
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
+                                            ToolbarPageButton(
+                                                adjacentPage = if (safePage > 1) safePage - 1 else null,
+                                                pageIcon = ToolbarVectorIcons.ArrowUpward,
+                                                pageLabel = stringResource(R.string.thread_detail_toolbar_previous_page),
+                                                edgeIcon = ToolbarVectorIcons.QuickJumpToTop,
+                                                edgeLabel = firstFloorDesc,
+                                                isFullyHidden = isFullyHidden,
+                                                onJumpToPage = onJumpToPage,
+                                                onJumpToEdge = if (isAtTop) null else onJumpToFirstFloor,
+                                            )
 
                                             Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
 
@@ -353,34 +331,30 @@ fun ThreadBottomToolbar(
                                                 Text(
                                                     text = pageLabel,
                                                     style = tabularLabelStyle,
-                                                    color = if (isMultiPage) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.72f),
+                                                    color = when {
+                                                        showProgress -> Color.Transparent
+                                                        isMultiPage -> cs.onSurface
+                                                        else -> cs.onSurfaceVariant.copy(alpha = 0.72f)
+                                                    },
                                                     maxLines = 1,
                                                     softWrap = false,
                                                     modifier = if (isMultiPage) Modifier.clearAndSetSemantics {} else Modifier,
                                                 )
+                                                if (showProgress) HiLoadingSpinner(Modifier.size(16.dp), color = cs.onSurface)
                                             }
 
                                             Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
 
-                                            val bottomInteraction = remember { MutableInteractionSource() }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(width = 40.dp, height = ThreadBottomToolbarHeight)
-                                                    .hiPressScale(bottomInteraction)
-                                                    .clip(CircleShape)
-                                                    .clickable(bottomInteraction, LocalIndication.current, enabled = !isFullyHidden && !isAtBottom, role = Role.Button) {
-                                                        haptics.tap()
-                                                        onJumpToLatestReply()
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = ToolbarVectorIcons.QuickJumpToBottom,
-                                                    contentDescription = latestReplyDesc,
-                                                    tint = cs.onSurface.copy(alpha = if (isAtBottom) 0.30f else 0.85f),
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
+                                            ToolbarPageButton(
+                                                adjacentPage = if (safePage < safeLastPage) safePage + 1 else null,
+                                                pageIcon = ToolbarVectorIcons.ArrowDownward,
+                                                pageLabel = stringResource(R.string.thread_detail_toolbar_next_page),
+                                                edgeIcon = ToolbarVectorIcons.QuickJumpToBottom,
+                                                edgeLabel = latestReplyDesc,
+                                                isFullyHidden = isFullyHidden,
+                                                onJumpToPage = onJumpToPage,
+                                                onJumpToEdge = if (isAtBottom) null else onJumpToLatestReply,
+                                            )
                                         }
                                     }
 
@@ -417,8 +391,64 @@ fun ThreadBottomToolbar(
     }
 }
 
+@Composable
+private fun ToolbarPageButton(
+    adjacentPage: Int?,
+    pageIcon: ImageVector,
+    pageLabel: String,
+    edgeIcon: ImageVector,
+    edgeLabel: String,
+    isFullyHidden: Boolean,
+    onJumpToPage: (Int) -> Unit,
+    onJumpToEdge: (() -> Unit)?,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHiHaptics()
+    val enabled = !isFullyHidden && (adjacentPage != null || onJumpToEdge != null)
+    // 首尾已是点按动作时，不再向无障碍服务重复提供同一个长按动作。
+    val longClick = if (adjacentPage != null && enabled) onJumpToEdge else null
+    Box(
+        modifier = Modifier
+            .size(width = 40.dp, height = ThreadBottomToolbarHeight)
+            .hiPressScale(interaction)
+            .clip(CircleShape)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onLongClickLabel = if (longClick != null) edgeLabel else null,
+                onLongClick = longClick,
+                onClick = {
+                    haptics.tap()
+                    if (adjacentPage != null) onJumpToPage(adjacentPage) else onJumpToEdge?.invoke()
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (adjacentPage != null) pageIcon else edgeIcon,
+            contentDescription = if (adjacentPage != null) pageLabel else edgeLabel,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.85f else 0.30f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
 private object ToolbarVectorIcons {
     private val strokeBrush = SolidColor(Color.Black)
+
+    val ArrowUpward = pageArrow("ArrowUpward", tipY = 4f, wingY = 11f, tailY = 20f)
+    val ArrowDownward = pageArrow("ArrowDownward", tipY = 20f, wingY = 13f, tailY = 4f)
+
+    private fun pageArrow(name: String, tipY: Float, wingY: Float, tailY: Float): ImageVector = ImageVector.Builder(
+        name = "ThreadToolbar.$name", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
+    ).apply {
+        path(stroke = strokeBrush, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(12f, tailY); lineTo(12f, tipY)
+            moveTo(5f, wingY); lineTo(12f, tipY); lineTo(19f, wingY)
+        }
+    }.build()
 
     val QuickJumpToTop: ImageVector = ImageVector.Builder(
         name = "ThreadToolbar.QuickJumpToTop", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,

@@ -864,22 +864,12 @@ class FontSize30SpLayoutTest {
                                     ThreadBottomToolbar(
                                         page = 1,
                                         lastPage = 12,
-                                        isFavorited = false,
-                                        isAttention = false,
                                         glassState = gs,
                                         suppressBottomGlass = false,
                                         isJumpBarExpanded = false,
                                         onExpandedChange = {},
                                         onReplyClick = {},
                                         onJumpToPage = {},
-                                        onToggleFavorite = {},
-                                        onRefreshClick = {},
-                                        onToggleAttention = {},
-                                        onCopyLinkClick = {},
-                                        onOpenInBrowserClick = {},
-                                        onShareClick = {},
-                                        currentFloor = 128,
-                                        totalFloors = 500,
                                     )
                                 }
                             }
@@ -955,12 +945,16 @@ class FontSize30SpLayoutTest {
             assertTrue("$tag 标题行高($lineH)必须 <= 48dp($bar48Px)", lineH <= bar48Px + 0.5f)
             assertContainedIn("$tag 标题", titleNode.boundsInRoot, barBounds)
         }
-        val floorCapsule = onNodeWithContentDescription("第 128 楼，点按展开楼层跳转").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val favAction = onNodeWithContentDescription("收藏").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val moreAction = onNode(hasContentDescription("更多") and hasAnyAncestor(hasTestTag("bottom_toolbar_host"))).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue("底栏楼层入口高 >= 48dp", with(density) { floorCapsule.height.toDp() } >= 48.dp)
-        assertNoHorizontalOverlap("楼层入口", floorCapsule, "收藏按钮", favAction)
-        assertNoHorizontalOverlap("收藏按钮", favAction, "更多按钮", moreAction)
+        val controls = listOf("顶楼", "第 1 / 12 页，点按展开跳页", "下一页", "回复主题")
+        val bounds = controls.map { label ->
+            val node = onNode(hasContentDescription(label) and hasAnyAncestor(hasTestTag("bottom_toolbar_host")))
+                .assertIsDisplayed().fetchSemanticsNode()
+            assertTrue("$label 触控高度应至少 48dp", node.touchBoundsInRoot.height >= bar48Px - 1f)
+            node.boundsInRoot
+        }
+        for (i in 1..controls.lastIndex) {
+            assertNoHorizontalOverlap(controls[i - 1], bounds[i - 1], controls[i], bounds[i])
+        }
     }
 
     @Test

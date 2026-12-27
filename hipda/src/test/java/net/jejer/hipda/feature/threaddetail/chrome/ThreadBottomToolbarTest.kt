@@ -25,8 +25,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -35,14 +38,19 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
@@ -179,20 +187,12 @@ class ThreadBottomToolbarTest {
                         ThreadBottomToolbar(
                             page = 2,
                             lastPage = 10,
-                            isFavorited = false,
-                            isAttention = false,
                             glassState = glassState,
                             suppressBottomGlass = suppress,
                             isJumpBarExpanded = false,
                             onExpandedChange = {},
                             onReplyClick = {},
                             onJumpToPage = {},
-                            onToggleFavorite = {},
-                            onRefreshClick = {},
-                            onToggleAttention = {},
-                            onCopyLinkClick = {},
-                            onOpenInBrowserClick = {},
-                            onShareClick = {},
                         )
                     }
                 }
@@ -283,12 +283,10 @@ class ThreadBottomToolbarTest {
                             toolbarGlassState = rememberHiGlassState()
                             Box(Modifier.fillMaxSize()) {
                                 ThreadBottomToolbar(
-                                    page = 2, lastPage = 10, isFavorited = false, isAttention = false,
+                                    page = 2, lastPage = 10,
                                     glassState = toolbarGlassState, suppressBottomGlass = false,
                                     isJumpBarExpanded = expanded, onExpandedChange = { expanded = it },
-                                    onReplyClick = {}, onJumpToPage = {}, onToggleFavorite = {},
-                                    onRefreshClick = {}, onToggleAttention = {}, onCopyLinkClick = {},
-                                    onOpenInBrowserClick = {}, onShareClick = {},
+                                    onReplyClick = {}, onJumpToPage = {},
                                 )
                             }
                         } else {
@@ -493,8 +491,10 @@ class ThreadBottomToolbarTest {
     @Test
     fun pageCapsule_singlePageIsStaticAndMultiPageExpandsPageJump() {
         var lastPage by mutableIntStateOf(1)
+        var currentFloor by mutableIntStateOf(5)
         var expanded by mutableStateOf(false)
         var expandCalls = 0
+        val jumps = mutableListOf<String>()
 
         composeRule.setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
@@ -503,8 +503,6 @@ class ThreadBottomToolbarTest {
                     ThreadBottomToolbar(
                         page = 1,
                         lastPage = lastPage,
-                        isFavorited = false,
-                        isAttention = false,
                         glassState = glassState,
                         suppressBottomGlass = false,
                         isJumpBarExpanded = expanded,
@@ -513,26 +511,37 @@ class ThreadBottomToolbarTest {
                             expanded = it
                         },
                         onReplyClick = {},
-                        onJumpToPage = {},
-                        onToggleFavorite = {},
-                        onRefreshClick = {},
-                        onToggleAttention = {},
-                        onCopyLinkClick = {},
-                        onOpenInBrowserClick = {},
-                        onShareClick = {},
-                        currentFloor = 5,
-                        totalFloors = 20,
+                        onJumpToPage = { jumps += "page $it" },
+                        onJumpToFirstFloor = { jumps += "first" },
+                        onJumpToLatestReply = { jumps += "latest" },
+                        isAtTop = currentFloor == 1,
+                        isAtBottom = currentFloor == 20,
                     )
                 }
             }
         }
         composeRule.waitForIdle()
 
-        val single = composeRule.onNodeWithText("1/1").assertIsDisplayed().fetchSemanticsNode()
+        composeRule.onNodeWithText("1/1").assertDoesNotExist()
+        val single = composeRule.onNodeWithText("1").assertIsDisplayed().fetchSemanticsNode()
         assertFalse(SemanticsActions.OnClick in single.config)
+        assertFalse(SemanticsActions.OnLongClick in single.config)
         assertEquals(0, expandCalls)
-        composeRule.onNodeWithContentDescription("顶楼").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("最新回复").assertIsDisplayed()
+        for (label in listOf("顶楼", "最新回复")) {
+            val button = composeRule.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled()
+            assertFalse(SemanticsActions.OnLongClick in button.fetchSemanticsNode().config)
+            button.performClick()
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf("first", "latest"), jumps)
+        assertEquals(0, expandCalls)
+
+        currentFloor = 1
+        composeRule.onNodeWithContentDescription("顶楼").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("最新回复").assertIsEnabled()
+        currentFloor = 20
+        composeRule.onNodeWithContentDescription("顶楼").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("最新回复").assertIsNotEnabled()
 
         lastPage = 3
         composeRule.waitForIdle()
@@ -545,6 +554,150 @@ class ThreadBottomToolbarTest {
         composeRule.onNodeWithText("顶楼").assertIsDisplayed()
         composeRule.onNodeWithText("最新回复").assertIsDisplayed()
         composeRule.onNodeWithText("第 1 / 3 页").assertIsDisplayed()
+        assertEquals(listOf("first", "latest"), jumps)
+    }
+
+    @Test
+    fun pageButtons_useVisiblePageForTaps_andLongPressOnlyJumpsToThreadEnds() {
+        var visiblePage by mutableIntStateOf(3)
+        val jumps = mutableListOf<String>()
+        val feedback = mutableListOf<HapticFeedbackType>()
+        val haptics = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                feedback += hapticFeedbackType
+            }
+        }
+        composeRule.setContent {
+            HiTheme {
+                CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                    ThreadBottomToolbar(
+                        page = visiblePage,
+                        lastPage = 6,
+                        glassState = rememberHiGlassState(),
+                        suppressBottomGlass = false,
+                        isJumpBarExpanded = false,
+                        onExpandedChange = { error("翻页不应展开选页条") },
+                        onReplyClick = { error("翻页不应触发回复") },
+                        onJumpToPage = { jumps += "page $it" },
+                        onJumpToFirstFloor = { jumps += "first" },
+                        onJumpToLatestReply = { jumps += "latest" },
+                    )
+                }
+            }
+        }
+
+        val previous = composeRule.onNodeWithContentDescription("上一页").assertIsEnabled()
+        val next = composeRule.onNodeWithContentDescription("下一页").assertIsEnabled()
+        for ((button, label) in listOf(previous to "顶楼", next to "最新回复")) {
+            val config = button.fetchSemanticsNode().config
+            assertEquals(Role.Button, config[SemanticsProperties.Role])
+            assertEquals(label, config[SemanticsActions.OnLongClick].label)
+        }
+        previous.performTouchInput { click() }
+        next.performTouchInput { click() }
+        previous.performTouchInput { longClick() }
+        next.performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(listOf("page 2", "page 4", "first", "latest"), jumps)
+        assertEquals(
+            listOf(
+                HapticFeedbackType.ContextClick, HapticFeedbackType.ContextClick,
+                HapticFeedbackType.LongPress, HapticFeedbackType.LongPress,
+            ),
+            feedback,
+        )
+
+        // 连续滚动改变可见页后，点按以新页码为准，进入末页也只调用普通跳页。
+        visiblePage = 5
+        composeRule.onNodeWithContentDescription("第 5 / 6 页，点按展开跳页").assertIsDisplayed()
+        previous.performClick()
+        next.performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("page 2", "page 4", "first", "latest", "page 4", "page 6"), jumps)
+    }
+
+    @Test
+    fun pageLoading_delaysIndicatorWithoutMovingButtons() {
+        var loading by mutableStateOf(false)
+        composeRule.setContent {
+            HiTheme(eInkMode = true) {
+                ThreadBottomToolbar(
+                    page = 2, lastPage = 20, glassState = rememberHiGlassState(), suppressBottomGlass = false,
+                    isJumpBarExpanded = false, onExpandedChange = {}, onReplyClick = {}, onJumpToPage = {},
+                    pageLoading = loading,
+                )
+            }
+        }
+        val next = composeRule.onNodeWithContentDescription("下一页")
+        val before = next.fetchSemanticsNode().boundsInRoot
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle {
+                loading = true
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(100L)
+            composeRule.onNodeWithContentDescription("第 2 / 20 页，点按展开跳页").assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("正在加载…").assertIsDisplayed()
+            assertEquals(before, next.fetchSemanticsNode().boundsInRoot)
+            loading = false
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("第 2 / 20 页，点按展开跳页").assertIsDisplayed()
+    }
+
+    @Test
+    fun pageButtons_eInkAtPageBoundaries_jumpWithinPageUntilAtThreadEnds() {
+        var page by mutableIntStateOf(1)
+        var atTop by mutableStateOf(false)
+        var atBottom by mutableStateOf(false)
+        val jumps = mutableListOf<String>()
+        composeRule.setContent {
+            HiTheme(eInkMode = true) {
+                ThreadBottomToolbar(
+                    page = page,
+                    lastPage = 2,
+                    isAtTop = atTop,
+                    isAtBottom = atBottom,
+                    glassState = rememberHiGlassState(),
+                    suppressBottomGlass = false,
+                    isJumpBarExpanded = false,
+                    onExpandedChange = { error("首尾跳转不应展开选页条") },
+                    onReplyClick = { error("首尾跳转不应触发回复") },
+                    onJumpToPage = { jumps += "page $it" },
+                    onJumpToFirstFloor = { jumps += "first" },
+                    onJumpToLatestReply = { jumps += "latest" },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("上一页").assertDoesNotExist()
+        val first = composeRule.onNodeWithContentDescription("顶楼").assertIsEnabled()
+        first.performClick()
+        atTop = true
+        first.assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithContentDescription("下一页").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("first", "page 2"), jumps)
+
+        composeRule.runOnIdle {
+            page = 2
+            atTop = false
+        }
+        composeRule.onNodeWithContentDescription("下一页").assertDoesNotExist()
+        val latest = composeRule.onNodeWithContentDescription("最新回复").assertIsEnabled()
+        latest.performClick()
+        atBottom = true
+        latest.assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithContentDescription("上一页").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("first", "page 2", "latest", "page 1"), jumps)
     }
 
     @Test
@@ -572,9 +725,9 @@ class ThreadBottomToolbarTest {
 
         val page = composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页")
         val reply = composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed().fetchSemanticsNode()
-        val latest = composeRule.onNodeWithContentDescription("最新回复").assertIsDisplayed().fetchSemanticsNode()
-        assertTrue(page.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right <= latest.boundsInRoot.left)
-        assertTrue(latest.boundsInRoot.right <= reply.boundsInRoot.left)
+        val next = composeRule.onNodeWithContentDescription("下一页").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(page.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right <= next.boundsInRoot.left)
+        assertTrue(next.boundsInRoot.right <= reply.boundsInRoot.left)
         assertEquals(reply.boundsInRoot.height, reply.boundsInRoot.width, 1f)
         composeRule.runOnIdle { listState.requestScrollToItem(index = 6, scrollOffset = 0) }
         composeRule.waitForIdle()
@@ -1102,21 +1255,12 @@ class ThreadBottomToolbarTest {
                         ThreadBottomToolbar(
                             page = 12,
                             lastPage = 45,
-                            isFavorited = false,
-                            isAttention = false,
                             glassState = glassState,
                             suppressBottomGlass = false,
                             isJumpBarExpanded = false,
                             onExpandedChange = {},
                             onReplyClick = {},
                             onJumpToPage = {},
-                            onToggleFavorite = {},
-                            onRefreshClick = {},
-                            onToggleAttention = {},
-                            onCopyLinkClick = {},
-                            onOpenInBrowserClick = {},
-                            onShareClick = {},
-                            currentFloor = 111,
                         )
                     }
                 }
@@ -1128,7 +1272,7 @@ class ThreadBottomToolbarTest {
             composeRule.waitForIdle()
             val maxRightPx = with(composeRule.density) { widthDp.toPx() + 1f }
 
-            val controls = listOf("顶楼", "第 12 / 45 页，点按展开跳页", "最新回复", "回复主题")
+            val controls = listOf("上一页", "第 12 / 45 页，点按展开跳页", "下一页", "回复主题")
             val minTouch = with(composeRule.density) { 48.dp.toPx() - 1f }
             val bounds = controls.map { label ->
                 val node = composeRule.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode()
