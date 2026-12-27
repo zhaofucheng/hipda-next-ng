@@ -45,8 +45,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -65,6 +67,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -209,7 +212,7 @@ data class SidebarQuickTogglesState(
     val onEInkModeChange: (Boolean) -> Unit,
     val onCycleHapticFeedback: () -> Unit,
     val onToggleLandscapeThreePane: () -> Unit,
-    val onToggleForumSwitchStyle: () -> Unit = {},
+    val onForumSwitchStyleChange: (ForumSwitchStyle) -> Unit = {},
 )
 
 val LocalSidebarQuickToggles = staticCompositionLocalOf<SidebarQuickTogglesState?> { null }
@@ -1134,7 +1137,7 @@ private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
         },
     )
     val hapticChipText = stringResource(R.string.shell_sidebar_toggle_haptics_fmt, hapticShortLabel)
-    var showSwitchToTabsDialog by remember { mutableStateOf(false) }
+    var showSwitchToTabsDialog by remember(state.forumSwitchStyle) { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1235,7 +1238,7 @@ private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
                             if (isSidebarMode) {
                                 showSwitchToTabsDialog = true
                             } else {
-                                state.onToggleForumSwitchStyle()
+                                state.onForumSwitchStyleChange(ForumSwitchStyle.SIDEBAR)
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -1251,43 +1254,35 @@ private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
             onDismissRequest = { showSwitchToTabsDialog = false },
             title = { Text(stringResource(R.string.shell_switch_to_tabs_dialog_title)) },
             text = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(HiShapeTokens.Small)
-                            .background(cs.primaryContainer.copy(alpha = 0.7f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = HiTopBarIcons.SwitchToSidebar,
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.shell_switch_to_tabs_dialog_message))
+                    Spacer(Modifier.height(16.dp))
+                    Text(stringResource(R.string.shell_switch_to_tabs_dialog_return, stringResource(R.string.settings_forum_switch_sidebar)))
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = stringResource(R.string.shell_switch_to_tabs_dialog_message),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
+                        text = stringResource(
+                            R.string.shell_switch_to_tabs_dialog_path,
+                            stringResource(R.string.shell_nav_mine),
+                            stringResource(R.string.shell_sidebar_settings),
+                            stringResource(R.string.settings_group_reading_interaction),
+                            stringResource(R.string.settings_forum_switch_title),
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurface,
                     )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSwitchToTabsDialog = false }) {
-                    Text(stringResource(R.string.settings_action_cancel))
+                    Text(stringResource(R.string.settings_action_cancel), color = cs.onSurfaceVariant)
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         showSwitchToTabsDialog = false
                         haptics.tap()
-                        state.onToggleForumSwitchStyle()
+                        state.onForumSwitchStyleChange(ForumSwitchStyle.TABS)
                     },
                 ) {
                     Text(stringResource(R.string.shell_switch_to_tabs_dialog_confirm))
@@ -1316,7 +1311,7 @@ private fun SidebarQuickToggleChip(
     }
     val fgColor = when {
         eInkMode -> if (checked) HiEInkTokens.InkBlack else HiEInkTokens.InkSecondary
-        checked -> cs.primary
+        checked -> cs.onPrimaryContainer
         else -> cs.onSurfaceVariant
     }
     val border = when {
@@ -1349,7 +1344,7 @@ private fun SidebarQuickToggleChip(
                 modifier = Modifier
                     .size(5.dp)
                     .clip(HiShapeTokens.Full)
-                    .background(if (checked) fgColor else fgColor.copy(alpha = 0.30f)),
+                    .background(if (checked) cs.primary else fgColor.copy(alpha = 0.30f)),
             )
             Text(
                 text = label,
@@ -1646,7 +1641,7 @@ private fun SidebarForumBadge(text: String, selected: Boolean, size: Dp) {
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier.size(size).clip(HiShapeTokens.Small)
-            .background(if (selected) HiTheme.primaryFill else cs.surfaceContainerHigh),
+            .background(if (selected) cs.primary else cs.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1654,7 +1649,7 @@ private fun SidebarForumBadge(text: String, selected: Boolean, size: Dp) {
             fontSize = 11.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) HiTheme.onPrimaryFill else cs.onSurfaceVariant,
+            color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
             modifier = Modifier.clearAndSetSemantics {},

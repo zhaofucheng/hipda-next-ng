@@ -43,6 +43,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.ThreadDetailParser
 import net.jejer.hipda.parser.threaddetail.ThreadDetailParser.PlainTextLink
@@ -567,9 +568,10 @@ fun PostExternalShareCard(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+                val actionBackground = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f)
                 Surface(
                     shape = HiShapeTokens.Full,
-                    color = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f),
+                    color = actionBackground,
                     border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
                 ) {
                     Row(
@@ -580,7 +582,7 @@ fun PostExternalShareCard(
                         Text(
                             text = actionLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = cs.primary,
+                            color = cs.readablePrimaryOn(actionBackground, cs.surfaceContainerLow),
                             maxLines = 1,
                         )
                         Icon(

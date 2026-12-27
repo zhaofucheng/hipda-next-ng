@@ -20,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -279,7 +278,7 @@ private fun TopBarActionButton(
                     .padding(top = 11.dp, end = 10.dp)
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(HiTheme.primaryFill),
+                    .background(cs.primary),
             )
         }
     }

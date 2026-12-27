@@ -38,6 +38,7 @@ import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
 import net.jejer.hipda.feature.common.LocalSearchHighlightKeywords
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.applySearchHighlight
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.common.resolveSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.interact.QuoteBlock
 import net.jejer.hipda.feature.threaddetail.media.ExternalShareParser
@@ -84,6 +85,9 @@ internal fun buildPostTextBlock(
     val inlineSpecs = LinkedHashMap<String, InlineDrawableSpec>()
     val smallFontSize = (baseFontSize.value * SMALL_FONT_SCALE).sp
 
+    val linkStyle by lazy(LazyThreadSafetyMode.NONE) {
+        SpanStyle(color = TextColorContrastAdjuster.adjustForBackground(linkColor, backgroundColor), textDecoration = TextDecoration.Underline)
+    }
     val annotated = buildAnnotatedString {
         for (span in spans) {
             when (span) {
@@ -97,7 +101,7 @@ internal fun buildPostTextBlock(
                     if (safeUrl == null) {
                         if (span.isSmallFont) withStyle(SpanStyle(fontSize = smallFontSize)) { append(span.label) } else append(span.label)
                     } else {
-                        val style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline, fontSize = if (span.isSmallFont) smallFontSize else TextUnit.Unspecified)
+                        val style = if (span.isSmallFont) linkStyle.copy(fontSize = smallFontSize) else linkStyle
                         val annotation = LinkAnnotation.Url(safeUrl, TextLinkStyles(style = style), LinkInteractionListener { onLinkClick?.invoke(safeUrl) })
                         withLink(annotation) { append(span.label) }
                     }
@@ -107,7 +111,7 @@ internal fun buildPostTextBlock(
                     if (safeMailto == null) {
                         append(span.email)
                     } else {
-                        val annotation = LinkAnnotation.Url(safeMailto, TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)), LinkInteractionListener { onLinkClick?.invoke(safeMailto) })
+                        val annotation = LinkAnnotation.Url(safeMailto, TextLinkStyles(style = linkStyle), LinkInteractionListener { onLinkClick?.invoke(safeMailto) })
                         withLink(annotation) { append(span.email) }
                     }
                 }
@@ -292,7 +296,7 @@ private fun PostTextBlockView(spans: List<InlineSpan>, onLinkClick: (String) -> 
         buildPostTextBlock(spans, bodyStyle.fontSize, cs.background, cs.onSurface, cs.primary, cs.onSurfaceVariant, darkTheme, onLinkClick)
     }
     if (built.annotatedString.isEmpty()) return
-    val displayAnnotated = remember(built.annotatedString, highlightKeywords, cs.primary, cs.primaryContainer, eInkMode) {
+    val displayAnnotated = remember(built.annotatedString, highlightKeywords, cs.primary, cs.primaryContainer, cs.surface, eInkMode) {
         if (highlightKeywords.isEmpty()) built.annotatedString
         else applySearchHighlight(built.annotatedString, highlightKeywords, resolveSearchHighlightStyle(cs, eInkMode))
     }
@@ -321,7 +325,7 @@ private fun PostGoToFloorBlockView(
         else -> cs.primary.copy(alpha = 0.10f)
     }
     val pillBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
-    val fgColor = if (canJump) cs.primary else cs.onSurfaceVariant
+    val fgColor = if (canJump) cs.readablePrimaryOn(pillColor) else cs.onSurfaceVariant
     val pillContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -382,9 +386,10 @@ private val ReplyTargetFloorVectorIcon: ImageVector by lazy {
 private fun PostAttachmentBlockView(attachment: ContentBlock.Attachment, onClickAttachment: (ContentBlock.Attachment) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val safeUrl = remember(attachment.url) { SafeLinkPolicy.sanitizeHttpUrl(attachment.url) }
+    val titleColor = if (safeUrl == null) cs.onSurface else cs.readablePrimaryOn(cs.surfaceContainerLow)
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(attachment.title, style = MaterialTheme.typography.labelLarge, color = if (safeUrl != null) cs.primary else cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(attachment.title, style = MaterialTheme.typography.labelLarge, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             attachment.description?.trim()?.takeIf { it.isNotEmpty() }?.let { desc ->
                 Text(desc, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

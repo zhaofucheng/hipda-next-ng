@@ -48,6 +48,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.forum.formatRelativePostTime
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.interact.floorHighlight
@@ -202,15 +203,16 @@ internal fun PostFloorCard(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (isOp) {
+                            val badgeColor = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f)
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
-                                color = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f),
+                                color = badgeColor,
                                 border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
                             ) {
                                 Text(
                                     text = opBadge,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
-                                    color = cs.primary,
+                                    color = cs.readablePrimaryOn(badgeColor),
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                 )

@@ -55,6 +55,7 @@ import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.TextFormat
 import net.jejer.hipda.parser.threaddetail.ThreadDetailParser
 import net.jejer.hipda.ui.designsystem.HiColorPresets
+import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.glass.wcagContrastRatio
@@ -153,6 +154,25 @@ class PostBodyRendererTest {
         assertEquals(ResolvedForumEmoji.FallbackText("[custom_missing_99]"), unknown)
         assertEquals(ResolvedForumEmoji.FallbackText("[表情]"), resolveForumEmoji("  ", darkTheme = true))
         assertNotNull(resolveSmallImageDrawable(ThreadDetailParser.SMALL_IMAGE_WIN_KEY))
+    }
+
+    @Test
+    fun ngClassic_webAndEmailLinksStayReadableOnWhite() {
+        val spans = listOf(InlineSpan.Link("站外链接", "https://example.com/", isSmallFont = true), InlineSpan.Email("qa@example.com"))
+        for (preset in HiColorPresets.ALL) {
+            val scheme = hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = HiLightBackground.NG_CLASSIC)
+            val text = buildPostTextBlock(
+                spans, 16.sp, scheme.background, scheme.onSurface, scheme.primary, scheme.onSurfaceVariant, darkTheme = false,
+            ).annotatedString
+            val links = text.getLinkAnnotations(0, text.length)
+            assertEquals(2, links.size)
+            for (link in links) {
+                val style = requireNotNull(link.item.styles?.style)
+                assertEquals(TextDecoration.Underline, style.textDecoration)
+                assertTrue(preset.id, wcagContrastRatio(style.color, scheme.background) >= 4.5f)
+                if (wcagContrastRatio(scheme.primary, scheme.background) >= 4.5f) assertEquals(scheme.primary, style.color)
+            }
+        }
     }
 
     @Test

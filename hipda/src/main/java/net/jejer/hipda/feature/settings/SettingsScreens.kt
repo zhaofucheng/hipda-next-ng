@@ -50,7 +50,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.R
-import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.settings.*
 import net.jejer.hipda.data.update.UpdateFailure
@@ -133,7 +132,7 @@ fun SettingsGroupsPane(
     Column(modifier.fillMaxSize().background(bgColor)) {
         SettingsSolidTopBar(stringResource(R.string.settings_title), scrolled, showBack, onBack) {
             TextButton(onClick = { showHelp = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(stringResource(R.string.settings_help_action), color = TextColorContrastAdjuster.adjustForBackground(cs.primary, cs.surface))
+                Text(stringResource(R.string.settings_help_action), color = cs.readablePrimaryOn(cs.surface))
             }
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -339,7 +338,6 @@ fun SettingsDetailPane(
 
     val clearedFmt = stringResource(R.string.settings_cache_cleared)
     val logsEmptyMsg = stringResource(R.string.settings_error_logs_empty)
-    val switchedToTabsTip = stringResource(R.string.settings_switched_to_tabs_tip)
     val releasePageNoBrowserMsg = stringResource(R.string.routing_error_no_browser)
     val logsTitle = stringResource(R.string.settings_error_logs_title)
     fun showContentSnackbar(msg: String) { scope.launch { snackbar.show(msg, PaneSnackbarTarget.ContentArea) } }
@@ -378,7 +376,6 @@ fun SettingsDetailPane(
                     SettingsGroup.ReadingAndInteraction -> readingAndInteractionItems(
                         settings = uiState.settings,
                         vm = viewModel,
-                        onSwitchedToTabs = { showContentSnackbar(switchedToTabsTip) },
                     )
                     SettingsGroup.ForumAndPost -> forumAndPostItems(
                         uiState.settings, viewModel,
@@ -538,7 +535,6 @@ private fun LazyListScope.appearanceItems(
 private fun LazyListScope.readingAndInteractionItems(
     settings: AppSettings,
     vm: SettingsViewModel,
-    onSwitchedToTabs: () -> Unit,
 ) {
     item("reading_and_interaction_content") {
         Column(Modifier.fillMaxWidth()) {
@@ -576,12 +572,7 @@ private fun LazyListScope.readingAndInteractionItems(
                     ForumSwitchStyle.SIDEBAR to stringResource(R.string.settings_forum_switch_sidebar),
                 ),
                 settings.forumSwitchStyle,
-                onSelect = { next ->
-                    vm.setForumSwitchStyle(next)
-                    if (next == ForumSwitchStyle.TABS && settings.forumSwitchStyle != ForumSwitchStyle.TABS) {
-                        onSwitchedToTabs()
-                    }
-                },
+                onSelect = vm::setForumSwitchStyle,
                 summary = stringResource(R.string.settings_forum_switch_summary),
             )
             SwitchSettingRow(
@@ -1181,7 +1172,7 @@ private fun SettingsSectionHeader(title: String, showTopDivider: Boolean) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
-            color = TextColorContrastAdjuster.adjustForBackground(cs.primary, cs.surface),
+            color = cs.readablePrimaryOn(cs.surface),
             modifier = Modifier
                 .padding(start = 16.dp, end = 16.dp, top = if (showTopDivider) 8.dp else 4.dp, bottom = 4.dp)
                 .semantics { heading() },
@@ -1233,7 +1224,7 @@ private fun LazyListScope.typographyItems(
 private fun SwitchSettingRow(title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val haptics = rememberHiHaptics()
     ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, trailing = {
-        Switch(checked = checked, onCheckedChange = null, colors = HiTheme.switchColors)
+        Switch(checked = checked, onCheckedChange = null)
     }) {
         haptics.tap()
         onCheckedChange(!checked)
@@ -1297,7 +1288,7 @@ fun ManageForumsScreen(
     Column(modifier.fillMaxSize().background(cs.surface)) {
         SettingsSolidTopBar(stringResource(R.string.settings_manage_forums_title), scrolled, showBack = true, onBack = onBack)
         LazyColumn(state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
-            item("hdr_f") { Text(stringResource(R.string.settings_manage_forums_followed), style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }) }
+            item("hdr_f") { Text(stringResource(R.string.settings_manage_forums_followed), style = MaterialTheme.typography.labelLarge, color = cs.readablePrimaryOn(cs.surface), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }) }
             itemsIndexed(followed, key = { _, f -> "f_${f.fid}" }) { idx, forum ->
                 ForumRow(forum, Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
                     IconButton({ onMoveForum(idx, idx - 1) }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = idx > 0) { Icon(Icons.Rounded.KeyboardArrowUp, "${stringResource(R.string.settings_manage_forums_move_up)} ${forum.fullName}") }
@@ -1308,7 +1299,7 @@ fun ManageForumsScreen(
             if (available.isNotEmpty()) {
                 item("hdr_a") {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = cs.outlineVariant.copy(alpha = 0.6f))
-                    Text(stringResource(R.string.settings_manage_forums_available), style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() })
+                    Text(stringResource(R.string.settings_manage_forums_available), style = MaterialTheme.typography.labelLarge, color = cs.readablePrimaryOn(cs.surface), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() })
                 }
                 items(available, key = { "a_${it.fid}" }) { forum ->
                     ForumRow(forum, Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {

@@ -21,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -122,8 +121,8 @@ internal fun SidebarThemePaletteDialog(
                     ThemeModeTile(
                         label = stringResource(R.string.settings_theme_system),
                         selected = settings.themeMode == ThemeMode.SYSTEM,
-                        containerColor = HiTheme.primaryFill,
-                        contentColor = HiTheme.onPrimaryFill,
+                        containerColor = cs.primary,
+                        contentColor = cs.onPrimary,
                         onClick = { onSelectThemeMode(ThemeMode.SYSTEM) },
                         modifier = Modifier.weight(1f),
                     )
@@ -261,7 +260,7 @@ internal fun SidebarThemePaletteDialog(
                                 color = cs.onSurface,
                             )
                         }
-                        Switch(checked = settings.eInkModeEnabled, onCheckedChange = null, colors = HiTheme.switchColors)
+                        Switch(checked = settings.eInkModeEnabled, onCheckedChange = null)
                     }
                 }
                 Row(
@@ -283,11 +282,10 @@ internal fun SidebarThemePaletteDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurface,
                         )
-                        Switch(checked = settings.navBarTinted, onCheckedChange = null, colors = HiTheme.switchColors)
+                        Switch(checked = settings.navBarTinted, onCheckedChange = null)
                     }
                     Button(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = HiTheme.primaryFill, contentColor = HiTheme.onPrimaryFill),
                         shape = HiShapeTokens.Small,
                         modifier = Modifier.defaultMinSize(minWidth = 72.dp, minHeight = 40.dp),
                     ) {
@@ -317,7 +315,7 @@ private fun ThemeModeTile(
         contentColor = contentColor,
         shadowElevation = if (selected) 3.dp else 1.dp,
         border = if (selected) {
-            androidx.compose.foundation.BorderStroke(1.5.dp, HiTheme.primaryFill)
+            androidx.compose.foundation.BorderStroke(1.5.dp, cs.primary)
         } else {
             androidx.compose.foundation.BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.6f))
         },
@@ -395,7 +393,7 @@ private fun <T> BackgroundSelector(
                             .background(swatchColor)
                             .border(
                                 width = if (isSelected) 2.dp else 0.75.dp,
-                                color = if (isSelected) HiTheme.primaryFill else cs.outlineVariant,
+                                color = if (isSelected) cs.primary else cs.outlineVariant,
                                 shape = HiShapeTokens.Small,
                             ),
                         contentAlignment = Alignment.Center,

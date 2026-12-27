@@ -120,7 +120,8 @@ class SettingsGuidanceTest {
         }
         onNodeWithText("帮助").assertIsDisplayed().performClick()
         onNodeWithText("使用帮助").assertIsDisplayed()
-        val body = hasText("速览首楼", substring = true) and hasText("发送超时", substring = true) and hasScrollAction()
+        val body = hasText("速览首楼", substring = true) and hasText("发送超时", substring = true) and
+            hasText("我的 › 设置 › 阅读与交互 › 版块切换", substring = true) and hasScrollAction()
         waitUntil(timeoutMillis = 3_000L) { onAllNodes(body).fetchSemanticsNodes().isNotEmpty() }
         onNode(body).assertIsDisplayed()
         onNodeWithText("关闭").performClick()

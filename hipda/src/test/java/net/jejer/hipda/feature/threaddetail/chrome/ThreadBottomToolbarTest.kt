@@ -409,7 +409,7 @@ class ThreadBottomToolbarTest {
     }
 
     @Test
-    fun u2_floorNumberIsFullOnSurfaceVariantTabular_opBadgeIsPrimary_andAll20PresetsMeetWcag45() {
+    fun u2_floorNumberIsFullOnSurfaceVariantTabular_opBadgeAndAll20PresetsMeetWcag45() {
         assertEquals(20, HiColorPresets.ALL.size)
         val modes = listOf(
             Triple("Light", false, false),
@@ -443,7 +443,7 @@ class ThreadBottomToolbarTest {
         }
 
         var expectedOnSurfaceVariant = Color.Unspecified
-        var expectedPrimary = Color.Unspecified
+        var badgeBackground = Color.Unspecified
         val opFloor = ThreadDetailFloorItem(
             floor = PostFloor(
                 postId = "op_1", floor = 1, page = 1, uid = "1001", author = "linus_hi",
@@ -457,7 +457,8 @@ class ThreadBottomToolbarTest {
         composeRule.setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 expectedOnSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-                expectedPrimary = MaterialTheme.colorScheme.primary
+                val scheme = MaterialTheme.colorScheme
+                badgeBackground = scheme.primary.copy(alpha = 0.12f).compositeOver(scheme.surface)
                 val listState = rememberLazyListState()
                 PostFloorCard(
                     item = opFloor,
@@ -483,7 +484,7 @@ class ThreadBottomToolbarTest {
         opBadgeNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(opLayouts)
         assertTrue("应能读取 楼主 TextLayoutResult", opLayouts.isNotEmpty())
         val opStyle = opLayouts.first().layoutInput.style
-        assertEquals("楼主徽标必须为纯 primary 文字", expectedPrimary, opStyle.color)
+        assertWcagContrastAtLeast(4.5f, badgeBackground, opStyle.color, "经典蓝楼主徽标")
         assertEquals("楼主徽标字号", 10.5f, opStyle.fontSize.value, 0.01f)
         assertEquals("楼主徽标行高", 13f, opStyle.lineHeight.value, 0.01f)
         assertFalse("徽标的容器底色不得重复绘制在文字上", hasModifierNamed(opBadgeNode.layoutInfo, "Background"))

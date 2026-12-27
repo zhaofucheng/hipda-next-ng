@@ -900,10 +900,10 @@ private fun FontSpecimenCard(
                     )
                     when {
                         isActive -> Box(
-                            modifier = Modifier.size(16.dp).clip(CircleShape).background(HiTheme.primaryFill),
+                            modifier = Modifier.size(16.dp).clip(CircleShape).background(cs.primary),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = HiTheme.onPrimaryFill, modifier = Modifier.size(11.dp))
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(11.dp))
                         }
                         !isInstalled -> Icon(
                             imageVector = DownloadArrowVectorIcon,

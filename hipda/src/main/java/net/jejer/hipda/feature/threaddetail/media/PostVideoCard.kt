@@ -76,6 +76,7 @@ import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -264,9 +265,10 @@ fun PostVideoCard(
                     )
                 }
 
+                val actionBackground = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f)
                 Surface(
                     shape = HiShapeTokens.Full,
-                    color = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f),
+                    color = actionBackground,
                     border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
                 ) {
                     Text(
@@ -275,7 +277,7 @@ fun PostVideoCard(
                             else R.string.thread_video_open_external,
                         ),
                         style = MaterialTheme.typography.labelMedium,
-                        color = cs.primary,
+                        color = cs.readablePrimaryOn(actionBackground, cs.surfaceContainerLow),
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
@@ -316,7 +318,7 @@ fun PostVideoCard(
                     Text(
                         text = stringResource(R.string.thread_video_open_external),
                         style = MaterialTheme.typography.labelSmall,
-                        color = cs.primary,
+                        color = cs.readablePrimaryOn(cs.surfaceContainerHigh),
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .clickable(role = Role.Button, onClick = openNativeOrWeb)
