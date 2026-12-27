@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.forum
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -29,13 +30,53 @@ import coil3.size.Dimension
 import coil3.size.Precision
 import coil3.size.Scale
 import net.jejer.hipda.data.threaddetail.DigestThumbImage
+import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
+import net.jejer.hipda.data.threaddetail.MAX_DIGEST_THUMBS
 import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.common.previewThumbMemoryKey
+import net.jejer.hipda.feature.threaddetail.media.ImageLoadMode
+import net.jejer.hipda.feature.threaddetail.media.ImageLoadingPolicy
+import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 
 private const val PREVIEW_THUMB_DECODE_PX = 240
-private const val PREVIEW_THUMB_MEMORY_KEY_PREFIX = "preview_thumb:"
+
+internal fun previewThumbRequest(context: Context, url: String) = ImageRequest.Builder(context)
+    .data(url)
+    .memoryCacheKey(previewThumbMemoryKey(url))
+    .diskCacheKey(url)
+    .size(Dimension.Pixels(PREVIEW_THUMB_DECODE_PX), Dimension.Pixels(PREVIEW_THUMB_DECODE_PX))
+    .scale(Scale.FIT)
+    .precision(Precision.INEXACT)
+    .build()
+
+/** 摘要展开时由可见行加载。仅为最靠近屏幕中心的三个候选帖预热，每帖至多一张真缩略图。 */
+internal fun warmThumbnail(index: Int, digest: ThreadPreviewDigest?, expanded: Boolean, metered: Boolean): String? {
+    if (expanded || metered || index !in 0..2) return null
+    return digest?.thumbImages?.firstOrNull { it.hasThumbnail && it.thumbUrl != it.viewerUrl }?.thumbUrl
+}
+
+@Composable
+internal fun rememberPreviewImages(images: List<DigestThumbImage>): List<DigestThumbImage> {
+    val context = LocalContext.current
+    val quality = LocalPostImageQuality.current
+    return remember(context, quality, images) {
+        if (images.isEmpty() || ImageLoadingPolicy.resolveForContext(context, quality) == ImageLoadMode.ClickToLoad) {
+            emptyList()
+        } else {
+            autoPreviewImages(images, allowFull = ImageLoadingPolicy.shouldLoadHighRes(context, quality))
+        }
+    }
+}
+
+/** 省流时既不拿原图代替缺失的缩略图，也不在缩略图出错时偷偷请求原图。 */
+internal fun autoPreviewImages(images: List<DigestThumbImage>, allowFull: Boolean): List<DigestThumbImage> {
+    if (allowFull) return images.take(MAX_DIGEST_THUMBS)
+    return images.asSequence().filter { it.hasThumbnail }.take(MAX_DIGEST_THUMBS)
+        .map { it.copy(fallbackUrl = null) }.toList()
+}
 
 private val BrokenImagePlaceholderIcon: ImageVector by lazy {
     ImageVector.Builder("ThreadPreview.BrokenImage", 24.dp, 24.dp, 24f, 24f).apply {
@@ -54,7 +95,7 @@ private val BrokenImagePlaceholderIcon: ImageVector by lazy {
 
 /**
  * 列表展开摘要与长按速览共用的缩略图组件：
- * - 固定 `240px`、`Precision.INEXACT`、`Scale.FIT` 与统一 `memoryCacheKey` / `diskCacheKey`，保证两处 100% 共享同一份 Coil 缓存；
+ * - 固定 `240px`、`Precision.INEXACT`、`Scale.FIT` 与统一 `memoryCacheKey` / `diskCacheKey`，让两处复用同一份 Coil 缓存；
  * - 缩略图加载失败时自动回退至 `fallbackUrl`（原图）重试一次；最终失败时渲染柔和占位图标，避免空白方块。
  */
 @Composable
@@ -72,16 +113,7 @@ internal fun ThreadPreviewThumb(
     var activeUrl by remember(image.thumbUrl, image.fallbackUrl) { mutableStateOf(image.thumbUrl) }
     var failed by remember(image.thumbUrl, image.fallbackUrl) { mutableStateOf(false) }
 
-    val request = remember(context, activeUrl) {
-        ImageRequest.Builder(context)
-            .data(activeUrl)
-            .memoryCacheKey("$PREVIEW_THUMB_MEMORY_KEY_PREFIX$activeUrl")
-            .diskCacheKey(activeUrl)
-            .size(Dimension.Pixels(PREVIEW_THUMB_DECODE_PX), Dimension.Pixels(PREVIEW_THUMB_DECODE_PX))
-            .scale(Scale.FIT)
-            .precision(Precision.INEXACT)
-            .build()
-    }
+    val request = remember(context, activeUrl) { previewThumbRequest(context, activeUrl) }
 
     Box(
         modifier = modifier

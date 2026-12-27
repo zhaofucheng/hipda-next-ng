@@ -14,6 +14,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -30,12 +32,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -46,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.settings.*
 import net.jejer.hipda.data.update.UpdateFailure
@@ -66,7 +73,7 @@ import net.jejer.hipda.ui.shell.ForumMetadata
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 
 private enum class SettingsSubPage { ManageForums, Blacklist }
-private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, ErrorLogs }
+private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, Support, ErrorLogs }
 
 /** 纯色设置顶栏（委托设计系统统一 [HiSolidTopBar]，零毛玻璃，静止无底线、滚动后 0.5dp 底线淡入）。 */
 @Composable
@@ -76,6 +83,7 @@ internal fun SettingsSolidTopBar(
     showBack: Boolean,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    trailingAction: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val sidebarMenu = LocalRootSidebarMenuSpec.current
     val showSidebarMenu = !showBack && sidebarMenu != null
@@ -89,7 +97,8 @@ internal fun SettingsSolidTopBar(
             { RootSidebarMenuButton(onClick = sidebarMenu.onOpenSidebar, unreadCount = sidebarMenu.unreadCount) }
         } else null,
         titleHorizontalPadding = if ((showBack && onBack != null) || showSidebarMenu) 4.dp else 0.dp,
-        endPadding = if (showBack && onBack != null) 4.dp else 16.dp,
+        endPadding = if (trailingAction != null || (showBack && onBack != null)) 4.dp else 16.dp,
+        trailingAction = trailingAction,
     )
 }
 
@@ -119,11 +128,16 @@ fun SettingsGroupsPane(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    var showHelp by rememberSaveable { mutableStateOf(false) }
     val bgColor by animateColorAsState(cs.surface, HiMotion.effectsSlow(), label = "SettingsGroupsBg")
     val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
     Column(modifier.fillMaxSize().background(bgColor)) {
-        SettingsSolidTopBar(stringResource(R.string.settings_title), scrolled, showBack, onBack)
+        SettingsSolidTopBar(stringResource(R.string.settings_title), scrolled, showBack, onBack) {
+            TextButton(onClick = { showHelp = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text(stringResource(R.string.settings_help_action), color = TextColorContrastAdjuster.adjustForBackground(cs.primary, cs.surface))
+            }
+        }
         LazyColumn(state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
             item(key = "settings_account_entry") {
                 SettingsAccountEntryRow(
@@ -153,11 +167,14 @@ fun SettingsGroupsPane(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Icon(settingsGroupIcon(group), null, tint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                    Text(settingsGroupTitle(group), style = MaterialTheme.typography.titleMedium, color = if (selected) cs.onSecondaryContainer else cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(settingsGroupTitle(group), style = MaterialTheme.typography.titleMedium, color = if (selected) cs.onSecondaryContainer else cs.onSurface, modifier = Modifier.weight(1f))
                     if (!highlightSelected) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
         }
+    }
+    if (showHelp) {
+        AboutAssetDocumentDialog(AboutAssetDocument.Help, onDismiss = { showHelp = false })
     }
 }
 
@@ -316,11 +333,6 @@ fun SettingsDetailPane(
             }
         }
     }
-    val onOpenPermissionSettings: () -> Unit = {
-        if (onOpenSystemNotificationSettings()) {
-            pendingEnableNotificationsAfterSettings = true
-        }
-    }
     var activeDialog by rememberSaveable(group) { mutableStateOf<SettingsDialogKind?>(null) }
     var activeAboutDocument by rememberSaveable(group) { mutableStateOf<AboutAssetDocument?>(null) }
     val groupListStates = SettingsGroup.entries.associateWith { g -> key(g) { rememberLazyListState() } }
@@ -328,17 +340,23 @@ fun SettingsDetailPane(
     val scrolled by remember(activeListState) { derivedStateOf { activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 0 } }
 
     val clearedFmt = stringResource(R.string.settings_cache_cleared)
-    val copiedMsg = stringResource(R.string.settings_copied_content)
     val logsEmptyMsg = stringResource(R.string.settings_error_logs_empty)
     val switchedToTabsTip = stringResource(R.string.settings_switched_to_tabs_tip)
     val releasePageNoBrowserMsg = stringResource(R.string.routing_error_no_browser)
     val logsTitle = stringResource(R.string.settings_error_logs_title)
     fun showContentSnackbar(msg: String) { scope.launch { snackbar.show(msg, PaneSnackbarTarget.ContentArea) } }
+    fun openNotificationSettings(enableOnReturn: Boolean) {
+        if (onOpenSystemNotificationSettings()) {
+            pendingEnableNotificationsAfterSettings = enableOnReturn
+        } else {
+            showContentSnackbar(context.getString(R.string.settings_notification_settings_failed))
+        }
+    }
     fun withLogs(onNonEmpty: (String) -> Unit) = viewModel.loadErrorLogs { safe -> if (safe.isBlank()) showContentSnackbar(logsEmptyMsg) else onNonEmpty(safe) }
 
     Column(modifier.fillMaxSize().background(bgColor), horizontalAlignment = Alignment.CenterHorizontally) {
         SettingsSolidTopBar(settingsGroupTitle(group), scrolled, showBack, onBack)
-        AnimatedContent(
+        HiAnimatedContent(
             targetState = group,
             transitionSpec = { (hiFadeIn() togetherWith hiFadeOut()).using(null) },
             label = "SettingsGroupDetail",
@@ -377,8 +395,8 @@ fun SettingsDetailPane(
                         vm = viewModel,
                         onToggleNotifications = onToggleNotifications,
                         notificationPermissionDenied = notificationPermissionDenied,
-                        onOpenPermissionSettings = onOpenPermissionSettings,
-                        onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
+                        onOpenPermissionSettings = { openNotificationSettings(enableOnReturn = true) },
+                        onOpenSystemNotificationSettings = { openNotificationSettings(enableOnReturn = false) },
                         onPickBegin = { activeDialog = SettingsDialogKind.QuietBegin },
                         onPickEnd = { activeDialog = SettingsDialogKind.QuietEnd },
                     )
@@ -395,9 +413,29 @@ fun SettingsDetailPane(
                             if (!externalLinkOpener.open(GITHUB_RELEASES_LATEST_URL)) showContentSnackbar(releasePageNoBrowserMsg)
                         },
                         onOpenDocument = { activeAboutDocument = it },
+                        onSupport = { activeDialog = SettingsDialogKind.Support },
                         onViewLogs = { activeDialog = SettingsDialogKind.ErrorLogs; viewModel.loadErrorLogs(null) },
-                        onCopyLogs = { withLogs { safe -> runCatching { context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(logsTitle, safe)) }; showContentSnackbar(copiedMsg) } },
-                        onShareLogs = { withLogs { safe -> runCatching { val s = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, logsTitle); putExtra(Intent.EXTRA_TEXT, safe) }; context.startActivity(Intent.createChooser(s, logsTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } },
+                        onCopyLogs = {
+                            withLogs { logs ->
+                                val copied = runCatching {
+                                    val clipboard = checkNotNull(context.getSystemService(ClipboardManager::class.java))
+                                    clipboard.setPrimaryClip(ClipData.newPlainText(logsTitle, logs))
+                                }.isSuccess
+                                showContentSnackbar(context.getString(if (copied) R.string.settings_copied_content else R.string.settings_copy_failed))
+                            }
+                        },
+                        onShareLogs = {
+                            withLogs { logs ->
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, logsTitle)
+                                    putExtra(Intent.EXTRA_TEXT, logs)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(send, logsTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }.onFailure { showContentSnackbar(context.getString(R.string.settings_share_failed)) }
+                            }
+                        },
                     )
                 }
             }
@@ -439,7 +477,7 @@ private fun LazyListScope.appearanceItems(
             SegmentedSettingBlock(
                 stringResource(R.string.settings_light_background_title),
                 listOf(
-                    LightBackground.NG_CLASSIC to stringResource(R.string.settings_light_background_ng_classic),
+                    LightBackground.NG_CLASSIC to stringResource(R.string.settings_light_background_classic_short),
                     LightBackground.STANDARD to stringResource(R.string.settings_light_background_standard),
                     LightBackground.PURE_WHITE to stringResource(R.string.settings_light_background_pure_white),
                     LightBackground.WARM_PAPER to stringResource(R.string.settings_light_background_warm_paper),
@@ -478,6 +516,7 @@ private fun LazyListScope.appearanceItems(
                     ThreadListLayout.AVATAR to stringResource(R.string.settings_thread_list_layout_avatar),
                 ),
                 settings.threadListLayout, vm::setThreadListLayout,
+                summary = stringResource(R.string.settings_thread_list_layout_summary),
             )
             if (!isEffectivePureBlack && !settings.eInkModeEnabled) {
                 SwitchSettingRow(stringResource(R.string.settings_thread_list_zebra_title), null, settings.threadListZebra, vm::setThreadListZebra)
@@ -539,6 +578,7 @@ private fun LazyListScope.readingAndInteractionItems(
                         onSwitchedToTabs()
                     }
                 },
+                summary = stringResource(R.string.settings_forum_switch_summary),
             )
             SwitchSettingRow(
                 stringResource(R.string.settings_refresh_on_forum_switch_title),
@@ -565,8 +605,8 @@ private fun LazyListScope.readingAndInteractionItems(
             SegmentedSettingBlock(
                 stringResource(R.string.settings_thread_long_press_title),
                 listOf(
-                    ThreadLongPressAction.PREVIEW to stringResource(R.string.settings_thread_long_press_preview),
-                    ThreadLongPressAction.LAST_PAGE to stringResource(R.string.settings_thread_long_press_last_page),
+                    ThreadLongPressAction.PREVIEW to stringResource(R.string.forum_peek_preview_action),
+                    ThreadLongPressAction.LAST_PAGE to stringResource(R.string.forum_peek_open_last_page),
                 ),
                 settings.threadLongPressAction,
                 vm::setThreadLongPressAction,
@@ -586,7 +626,7 @@ private fun LazyListScope.readingAndInteractionItems(
                 },
                 hapticOnSelect = false,
             )
-            SwitchSettingRow(stringResource(R.string.settings_swipe_back_title), null, settings.swipeBackEnabled, vm::setSwipeBackEnabled)
+            SwitchSettingRow(stringResource(R.string.settings_swipe_back_title), stringResource(R.string.settings_swipe_back_summary), settings.swipeBackEnabled, vm::setSwipeBackEnabled)
 
             SettingsSectionHeader(stringResource(R.string.settings_section_media_links), showTopDivider = true)
             SwitchSettingRow(
@@ -615,41 +655,51 @@ private fun LazyListScope.forumAndPostItems(
 ) {
     item("manage_forums") {
         val summary = remember(settings.followedForums) { ForumMetadataRegistry.resolveAll(settings.followedForums).joinToString("、") { it.fullName } }
-        ClickableSettingRow(stringResource(R.string.settings_manage_forums_title), summary.ifBlank { null }, showChevron = true, onClick = onOpenManageForums)
+        ClickableSettingRow(stringResource(R.string.settings_manage_forums_title), summary.ifBlank { null }, summaryMaxLines = 2, showChevron = true, onClick = onOpenManageForums)
     }
     item("show_sticky") { SwitchSettingRow(stringResource(R.string.settings_show_sticky_title), null, settings.showStickyThreads, vm::setShowStickyThreads) }
     item("tail") {
         Column(Modifier.fillMaxWidth()) {
-            SwitchSettingRow(stringResource(R.string.settings_tail_title), null, settings.tailEnabled, vm::setTailEnabled)
+            SwitchSettingRow(stringResource(R.string.settings_tail_title), stringResource(R.string.settings_tail_summary), settings.tailEnabled, vm::setTailEnabled)
             HiExpandableSection(settings.tailEnabled) {
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp)) {
-                    ClickableSettingRow(stringResource(R.string.settings_tail_text_title), settings.tailText.ifBlank { null }, onClick = onEditTailText)
-                    ClickableSettingRow(stringResource(R.string.settings_tail_url_title), settings.tailUrl.ifBlank { null }, onClick = onEditTailUrl)
+                    val needsText = settings.tailText.isBlank()
+                    ClickableSettingRow(
+                        stringResource(R.string.settings_tail_text_title),
+                        if (needsText) stringResource(R.string.settings_tail_text_required) else settings.tailText,
+                        summaryMaxLines = if (needsText) Int.MAX_VALUE else 2,
+                        onClick = onEditTailText,
+                    )
+                    ClickableSettingRow(stringResource(R.string.settings_tail_url_title), settings.tailUrl, summaryMaxLines = 2, onClick = onEditTailUrl)
                 }
             }
         }
     }
     item("blacklist") {
-        val modeSummary = stringResource(
-            if (settings.blacklistDisplayMode == BlacklistDisplayMode.HIDE) {
-                R.string.settings_blacklist_mode_hide_summary
-            } else {
-                R.string.settings_blacklist_mode_mark_summary
-            },
-        )
         Column(Modifier.fillMaxWidth()) {
-            ClickableSettingRow(stringResource(R.string.settings_blacklist_title), modeSummary, showChevron = true, onClick = onOpenBlacklist)
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_blacklist_mode_title),
-                listOf(
-                    BlacklistDisplayMode.HIDE to stringResource(R.string.settings_blacklist_mode_hide),
-                    BlacklistDisplayMode.MARK to stringResource(R.string.settings_blacklist_mode_mark),
-                ),
-                settings.blacklistDisplayMode,
-                vm::setBlacklistDisplayMode,
-            )
+            ClickableSettingRow(stringResource(R.string.settings_blacklist_title), null, showChevron = true, onClick = onOpenBlacklist)
+            BlacklistModeSetting(settings.blacklistDisplayMode, vm::setBlacklistDisplayMode)
         }
     }
+}
+
+@Composable
+internal fun BlacklistModeSetting(mode: BlacklistDisplayMode, onSelect: (BlacklistDisplayMode) -> Unit) {
+    SegmentedSettingBlock(
+        stringResource(R.string.settings_blacklist_mode_title),
+        listOf(
+            BlacklistDisplayMode.HIDE to stringResource(R.string.settings_blacklist_mode_hide),
+            BlacklistDisplayMode.MARK to stringResource(R.string.settings_blacklist_mode_mark),
+        ),
+        mode,
+        onSelect,
+        summary = stringResource(
+            when (mode) {
+                BlacklistDisplayMode.HIDE -> R.string.settings_blacklist_mode_hide_summary
+                BlacklistDisplayMode.MARK -> R.string.settings_blacklist_mode_mark_summary
+            },
+        ),
+    )
 }
 
 private fun LazyListScope.notificationItems(
@@ -659,13 +709,13 @@ private fun LazyListScope.notificationItems(
     onToggleNotifications: (Boolean) -> Unit,
     notificationPermissionDenied: Boolean,
     onOpenPermissionSettings: () -> Unit,
-    onOpenSystemNotificationSettings: () -> Boolean,
+    onOpenSystemNotificationSettings: () -> Unit,
     onPickBegin: () -> Unit,
     onPickEnd: () -> Unit,
 ) {
     item("notifications_enabled") {
         Column(Modifier.fillMaxWidth()) {
-            SwitchSettingRow(stringResource(R.string.settings_notifications_title), null, notificationsChecked, onToggleNotifications)
+            SwitchSettingRow(stringResource(R.string.settings_notifications_title), stringResource(R.string.settings_notifications_summary), notificationsChecked, onToggleNotifications)
             HiExpandableSection(notificationPermissionDenied) {
                 NotificationPermissionDeniedBanner(onOpenSettings = onOpenPermissionSettings)
             }
@@ -683,10 +733,16 @@ private fun LazyListScope.notificationItems(
             }
         }
     }
-    item("notification_sound") { ClickableSettingRow(stringResource(R.string.settings_notification_sound_title), stringResource(R.string.settings_notification_sound_summary), showChevron = true) { onOpenSystemNotificationSettings() } }
+    item("notification_sound") { ClickableSettingRow(stringResource(R.string.settings_notification_sound_title), stringResource(R.string.settings_notification_sound_summary), showChevron = true, onClick = onOpenSystemNotificationSettings) }
     item("quiet_hours") {
         Column(Modifier.fillMaxWidth()) {
-            SwitchSettingRow(stringResource(R.string.settings_quiet_hours_title), null, settings.silentModeEnabled, vm::setSilentModeEnabled)
+            val sameTime = settings.silentBeginMinutes == settings.silentEndMinutes
+            SwitchSettingRow(
+                stringResource(R.string.settings_quiet_hours_title),
+                stringResource(if (settings.silentModeEnabled && sameTime) R.string.settings_quiet_hours_inactive else R.string.settings_quiet_hours_summary),
+                settings.silentModeEnabled,
+                vm::setSilentModeEnabled,
+            )
             HiExpandableSection(settings.silentModeEnabled) {
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp)) {
                     ClickableSettingRow(stringResource(R.string.settings_quiet_hours_begin), formatMinutesOfDay(settings.silentBeginMinutes), onClick = onPickBegin)
@@ -740,26 +796,36 @@ private fun LazyListScope.networkAndCacheItems(
         SettingsSectionHeader(stringResource(R.string.settings_section_loading_saver), showTopDivider = false)
     }
     item("post_image_quality") {
-        val effectiveQuality = if (uiState.settings.postImageQuality == PostImageQuality.WIFI_ONLY_HIGH) {
-            PostImageQuality.HIGH_PROGRESSIVE
-        } else {
-            uiState.settings.postImageQuality
-        }
+        val quality = uiState.settings.postImageQuality
+        val summary = stringResource(
+            when (quality) {
+                PostImageQuality.HIGH_PROGRESSIVE -> R.string.settings_post_image_high_summary
+                PostImageQuality.WIFI_ONLY_HIGH -> R.string.settings_post_image_legacy_summary
+                PostImageQuality.THUMB_ONLY -> R.string.settings_post_image_thumb_summary
+                PostImageQuality.CLICK_TO_LOAD -> R.string.settings_post_image_click_summary
+            },
+        )
         SegmentedSettingBlock(
             stringResource(R.string.settings_post_image_quality_title),
-            listOf(
+            listOfNotNull(
                 PostImageQuality.HIGH_PROGRESSIVE to stringResource(R.string.settings_post_image_quality_high),
                 PostImageQuality.THUMB_ONLY to stringResource(R.string.settings_post_image_quality_thumb),
                 PostImageQuality.CLICK_TO_LOAD to stringResource(R.string.settings_post_image_quality_click),
+                // 仅在升级后仍沿用旧策略时显示，避免误选「自动高清」。
+                if (quality == PostImageQuality.WIFI_ONLY_HIGH) {
+                    quality to stringResource(R.string.settings_post_image_quality_legacy)
+                } else null,
             ),
-            effectiveQuality,
+            quality,
             vm::setPostImageQuality,
+            summary = if (quality == PostImageQuality.CLICK_TO_LOAD) summary else stringResource(R.string.settings_data_saver_summary, summary),
         )
     }
     item("thread_prefetch") {
+        val clickToLoad = uiState.settings.postImageQuality == PostImageQuality.CLICK_TO_LOAD
         SwitchSettingRow(
             stringResource(R.string.settings_thread_prefetch_title),
-            stringResource(R.string.settings_thread_prefetch_summary),
+            stringResource(if (clickToLoad) R.string.settings_thread_prefetch_limited else R.string.settings_thread_prefetch_summary),
             uiState.settings.threadPrefetchEnabled,
             vm::setThreadPrefetchEnabled,
         )
@@ -768,14 +834,25 @@ private fun LazyListScope.networkAndCacheItems(
         SettingsSectionHeader(stringResource(R.string.settings_section_connection), showTopDivider = true)
     }
     item("auto_direct_connect") {
-        SwitchSettingRow(
+        SegmentedSettingBlock(
             stringResource(R.string.settings_auto_direct_connect_title),
-            stringResource(R.string.settings_auto_direct_connect_summary),
-            uiState.settings.autoDirectConnectEnabled,
-            vm::setAutoDirectConnectEnabled,
+            listOf(
+                DirectConnectMode.SMART to stringResource(R.string.settings_connection_smart),
+                DirectConnectMode.IPV4_ONLY to stringResource(R.string.settings_connection_ipv4),
+                DirectConnectMode.SYSTEM to stringResource(R.string.settings_connection_system),
+            ),
+            uiState.settings.directConnectMode,
+            vm::setDirectConnectMode,
+            summary = stringResource(
+                when (uiState.settings.directConnectMode) {
+                    DirectConnectMode.SMART -> R.string.settings_connection_smart_summary
+                    DirectConnectMode.IPV4_ONLY -> R.string.settings_connection_ipv4_summary
+                    DirectConnectMode.SYSTEM -> R.string.settings_connection_system_summary
+                },
+            ),
         )
     }
-    item("forum_server") { ClickableSettingRow(stringResource(R.string.settings_forum_server_title), uiState.settings.forumServer, onClick = onEditForumServer) }
+    item("forum_server") { ClickableSettingRow(stringResource(R.string.settings_forum_server_title), uiState.settings.forumServer, summaryMaxLines = 2, onClick = onEditForumServer) }
     item("section_cache_storage") {
         SettingsSectionHeader(stringResource(R.string.settings_section_cache_storage), showTopDivider = true)
     }
@@ -802,6 +879,7 @@ private fun LazyListScope.aboutItems(
     onCheckForUpdates: () -> Unit,
     onOpenReleasePage: () -> Unit,
     onOpenDocument: (AboutAssetDocument) -> Unit,
+    onSupport: () -> Unit,
     onViewLogs: () -> Unit,
     onCopyLogs: () -> Unit,
     onShareLogs: () -> Unit,
@@ -835,12 +913,14 @@ private fun LazyListScope.aboutItems(
     }
     item("release_page") { ClickableSettingRow(stringResource(R.string.settings_about_release_page), null, showChevron = true, onClick = onOpenReleasePage) }
     item("release_notes") { ClickableSettingRow(stringResource(R.string.settings_about_release_notes), null, showChevron = true) { onOpenDocument(AboutAssetDocument.ReleaseNotes) } }
-    item("donors") { ClickableSettingRow(stringResource(R.string.settings_about_donors), null, showChevron = true) { onOpenDocument(AboutAssetDocument.Donors) } }
     item("license") { ClickableSettingRow(stringResource(R.string.settings_about_license), null, showChevron = true) { onOpenDocument(AboutAssetDocument.License) } }
+    item("support") {
+        ClickableSettingRow(stringResource(R.string.settings_support), null, showChevron = true, onClick = onSupport)
+    }
     item("error_logs") {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.settings_error_logs_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(R.string.settings_error_logs_view to onViewLogs, R.string.settings_error_logs_copy to onCopyLogs, R.string.settings_error_logs_share to onShareLogs).forEach { (resId, action) ->
                     val interaction = remember { MutableInteractionSource() }
                     TextButton(action, Modifier.defaultMinSize(64.dp, 48.dp).hiPressScale(interaction), interactionSource = interaction) { Text(stringResource(resId)) }
@@ -851,21 +931,66 @@ private fun LazyListScope.aboutItems(
 }
 
 @Composable
-internal fun <T> SegmentedSettingBlock(
+private fun <T> SegmentedSettingBlock(
     title: String,
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
     hapticOnSelect: Boolean = true,
+    summary: String? = null,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-        HiSegmentedControl(
-            labels = options.map { it.second },
-            selectedIndex = options.indexOfFirst { it.first == selected },
-            hapticOnSelect = hapticOnSelect,
-        ) { onSelect(options[it].first) }
+        HiCappedFontScale {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // 与 HiSegmentedControl 的外边距和标签内边距一致，放不下时改用可换行的单选项。
+                val labelWidth = with(LocalDensity.current) { ((maxWidth - 6.dp) / options.size - 8.dp).toPx() }
+                val measurer = rememberTextMeasurer()
+                val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium)
+                if (options.any { measurer.measure(it.second, style).size.width > labelWidth }) {
+                    val haptics = rememberHiHaptics()
+                    Column(Modifier.selectableGroup()) {
+                        options.forEach { (value, label) ->
+                            SettingChoiceRow(label, value == selected) {
+                                if (hapticOnSelect && value != selected) haptics.tap()
+                                onSelect(value)
+                            }
+                        }
+                    }
+                } else {
+                    HiSegmentedControl(
+                        labels = options.map { it.second },
+                        selectedIndex = options.indexOfFirst { it.first == selected },
+                        hapticOnSelect = hapticOnSelect,
+                    ) { onSelect(options[it].first) }
+                }
+            }
+        }
+        if (summary != null) SettingSummary(summary)
     }
+}
+
+@Composable
+private fun SettingChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, role = Role.RadioButton, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RadioButton(selected, onClick = null)
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun SettingSummary(text: String, maxLines: Int = Int.MAX_VALUE) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -980,10 +1105,10 @@ private fun AppIconSelectorBlock() {
                         role = Role.RadioButton
                     },
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val previewBitmap = remember(context, icon.previewRes) {
                             runCatching {
@@ -992,36 +1117,28 @@ private fun AppIconSelectorBlock() {
                                     ?.asImageBitmap()
                             }.getOrNull()
                         }
-                        if (previewBitmap != null) {
-                            androidx.compose.foundation.Image(
-                                bitmap = previewBitmap,
-                                contentDescription = null,
-                                modifier = Modifier.size(40.dp).clip(HiShapeTokens.Small),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(HiShapeTokens.Small)
-                                    .background(cs.primaryContainer),
-                            )
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            val preview = Modifier.size(40.dp).clip(HiShapeTokens.Small)
+                            if (previewBitmap != null) {
+                                Image(bitmap = previewBitmap, contentDescription = null, modifier = preview)
+                            } else {
+                                Box(preview.background(cs.primaryContainer))
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = cs.primary,
+                                    modifier = Modifier.align(Alignment.TopEnd).size(18.dp),
+                                )
+                            }
                         }
                         Text(
                             text = stringResource(icon.labelRes),
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (isSelected) cs.primary else cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
                         )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
                     }
                 }
             }
@@ -1044,12 +1161,13 @@ private fun AppIconSelectorBlock() {
                 TextButton(
                     onClick = {
                         pendingIcon = null
-                        if (AppIconManager.applyIcon(context, target)) {
+                        val message = if (AppIconManager.applyIcon(context, target)) {
                             activeIcon = target
-                            scope.launch {
-                                snackbar.show(String.format(switchedFmt, label), PaneSnackbarTarget.ContentArea)
-                            }
+                            String.format(switchedFmt, label)
+                        } else {
+                            context.getString(R.string.settings_app_icon_switch_failed)
                         }
+                        scope.launch { snackbar.show(message, PaneSnackbarTarget.ContentArea) }
                     },
                     modifier = Modifier.defaultMinSize(48.dp, 48.dp),
                 ) {
@@ -1074,7 +1192,7 @@ private fun SettingsSectionHeader(title: String, showTopDivider: Boolean) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
-            color = cs.primary,
+            color = TextColorContrastAdjuster.adjustForBackground(cs.primary, cs.surface),
             modifier = Modifier
                 .padding(start = 16.dp, end = 16.dp, top = if (showTopDivider) 8.dp else 4.dp, bottom = 4.dp)
                 .semantics { heading() },
@@ -1135,6 +1253,7 @@ private fun SwitchSettingRow(title: String, summary: String?, checked: Boolean, 
 private fun ClickableSettingRow(
     title: String,
     summary: String?,
+    summaryMaxLines: Int = Int.MAX_VALUE,
     showChevron: Boolean = false,
     enabled: Boolean = true,
     role: Role? = null,
@@ -1158,7 +1277,7 @@ private fun ClickableSettingRow(
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-            if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!summary.isNullOrBlank()) SettingSummary(summary, summaryMaxLines)
         }
         when {
             trailing != null -> trailing()
@@ -1218,8 +1337,8 @@ private fun ForumRow(forum: ForumMetadata, modifier: Modifier = Modifier, action
             if (forum.icon != null) Icon(forum.icon, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
             else Text(forum.badgeMonogram, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
         }
-        Text(forum.fullName, style = MaterialTheme.typography.bodyLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        actions()
+        Text(forum.fullName, style = MaterialTheme.typography.bodyLarge, color = cs.onSurface, modifier = Modifier.weight(1f))
+        Row(content = actions)
     }
 }
 
@@ -1230,15 +1349,23 @@ private fun SettingsActiveDialogHost(dialog: SettingsDialogKind?, uiState: Setti
     when (dialog) {
         SettingsDialogKind.TailText -> TextInputDialog(stringResource(R.string.settings_tail_text_title), uiState.settings.tailText, { null }, onDismiss) { vm.setTailText(it); onDismiss() }
         SettingsDialogKind.TailUrl -> TextInputDialog(stringResource(R.string.settings_tail_url_title), uiState.settings.tailUrl, { if (SettingsUrlValidator.validateTailUrl(it) == null) urlErr else null }, onDismiss) { if (vm.setTailUrl(it)) onDismiss() }
-        SettingsDialogKind.ForumServer -> TextInputDialog(stringResource(R.string.settings_forum_server_title), uiState.settings.forumServer, { if (SettingsUrlValidator.validateForumServer(it) == null) urlErr else null }, onDismiss) { if (vm.setForumServer(it)) onDismiss() }
+        SettingsDialogKind.ForumServer -> TextInputDialog(
+            stringResource(R.string.settings_forum_server_title),
+            uiState.settings.forumServer,
+            { if (SettingsUrlValidator.validateForumServer(it) == null) urlErr else null },
+            onDismiss,
+            hint = stringResource(R.string.settings_forum_server_hint),
+        ) { if (vm.setForumServer(it)) onDismiss() }
         SettingsDialogKind.CacheLimit -> AlertDialog(
             onDismissRequest = onDismiss, shape = HiShapeTokens.Large,
             title = { Text(stringResource(R.string.settings_image_cache_limit_title)) },
             text = {
-                Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()) {
+                    SettingSummary(stringResource(R.string.settings_image_cache_limit_summary))
                     IMAGE_CACHE_LIMIT_OPTIONS_MB.forEach { mb ->
-                        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).clickable(role = Role.RadioButton) { vm.setImageCacheLimitMb(mb); onDismiss() }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            RadioButton(mb == uiState.settings.imageCacheLimitMb, onClick = null); Text(formatCacheLimitMb(mb), style = MaterialTheme.typography.bodyLarge)
+                        SettingChoiceRow(formatCacheLimitMb(mb), mb == uiState.settings.imageCacheLimitMb) {
+                            vm.setImageCacheLimitMb(mb)
+                            onDismiss()
                         }
                     }
                 }
@@ -1259,6 +1386,7 @@ private fun SettingsActiveDialogHost(dialog: SettingsDialogKind?, uiState: Setti
                 confirmButton = { TextButton({ val m = state.hour * 60 + state.minute; if (isBegin) vm.setSilentBeginMinutes(m) else vm.setSilentEndMinutes(m); onDismiss() }, Modifier.defaultMinSize(48.dp, 48.dp)) { Text(stringResource(R.string.settings_action_confirm)) } },
             )
         }
+        SettingsDialogKind.Support -> SupportDialog(onDismiss)
         SettingsDialogKind.ErrorLogs -> AlertDialog(
             onDismissRequest = onDismiss, shape = HiShapeTokens.Large,
             title = { Text(stringResource(R.string.settings_error_logs_title)) },
@@ -1279,7 +1407,14 @@ private fun SettingsActiveDialogHost(dialog: SettingsDialogKind?, uiState: Setti
 }
 
 @Composable
-private fun TextInputDialog(title: String, initialValue: String, validator: (String) -> String?, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+private fun TextInputDialog(
+    title: String,
+    initialValue: String,
+    validator: (String) -> String?,
+    onDismiss: () -> Unit,
+    hint: String? = null,
+    onConfirm: (String) -> Unit,
+) {
     var text by rememberSaveable(title, initialValue) { mutableStateOf(initialValue) }
     var err by rememberSaveable(title) { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -1289,10 +1424,13 @@ private fun TextInputDialog(title: String, initialValue: String, validator: (Str
         modifier = Modifier.padding(horizontal = 24.dp).widthIn(min = 280.dp, max = 480.dp),
         title = { Text(title) },
         text = {
-            HiFilledTextField(
-                value = text, onValueChange = { text = it; err = null }, singleLine = true, inModal = true, errorText = err,
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
-            )
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HiFilledTextField(
+                    value = text, onValueChange = { text = it; err = null }, singleLine = true, inModal = true, errorText = err,
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = title },
+                )
+                if (hint != null) SettingSummary(hint)
+            }
         },
         dismissButton = { TextButton(onDismiss, Modifier.defaultMinSize(48.dp, 48.dp)) { Text(stringResource(R.string.settings_action_cancel)) } },
         confirmButton = { TextButton({ val e = validator(text); if (e != null) err = e else onConfirm(text) }, Modifier.defaultMinSize(48.dp, 48.dp)) { Text(stringResource(R.string.settings_action_confirm)) } },

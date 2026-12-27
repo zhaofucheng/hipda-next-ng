@@ -1,5 +1,6 @@
 package net.jejer.hipda.data.network.cookie
 
+import java.util.Locale
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 
@@ -12,6 +13,9 @@ import okhttp3.HttpUrl
  * `cdb_auth`) rely on them to remain signed in, matching legacy client behavior.
  */
 interface SiteCookieStore {
+
+    /** Warm encrypted state before the first synchronous OkHttp callback. */
+    suspend fun prewarm() {}
 
     /** Returns non-expired cookies matching [url] via [Cookie.matches], longer paths first. */
     fun loadForRequest(url: HttpUrl): List<Cookie>
@@ -30,4 +34,17 @@ interface SiteCookieStore {
 
     /** Returns a point-in-time list of all non-expired cookies for debugging and tests. */
     fun snapshot(): List<Cookie>
+}
+
+internal fun Cookie.matchesHost(canonicalHost: String): Boolean {
+    val cookieDomain = domain.lowercase(Locale.ROOT)
+    if (cookieDomain == canonicalHost) return true
+    if (hostOnly) return false
+    return canonicalHost.endsWith(".$cookieDomain") && !isIpAddress(canonicalHost)
+}
+
+internal fun isIpAddress(host: String): Boolean {
+    if (host.contains(':')) return true
+    val lastLabel = host.substringAfterLast('.')
+    return lastLabel.isNotEmpty() && lastLabel.all(Char::isDigit)
 }

@@ -207,8 +207,8 @@ class SearchHistoryStoreTest {
         storeFile.parentFile?.mkdirs()
         storeFile.writeBytes(byteArrayOf(0x00, 0xFF.toByte(), 0x13, 0x37, 0x7F, 0xAA.toByte()))
 
-        // Directly call SearchAndFavoriteModule.provideSearchHistoryDataStore(context)
-        val productionDataStore = SearchAndFavoriteModule.provideSearchHistoryDataStore(context)
+        // Directly call SearchAndFavoriteModule.provideSearchHistoryDataStore(context, scope)
+        val productionDataStore = SearchAndFavoriteModule.provideSearchHistoryDataStore(context, scope)
         // Reading raw DataStore directly verifies ReplaceFileCorruptionHandler is wired in production module
         assertEquals(emptyPreferences(), productionDataStore.data.first())
 

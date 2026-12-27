@@ -16,8 +16,6 @@ import java.io.File
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import net.jejer.hipda.data.settings.DataStoreSettingsRepository
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
@@ -41,13 +39,14 @@ object SettingsModule {
     @SettingsDataStore
     fun provideSettingsDataStore(
         @ApplicationContext context: Context,
+        @ApplicationScope scope: CoroutineScope,
     ): DataStore<Preferences> {
         StartupSettingsSnapshotStore.forContext(context)
         return PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler(
                 produceNewData = { emptyPreferences() },
             ),
-            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+            scope = scope,
             produceFile = { settingsDataStoreFile(context) },
         )
     }
@@ -56,13 +55,14 @@ object SettingsModule {
     @Singleton
     fun provideSettingsRepository(
         @SettingsDataStore dataStore: DataStore<Preferences>,
+        @ApplicationScope scope: CoroutineScope,
     ): SettingsRepository {
         val delegate = DataStoreSettingsRepository(dataStore)
         val snapshotStore = StartupSettingsSnapshotStore.peekActiveOrNull() ?: return delegate
         return WarmSettingsRepository(
             delegate = delegate,
             snapshotStore = snapshotStore,
-            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+            scope = scope,
         )
     }
 }

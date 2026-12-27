@@ -1,5 +1,6 @@
 package net.jejer.hipda.parser.sanitize
 
+import net.jejer.hipda.parser.common.firstMatch
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.ATTACHMENT_AID_URL_REGEX
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.AVATAR_PATH_REGEX
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.BLACKLIST_LINKS
@@ -49,7 +50,6 @@ import net.jejer.hipda.parser.sanitize.SanitizeSelectors.USERNAME_QUERY_PARAM_RE
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.buildStandaloneUidRegex
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.collectTextNodes
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.decodeAttachmentAid
-import net.jejer.hipda.parser.sanitize.SanitizeSelectors.firstMatch
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.forEachNode
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.isAllZeroMask
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors.isReplaceableUid

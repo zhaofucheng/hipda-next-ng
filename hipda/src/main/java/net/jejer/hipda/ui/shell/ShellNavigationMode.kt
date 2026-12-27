@@ -98,9 +98,6 @@ data class ShellPaneLayout(
     val isThreePane: Boolean
         get() = layoutMode.isThreePane
 
-    val isTwoPane: Boolean
-        get() = layoutMode == ShellPaneLayoutMode.HingeTwoPane
-
     val hasDetailPane: Boolean
         get() = rightPaneWidthDp > 0
 

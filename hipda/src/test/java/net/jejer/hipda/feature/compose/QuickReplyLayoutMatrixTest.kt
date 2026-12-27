@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,7 +27,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import net.jejer.hipda.data.local.DraftEntity
 import net.jejer.hipda.data.local.DraftKey
-import net.jejer.hipda.data.post.PostSubmitResult
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.ui.designsystem.HiColorPresets
@@ -76,7 +74,7 @@ class QuickReplyLayoutMatrixTest(
             emptyMap()
         }
         val postRepo = FakePostRepository(initialDrafts = initialDrafts).apply {
-            submitHandler = { PostSubmitResult.NetworkError("timeout") }
+            failSave = true
         }
         val authRepo = FakeQuickReplyAuthRepository()
         val qrVm = QuickReplyViewModel(postRepo, authRepo, clockMs = { 10_000L })
@@ -260,8 +258,8 @@ class QuickReplyLayoutMatrixTest(
 
             // 5. 有错误时必须内联展示或优雅走 DetailPane Snackbar
             if (hasInlineError) {
-                val inlineErrorNodes = composeRule.onAllNodesWithText("发送失败").fetchSemanticsNodes()
-                val snackbarShown = snackbars.events.any { it.message == "发送失败" && it.target == PaneSnackbarTarget.DetailPane }
+                val inlineErrorNodes = composeRule.onAllNodesWithText("无法保存草稿，请检查可用空间").fetchSemanticsNodes()
+                val snackbarShown = snackbars.events.any { it.message == "无法保存草稿，请检查可用空间" && it.target == PaneSnackbarTarget.DetailPane }
                 if (inlineErrorNodes.isEmpty() && !snackbarShown) {
                     failures += "$cellTag: inlineError neither shown inline nor delivered via DetailPane Snackbar"
                 }

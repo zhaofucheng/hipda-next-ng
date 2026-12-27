@@ -122,7 +122,7 @@ import org.robolectric.shadows.ShadowNetworkInfo
  * 2. B1 双反例自证：同一套逐帧校验器对 `LaunchedEffect` 滞后回滚反例与 `onGloballyPositioned` 内改调
  *    `requestScrollToItem` 反例均在合入首帧必定 FAIL，正式 `ThreadDetailPane` 必定 PASS；
  * 3. 向下距尾 5 楼自动预取、重复滚动单飞防重入、楼层去重、头尾各自失败原地 `HiListFooter(Failed)` 整行点击重试、
- *    末页展示 `没有更多了`；
+ *    末页展示 `已到末页 · 点击检查新回复`；
  * 4. 底部翻页栏页码随连续加载后的当前可见楼层所在页实时同步；
  * 5. 切换 `只看楼主`、跨页跳转与 S1 同一 VM/LazyListState 切换新 `tid` 复位至顶部。
  */
@@ -608,15 +608,18 @@ class ContinuousPagingAnchorTest {
         // 挂起第 2 页响应，滚至距页尾 5 楼内触发自动预取，并反复滚动验证单飞防重入
         val page2Gate = CompletableDeferred<Unit>()
         repo.gateForPage[2] = page2Gate
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 9, scrollOffset = 0) }
-        composeRule.waitForIdle()
+        for (index in 3..19) {
+            composeRule.runOnIdle { listState.requestScrollToItem(index) }
+            composeRule.waitForIdle()
+            if (repo.requestedPages.size > 1) break
+        }
         assertEquals("进入距页尾 5 楼内应自动发起第 2 页请求", listOf(1, 2), repo.requestedPages.toList())
+        assertTrue(20 - listState.layoutInfo.visibleItemsInfo.last().index in 1..5)
+        assertFalse(vm.uiState.value.isAppending)
+        assertEquals(1, vm.uiState.value.lastLoadedPage)
+        composeRule.runOnIdle { listState.requestScrollToItem(index = 20) }
+        composeRule.waitForIdle()
         assertTrue(vm.uiState.value.isAppending)
-
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 10, scrollOffset = 20) }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 12, scrollOffset = 0) }
-        composeRule.waitForIdle()
         scrollContainer().performTouchInput { swipeUp() }
         composeRule.waitForIdle()
         assertEquals("第 2 页在途期间重复滚动不得重复发包", listOf(1, 2), repo.requestedPages.toList())
@@ -629,8 +632,8 @@ class ContinuousPagingAnchorTest {
         assertEquals(40, vm.uiState.value.floors.size)
         assertEquals(40, vm.uiState.value.floors.map { it.postId }.distinct().size)
 
-        // 继续滚至第 2 页尾 5 楼内自动预取第 3 页（末页），滚到底部展示“没有更多了”
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 31, scrollOffset = 0) }
+        // 继续滚至第 2 页尾 5 楼内自动预取第 3 页（末页），滚到底部展示“已到末页 · 点击检查新回复”
+        composeRule.runOnIdle { listState.requestScrollToItem(index = 40) }
         composeRule.waitForIdle()
         assertEquals(listOf(1, 2, 3), repo.requestedPages.toList())
         assertEquals(3, vm.uiState.value.lastLoadedPage)
@@ -638,12 +641,44 @@ class ContinuousPagingAnchorTest {
 
         composeRule.runOnIdle { listState.requestScrollToItem(index = 60, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("没有更多了").assertIsDisplayed()
+        composeRule.onNodeWithText("已到末页 · 点击检查新回复").assertIsDisplayed()
 
         // 到达末页后继续向下滑不得产生多余请求
         scrollContainer().performTouchInput { swipeUp() }
         composeRule.waitForIdle()
         assertEquals(listOf(1, 2, 3), repo.requestedPages.toList())
+    }
+
+    @Test
+    fun manualFooter_onlyChecksOnClick_disablesDuringRequestAndPreservesViewport() {
+        val repo = PagingFakeThreadDetailRepository(totalPages = 1)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        lateinit var listState: LazyListState
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                listState = rememberLazyListState()
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "5010"), chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = listState, viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { listState.requestScrollToItem(listState.layoutInfo.totalItemsCount - 1) }
+        composeRule.waitForIdle()
+        val anchor = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        assertEquals(listOf(1), repo.requestedPages.toList())
+        val gate = CompletableDeferred<Unit>()
+        repo.gateForPage[1] = gate
+        repo.extraTail = vm.uiState.value.floors.last().floor.copy(postId = "5010_new", floor = 21)
+        composeRule.onNodeWithText("已到末页 · 点击检查新回复").assertIsEnabled().performClick()
+        composeRule.onNodeWithText("正在检查新回复…").assertIsNotEnabled()
+        assertEquals(anchor, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(21, vm.uiState.value.floors.size)
+        assertEquals(anchor, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+        assertEquals(listOf(1, 1), repo.requestedPages.toList())
     }
 
     @Test
@@ -671,8 +706,8 @@ class ContinuousPagingAnchorTest {
         composeRule.waitForIdle()
         repo.failPagesOnce += setOf(1, 3)
 
-        // 1. 向下加载第 3 页失败：保留已载第 2 页楼层，尾部渲染整行可点的“加载失败，点击重试”
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 14, scrollOffset = 0) }
+        // 1. 前台触底加载第 3 页失败，保留已载第 2 页楼层并展示重试入口。
+        composeRule.runOnIdle { listState.requestScrollToItem(index = 19) }
         composeRule.waitForIdle()
         assertEquals("尾部失败不影响已载楼层", 20, vm.uiState.value.floors.size)
         assertNotNull(vm.uiState.value.appendError)
@@ -693,7 +728,7 @@ class ContinuousPagingAnchorTest {
         assertEquals(40, vm.uiState.value.floors.size)
         composeRule.runOnIdle { listState.requestScrollToItem(index = 40, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("没有更多了").assertIsDisplayed()
+        composeRule.onNodeWithText("已到末页 · 点击检查新回复").assertIsDisplayed()
 
         // 2. 向上滚回第 2 页顶部加载第 1 页失败：保留已载第 2-3 页楼层，头部渲染整行可点的“加载失败，点击重试”
         composeRule.runOnIdle { listState.requestScrollToItem(index = 0, scrollOffset = 0) }
@@ -732,24 +767,26 @@ class ContinuousPagingAnchorTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("顶楼").assertIsNotEnabled()
         composeRule.onNodeWithText("最新回复").assertIsEnabled()
         composeRule.onNodeWithContentDescription("关闭").performClick()
         composeRule.waitForIdle()
 
-        // 向下滚动预取第 2 页：首可见楼层仍在第 1 页（11 楼，含顶部标题项 index=11）时，底部楼层入口同步显示 11 楼且仍在第 1 页
+        // 向下滚动到第 11 楼，预取不能改变当前可见页。
         composeRule.runOnIdle { listState.requestScrollToItem(index = 11, scrollOffset = 0) }
         composeRule.waitForIdle()
-        assertEquals(2, vm.uiState.value.lastLoadedPage)
         assertEquals(1, vm.uiState.value.page)
-        composeRule.onNodeWithContentDescription("第 11 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
+        composeRule.runOnIdle { listState.requestScrollToItem(index = 20) }
+        composeRule.waitForIdle()
+        assertEquals(2, vm.uiState.value.lastLoadedPage)
 
-        // 继续滚入第 2 页楼层（index=23 为第 2 页第 3 楼即 23 楼）：楼层入口切换为 23 楼且“顶楼”“最新回复”均可用
+        // 继续滚入第 2 页楼层（index=23 为第 2 页第 3 楼即 23 楼）：页码切换为第 2 页且“顶楼”“最新回复”均可用
         composeRule.runOnIdle { listState.requestScrollToItem(index = 23, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 23 楼，点按展开楼层跳转").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(2, vm.uiState.value.page)
         composeRule.onNodeWithText("顶楼").assertIsEnabled()
@@ -757,46 +794,41 @@ class ContinuousPagingAnchorTest {
         composeRule.onNodeWithContentDescription("关闭").performClick()
         composeRule.waitForIdle()
 
-        // 滚至第 2 页末尾预取第 3 页并滚入第 3 页末尾：楼层入口同步更新且触底后“最新回复”禁用
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 32, scrollOffset = 0) }
+        // 滚至第 2 页末尾预取第 3 页并滚入第 3 页末尾：页码同步更新且触底后“最新回复”禁用
+        composeRule.runOnIdle { listState.requestScrollToItem(index = 40) }
         composeRule.waitForIdle()
         composeRule.runOnIdle { listState.requestScrollToItem(index = 43, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 43 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
         assertEquals(3, vm.uiState.value.page)
         composeRule.runOnIdle { listState.requestScrollToItem(index = listState.layoutInfo.totalItemsCount - 1, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNode(
-            SemanticsMatcher("floorJumpTrigger") { node ->
-                node.config.contains(SemanticsProperties.ContentDescription) &&
-                    node.config[SemanticsProperties.ContentDescription].any { it.contains("点按展开楼层跳转") }
-            },
-        ).performClick()
+        composeRule.onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("顶楼").assertIsEnabled()
         composeRule.onNodeWithText("最新回复").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("关闭").performClick()
         composeRule.waitForIdle()
 
-        // 向上滚回第 1 页楼层（2 楼，含标题项 index=2）：楼层入口切回 2 楼且 page 切回第 1 页
+        // 向上滚回第 1 页楼层（2 楼，含标题项 index=2）：页码和状态均切回第 1 页
         composeRule.runOnIdle { listState.requestScrollToItem(index = 2, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 2 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
         assertEquals(1, vm.uiState.value.page)
 
-        // 从第 2 页向上预取第 1 页后：停留在第 2 页楼层（21 楼）时楼层入口仍显示 21 楼，滚入第 1 页（3 楼，含标题项 index=3）后切为 3 楼
+        // 从第 2 页向上预取第 1 页后：停留在第 2 页楼层（21 楼）时仍显示第 2 页，滚入第 1 页（3 楼，含标题项 index=3）后切为第 1 页
         composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 21 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed()
         composeRule.runOnIdle { vm.loadPreviousPage() }
         composeRule.waitForIdle()
         assertEquals(1, vm.uiState.value.firstLoadedPage)
         assertEquals(2, vm.uiState.value.page)
-        composeRule.onNodeWithContentDescription("第 21 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed()
 
         composeRule.runOnIdle { listState.requestScrollToItem(index = 3, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 3 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
         assertEquals(1, vm.uiState.value.page)
     }
 
@@ -882,9 +914,10 @@ class ContinuousPagingAnchorTest {
         // 挂起第 2 页自动预取，在途期间直接跨页跳至第 4 页，随后放行旧第 2 页不得污染第 4 页区间
         val stalePage2Gate = CompletableDeferred<Unit>()
         repo.gateForPage[2] = stalePage2Gate
-        composeRule.runOnIdle { listState.requestScrollToItem(index = 10, scrollOffset = 0) }
+        composeRule.runOnIdle { vm.prefetchNextPage() }
         composeRule.waitForIdle()
-        assertTrue(vm.uiState.value.isAppending)
+        assertEquals(listOf(1, 2), repo.requestedPages.toList())
+        assertFalse(vm.uiState.value.isAppending)
 
         composeRule.runOnIdle { vm.loadPage(4) }
         composeRule.waitForIdle()
@@ -1043,7 +1076,7 @@ class ContinuousPagingAnchorTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.runOnIdle { vm.nextPage() }
+        composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
 
         repo.firstPageGateArmed = true
@@ -1161,9 +1194,11 @@ class ContinuousPagingAnchorTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.runOnIdle { vm.nextPage() }
+        composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 16 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed()
+
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:p201" })
 
         // 滚过 p201 顶部 4:3 图片，使图片底缘越过视口顶边且 p201 尾段与 p202 可见
         val scrollPx = (410f * density).toInt()
@@ -1506,6 +1541,7 @@ class ContinuousPagingAnchorTest {
         val requestedPages = CopyOnWriteArrayList<Int>()
         val gateForPage = mutableMapOf<Int, CompletableDeferred<Unit>>()
         val failPagesOnce = mutableSetOf<Int>()
+        var extraTail: PostFloor? = null
 
         override suspend fun loadPage(
             tid: String,
@@ -1577,7 +1613,7 @@ class ContinuousPagingAnchorTest {
                     title = "连续加载主题 $tid",
                     page = page,
                     lastPage = if (filter is ThreadDetailFilter.All) totalPages else 1,
-                    floors = filtered,
+                    floors = filtered + listOfNotNull(extraTail),
                     postsPerPageEstimate = 20,
                     meta = emptyMeta(),
                     hasPostList = true,

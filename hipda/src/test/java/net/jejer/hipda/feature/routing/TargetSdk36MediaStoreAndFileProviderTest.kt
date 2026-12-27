@@ -35,22 +35,15 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
-import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.app.NextAppRoot
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
@@ -493,6 +486,21 @@ class TargetSdk36MediaStoreAndFileProviderTest {
         FileOutputStream(target).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bmp.recycle()
         return target
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun supportCodeIsSavedUnchangedWithoutStoragePermission() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).denyPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        val provider = RecordingMediaStoreProvider(File(tempDir, "support").apply { mkdirs() }).apply {
+            attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
+        }
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
+        val expected = app.resources.openRawResource(net.jejer.hipda.R.drawable.wechat_support).use { it.readBytes() }
+        assertTrue(runBlocking { net.jejer.hipda.feature.settings.saveSupportCode(app) })
+        assertEquals(1, provider.updates.size)
+        assertArrayEquals(expected, provider.backingFileFor(provider.updates.single().first).readBytes())
     }
 
     private class RecordingMediaStoreProvider(private val backingDir: File) : ContentProvider() {

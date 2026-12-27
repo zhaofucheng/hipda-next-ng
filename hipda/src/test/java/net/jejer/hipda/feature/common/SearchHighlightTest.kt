@@ -43,6 +43,16 @@ class SearchHighlightTest {
     }
 
     @Test
+    fun applySearchHighlight_rejectsSharedLastCharacterButKeepsAdjacentMatches() {
+        val highlighted = applySearchHighlight(
+            AnnotatedString("abcde"),
+            listOf("abc", "cd", "de", "e"),
+            SpanStyle(fontWeight = FontWeight.Bold),
+        )
+        assertEquals(listOf(0 to 3, 3 to 5), highlighted.spanStyles.map { it.start to it.end })
+    }
+
+    @Test
     fun resolveSearchHighlightStyle_switchesForEInkMode() {
         val cs = lightColorScheme()
         val eInk = resolveSearchHighlightStyle(cs, eInkMode = true)

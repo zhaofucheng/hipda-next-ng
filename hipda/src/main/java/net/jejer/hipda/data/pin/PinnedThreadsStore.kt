@@ -3,6 +3,8 @@ package net.jejer.hipda.data.pin
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,25 +43,19 @@ object PinnedThreadsStore {
     private val _entries = MutableStateFlow<List<PinnedThreadEntry>>(emptyList())
     val entries: StateFlow<List<PinnedThreadEntry>> = _entries.asStateFlow()
 
-    /** 仅确保持久化存储已就绪，不覆盖当前已绑定的账号键（供详情页等非权威账号源安全调用）。 */
-    fun ensureStorageInitialized(context: Context) {
-        synchronized(lock) {
-            if (prefs == null) {
-                prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                _entries.value = loadLocked(activeAccountKey)
-            }
+    // Only the app host selects an account. Empty lists are valid loaded data.
+    suspend fun ensureInitialized(context: Context, uid: String? = null) {
+        val target = normalizeAccountKey(uid)
+        if (prefs != null && activeAccountKey == target) return
+        val (storage, loaded) = withContext(Dispatchers.IO) {
+            val storage = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            storage to load(storage, target)
         }
-    }
-
-    fun ensureInitialized(context: Context, uid: String? = null) {
         synchronized(lock) {
-            if (prefs == null) {
-                prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            }
-            val targetKey = normalizeAccountKey(uid)
-            if (targetKey != activeAccountKey || _entries.value.isEmpty()) {
-                activeAccountKey = targetKey
-                _entries.value = loadLocked(targetKey)
+            if (prefs == null || activeAccountKey != target) {
+                prefs = storage
+                activeAccountKey = target
+                _entries.value = loaded
             }
         }
     }
@@ -119,8 +115,8 @@ object PinnedThreadsStore {
     private fun normalizeAccountKey(uid: String?): String =
         uid?.trim()?.takeIf { it.isNotEmpty() } ?: GUEST_ACCOUNT_KEY
 
-    private fun loadLocked(accountKey: String): List<PinnedThreadEntry> {
-        val raw = prefs?.getString("$KEY_PREFIX$accountKey", null)?.takeIf { it.isNotBlank() } ?: return emptyList()
+    private fun load(storage: SharedPreferences, accountKey: String): List<PinnedThreadEntry> {
+        val raw = storage.getString("$KEY_PREFIX$accountKey", null)?.takeIf { it.isNotBlank() } ?: return emptyList()
         return runCatching { json.decodeFromString<List<PinnedThreadEntry>>(raw) }
             .getOrDefault(emptyList())
             .distinctBy { it.tid }

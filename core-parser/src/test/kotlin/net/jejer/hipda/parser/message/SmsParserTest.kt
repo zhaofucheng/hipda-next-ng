@@ -22,6 +22,7 @@ class SmsParserTest {
         assertEquals("10000", page.meta.session.uid)
         assertEquals("HiUser", page.meta.session.username)
         assertEquals(50, page.items.size)
+        assertEquals(47, page.items.count { it.summary.isBlank() })
 
         val first = page.items[0]
         assertEquals("20000", first.uid)
@@ -87,6 +88,11 @@ class SmsParserTest {
         assertEquals(9, defaultPage.messages.size)
         assertEquals(4, defaultPage.messages.count { it.isMine })
         assertEquals(5, defaultPage.messages.count { !it.isMine })
+        val formatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-M-d H:mm")
+        val times = defaultPage.messages.map { java.time.LocalDateTime.parse(it.time, formatter) }
+        assertEquals(times.sorted(), times)
+        assertEquals("2025-12-28 18:32", defaultPage.messages.last().time)
+        assertFalse(defaultPage.messages.last().isMine)
 
         val selfMsg = defaultPage.messages[0]
         assertEquals("10000", selfMsg.uid)
@@ -136,6 +142,23 @@ class SmsParserTest {
         val empty = SmsParser.parseSmsDetail(Jsoup.parse("<html><body></body></html>"))
         assertFalse(empty.hasContainer)
         assertTrue(empty.messages.isEmpty())
+    }
+
+    @Test
+    fun detailPreview_decodesPlainTextAndTruncatesWithoutSplittingEmoji() {
+        val html = "<b>你好</b><br> <a href='https://example.invalid'>链接</a>&amp;#128512;<script>hidden</script>"
+        assertEquals("你好 链接😀", SmsParser.detailPreview(html))
+        assertEquals("", SmsParser.detailPreview("<br><img src='unused'>&nbsp;"))
+        assertEquals("<文本> 你好", SmsParser.plainPreview("  <文本>\n  你好  "))
+        val prefix = "好".repeat(79) + "😀"
+        assertEquals(prefix, SmsParser.detailPreview("${prefix}后文"))
+    }
+
+    @Test
+    fun parseSmsList_alternateSkinNewIconStillProtectsUnreadConversation() {
+        val html = """<ul class="pm_list"><li><p class="cite"><cite><a href="space.php?uid=2">Peer</a></cite>
+            <img src="images/custom/NOTICE_NEWPM.GIF?v=1"></p><div class="summary"></div></li></ul>"""
+        assertTrue(SmsParser.parseSmsList(html).items.single().isNew)
     }
 
     @Test

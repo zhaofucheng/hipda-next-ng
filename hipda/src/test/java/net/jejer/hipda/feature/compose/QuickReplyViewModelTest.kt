@@ -14,17 +14,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -48,17 +45,12 @@ import net.jejer.hipda.data.post.DefaultPostRepository
 import net.jejer.hipda.data.post.PostSubmitRequest
 import net.jejer.hipda.data.post.PostSubmitResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.common.UiErrorAction
 import okhttp3.OkHttp
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -70,7 +62,7 @@ import java.nio.charset.Charset
 
 /**
  * E5 ViewModel 核心行为、草稿自动保存/恢复、必修 `R-D6 S2`（清空旧草稿显式删除）、30 秒冷却、
- * 提交失败留原地保输入、交接契约与真实 `DefaultPostRepository` + `MockWebServer` 闭环单测。
+ * 发送前落盘和失败保留草稿、交接契约与真实 `DefaultPostRepository` + `MockWebServer` 闭环单测。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -280,7 +272,7 @@ class QuickReplyViewModelTest {
     }
 
     @Test
-    fun draftAutoSave_blankNoOp_nonEmptySavesAndDiscardDeletes_sameAsLastSubmittedSkips() = runTest(testDispatcher) {
+    fun draftAutoSave_blankNoOp_nonEmptySavesAndDiscardDeletes_sameTextNewSessionSurvives() = runTest(testDispatcher) {
         val draftKey = DraftKey.reply("2605003")
         val repo = FakePostRepository()
         val vm = QuickReplyViewModel(repo, FakeQuickReplyAuthRepository(), clockMs = { 10_000L })
@@ -311,14 +303,15 @@ class QuickReplyViewModelTest {
         advanceUntilIdle()
         assertNull(repo.draftFor(draftKey))
 
-        // 3. 发送成功后再输入完全相同正文退出：不保存不提示
+        // 3. 发送成功后用户重新输入相同正文，仍是新草稿
         events.clear()
         vm.open(QuickReplyTarget(tid = "2605003", fid = 2))
         advanceUntilIdle()
         vm.onTextChanged("刚刚发过的内容")
         vm.submit()
         advanceUntilIdle()
-        assertTrue(events.last() is QuickReplyEvent.Submitted)
+        assertEquals(QuickReplyEvent.Queued, events.last())
+        assertNull(repo.draftFor(draftKey))
 
         events.clear()
         vm.open(QuickReplyTarget(tid = "2605003", fid = 2))
@@ -326,8 +319,8 @@ class QuickReplyViewModelTest {
         vm.onTextChanged("刚刚发过的内容")
         vm.onDismissSession()
         advanceUntilIdle()
-        assertEquals("与上次发出相同内容不得再次保存", 1, repo.saveDraftCalls.size)
-        assertTrue("与上次发出相同内容不得弹保存提示", events.isEmpty())
+        assertEquals("刚刚发过的内容", repo.draftFor(draftKey)?.content)
+        assertEquals(listOf(QuickReplyEvent.DraftSaved(draftKey)), events)
         collectJob.cancel()
     }
 
@@ -366,7 +359,7 @@ class QuickReplyViewModelTest {
     }
 
     @Test
-    fun submitLifecycle_zeroMsSpinner_failurePreservesInput_andHandoffPreservesAllFieldsWithoutDraftToast() = runTest(testDispatcher) {
+    fun submitLifecycle_closesAfterStage_failurePreservesQuote_andHandoffDoesNotDuplicateDraft() = runTest(testDispatcher) {
         val gate = CompletableDeferred<PostSubmitResult>()
         val repo = FakePostRepository().apply {
             submitHandler = { gate.await() }
@@ -384,13 +377,20 @@ class QuickReplyViewModelTest {
         assertTrue("点击发送 0ms 内必须切换为 isSubmitting", vm.uiState.value.isSubmitting)
         assertFalse(vm.uiState.value.canSend)
 
-        // 失败留在面板原地提示原因且保留全部输入
+        runCurrent()
+        assertFalse(vm.uiState.value.isSubmitting)
+        assertEquals(QuickReplyEvent.Queued, events.single())
+        val key = DraftKey.reply("2605005")
+        assertEquals("重要长回复，失败绝不能丢", repo.draftFor(key)?.content)
+        assertEquals("808", repo.draftFor(key)?.quotePid)
         gate.complete(PostSubmitResult.NetworkError("SocketTimeoutException: timeout"))
         advanceUntilIdle()
-        assertFalse(vm.uiState.value.isSubmitting)
-        assertEquals("重要长回复，失败绝不能丢", vm.uiState.value.text)
-        assertEquals(R.string.compose_error_send_failed, vm.uiState.value.inlineError?.uiError?.messageRes)
-        assertEquals(UiErrorAction.Retry, vm.uiState.value.inlineError?.uiError?.action)
+        val attempt = vm.sendQueue.attempts.value.single()
+        assertTrue(attempt.result is PostSubmitResult.NetworkError)
+        assertEquals(repo.draftFor(key), attempt.post.draft)
+        assertEquals("808", (attempt.post.editor as FullEditorRequest.Reply).handoff.quotePid)
+        vm.open(QuickReplyTarget("2605005", 2, QuickReplyMode.QuotePost, "808", "alice", 8))
+        advanceUntilIdle()
 
         // AuthRequired / ChallengeRequired 错误映射校验
         val authErr = QuickReplyViewModel.mapSubmitFailure(PostSubmitResult.AuthRequired(AuthRequiredReason.RELOGIN_FAILED))
@@ -406,12 +406,14 @@ class QuickReplyViewModelTest {
             FullEditorHandoff(
                 tid = "2605005", fid = 2, text = "重要长回复，失败绝不能丢",
                 selectionStart = 2, selectionEnd = 5, quotePid = "808", quoteAuthor = "alice", quoteFloor = 8,
-                openImagePickerImmediately = false,
+                hadPersistedDraft = true, showDraftRestoredBanner = true,
+                openImagePickerImmediately = false, ownerUid = "1001",
             ),
             handoffFull,
         )
         assertTrue("交接完整编辑器不得重复触发保存草稿提示", events.none { it is QuickReplyEvent.DraftSaved })
-        assertTrue("交接完整编辑器不得重复调用 saveDraft", repo.saveDraftCalls.isEmpty())
+        assertEquals("交接完整编辑器不得重复调用 saveDraft", 1, repo.saveDraftCalls.size)
+        repo.deleteDraft(key)
 
         // ReplyPost 交接必须保留 replyPid 与 threadAuthor，且构建 ReplyPost 提交请求（R-E5 S2）
         vm.open(QuickReplyTarget(tid = "2605005", fid = 2, mode = QuickReplyMode.ReplyPost, targetPid = "809", targetAuthor = "bob", targetFloor = 9, threadAuthor = "op_user"))
@@ -421,7 +423,7 @@ class QuickReplyViewModelTest {
             FullEditorHandoff(
                 tid = "2605005", fid = 2, text = "回复该楼",
                 selectionStart = 0, selectionEnd = 4, quotePid = null, quoteAuthor = "bob", quoteFloor = 9,
-                openImagePickerImmediately = true, replyPid = "809", threadAuthor = "op_user",
+                openImagePickerImmediately = true, replyPid = "809", threadAuthor = "op_user", ownerUid = "1001",
             ),
             handoffReplyPost,
         )
@@ -540,19 +542,17 @@ class QuickReplyViewModelTest {
             server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "viewthread.php?tid=2605010&page=1#pid9001").build())
             server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "text/html; charset=gbk").body(Buffer().write(redirectedHtml.toByteArray(gbk))).build())
 
-            val submittedDeferred = CompletableDeferred<QuickReplyEvent.Submitted>()
-            val collectJob = launch {
-                vm.events.filterIsInstance<QuickReplyEvent.Submitted>().first().let(submittedDeferred::complete)
-            }
             vm.onTextChanged("真实 MockWebServer 回复")
             vm.submit()
-            val submitted = withTimeout(5_000L) { submittedDeferred.await() }
-            assertEquals("2605010", submitted.tid)
+            val submitted = withTimeout(5_000L) {
+                vm.sendQueue.attempts.first { it.singleOrNull()?.result != null }.single().result
+            }
+            assertEquals("2605010", (submitted as PostSubmitResult.Success).tid)
+            assertNull(realPostRepo.observeDraft(key).first())
             assertEquals("提交成功后仓库应进入 30 秒冷却", 30, realPostRepo.getRemainingCooldownSeconds())
             assertEquals("提交成功后 UI 应进入 30 秒冷却", 30, vm.uiState.value.cooldownSeconds)
             virtualClockMs.addAndGet(31_000L)
             assertEquals("虚拟时钟推进 31 秒后仓库冷却归零", 0, realPostRepo.getRemainingCooldownSeconds())
-            collectJob.cancel()
         } finally {
             vmStore.clear()
             repoScope.cancel()

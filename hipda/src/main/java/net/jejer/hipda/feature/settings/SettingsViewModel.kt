@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.DarkBackground
+import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.LightBackground
@@ -36,7 +37,7 @@ data class SettingsUiState(
     val isLoadingLogs: Boolean = false,
 )
 
-/** 5 组设置与管理版块 ViewModel：所有更改实时写入 [SettingsRepository]，通知开关联动 [NotificationScheduler]。 */
+/** 设置与版块管理 ViewModel：所有更改实时写入 [SettingsRepository]，通知开关联动 [NotificationScheduler]。 */
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
     private val notificationScheduler: NotificationScheduler,
@@ -54,7 +55,6 @@ class SettingsViewModel(
     }
 
     fun setThemeMode(mode: ThemeMode) = persist { settingsRepository.setThemeMode(mode) }
-    fun setPureBlack(enabled: Boolean) = persist { settingsRepository.setPureBlack(enabled) }
     fun setDarkBackground(background: DarkBackground) = persist { settingsRepository.setDarkBackground(background) }
     fun setLightBackground(background: LightBackground) = persist { settingsRepository.setLightBackground(background) }
     fun setThemeSeed(seed: String) = persist { settingsRepository.setThemeSeed(seed) }
@@ -84,7 +84,7 @@ class SettingsViewModel(
     fun setForumSwitchStyle(style: ForumSwitchStyle) = persist { settingsRepository.setForumSwitchStyle(style) }
     fun setRefreshOnForumSwitch(enabled: Boolean) = persist { settingsRepository.setRefreshOnForumSwitch(enabled) }
     fun setFloatingRefreshEnabled(enabled: Boolean) = persist { settingsRepository.setFloatingRefreshEnabled(enabled) }
-    fun setAutoDirectConnectEnabled(enabled: Boolean) = persist { settingsRepository.setAutoDirectConnectEnabled(enabled) }
+    fun setDirectConnectMode(mode: DirectConnectMode) = persist { settingsRepository.setDirectConnectMode(mode) }
     fun setPostImageQuality(quality: PostImageQuality) = persist { settingsRepository.setPostImageQuality(quality) }
     fun setThreadPrefetchEnabled(enabled: Boolean) = persist { settingsRepository.setThreadPrefetchEnabled(enabled) }
     fun setOpenLinksInApp(enabled: Boolean) = persist { settingsRepository.setOpenLinksInApp(enabled) }

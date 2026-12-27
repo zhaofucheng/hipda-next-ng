@@ -8,12 +8,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthRequiredReason
-import net.jejer.hipda.data.auth.ForumHtmlResponse
 import net.jejer.hipda.data.auth.ForumHttpClient
+import net.jejer.hipda.data.auth.isGuestAuthRequiredMessage
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.toGbkSafe
 import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.parser.search.SearchPage
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.search.SearchParser
 import net.jejer.hipda.parser.simplelist.SimpleListParser
 
@@ -50,7 +50,7 @@ class DefaultSearchRepository @Inject constructor(
         val normalizedSearchId = if (searchId.isNullOrBlank()) {
             null
         } else {
-            validateSearchId(searchId)
+            DiscuzUrlHelper.validateSearchId(searchId)
                 ?: return SearchError.InvalidInput("搜索标识无效")
         }
 
@@ -106,7 +106,7 @@ class DefaultSearchRepository @Inject constructor(
         val normalizedSearchId = if (searchId.isNullOrBlank()) {
             null
         } else {
-            validateSearchId(searchId)
+            DiscuzUrlHelper.validateSearchId(searchId)
                 ?: return SearchError.InvalidInput("搜索标识无效")
         }
 
@@ -141,7 +141,7 @@ class DefaultSearchRepository @Inject constructor(
             return mapSearchIoException(e)
         }
 
-        val parsed = SimpleListParser.parseMyThreads(response.parsedDocumentOrParse())
+        val parsed = response.parseDocument(SimpleListParser::parseMyThreads)
         val siteError = parsed.meta.errorMessage
         if (siteError != null) {
             val trimmedError = siteError.trim()
@@ -181,7 +181,7 @@ class DefaultSearchRepository @Inject constructor(
             return mapSearchIoException(e)
         }
 
-        val parsed = SimpleListParser.parseMyReplies(response.parsedDocumentOrParse())
+        val parsed = response.parseDocument(SimpleListParser::parseMyReplies)
         val siteError = parsed.meta.errorMessage
         if (siteError != null) {
             val trimmedError = siteError.trim()
@@ -241,12 +241,15 @@ class DefaultSearchRepository @Inject constructor(
             return mapSearchIoException(e)
         }
 
-        val avatarBaseUrl = deriveAvatarBaseUrl(forumServer).ifEmpty { null }
-        val parsedPage: SearchPage = SearchParser.parse(
-            doc = response.parsedDocumentOrParse(),
-            fullText = fullText,
-            avatarBaseUrl = avatarBaseUrl,
-        )
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
+        val (parsedPage, siteError) = response.parseDocument { doc, meta ->
+            val result = SearchParser.parse(doc, fullText, avatarBaseUrl, meta)
+            val message = meta.errorMessage ?: if (result.items.isEmpty()) {
+                doc.selectFirst("div.alert_info")?.clone()?.apply { select("script, style, a").remove() }
+                    ?.text()?.trim()?.takeIf { it.isNotEmpty() }
+            } else null
+            result to message
+        }
 
         if (parsedPage.items.isNotEmpty()) {
             return SearchResult.Success(
@@ -256,14 +259,6 @@ class DefaultSearchRepository @Inject constructor(
             )
         }
 
-        val siteError = parsedPage.meta.errorMessage ?: run {
-            val doc = response.parsedDocumentOrParse()
-            doc.selectFirst("div.alert_info")?.let { info ->
-                val cloned = info.clone()
-                cloned.select("script, style, a").remove()
-                cloned.text().trim().takeIf { it.isNotEmpty() }
-            }
-        }
         if (siteError != null) {
             val trimmedError = siteError.trim()
             if (isEmptySearchMessage(trimmedError)) {
@@ -282,7 +277,7 @@ class DefaultSearchRepository @Inject constructor(
             return SearchError.SiteError(trimmedError.ifEmpty { defaultErrorMessage })
         }
 
-        if (!parsedPage.meta.session.isLoggedIn && isLoginRedirectOrFormPage(response)) {
+        if (!parsedPage.meta.session.isLoggedIn && response.isLoginRedirectOrFormPage()) {
             return SearchError.AuthRequired(
                 reason = AuthRequiredReason.NOT_LOGGED_IN,
                 message = "需要登录后查看",
@@ -302,11 +297,8 @@ class DefaultSearchRepository @Inject constructor(
 
     internal companion object {
         private const val NEW_POSTS_PATH = "search.php?srchfrom=86400&searchsubmit=yes"
-        private const val SEARCH_BY_ID_PREFIX = "search.php?searchid="
-        private const val SEARCH_BY_ID_SUFFIX = "&orderby=lastpost&ascdesc=desc&searchsubmit=yes"
         private const val MY_THREADS_PATH_PREFIX = "my.php?item=threads&page="
         private const val MY_REPLIES_PATH_PREFIX = "my.php?item=posts&page="
-        private const val AVATAR_PATH = "uc_server/data/avatar/"
         private const val FORUM_ALL = "all"
 
         private val EMPTY_SEARCH_MARKERS = listOf(
@@ -322,28 +314,13 @@ class DefaultSearchRepository @Inject constructor(
             "没有发过帖",
         )
 
-        private val GUEST_AUTH_REQUIRED_MARKERS = listOf(
-            "登录",
-            "登陆",
-            "无权",
-            "没有权限",
-            "权限",
-            "游客",
-        )
-
-        internal fun validateSearchId(raw: String): String? {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return null
-            val valid = trimmed.all { ch ->
-                ch in '0'..'9' || ch in 'a'..'z' || ch in 'A'..'Z' || ch == '_' || ch == '-'
-            }
-            return if (valid) trimmed else null
-        }
-
         internal fun encodeGbkQueryParam(raw: String): String {
             if (raw.isEmpty()) return ""
             return URLEncoder.encode(toGbkSafe(raw), "GBK")
         }
+
+        private fun searchByIdPath(searchId: String, sortOrder: SearchSortOrder): String =
+            "search.php?searchid=$searchId&orderby=${sortOrder.paramValue}&ascdesc=desc&searchsubmit=yes"
 
         internal fun buildSearchPath(
             query: String,
@@ -356,56 +333,34 @@ class DefaultSearchRepository @Inject constructor(
             timeRange: SearchTimeRange = SearchTimeRange.ALL,
             digestOnly: Boolean = false,
         ): String {
+            // Fulltext search on 4D4Y ignores orderby and srchfilter=digest; send safe defaults.
+            val effectiveOrder = if (fullText) SearchSortOrder.LAST_POST else sortOrder
             val base = if (searchId != null) {
-                "$SEARCH_BY_ID_PREFIX$searchId$SEARCH_BY_ID_SUFFIX"
+                searchByIdPath(searchId, effectiveOrder)
             } else {
                 val srchType = if (fullText) "fulltext" else "title"
                 val encodedQuery = encodeGbkQueryParam(query)
                 val encodedAuthor = encodeGbkQueryParam(author)
                 val fidParam = forumId?.toString() ?: FORUM_ALL
-                // Fulltext search on 4D4Y ignores orderby and srchfilter=digest; send safe defaults.
                 val effectiveFilter = if (!fullText && digestOnly) "digest" else "all"
-                val effectiveOrderBy = if (fullText) SearchSortOrder.LAST_POST.paramValue else sortOrder.paramValue
                 "search.php?srchtype=$srchType&srchtxt=$encodedQuery&searchsubmit=true&st=on" +
                     "&srchuname=$encodedAuthor&srchfilter=$effectiveFilter&srchfrom=${timeRange.seconds}&before=" +
-                    "&orderby=$effectiveOrderBy&ascdesc=desc&srchfid%5B0%5D=$fidParam"
+                    "&orderby=${effectiveOrder.paramValue}&ascdesc=desc&srchfid%5B0%5D=$fidParam"
             }
             return if (page > 1) "$base&page=$page" else base
         }
 
         internal fun buildNewPostsPath(page: Int, searchId: String?): String {
             val base = if (searchId != null) {
-                "$SEARCH_BY_ID_PREFIX$searchId$SEARCH_BY_ID_SUFFIX"
+                searchByIdPath(searchId, SearchSortOrder.LAST_POST)
             } else {
                 NEW_POSTS_PATH
             }
             return if (page > 1) "$base&page=$page" else base
         }
 
-        internal fun deriveAvatarBaseUrl(forumServer: String): String {
-            val trimmed = forumServer.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return ""
-            val forumBase = if (trimmed.endsWith("/forum", ignoreCase = true)) {
-                "$trimmed/"
-            } else {
-                "$trimmed/forum/"
-            }
-            return "$forumBase$AVATAR_PATH"
-        }
-
         internal fun isEmptySearchMessage(message: String): Boolean =
             message.isNotEmpty() && EMPTY_SEARCH_MARKERS.any { marker -> message.contains(marker) }
-
-        private fun isGuestAuthRequiredMessage(message: String): Boolean =
-            message.isNotEmpty() && GUEST_AUTH_REQUIRED_MARKERS.any { marker -> message.contains(marker) }
-
-        private fun isLoginRedirectOrFormPage(response: ForumHtmlResponse): Boolean {
-            if (response.url.contains("logging.php", ignoreCase = true)) return true
-            val html = response.html
-            return html.contains("name=\"login\"", ignoreCase = true) ||
-                html.contains("id=\"loginform\"", ignoreCase = true) ||
-                html.contains("action=\"logging.php?action=login", ignoreCase = true)
-        }
 
         private fun hasEmptyListMarker(html: String): Boolean =
             html.contains("nodata", ignoreCase = true) || html.contains("暂无数据")

@@ -1,0 +1,173 @@
+package net.jejer.hipda.feature.compose
+
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import net.jejer.hipda.R
+import net.jejer.hipda.data.auth.AuthRepository
+import net.jejer.hipda.data.auth.AuthRequiredReason
+import net.jejer.hipda.data.local.DraftEntity
+import net.jejer.hipda.data.local.DraftKey
+import net.jejer.hipda.data.post.PostRepository
+import net.jejer.hipda.data.post.PostSendSession
+import net.jejer.hipda.data.post.PostSubmitRequest
+import net.jejer.hipda.data.post.PostSubmitResult
+import net.jejer.hipda.di.ApplicationScope
+import net.jejer.hipda.feature.common.UiError
+import net.jejer.hipda.feature.common.UiErrorAction
+
+/** The request carries no draft key. Only the version saved before this attempt may be removed. */
+internal data class PendingPost(
+    val request: PostSubmitRequest,
+    val key: DraftKey,
+    val draft: DraftEntity,
+    val editor: FullEditorRequest,
+) {
+    init { require(request.draftKey == null && key.value == draft.key) }
+}
+
+internal data class PostAttempt(
+    val id: Long,
+    val uid: String,
+    val post: PendingPost,
+    val result: PostSubmitResult? = null,
+)
+
+/** Application-scoped, in-memory only. A process restart can restore drafts but never submits them. */
+@Singleton
+class PostSendQueue @Inject constructor(
+    private val posts: PostRepository,
+    private val auth: AuthRepository,
+    @ApplicationScope private val scope: CoroutineScope,
+) {
+    private val ids = AtomicLong()
+    private val sending = Mutex()
+    private val active = mutableSetOf<DraftKey>()
+    private val _attempts = MutableStateFlow<List<PostAttempt>>(emptyList())
+    internal val attempts = _attempts.asStateFlow()
+    internal val account = auth.currentAccount
+
+    /** Await only the local save. The application owns both the save and the network worker. */
+    internal suspend fun enqueue(post: PendingPost, ownerUid: String?, previousSave: Job?): UiError? {
+        val session = PostSendSession.capture(auth)?.takeIf { it.uid == ownerUid } ?: return mapPostSubmitFailureUiError(accountChanged())
+        if (!reserve(post.key)) return UiError(R.string.post_send_pending)
+        return scope.async {
+            try {
+                previousSave?.join()
+                if (!session.isCurrent(auth)) {
+                    release(post.key)
+                    return@async mapPostSubmitFailureUiError(accountChanged())
+                }
+                val draft = posts.stageDraft(post.key, post.draft, session.uid)
+                dispatch(post.copy(draft = draft), session)
+                null
+            } catch (e: Exception) {
+                release(post.key)
+                if (e is CancellationException) throw e
+                UiError(R.string.post_send_draft_failed, action = UiErrorAction.Retry)
+            }
+        }.await()
+    }
+
+    /** A stale notification cannot overwrite a newer draft or send the old text on its behalf. */
+    internal suspend fun retry(attempt: PostAttempt): Boolean {
+        val session = PostSendSession.capture(auth)?.takeIf { it.uid == attempt.uid } ?: return false
+        val post = attempt.post
+        if (!reserve(post.key)) return false
+        var dispatched = false
+        try {
+            if (!canRecover(attempt) || !session.isCurrent(auth)) return false
+            if (!consume(attempt)) return false
+            dispatch(post.copy(request = post.request.withoutCachedForm()), session)
+            dispatched = true
+            return true
+        } finally {
+            if (!dispatched) release(post.key)
+        }
+    }
+
+    internal suspend fun canRecover(attempt: PostAttempt): Boolean {
+        if (attempt.result == null || attempt.result is PostSubmitResult.Success) return false
+        val draft = try {
+            posts.observeDraft(attempt.post.key).first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        }
+        return draft == attempt.post.draft && account.value?.uid == attempt.uid && attempt in attempts.value
+    }
+
+    internal fun isPending(key: DraftKey) = synchronized(active) { key in active }
+    private fun reserve(key: DraftKey) = synchronized(active) { active.add(key) }
+    private fun release(key: DraftKey) = synchronized(active) { active.remove(key) }
+
+    internal fun consume(attempt: PostAttempt): Boolean {
+        while (true) {
+            val before = _attempts.value
+            if (attempt !in before) return false
+            if (_attempts.compareAndSet(before, before - attempt)) return true
+        }
+    }
+
+    private fun dispatch(post: PendingPost, session: PostSendSession) {
+        val attempt = PostAttempt(ids.incrementAndGet(), session.uid, post)
+        _attempts.update { previous -> previous.filterNot { it.post.key == post.key && it.uid == session.uid } + attempt }
+        scope.launch {
+            val result = try {
+                sending.withLock {
+                    when {
+                        !session.isCurrent(auth) -> accountChanged()
+                        else -> withTimeoutOrNull(PostSendSession.TIMEOUT) {
+                            posts.submitQueuedPost(post.request, session)
+                        } ?: PostSubmitResult.NetworkError("发送超时", SocketTimeoutException())
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PostSubmitResult.NetworkError("发送失败", e)
+            }
+            if (result is PostSubmitResult.Success) {
+                // A cleanup failure must never turn a confirmed send into a retryable failure.
+                try {
+                    posts.deleteDraftIfUnchanged(post.key, post.draft, session.uid)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The acknowledged message is already on the server. Leave the local copy intact.
+                }
+            }
+            release(post.key)
+            _attempts.update { list -> list.map { if (it.id == attempt.id) it.copy(result = result) else it } }
+        }.invokeOnCompletion { cause ->
+            if (cause != null) {
+                release(post.key)
+                consume(attempt)
+            }
+        }
+    }
+
+    private fun accountChanged() = PostSubmitResult.AuthRequired(AuthRequiredReason.SESSION_STILL_UNAUTHENTICATED)
+
+    private fun PostSubmitRequest.withoutCachedForm() = when (this) {
+        is PostSubmitRequest.NewThread -> copy(prePostInfo = null)
+        is PostSubmitRequest.ReplyThread -> copy(prePostInfo = null)
+        is PostSubmitRequest.ReplyPost -> copy(prePostInfo = null)
+        is PostSubmitRequest.QuotePost -> copy(prePostInfo = null)
+        else -> error("Only new threads and replies can be queued")
+    }
+}

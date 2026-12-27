@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material.icons.Icons
@@ -33,6 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -112,7 +112,12 @@ import net.jejer.hipda.feature.compose.rememberFullEditorHostController
 import net.jejer.hipda.feature.forum.ForumPane
 import net.jejer.hipda.feature.forum.ForumViewModel
 import net.jejer.hipda.feature.forum.rememberForumTopBarScrollState
+import net.jejer.hipda.feature.common.LocalResolvingSearchPostId
 import net.jejer.hipda.feature.imageviewer.ImageViewerBottomBarHeight
+import net.jejer.hipda.feature.imageviewer.ImageViewerSources
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerSources
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
+import net.jejer.hipda.feature.imageviewer.LocalViewerOpeningUrl
 import net.jejer.hipda.feature.routing.AndroidExternalLinkOpener
 import net.jejer.hipda.feature.routing.AttachmentDownloadResult
 import net.jejer.hipda.feature.routing.AttachmentDownloader
@@ -408,6 +413,8 @@ fun NextAppRoot(
     }
     var activeImageViewerArgs by remember { mutableStateOf<ImageViewerLaunchArgs?>(null) }
     val imageViewerBoundsRegistry = remember { ImageViewerBoundsRegistry() }
+    val imageViewerSources = remember { ImageViewerSources() }
+    val resolvingPostId by hostViewModel.resolvingPostId.collectAsStateWithLifecycle()
     val navBarsBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imageViewerArgs = activeImageViewerArgs
     val isImageViewerOpen = imageViewerArgs != null && imageViewerRenderer != null
@@ -472,24 +479,17 @@ fun NextAppRoot(
         }
     }
 
-    val immediateFontFamily = remember(context, settings.readingFontId) {
-        HiLocalFontStore.peekCachedFontFamily(context, settings.readingFontId)
-    }
-    var asyncFontEntry by remember { mutableStateOf<Pair<String, FontFamily>?>(null) }
-    LaunchedEffect(context, settings.readingFontId) {
-        val targetId = settings.readingFontId
-        if (HiLocalFontStore.peekCachedFontFamily(context, targetId) != null) {
-            asyncFontEntry = null
-            return@LaunchedEffect
+    val fontVersion by HiLocalFontStore.fontVersion.collectAsStateWithLifecycle()
+    val readingFontId = settings.readingFontId
+    val readingFontFamily = key(context, readingFontId, fontVersion) {
+        val cached = remember { HiLocalFontStore.peekCachedFontFamily(context, readingFontId) }
+        val family by produceState(initialValue = cached ?: FontFamily.Default) {
+            if (cached == null) value = withContext(Dispatchers.IO) {
+                HiLocalFontStore.resolveFontFamily(context, readingFontId)
+            }
         }
-        val loaded = withContext(Dispatchers.IO) {
-            HiLocalFontStore.resolveFontFamily(context, targetId)
-        }
-        asyncFontEntry = targetId to loaded
+        family
     }
-    val readingFontFamily = immediateFontFamily
-        ?: asyncFontEntry?.takeIf { it.first == settings.readingFontId }?.second
-        ?: FontFamily.Default
     val isInAppWebOpen = activeInAppWebUrl != null
     val hasShellOtherOverlay = isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
         showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog ||
@@ -605,6 +605,7 @@ fun NextAppRoot(
         }
     }
     val sidebarQuickToggles = remember(
+        settings.sidebarQuickTogglesExpanded,
         settings.floatingRefreshEnabled,
         settings.floatingPagingEnabled,
         settings.volumeKeyPagingEnabled,
@@ -618,6 +619,8 @@ fun NextAppRoot(
         showQuickToggleTip,
     ) {
         SidebarQuickTogglesState(
+            expanded = settings.sidebarQuickTogglesExpanded,
+            onExpandedChange = hostViewModel::persistSidebarQuickTogglesExpanded,
             floatingRefreshEnabled = settings.floatingRefreshEnabled,
             floatingPagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = settings.volumeKeyPagingEnabled,
@@ -703,11 +706,15 @@ fun NextAppRoot(
         }
         SyncHiEdgeToEdge(darkTheme = useLightSystemBarIcons)
         val appContext = LocalContext.current
-        LaunchedEffect(settings.autoDirectConnectEnabled) {
-            DirectConnectConfig.enabled = settings.autoDirectConnectEnabled
+        LaunchedEffect(settings.directConnectMode) {
+            DirectConnectConfig.mode = settings.directConnectMode
         }
-        LaunchedEffect(appContext, account?.uid) {
-            PinnedThreadsStore.ensureInitialized(appContext, account?.uid)
+        // Don't expose the previous account's pins or accept edits while reading the new account.
+        val pinOwner = account?.uid
+        var pinsReady by remember(appContext, pinOwner) { mutableStateOf(false) }
+        LaunchedEffect(appContext, pinOwner) {
+            PinnedThreadsStore.ensureInitialized(appContext, pinOwner)
+            pinsReady = true
         }
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = settings.autoHideTopBarOnScroll)
         val isDarkThemeNow = HiTheme.state.darkTheme
@@ -721,6 +728,10 @@ fun NextAppRoot(
             LocalHapticFeedback provides configuredHaptics,
             LocalPaneSnackbarController provides snackbarController,
             LocalImageViewerBoundsRegistry provides imageViewerBoundsRegistry,
+            LocalImageViewerSources provides imageViewerSources,
+            LocalImageViewerVisible provides isImageViewerOpen,
+            LocalViewerOpeningUrl provides imageViewerArgs?.let { it.urls.getOrNull(it.initialIndex) },
+            LocalResolvingSearchPostId provides resolvingPostId,
             LocalPostLinkDispatcher provides postLinkDispatcher,
             LocalAttachmentDownloadHandler provides attachmentDownloadHandler,
             LocalFullEditorReplyResults provides editorHost.replyResults,
@@ -735,9 +746,7 @@ fun NextAppRoot(
             LocalSidebarPaletteOpener provides { showThemePaletteDialog = true },
             LocalSidebarOrientationControl provides sidebarOrientationControl,
             LocalSidebarQuickToggles provides sidebarQuickToggles,
-            LocalPinnedThreadOpener provides { pinnedArgs ->
-                hostViewModel.openThread(pinnedArgs)
-            },
+            LocalPinnedThreadOpener provides (if (pinsReady) hostViewModel::openThread else null),
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 // 全屏看图、应用内网页或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）
@@ -804,7 +813,7 @@ fun NextAppRoot(
                         slotHolder = slotHolder,
                         shellGlassState = shellGlassState,
                         onMiddlePaneWidthChanged = { latestMiddleWidthDp = it },
-                        suppressDetailBottomGlass = editorHost.isInRightPane,
+                        suppressDetailBottomGlass = editorHost.isInRightPane || isModalSidebarOpen,
                         swipeBackEnabled = settings.swipeBackEnabled,
                         hasSwipeBackOverlay = isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || isModalSidebarOpen ||
                             (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true),
@@ -1098,6 +1107,7 @@ fun NextAppRoot(
                         settings = settings,
                         onSelectThemeMode = hostViewModel::persistThemeMode,
                         onSelectDarkBackground = hostViewModel::persistDarkBackground,
+                        onSelectLightBackground = hostViewModel::persistLightBackground,
                         onSelectThemeSeed = hostViewModel::persistThemeSeed,
                         onToggleNavBarTinted = hostViewModel::persistNavBarTinted,
                         onToggleEInkMode = hostViewModel::persistEInkModeEnabled,

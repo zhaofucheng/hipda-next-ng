@@ -49,6 +49,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.StateRestorationTester
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -867,14 +868,11 @@ class HiAdaptiveShellTest {
             assertTrue("版块 $fid 触摸高应 ≥ 48dp", with(density) { b.height.toDp() } >= 47.5.dp)
         }
 
-        // 64dp 轨未读数合并进 contentDescription（短消息 3 条、提醒 120 条 + 角标 99+）
-        val smsDesc = onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms))
-            .fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-        assertTrue("短消息应合并未读数，实际 $smsDesc", "短消息，3 条未读" in smsDesc)
-
+        // 折叠轨只保留一个消息入口，角标封顶，读屏仍须播报完整总数。
+        onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).assertDoesNotExist()
         val notifyDesc = onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify))
             .fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-        assertTrue("提醒应合并未读数，实际 $notifyDesc", "提醒，120 条未读" in notifyDesc)
+        assertTrue("消息应合并提醒和私信未读数，实际 $notifyDesc", "消息，123 条未读" in notifyDesc)
         onNodeWithText("99+", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -992,7 +990,7 @@ class HiAdaptiveShellTest {
 
     @Test
     @Config(qualifiers = "w900dp-h900dp-xhdpi")
-    fun sidebarExpanded_mineGroupAutoExpandsAt760dpAndExposesTraversalPanes() = withAnimatorDurationScale(1f) {
+    fun sidebarExpanded_mineGroupTogglesAndExposesTraversalPanes() = withAnimatorDurationScale(1f) {
         setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 HiAdaptiveShell(
@@ -1017,7 +1015,11 @@ class HiAdaptiveShellTest {
         assertEquals("内容区应声明 isTraversalGroup", true, contentNode.config.getOrNull(SemanticsProperties.IsTraversalGroup))
         assertNotNull("内容区应声明 paneTitle", contentNode.config.getOrNull(SemanticsProperties.PaneTitle))
 
-        // 高度 900dp ≥ 760dp：“我的”分组默认展开
+        // “我的”分组默认收起，历史记录是常驻入口。
+        onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.FavoritesAndAttention)).assertDoesNotExist()
+        onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.History)).assertIsDisplayed()
+        onNodeWithTag(HiShellTestTags.SidebarMineGroup).performClick()
+        waitForIdle()
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.FavoritesAndAttention)).assertIsDisplayed()
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.MyThreads)).assertIsDisplayed()
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.MyReplies)).assertIsDisplayed()
@@ -1933,6 +1935,35 @@ class HiAdaptiveShellTest {
             waitForIdle()
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
         }
+
+    @Test
+    @Config(qualifiers = "w933dp-h696dp-xhdpi")
+    fun eInk_permanentSidebarWidthAndDestinationSettleOnFirstFrame() = withAnimatorDurationScale(1f) {
+        var collapsed by mutableStateOf(false)
+        var destination by mutableStateOf(ShellDestination.Forum)
+        setContent {
+            HiTheme(eInkMode = true) {
+                HiAdaptiveShell(selected = destination, onSelect = {}, sidebarState = HiSidebarState(isCollapsedPref = collapsed)) { page, _ ->
+                    Box(Modifier.fillMaxSize().testTag("content-$page"))
+                }
+            }
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        try {
+            runOnIdle {
+                collapsed = true
+                destination = ShellDestination.Mine
+                Snapshot.sendApplyNotifications()
+            }
+            mainClock.advanceTimeByFrame()
+            onNodeWithTag(HiShellTestTags.NavigationSidebar).assertWidthIsEqualTo(SHELL_SIDEBAR_COLLAPSED_WIDTH_DP.dp)
+            onNodeWithTag("content-${ShellDestination.Forum}").assertDoesNotExist()
+            onNodeWithTag("content-${ShellDestination.Mine}").assertIsDisplayed()
+        } finally {
+            mainClock.autoAdvance = true
+        }
+    }
 
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")

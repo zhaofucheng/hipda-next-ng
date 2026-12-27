@@ -145,7 +145,7 @@ class ThreadDetailViewModelTest {
 
         // 3. 会话过期后翻到第 2 页命中 AuthRequired，再以同一账号重新登录（sessionEpoch 递增）自动重载第 2 页
         authRepo.emitSessionExpired(userA)
-        composeRule.runOnIdle { vm.nextPage() }
+        composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
         assertEquals(3, detailRepo.loadCalls.size)
         composeRule.onNodeWithText("登录已失效").assertIsDisplayed()
@@ -310,7 +310,7 @@ class ThreadDetailViewModelTest {
 
         // 1. 经底部页码入口确认第 1 页并翻到第 2 页，再滚至第 8 楼（index=7, offset=36）
         composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
-        composeRule.runOnIdle { vm.nextPage() }
+        composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed()
 

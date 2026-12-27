@@ -678,6 +678,7 @@ class BlacklistRepositoryTest {
         val provideDataStore = UserModule.Companion::class.java.getDeclaredMethod(
             "provideBlacklistDataStore",
             Context::class.java,
+            CoroutineScope::class.java,
         )
         assertTrue(provideDataStore.isAnnotationPresent(Provides::class.java))
         assertTrue(provideDataStore.isAnnotationPresent(Singleton::class.java))
@@ -894,8 +895,8 @@ class BlacklistRepositoryTest {
         storeFile.parentFile?.mkdirs()
         storeFile.writeBytes(byteArrayOf(0x00, 0xFF.toByte(), 0x11, 0x22, 0x7F, 0x55))
 
-        // Directly call production UserModule.provideBlacklistDataStore(context)
-        val productionDataStore = UserModule.provideBlacklistDataStore(context)
+        // Directly call production UserModule.provideBlacklistDataStore(context, scope)
+        val productionDataStore = UserModule.provideBlacklistDataStore(context, scope)
         // Reading directly (without BlacklistStore's .catch) fails if ReplaceFileCorruptionHandler is removed
         assertEquals(emptyPreferences(), productionDataStore.data.first())
 

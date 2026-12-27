@@ -116,6 +116,11 @@ object ThreadExporter {
 
             for (block in blocks) {
                 when (block) {
+                    is ContentBlock.Code -> {
+                        val longestRun = Regex("`+").findAll(block.text).maxOfOrNull { it.value.length } ?: 0
+                        val fence = "`".repeat(maxOf(3, longestRun + 1))
+                        sb.append(fence).append('\n').append(block.text).append('\n').append(fence).append("\n\n")
+                    }
                     is ContentBlock.Quote -> {
                         if (block.authorAndTime.isNotBlank()) {
                             sb.append("> **").append(block.authorAndTime.trim()).append("**\n>\n")
@@ -209,6 +214,10 @@ object ThreadExporter {
 
             for (block in blocks) {
                 when (block) {
+                    is ContentBlock.Code -> {
+                        sb.append("<pre style='white-space:pre-wrap;overflow-wrap:anywhere'><code>")
+                            .append(escapeHtml(block.text)).append("</code></pre>")
+                    }
                     is ContentBlock.Quote -> {
                         sb.append("<blockquote>")
                         if (block.authorAndTime.isNotBlank()) {

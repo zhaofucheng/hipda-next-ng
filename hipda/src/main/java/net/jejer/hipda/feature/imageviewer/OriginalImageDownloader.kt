@@ -1,132 +1,106 @@
+@file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
+
 package net.jejer.hipda.feature.imageviewer
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import coil3.ImageLoader
+import coil3.decode.BlackholeDecoder
+import coil3.decode.Decoder
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.io.FileOutputStream
-import java.security.MessageDigest
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
-import okhttp3.Call
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import kotlinx.coroutines.launch
+import net.jejer.hipda.data.network.ImageTransfers
 
-/** 原图字节级下载状态（收口 R-E2b S4）。 */
 @Immutable
 sealed interface OriginalDownloadState {
     data object Idle : OriginalDownloadState
     data class Downloading(val bytesRead: Long, val totalBytes: Long?, val progress: Float?) : OriginalDownloadState
-    data class Completed(val file: File, val mimeType: String) : OriginalDownloadState
+    data class Completed(val file: File, val mimeType: String, val bytes: Long = 0L, val temporary: Boolean = false) : OriginalDownloadState
     data object Failed : OriginalDownloadState
 }
 
-/** 可注入/可测试的原图下载器抽象，流式上报字节级确定进度并支持取消同步中止底层 HTTP Call。 */
 interface OriginalImageDownloader {
     fun download(url: String): Flow<OriginalDownloadState>
 }
 
-/** 基于项目 OkHttp [Call.Factory] 的默认原图下载器（不改 `ImageLoaderModule` 或 `okhttp/`）。 */
+/** 从同一个 Coil 加载器取编码文件，共享在途传输、重定向和缓存策略，不为下载额外解码位图。 */
 @Singleton
-class OkHttpOriginalImageDownloader(
-    private val callFactory: Call.Factory,
-    private val cacheDir: File,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+class CoilOriginalImageDownloader @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val imageLoader: ImageLoader,
 ) : OriginalImageDownloader {
-
-    @Inject
-    constructor(okHttpClient: OkHttpClient, @ApplicationContext context: Context) :
-        this(okHttpClient, File(context.cacheDir, CACHE_DIR_NAME), Dispatchers.IO)
-
-    override fun download(url: String): Flow<OriginalDownloadState> = flow {
-        val safeUrl = sanitizeViewerImageUrl(url) ?: run { emit(OriginalDownloadState.Failed); return@flow }
-        val call = callFactory.newCall(Request.Builder().url(safeUrl).get().build())
-        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { if (it != null) call.cancel() }
-        var tempFile: File? = null
+    override fun download(url: String): Flow<OriginalDownloadState> = channelFlow {
+        val safeUrl = sanitizeViewerImageUrl(url) ?: run { send(OriginalDownloadState.Failed); return@channelFlow }
+        val progress = launch(start = CoroutineStart.UNDISPATCHED) {
+            ImageTransfers.observe(safeUrl).filterNotNull().collect {
+                send(OriginalDownloadState.Downloading(it.read, it.total, it.fraction))
+            }
+        }
+        var temp: File? = null
+        var original: OriginalDownloadState.Completed? = null
         try {
-            currentCoroutineContext().ensureActive()
-            call.execute().use { response ->
-                if (!response.isSuccessful) { emit(OriginalDownloadState.Failed); return@flow }
-                val body = response.body
-                val totalBytes = body.contentLength().takeIf { it > 0L }
-                emit(OriginalDownloadState.Downloading(0L, totalBytes, if (totalBytes != null) 0f else null))
-
-                if (!cacheDir.exists()) cacheDir.mkdirs()
-                val partFile = File.createTempFile("orig_", ".part", cacheDir).also { tempFile = it }
-                val header = ByteArray(MAGIC_HEADER_SIZE)
-                var headerRead = 0
-                var bytesRead = 0L
-                var lastEmittedBytes = 0L
-                var lastEmittedAtMs = System.nanoTime() / 1_000_000L
-
-                body.byteStream().use { input ->
-                    FileOutputStream(partFile).use { output ->
-                        val buffer = ByteArray(STREAM_BUFFER_BYTES)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            if (read == 0) continue
-                            output.write(buffer, 0, read)
-                            if (headerRead < header.size) {
-                                val copyLen = minOf(read, header.size - headerRead)
-                                System.arraycopy(buffer, 0, header, headerRead, copyLen)
-                                headerRead += copyLen
-                            }
-                            bytesRead += read
-                            val nowMs = System.nanoTime() / 1_000_000L
-                            val reachedEnd = totalBytes != null && bytesRead >= totalBytes
-                            if (reachedEnd || bytesRead - lastEmittedBytes >= PROGRESS_EMIT_MIN_BYTES || nowMs - lastEmittedAtMs >= PROGRESS_EMIT_MIN_INTERVAL_MS) {
-                                lastEmittedBytes = bytesRead
-                                lastEmittedAtMs = nowMs
-                                emit(OriginalDownloadState.Downloading(bytesRead, totalBytes, totalBytes?.let { (bytesRead.toFloat() / it).coerceIn(0f, 1f) }))
-                            }
+            val request = ImageRequest.Builder(context)
+                .data(safeUrl)
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .decoderFactory(Decoder.Factory { result, options, loader ->
+                    val source = result.source
+                    val type = result.mimeType?.substringBefore(';')?.lowercase()
+                    if (type?.startsWith("text/") == true || type == "application/json" || type == "application/xhtml+xml") {
+                        throw IOException("Unexpected image content type")
+                    }
+                    val file = source.fileOrNull()?.toFile() ?: run {
+                        // 禁止缓存的响应只交给本次显式操作，在保存、分享或看图结束后释放。
+                        val dir = File(context.cacheDir, ORIGINAL_TEMP_DIR).apply { mkdirs() }
+                        File.createTempFile("view_", ".tmp", dir).also { out ->
+                            temp = out
+                            out.outputStream().use { source.source().inputStream().copyTo(it) }
                         }
                     }
-                }
-
-                currentCoroutineContext().ensureActive()
-                if (totalBytes != null && bytesRead < totalBytes) {
-                    partFile.delete(); emit(OriginalDownloadState.Failed); return@flow
-                }
-                val mime = detectImageMimeType(body.contentType()?.let { "${it.type}/${it.subtype}" }, header, headerRead, safeUrl)
-                val targetFile = File(cacheDir, "${sha256Prefix(safeUrl)}.${extensionForMime(mime)}")
-                if (targetFile.exists()) targetFile.delete()
-                if (!partFile.renameTo(targetFile)) { partFile.copyTo(targetFile, overwrite = true); partFile.delete() }
-                tempFile = null
-                emit(OriginalDownloadState.Completed(targetFile, mime))
-            }
-        } catch (cancelled: CancellationException) {
-            call.cancel(); tempFile?.delete(); throw cancelled
-        } catch (_: Throwable) {
-            tempFile?.delete()
-            if (currentCoroutineContext()[Job]?.isActive == false) throw CancellationException("Original image download cancelled")
-            emit(OriginalDownloadState.Failed)
+                    val bytes = file.length()
+                    if (bytes <= 0) throw IOException("Empty image")
+                    original = OriginalDownloadState.Completed(file, imageFileMime(file, safeUrl, type), bytes, temp != null)
+                    BlackholeDecoder.Factory().create(result, options, loader)
+                })
+                .build()
+            val loaded = imageLoader.execute(request) is SuccessResult
+            progress.cancelAndJoin()
+            val completed = original.takeIf { loaded }
+            send(completed ?: OriginalDownloadState.Failed)
+            if (completed != null) temp = null
         } finally {
-            cancelHandle?.dispose()
+            progress.cancel()
+            temp?.delete()
         }
-    }.flowOn(ioDispatcher)
-
-    companion object {
-        private const val CACHE_DIR_NAME = "image_viewer_originals"
-        private const val STREAM_BUFFER_BYTES = 4096
-        private const val PROGRESS_EMIT_MIN_BYTES = 65_536L
-        private const val PROGRESS_EMIT_MIN_INTERVAL_MS = 100L
-        private const val MAGIC_HEADER_SIZE = 12
-    }
+    }.flowOn(Dispatchers.IO)
 }
 
-private fun sha256Prefix(input: String): String =
-    MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8)).take(12).joinToString("") { "%02x".format(it) }
+/** 离开看图页后绑定界面的协程会被取消，临时文件清理独立交给 IO 线程。 */
+internal fun OriginalDownloadState.Completed.discardTemporary() {
+    if (temporary) Dispatchers.IO.dispatch(EmptyCoroutineContext) { file.delete() }
+}
+
+internal const val ORIGINAL_TEMP_DIR = "image_viewer_originals"
+
+internal fun imageFileMime(file: File, url: String, type: String? = null): String {
+    val header = ByteArray(12)
+    val len = file.inputStream().use { it.read(header) }.coerceAtLeast(0)
+    return detectImageMimeType(type, header, len, url)
+}
 
 private val MAGIC_PREFIXES = listOf(
     "GIF87a".encodeToByteArray() to "image/gif",

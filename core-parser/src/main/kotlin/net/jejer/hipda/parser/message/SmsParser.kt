@@ -17,6 +17,21 @@ object SmsParser {
     private const val EMPTY_RESPONSE_ERROR = "短消息发送失败 :  无返回结果"
     private const val DEFAULT_SEND_ERROR = "短消息发送失败."
     private const val SUMMARY_CLASS_MARKER = "class=\"summary\""
+    private const val PREVIEW_LENGTH = 80
+    private val whitespace = Regex("""[\s\p{Z}]+""")
+
+    /** Detail bodies are HTML. List summaries and outgoing drafts are already plain text. */
+    fun detailPreview(contentHtml: String): String {
+        val text = Jsoup.parseBodyFragment(contentHtml).body().text()
+        return plainPreview(DiscuzTextDecoder.decodeDoubleEscapedEntities(text))
+    }
+
+    fun plainPreview(text: String): String {
+        val compact = whitespace.replace(text, " ").trim()
+        if (compact.length <= PREVIEW_LENGTH) return compact
+        val count = compact.codePointCount(0, compact.length).coerceAtMost(PREVIEW_LENGTH)
+        return compact.substring(0, compact.offsetByCodePoints(0, count)).trimEnd()
+    }
 
     fun parseSmsList(html: String): SmsListPage = parseSmsList(Jsoup.parse(html))
 
@@ -35,7 +50,7 @@ object SmsParser {
                 val avatarSrc = li.firstMatch("a.avatar img")?.attr("src")
                 val uid = DiscuzUrlHelper.extractQueryParam(authorLink.attr("href"), "uid").orEmpty()
                 val isNew = pCite.select("img").any {
-                    it.attr("src").contains(DiscuzUrlHelper.NEW_PM_IMAGE_MARKER)
+                    it.attr("src").contains("notice_newpm.gif", ignoreCase = true)
                 }
 
                 add(

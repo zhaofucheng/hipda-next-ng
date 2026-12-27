@@ -23,6 +23,14 @@ data class BrowseHistoryEntity(
     val author: String,
     @ColumnInfo(name = "last_visited_at")
     val lastVisitedAt: Long,
+    @ColumnInfo(name = "last_read_replies")
+    val lastReadReplies: Int? = null,
+)
+
+/** List refreshes only need a read marker and the last acknowledged count. */
+data class ThreadReadState(
+    val tid: String,
+    @ColumnInfo(name = "last_read_replies") val lastReadReplies: Int?,
 )
 
 @Dao
@@ -39,8 +47,8 @@ interface BrowseHistoryDao {
     @Query("SELECT * FROM browse_history WHERE tid = :tid LIMIT 1")
     suspend fun get(tid: String): BrowseHistoryEntity?
 
-    @Query("SELECT tid FROM browse_history")
-    fun observeVisitedTids(): Flow<List<String>>
+    @Query("SELECT tid, last_read_replies FROM browse_history")
+    fun observeReadStates(): Flow<List<ThreadReadState>>
 
     @Upsert
     suspend fun upsert(entity: BrowseHistoryEntity)

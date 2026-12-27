@@ -1,8 +1,9 @@
 package net.jejer.hipda.ui.shell
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.togetherWith
@@ -39,7 +40,6 @@ import androidx.compose.foundation.layout.size
 import net.jejer.hipda.ui.designsystem.hiHorizontalSafeInsets
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -54,7 +54,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -64,7 +63,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,7 +87,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -152,6 +149,7 @@ import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiExpandVertically
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
@@ -197,6 +195,8 @@ val LocalSidebarOrientationControl = staticCompositionLocalOf<Pair<ScreenOrienta
 /** 侧边栏紧凑快捷开关组状态与回调（点击原地生效且不关闭侧栏），由 `NextAppRoot` 注入。 */
 @Immutable
 data class SidebarQuickTogglesState(
+    val expanded: Boolean,
+    val onExpandedChange: (Boolean) -> Unit,
     val floatingRefreshEnabled: Boolean,
     val floatingPagingEnabled: Boolean,
     val volumeKeyPagingEnabled: Boolean,
@@ -278,7 +278,6 @@ private val SidebarMoonVectorIcon: ImageVector by lazy {
 @Immutable
 data class HiSidebarAccount(
     val username: String? = null,
-    val avatarLabel: String? = null,
     val avatarUrl: String? = null,
 ) {
     val isLoggedIn: Boolean
@@ -362,7 +361,7 @@ fun HiNavigationSidebar(
                     paneTitle = sidebarPaneTitle
                 },
         ) {
-            AnimatedContent(
+            HiAnimatedContent(
                 targetState = expanded,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 transitionSpec = {
@@ -552,7 +551,7 @@ internal fun HiNavigationSidebarModalOverlay(
                 val drawerFallbackBg = if (darkTheme) {
                     cs.surfaceContainerLow.copy(alpha = 0.92f)
                 } else {
-                    Color.White.copy(alpha = 0.94f)
+                    cs.surfaceContainerLowest.copy(alpha = 0.94f)
                 }
                 Surface(
                     modifier = drawerModifier,
@@ -587,16 +586,15 @@ private fun SidebarColumnBody(
     val isScrolled by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
     }
-    val topBarBg by animateColorAsState(
-        targetValue = when {
-            translucentChrome && isScrolled -> cs.surfaceContainer.copy(alpha = 0.45f)
-            translucentChrome -> Color.Transparent
-            isScrolled -> cs.surfaceContainer
-            else -> cs.surfaceContainerLow
-        },
-        animationSpec = HiMotion.effectsDefault(),
-        label = "SidebarTopBarBg",
-    )
+    val targetBarBg = when {
+        translucentChrome && isScrolled -> cs.surfaceContainer.copy(alpha = 0.45f)
+        translucentChrome -> Color.Transparent
+        isScrolled -> cs.surfaceContainer
+        else -> cs.surfaceContainerLow
+    }
+    val topBarBg = if (HiTheme.isReducedMotion) targetBarBg else {
+        animateColorAsState(targetBarBg, HiMotion.effectsDefault(), label = "SidebarTopBarBg").value
+    }
     val forums = remember(state.followedForumIds, state.forumNames) {
         ForumMetadataRegistry.resolveAll(state.followedForumIds, state.forumNames)
     }
@@ -636,7 +634,6 @@ private fun SidebarColumnBody(
 
         // 中间可滚动区：可选快捷开关区 + 上方 5 行功能入口 + 9dp 分隔线 + 关注版块列表
         val quickToggles = if (expanded) LocalSidebarQuickToggles.current else null
-        var quickTogglesExpanded by rememberSaveable { mutableStateOf(true) }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -646,11 +643,7 @@ private fun SidebarColumnBody(
         ) {
             if (quickToggles != null) {
                 item(key = "quick_toggles") {
-                    SidebarQuickTogglesSection(
-                        state = quickToggles,
-                        expanded = quickTogglesExpanded,
-                        onToggleExpanded = { quickTogglesExpanded = !quickTogglesExpanded },
-                    )
+                    SidebarQuickTogglesSection(quickToggles)
                     val themeState = HiTheme.state
                     Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
                         HorizontalDivider(
@@ -854,9 +847,9 @@ private fun SidebarExpandedTopBar(
                     onClickLabel = accountActionLabel,
                     onClick = onAccountClick,
                 )
-                .padding(start = 10.dp, end = 4.dp),
+                .padding(start = 9.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Box(
                 Modifier
@@ -1126,17 +1119,14 @@ private fun SidebarOrientationChip(
 }
 
 @Composable
-private fun SidebarQuickTogglesSection(
-    state: SidebarQuickTogglesState,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-) {
+private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
+    val expanded = state.expanded
     val cs = MaterialTheme.colorScheme
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = HiMotion.spatialFast(),
-        label = "SidebarQuickTogglesChevron",
-    )
+    val reducedMotion = HiTheme.isReducedMotion
+    val targetRotation = if (expanded) 180f else 0f
+    val chevronRotation = if (reducedMotion) targetRotation else {
+        animateFloatAsState(targetRotation, HiMotion.spatialFast(), label = "SidebarQuickTogglesChevron").value
+    }
     val hapticShortLabel = stringResource(
         when (state.hapticFeedbackLevel) {
             HapticFeedbackLevel.OFF -> R.string.shell_sidebar_haptics_off
@@ -1156,7 +1146,7 @@ private fun SidebarQuickTogglesSection(
                 .fillMaxWidth()
                 .height(30.dp)
                 .clip(HiShapeTokens.Small)
-                .clickable(role = Role.Button, onClick = onToggleExpanded)
+                .clickable(role = Role.Button) { state.onExpandedChange(!expanded) }
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1176,9 +1166,9 @@ private fun SidebarQuickTogglesSection(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = hiExpandVertically(HiMotion.spatialFast(), expandFrom = Alignment.Top) +
+            enter = if (reducedMotion) EnterTransition.None else hiExpandVertically(HiMotion.spatialFast(), expandFrom = Alignment.Top) +
                 hiFadeIn(HiMotion.effectsFast()),
-            exit = hiShrinkVertically(HiMotion.exit(HiMotion.spatialFast()), shrinkTowards = Alignment.Top) +
+            exit = if (reducedMotion) ExitTransition.None else hiShrinkVertically(HiMotion.exit(HiMotion.spatialFast()), shrinkTowards = Alignment.Top) +
                 hiFadeOut(HiMotion.exit(HiMotion.effectsFast())),
             label = "SidebarQuickTogglesGrid",
         ) {
@@ -1463,11 +1453,11 @@ private fun SidebarMineGroupItem(
     }
 
     val headerSelected = childSelected && !mineGroupExpanded
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (mineGroupExpanded) 180f else 0f,
-        animationSpec = HiMotion.spatialFast(),
-        label = "SidebarMineChevron",
-    )
+    val reducedMotion = HiTheme.isReducedMotion
+    val targetRotation = if (mineGroupExpanded) 180f else 0f
+    val chevronRotation = if (reducedMotion) targetRotation else {
+        animateFloatAsState(targetRotation, HiMotion.spatialFast(), label = "SidebarMineChevron").value
+    }
     val toggleStateDesc = stringResource(
         if (mineGroupExpanded) R.string.shell_sidebar_collapse else R.string.shell_sidebar_expand,
     )
@@ -1505,9 +1495,9 @@ private fun SidebarMineGroupItem(
 
         AnimatedVisibility(
             visible = mineGroupExpanded,
-            enter = hiExpandVertically(HiMotion.spatialDefault(), expandFrom = Alignment.Top) +
+            enter = if (reducedMotion) EnterTransition.None else hiExpandVertically(HiMotion.spatialDefault(), expandFrom = Alignment.Top) +
                 hiFadeIn(HiMotion.effectsDefault()),
-            exit = hiShrinkVertically(HiMotion.exit(HiMotion.spatialDefault()), shrinkTowards = Alignment.Top) +
+            exit = if (reducedMotion) ExitTransition.None else hiShrinkVertically(HiMotion.exit(HiMotion.spatialDefault()), shrinkTowards = Alignment.Top) +
                 hiFadeOut(HiMotion.exit(HiMotion.effectsDefault())),
             label = "SidebarMineGroupChildren",
         ) {

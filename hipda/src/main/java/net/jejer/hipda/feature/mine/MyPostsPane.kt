@@ -37,15 +37,20 @@ fun MyPostsPane(
     val resources = LocalResources.current
     val entryTab = if (entry == ShellSidebarEntry.MyReplies) MyPostsTab.Replies else MyPostsTab.Threads
 
-    LaunchedEffect(entry, isSidebar) { viewModel.selectTab(entryTab) }
+    LaunchedEffect(viewModel, entryTab) { viewModel.selectTab(entryTab) }
     LaunchedEffect(viewModel, snackbar, resources) {
         viewModel.refreshErrors.collectLatest { err -> showErrorSnackbar(snackbar, resources, err, { viewModel.refresh(priority = it) }, onOpenLogin) }
     }
 
-    val otherListState = rememberLazyListState()
+    fun selectTab(tab: MyPostsTab) {
+        viewModel.selectTab(tab)
+        onSelectMineEntry(if (tab == MyPostsTab.Threads) ShellSidebarEntry.MyThreads else ShellSidebarEntry.MyReplies)
+    }
+
+    val repliesListState = rememberLazyListState()
     val activeTab = if (isSidebar) entryTab else uiState.selectedTab
     val isThreads = activeTab == MyPostsTab.Threads
-    val activeListState = if (isThreads) (if (entryTab == MyPostsTab.Threads) listState else otherListState) else (if (entryTab == MyPostsTab.Replies) listState else otherListState)
+    val activeListState = if (isThreads) listState else repliesListState
     val title = stringResource(if (isSidebar && !isThreads) R.string.shell_sidebar_my_replies else R.string.shell_sidebar_my_threads)
     val isScrolled by rememberListScrolled(activeListState)
     val scrollToTop = rememberHiScrollToTopAction(activeListState)
@@ -59,30 +64,39 @@ fun MyPostsPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HiHighlighterTab(stringResource(R.string.mine_tab_threads), isThreads, {
-                        if (!isThreads) { viewModel.selectTab(MyPostsTab.Threads); onSelectMineEntry(ShellSidebarEntry.MyThreads) }
+                        if (!isThreads) selectTab(MyPostsTab.Threads)
                     }, Modifier.weight(1f))
                     HiHighlighterTab(stringResource(R.string.mine_tab_replies), !isThreads, {
-                        if (isThreads) { viewModel.selectTab(MyPostsTab.Replies); onSelectMineEntry(ShellSidebarEntry.MyReplies) }
+                        if (isThreads) selectTab(MyPostsTab.Replies)
                     }, Modifier.weight(1f))
                 }
             }
         } else null)
-        MinePaginatedList(
-            uiState.tabState(activeTab), uiState.challengeState,
-            stringResource(if (isThreads) R.string.mine_empty_my_threads else R.string.mine_empty_my_replies),
-            activeListState, contentPadding, MyPostRow::key, { viewModel.refresh(activeTab) },
-            { viewModel.loadMore(activeTab) }, { viewModel.retry(activeTab, it) }, onOpenLogin, Modifier.weight(1f), uiState.isSignedIn,
-        ) { item, _ ->
-            val navArgs = ThreadNavArgs(item.tid, item.title, forumName = item.forumName, targetPid = item.pid)
-            MineThreadRow(
-                title = item.title,
-                preview = item.preview,
-                forumName = item.forumName,
-                time = item.time,
-                onLongClickLabel = openLastPageLabel,
-                onLongClick = { onOpenThread(navArgs.copy(openLastPage = true)) },
-            ) {
-                onOpenThread(navArgs)
+        MineTabPager(
+            tabs = MyPostsTab.entries,
+            selected = activeTab,
+            onSelect = ::selectTab,
+            modifier = Modifier.weight(1f),
+        ) { tab ->
+            val threads = tab == MyPostsTab.Threads
+            MinePaginatedList(
+                uiState.tabState(tab), uiState.challengeState,
+                stringResource(if (threads) R.string.mine_empty_my_threads else R.string.mine_empty_my_replies),
+                if (threads) listState else repliesListState, contentPadding, MyPostRow::key,
+                { viewModel.refresh(tab) }, { viewModel.loadMore(tab) }, { viewModel.retry(tab, it) }, onOpenLogin,
+                isSignedIn = uiState.isSignedIn, autoLoadMoreEnabled = tab == activeTab,
+            ) { item, _ ->
+                val navArgs = ThreadNavArgs(item.tid, item.title, forumName = item.forumName, targetPid = item.pid)
+                MineThreadRow(
+                    title = item.title,
+                    preview = item.preview,
+                    forumName = item.forumName,
+                    time = item.time,
+                    onLongClickLabel = openLastPageLabel,
+                    onLongClick = { onOpenThread(navArgs.copy(openLastPage = true)) },
+                ) {
+                    onOpenThread(navArgs)
+                }
             }
         }
     }

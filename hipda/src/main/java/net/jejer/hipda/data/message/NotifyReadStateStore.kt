@@ -224,14 +224,6 @@ class NotifyReadStateStore @Inject constructor(
         return result
     }
 
-    suspend fun clearAccount(ownerUid: String) {
-        val trimmedUid = ownerUid.trim()
-        if (trimmedUid.isEmpty()) return
-        dataStore.edit { prefs ->
-            prefs.remove(stringPreferencesKey(preferenceKeyName(trimmedUid)))
-        }
-    }
-
     private fun decodeState(prefs: Preferences, trimmedUid: String): AccountNotifyReadState {
         val key = stringPreferencesKey(preferenceKeyName(trimmedUid))
         val raw = prefs.asMap()[key] as? String ?: return AccountNotifyReadState()

@@ -33,7 +33,7 @@
     <string name="search_filter_reset">重置</string>
     <string name="search_filter_done">完成</string>
     <string name="search_summary_title">找到 %1$s 个主题</string>
-    <string name="search_summary_fulltext">找到 %1$s 条发言 · 按最新发帖倒序</string>
+    <string name="search_summary_fulltext">找到 %1$s 条相关发言</string>
     <string name="search_summary_truncated">仅展示前 1,000 条</string>
     <string name="search_reply_count_short">%1$s评</string>
     <string name="search_empty_results">没有找到相关内容</string>

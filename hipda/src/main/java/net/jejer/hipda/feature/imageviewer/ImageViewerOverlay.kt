@@ -52,6 +52,8 @@ private data class PageViewerState(
     val isGifPlaying: Boolean? = null,
     val downloadState: OriginalDownloadState = OriginalDownloadState.Idle,
     val pendingOriginal: OriginalDownloadState.Completed? = null,
+    val cachedBytes: Long? = null,
+    val fullyDecoded: Boolean = false,
 )
 
 /** [ImageViewerRenderer] 生产实现，经 `di/ImageViewerUiModule.kt` 自动接入 `NextAppRoot`。 */
@@ -91,7 +93,13 @@ fun ImageViewerOverlay(
 ) {
     val totalPages = args.urls.size.coerceAtLeast(1)
     val initialPage = args.initialIndex.coerceIn(0, totalPages - 1)
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { totalPages })
+    val sources = LocalImageViewerSources.current
+    // 记录进场瞬间使用的键，避免停滚升级或列表回收后换成另一张图。
+    val origins = remember(args, sources) {
+        args.urls.mapIndexed { i, url -> sources?.resolve(args.boundsKeyForPage(i), url) }
+    }
+    val jumpToFloor = origins.getOrNull(initialPage)?.jumpToFloor
+    val pagerState = key(args) { rememberPagerState(initialPage = initialPage, pageCount = { totalPages }) }
     val motionScope = rememberHiMotionCoroutineScope()
     val snackbar = LocalPaneSnackbarController.current
     val haptics = rememberHiHaptics()
@@ -108,12 +116,12 @@ fun ImageViewerOverlay(
     val latestResolveBounds by rememberUpdatedState(resolveBoundsForIndex)
     val latestReducedMotion by rememberUpdatedState(reducedMotion)
 
-    val pageStates = remember(args.urls) {
+    val pageStates = remember(args) {
         mutableStateMapOf<Int, PageViewerState>().apply {
             args.urls.forEachIndexed { i, u -> if (isGifUrl(u)) put(i, PageViewerState(isGif = true)) }
         }
     }
-    val downloadJobs = remember(args.urls) { mutableMapOf<Int, Job>() }
+    val downloadJobs = remember(args) { mutableMapOf<Int, Job>() }
     var shareJob by remember(args) { mutableStateOf<Job?>(null) }
     var chromeVisible by remember(args) { mutableStateOf(true) }
     var longPressMenuOpen by remember(args) { mutableStateOf(false) }
@@ -171,7 +179,14 @@ fun ImageViewerOverlay(
         executeSave(page)
     }
 
-    DisposableEffect(args.urls) { onDispose { downloadJobs.values.forEach { it.cancel() } } }
+    DisposableEffect(args) {
+        onDispose {
+            downloadJobs.values.forEach { it.cancel() }
+            shareJob?.cancel()
+            shareJob = null
+            pageStates.values.forEach { it.pendingOriginal?.discardTemporary() }
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -251,8 +266,16 @@ fun ImageViewerOverlay(
             if (differs) launchSpatialEnter(target)
         }
 
-        fun triggerDismiss(releaseVelocity: Offset = Offset.Zero) {
+        DisposableEffect(args) {
+            onDispose { transitionJob?.cancel() }
+        }
+
+        fun triggerDismiss(releaseVelocity: Offset = Offset.Zero, jumpFloor: Int? = null) {
             if (phase == ViewerTransitionPhase.Dismissing) return
+            fun finishDismiss() {
+                latestOnDismiss()
+                if (jumpFloor != null) jumpToFloor?.invoke(jumpFloor)
+            }
             val prevPhase = phase; val capturedRect = dragRestRect; val capturedOffset = dragOffset
             transitionJob?.cancel()
             phase = ViewerTransitionPhase.Dismissing
@@ -299,7 +322,7 @@ fun ImageViewerOverlay(
                         launch { scrimAlphaAnim.animateTo(0f, HiMotion.exit(HiMotion.effectsDefault())) },
                     ).joinAll()
                     withFrameNanos { }
-                    latestOnDismiss()
+                    finishDismiss()
                     return@launch
                 }
                 val fallbackSize = Size(
@@ -309,7 +332,7 @@ fun ImageViewerOverlay(
                 if (latestReducedMotion) {
                     if (localTarget != null) snapTransition(localTarget.center, localTarget.size, 0f, 1f)
                     else snapTransition(centerAnim.value, fallbackSize, 0f, 0f)
-                    latestOnDismiss()
+                    finishDismiss()
                     return@launch
                 }
                 if (localTarget != null) {
@@ -329,7 +352,7 @@ fun ImageViewerOverlay(
                     snapTransition(centerAnim.value, fallbackSize, 0f, 0f)
                 }
                 withFrameNanos { }
-                latestOnDismiss()
+                finishDismiss()
             }
         }
 
@@ -366,11 +389,12 @@ fun ImageViewerOverlay(
         val currentSafeUrl = remember(args.urls, currentPage) { sanitizeViewerImageUrl(args.urls.getOrNull(currentPage)) }
         val currentState = stateOf(currentPage)
         val currentGifPlaying = currentState.isGifPlaying ?: !reducedMotion
-        val currentFloorNumber = args.floorNumberForPage(currentPage)
+        val currentFloorNumber = args.floorNumberForPage(currentPage)?.takeIf { it > 0 }
         val currentAuthor = args.authorForPage(currentPage)
         val topTitle = when {
             currentFloorNumber != null && !currentAuthor.isNullOrBlank() ->
                 stringResource(R.string.image_viewer_title_floor_author, currentFloorNumber, currentAuthor)
+            currentFloorNumber != null -> stringResource(R.string.thread_detail_jump_single_floor, currentFloorNumber)
             !currentAuthor.isNullOrBlank() -> currentAuthor
             else -> null
         }
@@ -423,13 +447,18 @@ fun ImageViewerOverlay(
                 pageIndex = page,
                 rawUrl = args.urls.getOrNull(page),
                 rawThumbnailUrl = thumbnailUrls.getOrNull(page),
+                placeholderMemoryCacheKey = origins.getOrNull(page)?.memoryCacheKey,
                 pendingOriginal = pState.pendingOriginal,
+                explicitDownload = pState.downloadState is OriginalDownloadState.Downloading,
                 isCurrentPage = page == currentPage,
                 isGifPlaying = pState.isGifPlaying ?: !reducedMotion,
                 viewportSize = viewportSize,
                 fallbackBounds = fb,
                 transitionFrame = transitionFrame,
                 imageContentDescription = stringResource(R.string.image_viewer_page_indicator, page + 1, totalPages),
+                onFileReady = { bytes, full ->
+                    updatePage(page) { it.copy(cachedBytes = bytes, fullyDecoded = full && bytes != null) }
+                },
                 onImageDecoded = { sz, anim ->
                     updatePage(page) { it.copy(imageSize = if (sz.width > 0 && sz.height > 0) sz else it.imageSize, isGif = it.isGif || anim) }
                 },
@@ -443,6 +472,7 @@ fun ImageViewerOverlay(
                             motionScope.launch { snackbar.show(originalLoadedMsg, PaneSnackbarTarget.DetailPane) }
                         }
                     } else {
+                        completed?.discardTemporary()
                         updatePage(page) { it.copy(downloadState = OriginalDownloadState.Failed, pendingOriginal = null) }
                     }
                 },
@@ -491,12 +521,23 @@ fun ImageViewerOverlay(
             modifier = Modifier.align(Alignment.TopStart).hiFullscreenOverlaySafePadding(includeTop = true, includeBottomNav = false).padding(top = 68.dp, start = 16.dp),
         ) { ImageViewerGifBadge(currentGifPlaying, onToggle = { updatePage(currentPage) { it.copy(isGifPlaying = !currentGifPlaying) } }) }
         AnimatedVisibility(showChrome, Modifier.align(Alignment.TopCenter), hiFadeIn(HiMotion.effectsFast()), hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))) {
-            ImageViewerTopBar(topTitle, currentPage, totalPages, onClose = { triggerDismiss() })
+            ImageViewerTopBar(
+                topTitle, currentPage, totalPages,
+                onClose = { triggerDismiss() },
+                onJumpToFloor = if (currentFloorNumber != null && jumpToFloor != null) {
+                    { triggerDismiss(jumpFloor = currentFloorNumber) }
+                } else null,
+            )
         }
         AnimatedVisibility(showChrome, Modifier.align(Alignment.BottomCenter), hiFadeIn(HiMotion.effectsFast()), hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))) {
             ImageViewerBottomBar(
                 currentState.downloadState, currentSafeUrl != null, isSaving, isSharing,
                 onOriginalClick = { toggleOriginalDownload(currentPage) },
+                url = currentSafeUrl,
+                metadataBytes = args.pageMeta.getOrNull(currentPage)?.fileSizeBytes ?: 0L,
+                cachedBytes = currentState.cachedBytes,
+                fullyDecoded = currentState.fullyDecoded,
+                decoding = currentState.pendingOriginal != null && currentState.downloadState !is OriginalDownloadState.Completed,
                 onSaveClick = { performSave(currentPage) },
                 onShareClick = { performShare(currentPage) },
             )

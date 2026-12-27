@@ -70,7 +70,6 @@ internal fun FavoritesScreenContent(
     val activeListState = if (isFav) favoritesListState else attentionListState
     val isScrolled by rememberListScrolled(activeListState)
     val scrollToTop = rememberHiScrollToTopAction(activeListState)
-    val removeDesc = stringResource(if (isFav) R.string.mine_action_unfavorite else R.string.mine_action_unattention)
     val openLastPageLabel = stringResource(R.string.common_action_open_last_page)
     val moreLabel = stringResource(R.string.forum_action_more)
     val cs = MaterialTheme.colorScheme
@@ -85,44 +84,53 @@ internal fun FavoritesScreenContent(
                 HiHighlighterTab(stringResource(R.string.mine_tab_attention), !isFav, { if (isFav) vm?.selectKind(FavoriteKind.ATTENTION) }, Modifier.weight(1f))
             }
         })
-        MinePaginatedList(
-            uiState.tabState(uiState.selectedKind), uiState.challengeState,
-            stringResource(if (isFav) R.string.mine_empty_favorites else R.string.mine_empty_attention),
-            activeListState, contentPadding, { "${uiState.selectedKind.name}:${it.tid}" },
-            { vm?.refresh(uiState.selectedKind) }, { vm?.loadMore(uiState.selectedKind) },
-            { vm?.retry(uiState.selectedKind, it) }, onOpenLogin, Modifier.weight(1f), uiState.isSignedIn,
-        ) { item, _ ->
-            var menuExpanded by remember(uiState.selectedKind, item.tid) { mutableStateOf(false) }
-            val navArgs = ThreadNavArgs(item.tid, item.title, forumName = item.forumName)
-            Box(Modifier.fillMaxWidth()) {
-                MineThreadRow(
-                    title = item.title,
-                    forumName = item.forumName,
-                    time = item.time,
-                    onLongClickLabel = moreLabel,
-                    onLongClick = { menuExpanded = true },
-                ) {
-                    onOpenThread(navArgs)
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier.background(cs.surfaceContainerHigh),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(openLastPageLabel) },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenThread(navArgs.copy(openLastPage = true))
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(removeDesc) },
-                        onClick = {
-                            menuExpanded = false
-                            vm?.removeItem(uiState.selectedKind, item)
-                        },
-                    )
+        MineTabPager(
+            tabs = FavoriteKind.entries,
+            selected = uiState.selectedKind,
+            onSelect = { vm?.selectKind(it) },
+            modifier = Modifier.weight(1f),
+        ) { kind ->
+            val favorite = kind == FavoriteKind.FAVORITE
+            val removeDesc = stringResource(if (favorite) R.string.mine_action_unfavorite else R.string.mine_action_unattention)
+            MinePaginatedList(
+                uiState.tabState(kind), uiState.challengeState,
+                stringResource(if (favorite) R.string.mine_empty_favorites else R.string.mine_empty_attention),
+                if (favorite) favoritesListState else attentionListState, contentPadding, { "${kind.name}:${it.tid}" },
+                { vm?.refresh(kind) }, { vm?.loadMore(kind) }, { vm?.retry(kind, it) }, onOpenLogin,
+                isSignedIn = uiState.isSignedIn, autoLoadMoreEnabled = kind == uiState.selectedKind,
+            ) { item, _ ->
+                var menuExpanded by remember(kind, item.tid) { mutableStateOf(false) }
+                val navArgs = ThreadNavArgs(item.tid, item.title, forumName = item.forumName)
+                Box(Modifier.fillMaxWidth()) {
+                    MineThreadRow(
+                        title = item.title,
+                        forumName = item.forumName,
+                        time = item.time,
+                        onLongClickLabel = moreLabel,
+                        onLongClick = { menuExpanded = true },
+                    ) {
+                        onOpenThread(navArgs)
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(cs.surfaceContainerHigh),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(openLastPageLabel) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenThread(navArgs.copy(openLastPage = true))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(removeDesc) },
+                            onClick = {
+                                menuExpanded = false
+                                vm?.removeItem(kind, item)
+                            },
+                        )
+                    }
                 }
             }
         }

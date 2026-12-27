@@ -2,16 +2,12 @@ package net.jejer.hipda.feature.app
 
 import android.app.Application
 import androidx.activity.OnBackPressedDispatcher
-import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.flowOf
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
@@ -44,7 +40,7 @@ class MultiPaneBackStackTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun pureBackPriority_fiveForumsAndFiveThreads_firstBackClearsDetail_secondBackReturnsToDefaultForum() {
+    fun pureBackPriority_fiveForumsAndFiveThreads_firstBackClearsDetail_secondBackPassesToSystem() {
         val vm = NextAppHostViewModel()
         listOf(6, 7, 59, 12, 6).forEach { fid -> vm.selectSidebarEntry(ShellSidebarEntry.Forum(fid)) }
         listOf("6001", "6002", "6003", "6004", "6005").forEach { tid ->
@@ -56,11 +52,22 @@ class MultiPaneBackStackTest {
         assertNull(vm.state.value.selectedThread)
         assertEquals(ForumListSource.Forum(6), vm.state.value.activeForumSource)
 
-        assertTrue(vm.handleBack(ShellPaneLayoutMode.CompactThreePane))
-        assertEquals(ForumListSource.Forum(2), vm.state.value.activeForumSource)
-        assertEquals(ShellSidebarEntry.Forum(2), vm.state.value.selectedSidebarEntry)
+        for (mode in ShellPaneLayoutMode.entries) {
+            assertFalse(vm.handleBack(mode))
+            assertEquals(ForumListSource.Forum(6), vm.state.value.activeForumSource)
+            assertEquals(ShellSidebarEntry.Forum(6), vm.state.value.selectedSidebarEntry)
+        }
+    }
 
-        assertFalse(vm.handleBack(ShellPaneLayoutMode.CompactThreePane))
+    @Test
+    fun forumRoot_backRespectsTabSelection_andTodayNewStillReturnsToDefault() {
+        val vm = NextAppHostViewModel()
+        vm.selectForumSource(ForumListSource.Forum(7))
+        assertFalse(vm.handleBack(ShellPaneLayoutMode.SinglePane))
+        assertEquals(ShellSidebarEntry.Forum(7), vm.state.value.selectedSidebarEntry)
+        vm.selectForumSource(ForumListSource.TodayNew)
+        assertTrue(vm.handleBack(ShellPaneLayoutMode.SinglePane))
+        assertEquals(ShellSidebarEntry.Forum(2), vm.state.value.selectedSidebarEntry)
     }
 
     @Test
@@ -188,7 +195,7 @@ class MultiPaneBackStackTest {
     fun rE0S3_hingeTwoPane_openThreadThenSwitchTopForumTab_clearsRightPaneAndOldStore() {
         val hingeInfo = verticalHingeLayoutInfo(leftDp = 371f, rightDp = 378f, heightDp = 559f, density = 2f, isSeparating = true)
         withWindowLayoutFlow(flowOf(hingeInfo)) {
-            val harness = MultiPaneTestHarness()
+            val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
             composeRule.setContent { harness.RenderRoot() }
             composeRule.waitForIdle()
 
@@ -200,6 +207,7 @@ class MultiPaneBackStackTest {
             composeRule.onNodeWithText("今日新帖").performClick()
             composeRule.waitForIdle()
 
+            assertEquals(ForumListSource.TodayNew, harness.hostViewModel.state.value.activeForumSource)
             assertNull("铰链顶栏切版块必须清空右栏", harness.hostViewModel.state.value.selectedThread)
             assertTrue("铰链顶栏切版块必须触发旧帖 ViewModelStore.clear()", openedVm in harness.clearedDetailVms)
         }

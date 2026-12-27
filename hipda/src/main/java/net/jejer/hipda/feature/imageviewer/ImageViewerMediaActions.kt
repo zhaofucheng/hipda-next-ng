@@ -18,6 +18,7 @@ import coil3.ImageLoader
 import coil3.disk.DiskCache
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -73,8 +74,7 @@ class AndroidImageViewerMediaActions(
         return withContext(ioDispatcher) {
             withLocalSource(safeUrl, cachedFile) { file, mimeType ->
                 val fileName = "HiPDA_${System.currentTimeMillis()}.${extensionForMime(mimeType)}"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) saveToMediaStoreQ(file, fileName, mimeType)
-                else saveToLegacyPicturesDir(file, fileName, mimeType)
+                savePictureToGallery(context, fileName, mimeType) { file.inputStream() }
             } ?: false
         }
     }
@@ -101,57 +101,64 @@ class AndroidImageViewerMediaActions(
 
     private suspend fun <T> withLocalSource(safeUrl: String, cachedFile: File?, block: (File, String) -> T?): T? {
         if (cachedFile != null && cachedFile.isFile && cachedFile.length() > 0L) {
-            return block(cachedFile, detectLocalFileMimeType(cachedFile, safeUrl))
+            return block(cachedFile, imageFileMime(cachedFile, safeUrl))
         }
         runCatching { diskCacheProvider()?.openSnapshot(safeUrl) }.getOrNull()?.use { snap ->
             val file = snap.data.toFile()
-            if (file.isFile && file.length() > 0L) return block(file, detectLocalFileMimeType(file, safeUrl))
+            if (file.isFile && file.length() > 0L) return block(file, imageFileMime(file, safeUrl))
         }
         val downloaded = originalDownloader.download(safeUrl).lastOrNull() as? OriginalDownloadState.Completed ?: return null
-        return block(downloaded.file, downloaded.mimeType)
-    }
-
-    private fun detectLocalFileMimeType(file: File, safeUrl: String): String {
-        val header = ByteArray(12)
-        val len = runCatching { file.inputStream().use { it.read(header) }.coerceAtLeast(0) }.getOrDefault(0)
-        return detectImageMimeType(null, header, len, safeUrl)
-    }
-
-    private fun saveToMediaStoreQ(source: File, fileName: String, mimeType: String): Boolean {
-        val resolver = context.contentResolver ?: return false
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/HiPDA")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = runCatching { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull() ?: return false
         return try {
-            val stream = resolver.openOutputStream(uri) ?: run { resolver.delete(uri, null, null); return false }
-            stream.use { out -> source.inputStream().use { it.copyTo(out) } }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            true
-        } catch (_: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            false
+            block(downloaded.file, downloaded.mimeType)
+        } finally {
+            if (downloaded.temporary) downloaded.file.delete()
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun saveToLegacyPicturesDir(source: File, fileName: String, mimeType: String): Boolean {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            return false
-        }
-        return runCatching {
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "HiPDA").apply { if (!exists()) mkdirs() }
-            val target = File(dir, fileName)
-            source.copyTo(target, overwrite = true)
-            MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf(mimeType), null)
-            true
-        }.getOrDefault(false)
     }
 
     companion object {
         private const val SHARE_FILE_PREFIX = "share_"
+    }
+}
+
+/** 调用方在 IO 线程提供编码后的原始内容，保存论坛图和本地赞赏码都不重新压缩。 */
+@Suppress("DEPRECATION")
+internal fun savePictureToGallery(
+    context: Context,
+    fileName: String,
+    mimeType: String,
+    openImage: () -> InputStream,
+): Boolean {
+    if (requiresLegacyStoragePermission()) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "HiPDA")
+        val target = File(dir, fileName)
+        return try {
+            dir.mkdirs()
+            openImage().use { input -> target.outputStream().use { input.copyTo(it) } }
+            MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf(mimeType), null)
+            true
+        } catch (_: Exception) {
+            target.delete()
+            false
+        }
+    }
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+        put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/HiPDA")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+    }
+    val uri = runCatching { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull() ?: return false
+    return try {
+        val stream = checkNotNull(resolver.openOutputStream(uri))
+        stream.use { out -> openImage().use { it.copyTo(out) } }
+        check(resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0)
+        true
+    } catch (_: Exception) {
+        runCatching { resolver.delete(uri, null, null) }
+        false
     }
 }

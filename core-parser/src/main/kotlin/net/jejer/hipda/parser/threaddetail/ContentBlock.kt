@@ -79,6 +79,9 @@ sealed interface ContentBlock {
         val spans: List<InlineSpan>,
     ) : ContentBlock
 
+    /** Discuz 代码块原文，保留行首空格、制表符与空行。 */
+    data class Code(val text: String) : ContentBlock
+
     /**
      * 引用块（对应 `div.quote`）。
      *

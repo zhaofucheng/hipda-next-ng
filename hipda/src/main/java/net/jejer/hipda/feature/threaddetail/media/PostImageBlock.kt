@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -42,30 +44,34 @@ import androidx.compose.ui.unit.dp
 import coil3.Image as CoilImage
 import coil3.compose.asPainter
 import coil3.decode.DataSource
-import coil3.request.ImageRequest
-import net.jejer.hipda.data.settings.PostImageQuality
+import coil3.memory.MemoryCache
 import coil3.request.SuccessResult
-import coil3.size.Dimension
-import coil3.size.Precision
-import coil3.size.Scale
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
+import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.LocalImageViewerBoundsRegistry
+import net.jejer.hipda.feature.common.cachedImageSize
 import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.common.imageBytes
+import net.jejer.hipda.feature.common.previewThumbMemoryKey
 import net.jejer.hipda.feature.common.imageViewerBoundsKey
+import net.jejer.hipda.feature.imageviewer.ImageViewerSources
+import net.jejer.hipda.feature.imageviewer.LocalImageFloorJump
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerSources
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
+import net.jejer.hipda.feature.imageviewer.LocalViewerOpeningUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -74,19 +80,18 @@ import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.designsystem.state.hiSkeleton
 
-private const val MAX_POST_IMAGE_DECODE_HEIGHT_PX: Int = 4096
-private const val VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS: Long = 450L
-
-/** 单地址无缩略图大图的并发加载门控：防止慢网下一层楼十几张原图同时占满带宽。 */
-private val SingleUrlLoadSemaphore = Semaphore(3)
-
-/** 缩略图已展示后的后台静默换高清串行通道：每次仅升级 1 张，确保滑帖与缩略图零卡顿。 */
-private val BackgroundHdUpgradeSemaphore = Semaphore(1)
+private const val VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS = 180L
 
 private sealed interface PostImageLoadState {
     data object TapToLoad : PostImageLoadState
     data class Loading(val userInitiated: Boolean) : PostImageLoadState
-    data class Loaded(val image: CoilImage, val instant: Boolean) : PostImageLoadState
+    data class Loaded(
+        val image: CoilImage,
+        val instant: Boolean,
+        val memoryCacheKey: MemoryCache.Key?,
+        val thumbnail: Boolean = false,
+        val retryUpgrade: Boolean = false,
+    ) : PostImageLoadState
     data class Failed(val canRetry: Boolean) : PostImageLoadState
 }
 
@@ -100,9 +105,33 @@ internal enum class ImageHeightChangeBranch {
     IN_OR_BELOW_VIEWPORT_ANIMATE,
 }
 
+private enum class ImagePosition { Far, Nearby, Visible }
+
 private class PostImageLayoutTracker {
     var coords: LayoutCoordinates? = null
-    var boundsInWindow: Rect? = null
+        private set
+    var position by mutableStateOf(ImagePosition.Far)
+        private set
+
+    fun update(current: LayoutCoordinates, listState: LazyListState, floorPostId: String) {
+        coords = current
+        val layout = listState.layoutInfo
+        // 复用越顶补偿的坐标系。一个楼层可能有数十张图，只在跨过边界时通知加载协程。
+        val bottom = computeImageBottomInViewport(current, listState, floorPostId)
+        val height = (layout.viewportEndOffset - layout.afterContentPadding).coerceAtLeast(1)
+        position = when {
+            layout.viewportSize.height == 0 -> ImagePosition.Visible // 独立渲染，无 LazyColumn
+            bottom == null -> ImagePosition.Far
+            bottom > 0 && bottom - current.size.height < height -> ImagePosition.Visible
+            bottom > -height && bottom - current.size.height < 2 * height -> ImagePosition.Nearby
+            else -> ImagePosition.Far
+        }
+    }
+
+    fun boundsInWindow(): Rect? {
+        val current = coords?.takeIf { it.isAttached } ?: return null
+        return Rect(current.positionInWindow(), Size(current.size.width.toFloat(), current.size.height.toFloat()))
+    }
 }
 
 /**
@@ -172,6 +201,7 @@ internal fun computeImageBottomInViewport(
  * - `HiMotion.effectsDefault()` 淡入与三分支无跳动滚动补偿；
  * - 系统流量节省+计费网络自动切点击加载、可取消加载中进度圈与原地失败重试。
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun PostImageBlock(
     image: ContentBlock.Image,
@@ -190,23 +220,28 @@ fun PostImageBlock(
         resolveImageUrls(image, preferHighRes = preferHighRes)
     }
     val displayUrl = resolvedUrls?.displayUrl
-    val viewerUrl = resolvedUrls?.viewerUrl
+    val verifiedViewerUrl = resolvedUrls?.viewerUrl
     val fallbackUrl = resolvedUrls?.fallbackUrl
-    val verifiedViewerUrl = remember(viewerUrl) { sanitizeImageUrl(viewerUrl) }
 
     val imageLoader = if (displayUrl != null) currentHiImageLoader() else null
+    val requests = LocalThreadImageRequests.current ?: remember { ThreadImageRequests() }
+    val viewerVisible by rememberUpdatedState(LocalImageViewerVisible.current)
+    val openingUrl by rememberUpdatedState(LocalViewerOpeningUrl.current)
     val boundsRegistry = LocalImageViewerBoundsRegistry.current
     val scrollAuthority by rememberUpdatedState(LocalAboveViewportHeightCompensationAuthority.current)
     val threadGallery = LocalThreadImageGallery.current
     val latestThreadGallery by rememberUpdatedState(threadGallery)
     val reducedMotion = HiTheme.isReducedMotion
 
-    val initialMode = remember(context, displayUrl, imageQuality) {
-        if (displayUrl == null) ImageLoadMode.ClickToLoad else ImageLoadingPolicy.resolveForContext(context, imageQuality)
+    val actualThumb = remember(image.thumbUrl) { sanitizeImageUrl(image.thumbUrl) }
+    val initialMode = remember(context, displayUrl, imageQuality, actualThumb) {
+        if (displayUrl == null || (!preferHighRes && actualThumb == null)) {
+            ImageLoadMode.ClickToLoad
+        } else ImageLoadingPolicy.resolveForContext(context, imageQuality)
     }
-    val initialRatio = remember(displayUrl, viewerUrl) {
+    val initialRatio = remember(displayUrl, fallbackUrl) {
         if (displayUrl == null) ImageAspectRatioCache.DEFAULT_ASPECT_RATIO
-        else ImageAspectRatioCache.Default.resolveInitialAspectRatio(displayUrl, viewerUrl)
+        else ImageAspectRatioCache.Default.resolveInitialAspectRatio(displayUrl, fallbackUrl)
     }
     val aspectRatioAnim = remember(displayUrl) { Animatable(initialRatio) }
     val layoutTracker = remember(displayUrl) { PostImageLayoutTracker() }
@@ -224,39 +259,83 @@ fun PostImageBlock(
         )
     }
 
-    val hasMeasuredWidth = containerWidthPx > 0
-    LaunchedEffect(displayUrl, fallbackUrl, preferHighRes, loadToken, imageLoader, hasMeasuredWidth) {
-        if (displayUrl == null || imageLoader == null || loadToken <= 0 || !hasMeasuredWidth) return@LaunchedEffect
-        val widthPx = containerWidthPx
-        if (widthPx <= 0) return@LaunchedEffect
-        val maxDecodeHeightPx = (widthPx / ImageAspectRatioCache.MIN_ASPECT_RATIO)
-            .roundToInt()
-            .coerceAtMost(MAX_POST_IMAGE_DECODE_HEIGHT_PX)
-            .coerceAtLeast(1)
+    var loadingUrl by remember(displayUrl, loadToken) { mutableStateOf<String?>(null) }
 
-        suspend fun executeLoad(targetUrl: String): SuccessResult? {
-            val request = ImageRequest.Builder(context)
-                .data(targetUrl)
-                .size(Dimension.Pixels(widthPx), Dimension.Pixels(maxDecodeHeightPx))
-                .scale(Scale.FIT)
-                .precision(Precision.INEXACT)
-                .build()
-            return try {
-                imageLoader.execute(request) as? SuccessResult
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                null
-            }
+    // Capture the measurement used as the effect key. The first layout can update the state before
+    // the initial coroutine starts, otherwise both the zero-width and measured effects issue a load.
+    val widthPx = containerWidthPx
+    LaunchedEffect(displayUrl, fallbackUrl, preferHighRes, loadToken, imageLoader, widthPx, requests, initialMode, imageQuality) {
+        if (displayUrl == null || imageLoader == null || loadToken <= 0 || widthPx <= 0) return@LaunchedEffect
+
+        fun cached(key: String): PostImageLoadState.Loaded? {
+            val memoryKey = MemoryCache.Key(key)
+            val decoded = imageLoader.memoryCache?.get(memoryKey)?.image?.takeIf { it.shareable } ?: return null
+            return PostImageLoadState.Loaded(decoded, instant = true, memoryCacheKey = memoryKey,
+                thumbnail = actualThumb != null && (key == actualThumb || key == previewThumbMemoryKey(actualThumb)))
         }
 
-        suspend fun commitLoaded(result: SuccessResult, isProgressiveUpgrade: Boolean) {
-            val decoded = result.image
-            val cachedRatio = ImageAspectRatioCache.Default.put(displayUrl, decoded.width, decoded.height)
-            val loadedState = PostImageLoadState.Loaded(
-                image = decoded,
-                instant = isProgressiveUpgrade || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
-            )
+        val manual = initialMode == ImageLoadMode.ClickToLoad ||
+            (loadState as? PostImageLoadState.Loading)?.userInitiated == true
+        var requiresTap = false
+        suspend fun executeLoad(targetUrl: String, upgrade: Boolean = false): PostImageLoadState.Loaded? {
+            val original = preferHighRes && targetUrl == displayUrl
+            var deferred = false
+            var started = false
+            suspend fun fetch(): PostImageLoadState.Loaded? {
+                // 屏外等待、高清排队、缩略图失败回退期间可能换网，实际发起时重新检查。
+                if (!manual && (deferred || original)) {
+                    val metered = ImageLoadingPolicy.isMeteredNetwork(context)
+                    if (ImageLoadingPolicy.resolveForNetwork(context, metered) == ImageLoadMode.ClickToLoad ||
+                        (original && imageQuality == PostImageQuality.WIFI_ONLY_HIGH && metered)
+                    ) {
+                        requiresTap = true
+                        return null
+                    }
+                }
+                loadingUrl = targetUrl
+                val result = try {
+                    requests.load(targetUrl, widthPx) {
+                        imageLoader.execute(postImageRequest(context, targetUrl, widthPx)) as? SuccessResult
+                    } ?: return null
+                } finally {
+                    if (loadingUrl == targetUrl) loadingUrl = null
+                }
+                return PostImageLoadState.Loaded(
+                    image = result.image,
+                    memoryCacheKey = result.memoryCacheKey,
+                    thumbnail = targetUrl == actualThumb,
+                    instant = upgrade || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
+                )
+            }
+            if (!upgrade && manual) return fetch()
+
+            return snapshotFlow {
+                val position = layoutTracker.position
+                // 缩略图提前一屏。无缩略图时需可见才启动，已开始的首图在邻屏内允许完成滚动补偿。
+                val nearby = position == ImagePosition.Nearby && !upgrade && (!original || started)
+                // 点击仍在升级的图时，让已开始的传输交给查看器复用，其他屏下请求继续暂停。
+                val handingOff = started && original && openingUrl == targetUrl
+                (position == ImagePosition.Visible || nearby) && (!viewerVisible || handingOff) &&
+                    (!upgrade || !listState.isScrollInProgress)
+            }.transformLatest { ready ->
+                started = ready
+                if (!ready) {
+                    deferred = true
+                    return@transformLatest
+                }
+                // 退出范围取消排队和下载，不发结果。失败或策略拒绝发出 null，结束本次尝试。
+                if (upgrade && deferred) delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
+                emit(if (upgrade) requests.hdSlots.withPermit { fetch() } else fetch())
+            }.first()
+        }
+
+        suspend fun commitLoaded(
+            loadedState: PostImageLoadState.Loaded,
+            targetUrl: String,
+            isProgressiveUpgrade: Boolean = false,
+        ) {
+            val decoded = loadedState.image
+            val cachedRatio = ImageAspectRatioCache.Default.put(targetUrl, decoded.width, decoded.height)
             val deltaPx = cachedRatio?.let { (widthPx / it) - (widthPx / aspectRatioAnim.value) } ?: 0f
             if (cachedRatio == null || abs(deltaPx) < (if (isProgressiveUpgrade) 2f else 1f)) {
                 loadState = loadedState
@@ -291,88 +370,76 @@ fun PostImageBlock(
             }
         }
 
-        // 三档重构核心：若高清图已落内存或磁盘缓存则 0ms 瞬出清晰大图，绝不先闪糊缩略图再等 450ms；
-        // 否则第一阶段【只拉缩略图】让整页秒出，仅在用户仍停留且列表停滚稳定 ≥ 450ms 时后台单通道静默换高清。
-        if (preferHighRes && fallbackUrl != null && fallbackUrl != displayUrl) {
-            val hdAlreadyCached = imageLoader.memoryCache?.keys?.any { it.key == displayUrl } == true ||
-                imageLoader.diskCache?.let { diskCache ->
-                    withContext(Dispatchers.IO) {
-                        runCatching { diskCache.openSnapshot(displayUrl)?.use { true } == true }.getOrDefault(false)
-                    }
-                } == true
-            if (hdAlreadyCached) {
-                val cachedHd = executeLoad(displayUrl)
-                if (cachedHd != null) {
-                    commitLoaded(cachedHd, isProgressiveUpgrade = true)
-                    return@LaunchedEffect
+        val full = cached(displayUrl)
+        if (full != null && full.image.coversPostImage(widthPx)) {
+            commitLoaded(full, displayUrl, isProgressiveUpgrade = true)
+            return@LaunchedEffect
+        }
+
+        // 列表的 240px 预览只做占位，不能代替正文尺寸，也不能遮住手动加载的取消按钮。
+        val thumbUrl = fallbackUrl?.takeIf { preferHighRes }
+        if (!manual) {
+            val preview = full ?: thumbUrl?.let(::cached) ?: cached(previewThumbMemoryKey(thumbUrl ?: displayUrl))
+            if (preview != null) loadState = preview
+        }
+        if (thumbUrl != null) {
+            val preview = (loadState as? PostImageLoadState.Loaded)?.takeIf { it.thumbnail }
+            val skipThumb = full != null || preview != null || (layoutTracker.position == ImagePosition.Visible &&
+                imageLoader.cachedImageSize(displayUrl) != null)
+            val ready = CompletableDeferred<Unit>()
+            val thumbnailJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                val thumb = try {
+                    if (skipThumb) null else executeLoad(thumbUrl)
+                } finally {
+                    ready.complete(Unit)
                 }
+                if (thumb != null) commitLoaded(thumb, thumbUrl)
             }
-            val thumbResult = executeLoad(fallbackUrl)
-            if (thumbResult != null) {
-                commitLoaded(thumbResult, isProgressiveUpgrade = false)
-                // 第二阶段：等待列表停止滚动并在当前帖停留稳定，再串行拉取高清原图替换
-                while (true) {
-                    snapshotFlow { !listState.isScrollInProgress }
-                        .distinctUntilChanged()
-                        .filter { it }
-                        .first()
-                    delay(VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS)
-                    if (!listState.isScrollInProgress) break
-                }
-                fun isFloorNearViewport(): Boolean = listState.layoutInfo.visibleItemsInfo.let { vis ->
-                    vis.isEmpty() || vis.any { it.key == "floor:$floorPostId" }
-                }
-                if (isFloorNearViewport()) {
-                    val hdResult = BackgroundHdUpgradeSemaphore.withPermit {
-                        if (!isFloorNearViewport()) return@withPermit null
-                        executeLoad(displayUrl)
-                    }
-                    if (hdResult != null && isFloorNearViewport()) {
-                        commitLoaded(hdResult, isProgressiveUpgrade = true)
-                    }
-                }
+            // 非计费网络上允许已可见的高清图越过迟迟不返回的缩略图。屏外和滚动仍由 executeLoad 限制。
+            if (!ready.isCompleted && !manual && imageQuality == PostImageQuality.HIGH_PROGRESSIVE &&
+                !ImageLoadingPolicy.isMeteredNetwork(context)
+            ) {
+                withTimeoutOrNull(160L) { ready.await() }
+            } else ready.await()
+            val hd = if (requiresTap) null else executeLoad(displayUrl, upgrade = true)
+            if (hd != null) {
+                thumbnailJob.cancelAndJoin()
+                commitLoaded(hd, displayUrl, isProgressiveUpgrade = true)
                 return@LaunchedEffect
             }
-            // 缩略图不可用时直接回退拉取原图
-            val directFull = SingleUrlLoadSemaphore.withPermit { executeLoad(displayUrl) }
-            if (directFull == null) {
-                loadToken = -abs(loadToken)
-                loadState = PostImageLoadState.Failed(canRetry = true)
+            thumbnailJob.join()
+            val retained = loadState as? PostImageLoadState.Loaded
+            if (retained != null) {
+                loadState = retained.copy(retryUpgrade = retained.thumbnail && !requiresTap)
             } else {
-                commitLoaded(directFull, isProgressiveUpgrade = false)
+                loadState = if (requiresTap) PostImageLoadState.TapToLoad else PostImageLoadState.Failed(canRetry = true)
             }
             return@LaunchedEffect
         }
 
-        val result = SingleUrlLoadSemaphore.withPermit {
-            executeLoad(displayUrl) ?: fallbackUrl?.let { executeLoad(it) }
-        }
-
+        val result = executeLoad(displayUrl)
         if (result == null) {
             loadToken = -abs(loadToken)
-            loadState = PostImageLoadState.Failed(canRetry = true)
+            loadState = if (requiresTap) PostImageLoadState.TapToLoad else PostImageLoadState.Failed(canRetry = true)
             return@LaunchedEffect
         }
-        commitLoaded(result, isProgressiveUpgrade = false)
+        commitLoaded(result, displayUrl)
     }
 
     val explicitFloorImageIndex = LocalFloorImageIndex.current
-    val matchingGallery = remember(threadGallery, floorPostId, verifiedViewerUrl) {
-        if (verifiedViewerUrl == null) emptyList()
+    val matchingGallery = remember(explicitFloorImageIndex, threadGallery, floorPostId, verifiedViewerUrl) {
+        if (explicitFloorImageIndex != null || verifiedViewerUrl == null) emptyList()
         else threadGallery.filter { it.floorPostId == floorPostId && it.url == verifiedViewerUrl }
     }
-    val dupGroup = if (explicitFloorImageIndex == null && matchingGallery.size > 1 && verifiedViewerUrl != null) "$floorPostId|$verifiedViewerUrl" else null
+    val dupGroup = if (matchingGallery.size > 1 && verifiedViewerUrl != null) "$floorPostId|$verifiedViewerUrl" else null
     var dupSlot by remember(dupGroup, boundsRegistry) { mutableIntStateOf(if (dupGroup != null && boundsRegistry != null) -1 else 0) }
     DisposableEffect(boundsRegistry, dupGroup) {
         if (boundsRegistry != null && dupGroup != null) dupSlot = boundsRegistry.registerOccurrence(dupGroup, layoutTracker)
         onDispose { if (boundsRegistry != null && dupGroup != null) boundsRegistry.unregisterOccurrence(dupGroup, layoutTracker) }
     }
-    val matchedItem = when {
-        explicitFloorImageIndex != null -> matchingGallery.firstOrNull { it.imageIndexInFloor == explicitFloorImageIndex }
-        dupSlot >= 0 -> matchingGallery.getOrNull(dupSlot) ?: matchingGallery.firstOrNull()
-        else -> null
-    }
-    val resolvedFloorImageIndex = explicitFloorImageIndex ?: matchedItem?.imageIndexInFloor
+    val resolvedFloorImageIndex = explicitFloorImageIndex ?: if (dupSlot >= 0) {
+        (matchingGallery.getOrNull(dupSlot) ?: matchingGallery.firstOrNull())?.imageIndexInFloor
+    } else null
     val boundsKey = when {
         verifiedViewerUrl == null || (dupGroup != null && boundsRegistry != null && dupSlot < 0) -> null
         resolvedFloorImageIndex != null -> imageViewerBoundsKey(floorPostId, resolvedFloorImageIndex)
@@ -386,6 +453,17 @@ fun PostImageBlock(
     }
 
     val loaded = loadState as? PostImageLoadState.Loaded
+    val sources = LocalImageViewerSources.current
+    val jumpToFloor = LocalImageFloorJump.current
+    DisposableEffect(sources, boundsKey, verifiedViewerUrl, loaded, jumpToFloor) {
+        if (sources == null || boundsKey == null || verifiedViewerUrl == null || loaded == null) {
+            onDispose { }
+        } else {
+            val source = ImageViewerSources.Source(verifiedViewerUrl, loaded.memoryCacheKey, jumpToFloor)
+            sources.register(boundsKey, source)
+            onDispose { sources.unregister(boundsKey, source) }
+        }
+    }
     val animatedAlpha by animateFloatAsState(
         targetValue = if (loaded != null) 1f else 0f,
         animationSpec = HiMotion.effectsDefault(),
@@ -397,11 +475,9 @@ fun PostImageBlock(
         .aspectRatio(aspectRatioAnim.value)
         .onGloballyPositioned { coords ->
             if (!coords.isAttached) return@onGloballyPositioned
-            layoutTracker.coords = coords
+            layoutTracker.update(coords, listState, floorPostId)
             val w = coords.size.width
             if (w > 0 && containerWidthPx != w) containerWidthPx = w
-            val topLeft = coords.positionInWindow()
-            layoutTracker.boundsInWindow = Rect(topLeft, Size(w.toFloat(), coords.size.height.toFloat()))
             latestBoundsKey?.let { boundsRegistry?.update(it, coords) }
         }
 
@@ -414,7 +490,6 @@ fun PostImageBlock(
         when (val current = loadState) {
             is PostImageLoadState.Loaded -> {
                 val painter = remember(current.image, context) { current.image.asPainter(context) }
-                val imageAlpha = if (current.instant) 1f else animatedAlpha
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
@@ -430,10 +505,11 @@ fun PostImageBlock(
                                         clickedUrl = url,
                                         floorPostId = floorPostId,
                                         gallery = latestThreadGallery,
-                                        sourceBoundsInWindow = layoutTracker.boundsInWindow,
+                                        sourceBoundsInWindow = layoutTracker.boundsInWindow(),
                                         imageIndexInFloor = latestMatchedIndex,
                                         fallbackBoundsKey = latestBoundsKey,
-                                        clickedThumbnailUrl = sanitizeImageUrl(image.thumbUrl)?.takeIf { it != url } ?: displayUrl,
+                                        clickedFileSizeBytes = image.fileSizeBytes,
+                                        clickedThumbnailUrl = actualThumb?.takeIf { it != url } ?: displayUrl,
                                     ),
                                 )
                             },
@@ -444,8 +520,19 @@ fun PostImageBlock(
                         contentDescription = null,
                         alignment = Alignment.TopCenter,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = imageAlpha },
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (current.instant) 1f else animatedAlpha },
                     )
+                    if (current.thumbnail) {
+                        ThumbnailBadge(
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                            upgradingUrl = loadingUrl?.takeIf { it == verifiedViewerUrl },
+                            retry = current.retryUpgrade,
+                            onRetry = {
+                                loadState = current.copy(retryUpgrade = false)
+                                loadToken = abs(loadToken) + 1
+                            },
+                        )
+                    }
                 }
             }
             PostImageLoadState.TapToLoad -> TapToLoadContent(
@@ -457,13 +544,17 @@ fun PostImageBlock(
             )
             is PostImageLoadState.Loading -> if (current.userInitiated) {
                 CancellableLoadingContent(
+                    url = loadingUrl,
                     onCancel = {
                         loadToken = -abs(loadToken)
                         loadState = PostImageLoadState.TapToLoad
                     },
                 )
             } else {
-                Box(Modifier.fillMaxSize().hiSkeleton(shape = HiShapeTokens.Medium))
+                Box(Modifier.fillMaxSize().hiSkeleton(shape = HiShapeTokens.Medium), contentAlignment = Alignment.Center) {
+                    val url = loadingUrl
+                    if (url != null) InlineImageProgress(url)
+                }
             }
             is PostImageLoadState.Failed -> FailedImageContent(
                 canRetry = current.canRetry,
@@ -514,8 +605,49 @@ private fun TapToLoadContent(fileSizeBytes: Long, onTapLoad: () -> Unit) {
 }
 
 @Composable
-private fun CancellableLoadingContent(onCancel: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
+private fun ThumbnailBadge(modifier: Modifier, upgradingUrl: String?, retry: Boolean, onRetry: () -> Unit) {
+    val progress = imageBytes(upgradingUrl)
+    val label = stringResource(R.string.image_thumbnail)
+    val fraction = progress?.fraction
+    val text = when {
+        retry -> stringResource(R.string.image_thumbnail_retry)
+        fraction != null -> "$label · ${(fraction * 100).toInt()}%"
+        else -> label
+    }
+    Box(modifier.then(if (retry) Modifier.defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClick = onRetry) else Modifier)
+        .padding(8.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = HiShapeTokens.Full, color = Color.Black.copy(alpha = if (HiTheme.state.eInkMode) 1f else 0.58f)) {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (upgradingUrl != null && fraction == null) HiLoadingSpinner(Modifier.size(12.dp), 1.5.dp, Color.White, Color.Gray)
+                Text(text, style = MaterialTheme.typography.labelSmall, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineImageProgress(url: String?, cancel: Boolean = false) {
+    var visible by remember { mutableStateOf(cancel) }
+    if (!visible) {
+        LaunchedEffect(Unit) { delay(160L); visible = true }
+        return
+    }
+    val bytes = imageBytes(url)
+    val fraction = bytes?.fraction
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            if (fraction != null) CircularProgressIndicator({ fraction }, Modifier.size(44.dp), strokeWidth = 2.5.dp)
+            else HiLoadingSpinner(modifier = Modifier.size(40.dp), strokeWidth = 2.5.dp)
+            if (cancel) Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val text = fraction?.let { "${(it * 100).toInt()}%" } ?: bytes?.read?.let(ImageSizeFormatter::formatOrNull)
+        if (text != null) Text(text, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun CancellableLoadingContent(url: String?, onCancel: () -> Unit) {
     val cancelDesc = stringResource(R.string.thread_media_loading_cancel)
     val interaction = remember { MutableInteractionSource() }
     Box(
@@ -530,15 +662,7 @@ private fun CancellableLoadingContent(onCancel: () -> Unit) {
             .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onCancel),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            HiLoadingSpinner(modifier = Modifier.size(40.dp), strokeWidth = 2.5.dp)
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-        }
+        InlineImageProgress(url, cancel = true)
     }
 }
 

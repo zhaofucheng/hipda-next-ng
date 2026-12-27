@@ -28,6 +28,13 @@ import org.junit.Test
 
 class HttpClientModuleTest {
 
+    @Test
+    fun cookieDomainsDenyUninitializedAndUnrelatedHosts() {
+        assertFalse(HttpClientModule.matchesBaseDomain("example.com", null))
+        assertFalse(HttpClientModule.matchesBaseDomain("not4d4y.com", "4d4y.com"))
+        assertTrue(HttpClientModule.matchesBaseDomain("www.4d4y.com", "4d4y.com"))
+    }
+
     private fun createClient(
         transportInterceptor: TransportInterceptor = TransportInterceptor(delegateFactory = { null }),
     ) = HttpClientModule.provideOkHttpClient(
@@ -42,8 +49,10 @@ class HttpClientModuleTest {
 
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)
-        assertEquals(15_000, client.connectTimeoutMillis)
-        assertEquals(30_000, client.readTimeoutMillis)
+        assertEquals(8_000, client.connectTimeoutMillis)
+        assertTrue(client.fastFallback)
+        assertEquals(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1), client.protocols)
+        assertEquals(20_000, client.readTimeoutMillis)
         assertEquals(30_000, client.writeTimeoutMillis)
         assertEquals(CookieJar.NO_COOKIES, client.cookieJar)
     }
@@ -64,8 +73,8 @@ class HttpClientModuleTest {
         assertTrue(client.interceptors[0] is ManualRedirectInterceptor)
         assertTrue(client.interceptors[1] is BrowserHeaderInterceptor)
         assertTrue(client.interceptors[2] is AppCookieInterceptor)
-        assertTrue(client.interceptors[3] is IdempotentGetRetryInterceptor)
-        assertTrue(client.interceptors[4] is TransportInterceptor)
+        assertTrue(client.interceptors[3] is TransportInterceptor)
+        assertTrue(client.interceptors[4] is okhttp3.brotli.BrotliInterceptor)
         assertTrue(client.networkInterceptors.isEmpty())
         assertEquals(0, factoryCalls.get())
     }
@@ -116,6 +125,9 @@ class HttpClientModuleTest {
             SiteCookieStore::class.java,
             UserAgentProvider::class.java,
             TransportInterceptor::class.java,
+            net.jejer.hipda.data.settings.SettingsRepository::class.java,
+            kotlinx.coroutines.CoroutineScope::class.java,
+            Context::class.java,
         )
         assertTrue(provideClient.isAnnotationPresent(Provides::class.java))
         assertTrue(provideClient.isAnnotationPresent(Singleton::class.java))

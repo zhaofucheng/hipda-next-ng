@@ -1,6 +1,5 @@
 package net.jejer.hipda.ui.designsystem.state
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +19,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
 
@@ -54,15 +54,13 @@ fun rememberLoadingIndicatorVisible(
 ): State<Boolean> {
     val scope = rememberCoroutineScope()
     val shownInCurrentLoad = rememberSaveable { BooleanArray(1) }
+    val initialVisible = isLoading && (!passive || shownInCurrentLoad[0])
     val controller = remember(scope) {
-        LoadingVisibilityController(
-            scope = scope,
-            initialVisible = isLoading && (!passive || shownInCurrentLoad[0]),
-        )
+        LoadingVisibilityController(scope = scope, initialVisible = initialVisible)
     }
     val isLoadingState = rememberUpdatedState(isLoading)
     val passiveState = rememberUpdatedState(passive)
-    val controllerVisibleState = produceState(initialValue = controller.visible.value, key1 = controller) {
+    val controllerVisibleState = produceState(initialValue = initialVisible, key1 = controller) {
         controller.visible.collect { visible ->
             value = visible
             shownInCurrentLoad[0] = isLoadingState.value && visible
@@ -125,7 +123,7 @@ fun <T> HiContentState(
         else -> cache.lastSettledSlot ?: ContentVisualSlot.PENDING
     }
 
-    AnimatedContent(
+    HiAnimatedContent(
         targetState = targetSlot,
         modifier = modifier,
         transitionSpec = { (hiFadeIn() togetherWith hiFadeOut()).using(null) },

@@ -1,6 +1,6 @@
 package net.jejer.hipda.parser.sanitize
 
-import net.jejer.hipda.parser.sanitize.SanitizeSelectors.firstMatch
+import net.jejer.hipda.parser.common.firstMatch
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.parser.Parser

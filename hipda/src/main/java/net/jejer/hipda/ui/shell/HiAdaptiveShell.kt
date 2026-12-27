@@ -1,7 +1,7 @@
 package net.jejer.hipda.ui.shell
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.togetherWith
@@ -66,6 +66,7 @@ import net.jejer.hipda.ui.designsystem.hiHorizontalSafeInsets
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -328,16 +329,15 @@ fun HiAdaptiveShell(
     }
 
     val targetSidebarWidthDp = if (isSidebar && !isFullScreen) paneLayout.sidebarWidthDp.dp else 0.dp
-    val animatedSidebarWidthDp by animateDpAsState(
-        targetValue = targetSidebarWidthDp,
-        animationSpec = if (targetSidebarWidthDp == 0.dp) {
-            HiMotion.exit(HiMotion.spatialDefault())
-        } else {
-            HiMotion.spatialDefault()
-        },
-        label = "HiAdaptiveShellSidebarWidth",
-    )
-    val effectiveSidebarWidthDp = animatedSidebarWidthDp.coerceAtLeast(0.dp)
+    val effectiveSidebarWidthDp = if (latestReducedMotion) {
+        targetSidebarWidthDp
+    } else {
+        animateDpAsState(
+            targetValue = targetSidebarWidthDp,
+            animationSpec = if (targetSidebarWidthDp == 0.dp) HiMotion.exit(HiMotion.spatialDefault()) else HiMotion.spatialDefault(),
+            label = "HiAdaptiveShellSidebarWidth",
+        ).value.coerceAtLeast(0.dp)
+    }
 
     val bottomPaddingDp = with(density) {
         if (isSidebar || bottomPillSuppressed) {
@@ -415,7 +415,7 @@ fun HiAdaptiveShell(
                         paneTitle = contentPaneTitle
                     },
             ) {
-                AnimatedContent(
+                HiAnimatedContent(
                     targetState = selected,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
@@ -520,9 +520,9 @@ fun HiAdaptiveShell(
                 ) {
                     AnimatedVisibility(
                         visible = !bottomPillSuppressed,
-                        enter = hiSlideInVertically(HiMotion.spatialDefault()) { it } +
+                        enter = if (latestReducedMotion) EnterTransition.None else hiSlideInVertically(HiMotion.spatialDefault()) { it } +
                             hiFadeIn(HiMotion.effectsDefault()),
-                        exit = hiSlideOutVertically(HiMotion.exit(HiMotion.spatialDefault())) { it } +
+                        exit = if (latestReducedMotion) ExitTransition.None else hiSlideOutVertically(HiMotion.exit(HiMotion.spatialDefault())) { it } +
                             hiFadeOut(HiMotion.exit(HiMotion.effectsDefault())),
                         label = "HiAdaptiveShellBottomPillVisibility",
                     ) {

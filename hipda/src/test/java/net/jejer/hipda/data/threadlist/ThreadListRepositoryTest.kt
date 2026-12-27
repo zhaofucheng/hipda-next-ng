@@ -19,14 +19,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -40,6 +38,7 @@ import net.jejer.hipda.data.auth.LoginResult
 import net.jejer.hipda.data.auth.SilentReloginResult
 import net.jejer.hipda.data.local.BrowseHistoryDao
 import net.jejer.hipda.data.local.BrowseHistoryEntity
+import net.jejer.hipda.data.local.ThreadReadState
 import net.jejer.hipda.data.local.HiDatabase
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.HttpClientModule
@@ -51,10 +50,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.user.BlacklistMutationResult
 import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.feature.messages.FakeNotifyRepository
@@ -542,6 +537,27 @@ class ThreadListRepositoryTest {
     }
 
     @Test
+    fun refreshPreservesReplyBaselineUntilReopenedAndNeverCountsViews() = runBlocking {
+        val repo = createRepository()
+        val query = ThreadListQuery(fid = 2)
+        val row = syntheticRowHtml("viewthread.php?tid=203", "Friend")
+        val history = BrowseHistoryEntity("203", "Friend", "2", "Discovery", "AuthorA", 100L, lastReadReplies = 9)
+        browseHistoryDao.upsert(history)
+        repeat(2) {
+            server.enqueue(gbkHtmlResponse(syntheticForumHtml(listOf(row), currentPage = 1, lastPage = 1)))
+            repo.refresh(query)
+            val item = repo.observeThreadList(query).first().items.single()
+            assertEquals(3, item.newReplies)
+            assertEquals(0, item.copy(isVisited = false).newReplies)
+            assertEquals(0, item.copy(lastReadReplies = null).newReplies)
+            assertEquals(0, item.copy(lastReadReplies = 13).newReplies)
+        }
+        browseHistoryDao.upsert(history.copy(lastReadReplies = 12))
+        assertEquals(0, repo.observeThreadList(query).first().items.single().newReplies)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun reactiveFlows_stickyBlacklistAndRoomBrowseHistoryUpdateImmediatelyWithZeroExtraRequests() = runBlocking {
         val rows = listOf(
             syntheticRowHtml(rawHref = "viewthread.php?tid=201", title = "StickyTop", isSticky = true, author = "Admin"),
@@ -614,9 +630,9 @@ class ThreadListRepositoryTest {
             cancelAndIgnoreRemainingEvents()
         }
 
-        // Verify BrowseHistoryDao.observeVisitedTids() directly as well
-        browseHistoryDao.observeVisitedTids().test {
-            assertEquals(emptyList<String>(), awaitItem())
+        // The list query must include legacy visits even when no reply baseline exists.
+        browseHistoryDao.observeReadStates().test {
+            assertEquals(emptyList<ThreadReadState>(), awaitItem())
             browseHistoryDao.upsert(
                 BrowseHistoryEntity(
                     tid = "999",
@@ -627,7 +643,7 @@ class ThreadListRepositoryTest {
                     lastVisitedAt = 100L,
                 ),
             )
-            assertEquals(listOf("999"), awaitItem())
+            assertEquals(listOf(ThreadReadState("999", null)), awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
 

@@ -17,7 +17,7 @@ import net.jejer.hipda.parser.threaddetail.ContentBlock
  */
 fun sanitizeImageUrl(rawUrl: String?): String? = SafeLinkPolicy.sanitizeHttpUrl(rawUrl)
 
-/** 经白名单净化后的帖子图片地址组：`displayUrl` 与 `viewerUrl` 均优先清晰原图（避免帖内缩略图拉伸发糊且复用看图缓存），`fallbackUrl` 在原图失败时兜底缩略图。 */
+/** 已校验的地址。看图优先原图，高清模式下 [fallbackUrl] 是与原图不同的缩略图。 */
 @Immutable
 data class ResolvedImageUrls(
     val displayUrl: String,
@@ -35,17 +35,9 @@ fun resolveImageUrls(
 ): ResolvedImageUrls? {
     val safeThumb = sanitizeImageUrl(image.thumbUrl)
     val safeFull = sanitizeImageUrl(image.fullUrl)
-    val display = if (preferHighRes) {
-        safeFull ?: safeThumb ?: return null
-    } else {
-        safeThumb ?: safeFull ?: return null
-    }
     val viewer = safeFull ?: safeThumb ?: return null
-    val fallback = if (preferHighRes) {
-        safeThumb?.takeIf { it != display }
-    } else {
-        safeFull?.takeIf { it != display }
-    }
+    val display = if (preferHighRes) viewer else safeThumb ?: viewer
+    val fallback = (if (preferHighRes) safeThumb else safeFull)?.takeIf { it != display }
     return ResolvedImageUrls(displayUrl = display, viewerUrl = viewer, fallbackUrl = fallback)
 }
 
@@ -77,11 +69,15 @@ object ImageLoadingPolicy {
         quality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
     ): ImageLoadMode {
         if (quality == PostImageQuality.CLICK_TO_LOAD) return ImageLoadMode.ClickToLoad
+        return resolveForNetwork(context, isMeteredNetwork(context))
+    }
+
+    internal fun resolveForNetwork(context: Context, isMetered: Boolean): ImageLoadMode {
+        if (!isMetered) return ImageLoadMode.AutoLoad
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return ImageLoadMode.AutoLoad
-        val metered = runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
         val dataSaver = runCatching {
             cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
         }.getOrDefault(false)
-        return resolveLoadMode(isMetered = metered, isDataSaverEnabled = dataSaver)
+        return resolveLoadMode(isMetered = isMetered, isDataSaverEnabled = dataSaver)
     }
 }

@@ -1,6 +1,5 @@
 package net.jejer.hipda.ui.challenge
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +30,7 @@ import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
 import net.jejer.hipda.data.network.access.ChallengeState
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -151,7 +151,7 @@ fun ChallengeStatusView(
         ChallengeState.Idle -> failure.toVisualState()
     }
 
-    AnimatedContent(
+    HiAnimatedContent(
         targetState = visualState,
         modifier = modifier,
         contentAlignment = Alignment.Center,

@@ -62,7 +62,7 @@ class ImageViewerChromeU8Test {
 
     @Test
     @Config(qualifiers = FeatureScreenshotQualifiers.PHONE_411_891)
-    fun u8_bottomBar_semanticsLayoutTouchTargets_cancelAndFadeOutWithoutSideShift() {
+    fun u8_bottomBar_semanticsLayoutTouchTargets_cancelAndCompleteWithoutSideShift() {
         var downloadState by mutableStateOf<OriginalDownloadState>(OriginalDownloadState.Idle)
         var originalClicks = 0
         var saveClicks = 0
@@ -117,11 +117,11 @@ class ImageViewerChromeU8Test {
         // 2. 加载中 40%：显示百分比并具备取消描述，点击仍触发取消回调
         downloadState = OriginalDownloadState.Downloading(bytesRead = 400_000L, totalBytes = 1_000_000L, progress = 0.40f)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("40%").assertIsDisplayed()
+        composeRule.onNodeWithText("40% · 977 KB").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("正在加载图片，点击取消").assertIsDisplayed().performClick()
         assertEquals("加载中点按必须触发取消回调", 1, originalClicks)
 
-        // 3. 原图已加载：胶囊以 HiMotion 淡出消失，节点不存在且左右图标水平位置不跳
+        // 3. 加载完成后改为只读标签，左右图标位置不跳
         downloadState = OriginalDownloadState.Completed(file = File("/tmp/u8_orig.png"), mimeType = "image/png")
         composeRule.mainClock.advanceTimeBy(1_000L)
         composeRule.waitForIdle()
@@ -133,12 +133,12 @@ class ImageViewerChromeU8Test {
         val saveCompletedBounds = composeRule.onNodeWithContentDescription("保存图片").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val tolPx = with(composeRule.density) { 1.dp.toPx() }
         assertTrue(
-            "原图消失后左侧分享按钮不得水平跳动：idle=$shareIdleBounds, completed=$shareCompletedBounds",
+            "原图完成后左侧分享按钮不得水平跳动：idle=$shareIdleBounds, completed=$shareCompletedBounds",
             abs(shareCompletedBounds.left - shareIdleBounds.left) <= tolPx &&
                 abs(shareCompletedBounds.center.y - shareIdleBounds.center.y) <= tolPx,
         )
         assertTrue(
-            "原图消失后右侧保存按钮不得水平跳动：idle=$saveIdleBounds, completed=$saveCompletedBounds",
+            "原图完成后右侧保存按钮不得水平跳动：idle=$saveIdleBounds, completed=$saveCompletedBounds",
             abs(saveCompletedBounds.right - saveIdleBounds.right) <= tolPx &&
                 abs(saveCompletedBounds.center.y - saveIdleBounds.center.y) <= tolPx,
         )
@@ -235,7 +235,7 @@ class ImageViewerChromeU8Test {
         downloadState = OriginalDownloadState.Downloading(bytesRead = 400_000L, totalBytes = 1_000_000L, progress = 0.40f)
         composeRule.waitForIdle()
         val loadingPixels = composeRule.onRoot().captureToImage().toPixelMap()
-        val pctPillBounds = composeRule.onNodeWithText("40%").fetchSemanticsNode().boundsInRoot
+        val pctPillBounds = composeRule.onNodeWithText("40% · 977 KB").fetchSemanticsNode().boundsInRoot
         val pctPillBg = loadingPixels[(pctPillBounds.right - 8f * d).toInt(), pctPillBounds.center.y.toInt()]
         val pctContrast = wcagContrast(fg, pctPillBg)
         assertTrue("纯白图上「40%」胶囊文字对比度须 ≥ 4.5:1，实际=${"%.2f".format(pctContrast)}:1", pctContrast >= 4.5f)

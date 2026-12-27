@@ -13,9 +13,8 @@ import dagger.hilt.components.SingletonComponent
 import java.io.File
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import net.jejer.hipda.data.security.AeadProvider
+import net.jejer.hipda.di.ApplicationScope
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -61,9 +60,10 @@ object CredentialsModule {
     fun provideCredentialsStore(
         @ApplicationContext context: Context,
         aeadProvider: AeadProvider,
+        @ApplicationScope scope: CoroutineScope,
     ): CredentialsStore = createCredentialsStore(
         context = context,
         aeadProvider = aeadProvider,
-        scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+        scope = scope,
     )
 }

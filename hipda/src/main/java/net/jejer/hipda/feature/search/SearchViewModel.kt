@@ -38,6 +38,8 @@ data class SearchUiState(
     val followedForums: List<Int> = AppSettings.DEFAULT_FOLLOWED_FORUMS,
     val recentHistory: List<String> = emptyList(),
     val hasSubmitted: Boolean = false,
+    val submittedQuery: String? = null,
+    val submittedAuthor: String? = null,
     val searchId: String? = null,
     val totalCount: Int? = null,
     val isTruncatedTo1000: Boolean = false,
@@ -100,7 +102,7 @@ class SearchViewModel(
 
     init {
         viewModelScope.observeAuthSession(authRepository, skipInitial = true) { uid ->
-            if (uid != null && state.value.hasSubmitted && state.value.results.error?.action == UiErrorAction.Login) submitSearch()
+            if (uid != null && state.value.hasSubmitted && state.value.results.error?.action == UiErrorAction.Login) retry()
         }
     }
 
@@ -165,13 +167,13 @@ class SearchViewModel(
 
     fun submitSearch(priority: AccessPriority = AccessPriority.UserBlocking) {
         if (state.value.query.isBlank() && state.value.author.isBlank()) return
-        state.update { it.copy(expandedPanel = null) }
+        state.update { it.copy(expandedPanel = null, submittedQuery = it.query, submittedAuthor = it.author) }
         executeRequest(1, append = false, isRefresh = false, priority = priority)
     }
 
     fun refresh(priority: AccessPriority = AccessPriority.UserBlocking) {
         val s = state.value
-        if (s.hasSubmitted && (s.query.isNotBlank() || s.author.isNotBlank())) {
+        if (s.hasSubmitted) {
             executeRequest(1, append = false, isRefresh = s.results.items.isNotEmpty(), priority = priority)
         }
     }
@@ -266,6 +268,8 @@ class SearchViewModel(
         state.update {
             it.copy(
                 hasSubmitted = false,
+                submittedQuery = null,
+                submittedAuthor = null,
                 searchId = null,
                 totalCount = null,
                 isTruncatedTo1000 = false,
@@ -276,6 +280,9 @@ class SearchViewModel(
 
     private fun executeRequest(page: Int, append: Boolean, isRefresh: Boolean, priority: AccessPriority) {
         val s = state.value
+        // 没有 searchid 的页面也要按原条件翻页、刷新或重试，不能混入输入框中的草稿。
+        val query = s.submittedQuery.orEmpty()
+        val author = s.submittedAuthor.orEmpty()
         val reqSearchId = if (append) s.searchId else null
         activeJob?.cancel()
         val gen = ++requestGen
@@ -289,8 +296,8 @@ class SearchViewModel(
         }
         activeJob = viewModelScope.launch {
             val res = searchRepository.search(
-                query = s.query,
-                author = s.author,
+                query = query,
+                author = author,
                 forumId = s.selectedForumId,
                 fullText = s.fullText,
                 page = page,

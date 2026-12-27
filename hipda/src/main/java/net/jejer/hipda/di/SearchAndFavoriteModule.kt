@@ -17,8 +17,6 @@ import java.io.File
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import net.jejer.hipda.data.favorite.DefaultFavoriteRepository
 import net.jejer.hipda.data.favorite.FavoriteRepository
 import net.jejer.hipda.data.search.DefaultSearchRepository
@@ -59,11 +57,12 @@ abstract class SearchAndFavoriteModule {
         @SearchHistoryDataStore
         fun provideSearchHistoryDataStore(
             @ApplicationContext context: Context,
+            @ApplicationScope scope: CoroutineScope,
         ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler(
                 produceNewData = { emptyPreferences() },
             ),
-            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+            scope = scope,
             produceFile = { searchHistoryDataStoreFile(context) },
         )
 
@@ -72,11 +71,12 @@ abstract class SearchAndFavoriteModule {
         @FavoriteCacheDataStore
         fun provideFavoriteCacheDataStore(
             @ApplicationContext context: Context,
+            @ApplicationScope scope: CoroutineScope,
         ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler(
                 produceNewData = { emptyPreferences() },
             ),
-            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+            scope = scope,
             produceFile = { favoriteCacheDataStoreFile(context) },
         )
     }

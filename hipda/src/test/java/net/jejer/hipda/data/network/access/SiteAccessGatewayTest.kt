@@ -856,6 +856,7 @@ class SiteAccessGatewayTest {
             OkHttpClient::class.java,
             ChallengeDetector::class.java,
             ChallengeSolver::class.java,
+            CoroutineScope::class.java,
         )
         assertTrue(injectCtor.isAnnotationPresent(Inject::class.java))
 

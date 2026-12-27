@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -45,6 +44,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableSharedFlow
 import net.jejer.hipda.data.local.DraftEntity
 import net.jejer.hipda.data.local.DraftKey
 import net.jejer.hipda.data.post.PostSubmitRequest
@@ -66,7 +66,6 @@ import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.glass.GlassEnvironmentState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassBlurActive
-import net.jejer.hipda.ui.designsystem.glass.HiGlassMarker
 import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import org.junit.Assert.assertEquals
@@ -131,7 +130,7 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         // 1. 未绑定态：打开快速回复面板，三个按钮一律不渲染，且上拉把手不触发展开
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("收起回复面板").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithContentDescription("展开全屏").fetchSemanticsNodes().size)
@@ -192,14 +191,14 @@ class QuickReplySheetTest {
             FullEditorHandoff(
                 tid = "2606001", fid = 2, text = ":)测试展开内容",
                 selectionStart = 2, selectionEnd = 5, quotePid = "102", quoteAuthor = "geek_reader_2", quoteFloor = 2,
-                openImagePickerImmediately = false, replyPid = null, threadAuthor = "linus_hi",
+                openImagePickerImmediately = false, replyPid = null, threadAuthor = "linus_hi", ownerUid = "1001",
             ),
             handoffs.single(),
         )
         assertTrue("展开全屏不得重复弹「已保存草稿」提示", snackbars.events.none { it.message == "已保存草稿" })
 
         // 3. 重新打开并点「插入图片」校验 openImagePickerImmediately = true
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("准备插图")
         composeRule.waitForIdle()
@@ -241,7 +240,7 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         // 打开面板并输入多行长文本撑高面板，逐帧推进 IME 高度 0 -> 140 -> 280 -> 440dp
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容")
             .performTextInput((1..18).joinToString("\n") { "第 $it 行长文本验证面板动态限高与内部滚动" })
@@ -311,7 +310,7 @@ class QuickReplySheetTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
 
         // 弹键盘前（净高 411dp ≥ 180dp）：把手与草稿横条均可见
@@ -382,7 +381,7 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         // 1. 输入多行长文本，在输入框中向上滑使内部 scrollState > 0，再向下滑：内部先滚回顶部，不关闭面板
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val input = composeRule.onNodeWithContentDescription("输入回复内容")
         input.performTextInput((1..22).joinToString("\n") { "多行滚动测试第 $it 行内容" })
@@ -416,7 +415,7 @@ class QuickReplySheetTest {
         assertTrue("下拉关闭后应静默保存草稿并弹 DetailPane Snackbar", snackbars.events.any { it.message == "已保存草稿" && it.target == PaneSnackbarTarget.DetailPane })
 
         // 4. 顶部把手未达阈值轻微慢速下拉松手弹回，大幅下拉关闭
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("收起回复面板").performTouchInput {
             down(center)
@@ -455,7 +454,7 @@ class QuickReplySheetTest {
         }
     }
 
-    /** 验收项 3：未登录原地提示、0ms 进度圈与失败留原地重试、非末页不移位 + `回复已发送 | 查看` 压栈回位、末页直接插楼滚底、过滤模式回复与主题切换保态。 */
+    /** 验收项 3：未登录原地提示、入队即收起、网络失败后手动重试、非末页定位新楼并压栈回位、末页直接插楼滚底、过滤模式回复与主题切换保态。 */
     @Test
     fun guestPrompt_nonTailVsTailSuccess_filteredModeReply_andThemeSwitchPreservesInput() {
         var now = 10_000L
@@ -465,7 +464,8 @@ class QuickReplySheetTest {
         val postRepo = FakePostRepository(nowMs = { now })
         val qrVm = QuickReplyViewModel(postRepo, authRepo, clockMs = { now })
         val detailVm = ThreadDetailViewModel(detailRepo, createIdleComposeGateway(), authRepo)
-        val snackbars = RecordingPaneSnackbarController()
+        val snackbars = RecordingPaneSnackbarController { it == "重试 / 重新编辑" }
+        val replies = MutableSharedFlow<FullEditorReplySubmitted>(extraBufferCapacity = 4)
         var themeMode by mutableStateOf(HiThemeMode.LIGHT)
         var loginClicks = 0
         var backDispatcher: OnBackPressedDispatcher? = null
@@ -473,8 +473,9 @@ class QuickReplySheetTest {
 
         composeRule.setContent {
             backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
-            CompositionLocalProvider(LocalPaneSnackbarController provides snackbars) {
+            CompositionLocalProvider(LocalPaneSnackbarController provides snackbars, LocalFullEditorReplyResults provides replies) {
                 HiTheme(themeMode = themeMode, seed = HiColorPresets.Brand.toSeed()) {
+                    PostSendFeedback(qrVm.sendQueue, snackbars, "2606005", {}, {}, { replies.tryEmit(it) }, {})
                     ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
                         listState = rememberLazyListState()
                         ThreadDetailPane(
@@ -493,7 +494,7 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         // 1. 未登录打开快速回复：原地展示「登录后即可操作」与「登录」按钮
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("登录后即可操作").assertIsDisplayed()
         composeRule.onNodeWithText("登录").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
@@ -509,19 +510,19 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
         assertEquals("切换深浅主题后输入内容必须完整保留", "非末页回复内容", qrVm.uiState.value.text)
 
-        // 2. 点发送 0ms 进「正在发送…」，模拟失败留原地保输入
+        // 2. 面板立即收起，后台发送失败后提供两个操作。
         postRepo.submitHandler = { submitGate.await() }
         composeRule.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("正在发送…").assertIsDisplayed().assertIsNotEnabled()
-
+        assertTrue(snackbars.events.any { it.message == "正在发送…" })
+        assertTrue(composeRule.onAllNodesWithContentDescription("输入回复内容").fetchSemanticsNodes().isEmpty())
         submitGate.complete(PostSubmitResult.NetworkError("timeout"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("发送失败").assertIsDisplayed()
         composeRule.onNodeWithText("重试").assertIsDisplayed()
-        assertEquals("失败后必须完整保留输入", "非末页回复内容", qrVm.uiState.value.text)
+        composeRule.onNodeWithText("重新编辑").assertIsDisplayed()
+        assertEquals("非末页回复内容", postRepo.draftFor(DraftKey.reply("2606005"))?.content)
 
-        // 3. 在第 1 页（共 3 页，非末页）点「重试」发送成功 -> 不移位，弹 DetailPane Snackbar「回复已发送 | 查看」
+        // 3. 在第 1 页手动重试成功，自动跳转至第 3 页并保留返回锚点。
         val newFloor = PostFloor(
             postId = "311", floor = 31, page = 3, uid = "1001", author = "linus_hi",
             avatarUrl = null, timePost = "2026-11-26 12:40", isWarned = false, postStatus = null,
@@ -536,21 +537,11 @@ class QuickReplySheetTest {
             postsPerPageEstimate = 10, meta = composeSampleMeta(), hasPostList = true,
         )
         postRepo.submitHandler = { PostSubmitResult.Success("2606005", redirectedPage = redirectedLastPage) }
-        val pageBeforeSend = detailVm.uiState.value.page
-        val indexBeforeSend = listState.firstVisibleItemIndex
-
         composeRule.onNodeWithText("重试").performClick()
         composeRule.waitForIdle()
-
-        assertEquals("非末页回复成功不得移动当前页码", pageBeforeSend, detailVm.uiState.value.page)
-        assertEquals("非末页回复成功不得移动当前滚动位置", indexBeforeSend, listState.firstVisibleItemIndex)
-        val sentSnack = snackbars.events.last { it.message == "回复已发送" }
-        assertEquals(PaneSnackbarTarget.DetailPane, sentSnack.target)
-        assertEquals("查看", sentSnack.actionLabel)
-
-        // 点击「查看」先压 PositionStack 再跳到第 3 页新楼，按系统返回退回第 1 页
-        composeRule.runOnIdle { sentSnack.onAction?.invoke() }
-        composeRule.waitForIdle()
+        assertEquals(2, postRepo.submitRequests.size)
+        assertNull(postRepo.draftFor(DraftKey.reply("2606005")))
+        assertTrue(snackbars.events.any { it.message == "回复已发送" && it.target == PaneSnackbarTarget.DetailPane })
         assertEquals(3, detailVm.uiState.value.page)
         assertTrue("查看新楼前必须已压入 PositionStack", detailVm.uiState.value.canPopPositionStack)
 
@@ -565,18 +556,16 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
         assertTrue(detailVm.uiState.value.filter is ThreadDetailFilterUi.AuthorOnly)
 
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("过滤模式下直接回复")
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("发送").performClick()
         composeRule.waitForIdle()
         assertTrue("过滤模式下应成功提交 ReplyThread", postRepo.submitRequests.last() is PostSubmitRequest.ReplyThread)
-        assertTrue("过滤模式下回复后应保持过滤视图不变", detailVm.uiState.value.filter is ThreadDetailFilterUi.AuthorOnly)
+        assertTrue("定位新回复应切回全帖", detailVm.uiState.value.filter is ThreadDetailFilterUi.All)
 
-        // 5. 切回全帖并跳至末页末尾附近回复 -> 直接合入新楼并滚至新楼，不弹「回复已发送」也不压位置栈
-        composeRule.onNodeWithContentDescription("退出只看").performClick()
-        composeRule.waitForIdle()
+        // 5. 末页尾部就地插楼并提示，不额外压位置栈。
         composeRule.runOnIdle { detailVm.loadPage(3) }
         composeRule.waitForIdle()
         composeRule.runOnIdle { listState.requestScrollToItem(detailVm.uiState.value.floors.lastIndex, 0) }
@@ -588,14 +577,14 @@ class QuickReplySheetTest {
         val sentSnackCountBefore = snackbars.events.count { it.message == "回复已发送" }
         val canPopBefore = detailVm.uiState.value.canPopPositionStack
 
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("末页尾新楼")
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("发送").performClick()
         composeRule.waitForIdle()
 
-        assertEquals("末页末尾回复成功不得再弹「回复已发送」Snackbar", sentSnackCountBefore, snackbars.events.count { it.message == "回复已发送" })
+        assertEquals("末页末尾回复成功只提示一次", sentSnackCountBefore + 1, snackbars.events.count { it.message == "回复已发送" })
         assertEquals("末页末尾回复成功不得额外压位置栈", canPopBefore, detailVm.uiState.value.canPopPositionStack)
         assertTrue("新楼层必须已插入末页", detailVm.uiState.value.floors.any { it.postId == "312" })
         assertTrue("列表必须已滚至末页新楼附近", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:312" })
@@ -637,7 +626,7 @@ class QuickReplySheetTest {
         val draftKey = DraftKey.reply(tid)
         val postRepo = FakePostRepository(
             initialDrafts = mapOf(draftKey.value to DraftEntity(draftKey.value, content = "折叠屏草稿", updatedAt = 1_000L)),
-        ).apply { submitHandler = { PostSubmitResult.NetworkError("timeout") } }
+        ).apply { failSave = true }
         val authRepo = FakeQuickReplyAuthRepository()
         val qrVm = QuickReplyViewModel(postRepo, authRepo, clockMs = { 10_000L })
         val detailVm = ThreadDetailViewModel(FakeComposeThreadDetailRepository(totalPages = 1), createIdleComposeGateway(), authRepo)
@@ -664,7 +653,7 @@ class QuickReplySheetTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("发送").performClick()
         composeRule.waitForIdle()
@@ -736,7 +725,7 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         // 1. 移植自 V-E5 probe3b：单批 down -> moveBy(120dp, 40ms) -> up 必须收起并保存草稿
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("单批快速下拉草稿")
         composeRule.waitForIdle()
@@ -751,7 +740,7 @@ class QuickReplySheetTest {
         assertEquals("单批快速下拉草稿", postRepo.draftFor(DraftKey.reply(tid))?.content)
 
         // 2. 同帧多段连续 moveBy 必须累加位移而非互相覆盖（3 × 32dp = 96dp >= 72dp）
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("收起回复面板").performTouchInput {
             val stepPx = with(composeRule.density) { 32.dp.toPx() }
@@ -768,7 +757,7 @@ class QuickReplySheetTest {
         bindExpand = true
         snackbars.events.clear()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("收起回复面板").performTouchInput {
             down(center)
@@ -821,7 +810,7 @@ class QuickReplySheetTest {
 
         // 1. 入场弹簧进行中（32ms，offsetYPx.isRunning == true）单批下拉 120dp -> 必须顺利收起而非卡死在 Dismissing
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.mainClock.advanceTimeBy(32L)
         composeRule.onNodeWithContentDescription("收起回复面板").performTouchInput {
             down(center)
@@ -833,7 +822,7 @@ class QuickReplySheetTest {
         assertEquals("入场弹簧进行中单批下拉 120dp 必须完成收起，不得卡死在 Dismissing", 0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
 
         // 2. 回弹弹簧进行中：先慢拉 30dp 松手进入 spatialSnap 回弹，32ms 后单批微拉 24dp 仍回正且返回键可用，再回弹中单批下拉 120dp 必须收起
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithContentDescription("收起回复面板").performTouchInput {
@@ -872,7 +861,7 @@ class QuickReplySheetTest {
         assertEquals("回弹弹簧进行中单批下拉 120dp 必须完成收起", 0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
 
         // 3. 回弹弹簧进行中（offsetYPx.isRunning == true）单批把手上拉 -90dp -> 必须完成展开全屏并回调 handoff，不得卡死在 Expanding
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithContentDescription("收起回复面板").performTouchInput {
@@ -893,7 +882,7 @@ class QuickReplySheetTest {
         assertEquals("回弹弹簧进行中单批上拉展开后必须卸载面板", 0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
 
         // 4. 退场动画进行中（32ms）再次拖拽把手 -> 必须到达已关闭终态且不卡死，重开后返回键仍正常
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithContentDescription("收起回复面板").performClick()
@@ -910,7 +899,7 @@ class QuickReplySheetTest {
         assertEquals("退场动画进行中再次拖拽必须完成关闭", 0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
 
         // 5. 展开动画进行中（32ms）按系统返回 -> 必须正常完成展开终态并卸载面板，不卡死
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
@@ -922,7 +911,7 @@ class QuickReplySheetTest {
         assertEquals("展开动画进行中按返回后必须卸载面板", 0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
 
         // 最终复验：再次打开面板后系统返回与点击收起均保持完全可用
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
@@ -1085,7 +1074,7 @@ class QuickReplySheetTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("无草稿底部直接回复")
         composeRule.waitForIdle()
@@ -1129,7 +1118,7 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         // 1. 点底部「回复」恢复草稿 quotePid = "102"（第 2 楼 geek_reader_2）
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         assertEquals(QuickReplyMode.QuotePost, qrVm.uiState.value.target.mode)
         assertEquals("102", qrVm.uiState.value.target.targetPid)

@@ -2,6 +2,7 @@ package net.jejer.hipda.data.network
 
 import java.util.Locale
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
+import net.jejer.hipda.data.network.cookie.matchesHost
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 
@@ -51,18 +52,6 @@ internal class InMemorySiteCookieStore(
         synchronized(lock) {
             cookies.entries.removeAll { (_, cookie) -> cookie.matchesHost(normalized) }
         }
-    }
-
-    private fun Cookie.matchesHost(canonicalHost: String): Boolean {
-        if (domain == canonicalHost) return true
-        if (hostOnly) return false
-        return canonicalHost.endsWith(".$domain") && !isIpAddress(canonicalHost)
-    }
-
-    private fun isIpAddress(host: String): Boolean {
-        if (host.contains(':')) return true
-        val lastLabel = host.substringAfterLast('.')
-        return lastLabel.isNotEmpty() && lastLabel.all(Char::isDigit)
     }
 
     override fun snapshot(): List<Cookie> = synchronized(lock) {

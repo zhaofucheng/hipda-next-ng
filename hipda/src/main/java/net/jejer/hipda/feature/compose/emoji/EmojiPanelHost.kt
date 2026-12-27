@@ -53,7 +53,6 @@ class EmojiPanelController internal constructor(
     private var prevImeBottomPx: Int = 0
     private val frame: EmojiInsetsFrame get() = frameProvider()
 
-    val rememberedNetImeDp: Dp get() = tracker.rememberedNetHeightDp
     val navBarBottomDp: Dp get() = frame.navBarBottomDp
     val isEmojiModeActive: Boolean get() = mode == EmojiPanelMode.Emoji
     val isBackInterceptActive: Boolean get() = mode != EmojiPanelMode.Closed

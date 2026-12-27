@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -130,19 +129,17 @@ class QuickReplyIntegrationBackPriorityTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 打开帖子 1001 并经内联跳页跳至末页建立非空 PositionStack（栈底第 1 页）
+        // 1. 打开帖子 1001 并经底栏跳至末页建立非空 PositionStack（栈底第 1 页）
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("最新回复").performClick()
+        composeRule.onNodeWithContentDescription("最新回复").performClick()
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
         assertEquals(3, detailVm.uiState.value.page)
         assertTrue(detailVm.uiState.value.canPopPositionStack)
 
         // 2. 打开快速回复面板并输入草稿
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("待保存返回草稿")
         composeRule.waitForIdle()
@@ -220,7 +217,7 @@ class QuickReplyIntegrationBackPriorityTest {
 
             composeRule.onNodeWithText("测试帖子标题 1001").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("回复").performClick()
+            composeRule.onNodeWithContentDescription("回复主题").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("铰链右栏草稿")
             composeRule.waitForIdle()
@@ -288,14 +285,12 @@ class QuickReplyIntegrationBackPriorityTest {
         composeRule.waitForIdle()
 
         // 1. 跳至第 3 页建立非空 PositionStack，展开快速回复面板并输入草稿
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("最新回复").performClick()
+        composeRule.onNodeWithContentDescription("最新回复").performClick()
         composeRule.waitForIdle()
         assertEquals(3, detailVm.uiState.value.page)
         assertTrue(detailVm.uiState.value.canPopPositionStack)
 
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("看图下方草稿")
         composeRule.waitForIdle()

@@ -10,6 +10,9 @@ import androidx.compose.ui.text.style.TextDecoration
 private const val MAX_HIGHLIGHT_KEYWORDS = 8
 private val KEYWORD_SPLIT_REGEX = Regex("""[\s+]+""")
 
+/** 当前正在定位的楼层，仅用于提示对应的全文搜索结果行。 */
+internal val LocalResolvingSearchPostId = compositionLocalOf<String?> { null }
+
 /** 当前帖子详情页来自搜索跳转时的关键词列表，用于在渲染期轻量叠加高亮。 */
 val LocalSearchHighlightKeywords = compositionLocalOf<List<String>> { emptyList() }
 
@@ -69,7 +72,7 @@ fun applySearchHighlight(
             val found = text.indexOf(keyword, startIndex = startIndex, ignoreCase = true)
             if (found < 0) break
             val end = found + keyword.length
-            val overlaps = ranges.any { found < it.last && end > it.first }
+            val overlaps = ranges.any { found <= it.last && end > it.first }
             if (!overlaps) {
                 ranges.add(found until end)
             }

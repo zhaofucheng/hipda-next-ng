@@ -1,7 +1,5 @@
 package net.jejer.hipda.ui.designsystem.feedback
 
-import android.content.Context
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +16,6 @@ import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -75,7 +73,7 @@ fun HiSnackbarHost(
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        AnimatedContent(
+        HiAnimatedContent(
             targetState = currentSnackbarData,
             modifier = Modifier
                 .widthIn(max = SNACKBAR_MAX_WIDTH)
@@ -144,17 +142,6 @@ fun HiSnackbar(
         dismissActionContentColor = dismissActionContentColor,
     ) { Text(text = snackbarData.visuals.message) }
 }
-
-/** 便捷弹出带“撤销”动作的 Snackbar（文案取自 `strings_feedback.xml`）。 */
-suspend fun SnackbarHostState.showUndoSnackbar(
-    context: Context,
-    message: String,
-    duration: SnackbarDuration = SnackbarDuration.Short,
-): SnackbarResult = showSnackbar(
-    message = message,
-    actionLabel = context.getString(R.string.feedback_action_undo),
-    duration = duration,
-)
 
 private fun SnackbarDuration.toTimeoutMillis(
     hasAction: Boolean,

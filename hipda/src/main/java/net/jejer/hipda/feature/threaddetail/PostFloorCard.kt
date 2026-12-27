@@ -175,7 +175,7 @@ internal fun PostFloorCard(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 42.dp)
+                    .heightIn(min = 48.dp)
                     .then(authorClickModifier)
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

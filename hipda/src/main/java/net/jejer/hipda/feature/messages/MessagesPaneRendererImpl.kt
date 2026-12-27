@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,16 +97,20 @@ class MessagesPaneRendererImpl @Inject constructor(
         onOpenAllMessages: () -> Unit,
         onAllNotificationsMarkedRead: () -> Unit,
     ) {
-        UnreadQuickSheetOverlay(
-            smsRepository = smsRepository,
-            notifyRepository = notifyRepository,
-            onDismiss = onDismiss,
-            onOpenConversation = onOpenConversation,
-            onOpenThread = onOpenThread,
-            onOpenUserProfile = onOpenUserProfile,
-            onOpenAllMessages = onOpenAllMessages,
-            onAllNotificationsMarkedRead = onAllNotificationsMarkedRead,
-        )
+        val account by authRepository.currentAccount.collectAsStateWithLifecycle()
+        key(account?.uid) {
+            UnreadQuickSheetOverlay(
+                accountUid = account?.uid,
+                smsRepository = smsRepository,
+                notifyRepository = notifyRepository,
+                onDismiss = onDismiss,
+                onOpenConversation = onOpenConversation,
+                onOpenThread = onOpenThread,
+                onOpenUserProfile = onOpenUserProfile,
+                onOpenAllMessages = onOpenAllMessages,
+                onAllNotificationsMarkedRead = onAllNotificationsMarkedRead,
+            )
+        }
     }
 
     override suspend fun markAllNotificationsReadQuick() {

@@ -9,6 +9,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmartDohDnsTest {
+    @Test
+    fun defaultModeRestrictsDualStackWithoutBreakingV6OnlyAndExplicitSmart() {
+        val saved = DirectConnectConfig.mode
+        val v6 = InetAddress.getByName("2001:db8::2")
+        val v4 = InetAddress.getByName("192.0.2.1")
+        try {
+            DirectConnectConfig.mode = net.jejer.hipda.data.settings.AppSettings().directConnectMode
+            val dns = SmartDohDns(systemLookup = { if (it == "v6.test") listOf(v6) else listOf(v6, v4) },
+                dohResolver = { error("unexpected DoH") })
+            assertEquals(listOf(v4), dns.lookup("dual.test"))
+            assertEquals(listOf(v6), dns.lookup("v6.test"))
+            DirectConnectConfig.mode = net.jejer.hipda.data.settings.DirectConnectMode.SMART
+            assertEquals(listOf(v4, v6), dns.lookup("dual.test"))
+        } finally {
+            DirectConnectConfig.mode = saved
+        }
+    }
+
 
     @Test
     fun lookup_whenDisabled_passesThroughSystemDnsVerbatim() {
@@ -27,12 +45,12 @@ class SmartDohDnsTest {
     }
 
     @Test
-    fun lookup_whenEnabled_sortsIpv4FirstWithoutCallingDoh() {
+    fun lookup_whenSmart_sortsIpv4FirstWithoutCallingDoh() {
         val v6 = InetAddress.getByName("2606:4700:3036::6815:5ca1")
         val v4 = InetAddress.getByName("104.21.92.161")
         val dohCalls = AtomicInteger(0)
         val dns = SmartDohDns(
-            isDirectConnectEnabled = { true },
+            isDirectConnectEnabled = { true }, ipv4Only = { false },
             systemLookup = { listOf(v6, v4) },
             dohResolver = { dohCalls.incrementAndGet(); null },
         )
@@ -92,13 +110,66 @@ class SmartDohDnsTest {
     }
 
     @Test
-    fun parseDohJson_parsesAliyun4d4yResponse() {
-        val payload = """
-            {"Status":0,"Answer":[{"name":"www.4d4y.com.","type":1,"TTL":1,"data":"172.67.195.175"},{"name":"www.4d4y.com.","type":1,"TTL":1,"data":"104.21.92.161"}]}
-        """.trimIndent()
-        val parsed = SmartDohDns.parseDohJson(payload)
-        assertEquals(2, parsed?.addresses?.size)
-        assertEquals(1L, parsed?.ttlSeconds)
+    fun interleavesDualStackAndPreservesSystemOnlyNetworks() {
+        val a = InetAddress.getByName("192.0.2.1")
+        val b = InetAddress.getByName("192.0.2.2")
+        val c = InetAddress.getByName("2001:db8::1")
+        val d = InetAddress.getByName("2001:db8::2")
+        val system = listOf(c, d, a, b)
+        fun dns(pass: Boolean = false, only: Boolean = false, addresses: List<InetAddress> = system) = SmartDohDns(
+            isDirectConnectEnabled = { true }, isVpnOrProxyActive = { pass }, ipv4Only = { only },
+            systemLookup = { addresses }, dohResolver = { error("unexpected DoH") },
+        )
+        assertEquals(listOf(a, c, b, d), dns().lookup("forum.test"))
+        assertEquals(system, dns(pass = true).lookup("forum.test"))
+        assertEquals(listOf(a, b), dns(only = true).lookup("forum.test"))
+        assertEquals(listOf(c), dns(only = true, addresses = listOf(c)).lookup("forum.test"))
+    }
+
+    @Test
+    fun consecutiveFailuresTriggerOneRecoveryAndNetworkChangeClearsIt() {
+        val v4 = InetAddress.getByName("192.0.2.1")
+        val v6 = InetAddress.getByName("2001:db8::2")
+        var calls = 0
+        val dns = SmartDohDns(isDirectConnectEnabled = { true }, ipv4Only = { false }, systemLookup = { listOf(v4) },
+            dohResolver = { calls++; SmartDohDns.DohResult(listOf(v6), 60L) })
+        repeat(2) { dns.recordConnection("forum.test", v4, false) }
+        repeat(2) { assertEquals(listOf(v6, v4), dns.lookup("forum.test")) }
+        assertEquals(1, calls)
+        dns.clearCache()
+        assertEquals(listOf(v4), dns.lookup("forum.test"))
+        repeat(2) { dns.recordConnection("forum.test", v4, false) }
+        dns.lookup("forum.test")
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun invalidatedInFlightResultCannotPoisonTheNewNetwork() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val calls = AtomicInteger()
+        val dns = SmartDohDns(isDirectConnectEnabled = { true }, systemLookup = { emptyList() }, dohResolver = {
+            val id = calls.incrementAndGet()
+            if (id == 1) {
+                started.countDown()
+                check(resume.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            SmartDohDns.DohResult(listOf(InetAddress.getByName("192.0.2.$id")), 60)
+        })
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val old = executor.submit<List<InetAddress>> { dns.lookup("forum.test") }
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            dns.clearCache()
+            val current = dns.lookup("forum.test")
+            resume.countDown()
+            old.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals(current, dns.lookup("forum.test"))
+            assertEquals(2, calls.get())
+        } finally {
+            resume.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test(expected = UnknownHostException::class)

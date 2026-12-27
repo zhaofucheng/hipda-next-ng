@@ -26,6 +26,7 @@ import net.jejer.hipda.feature.profile.UserProfileViewModel
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
+import okhttp3.OkHttpClient
 
 /** [SettingsProfilePaneRenderer] 生产实现：由 `SettingsProfileUiModule` `@Binds @Singleton` 零耦合接入外壳。 */
 @Singleton
@@ -39,6 +40,7 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
     private val blacklistRepository: BlacklistRepository,
     private val userRepository: UserRepository,
     private val updateController: UpdateController,
+    private val forumClient: OkHttpClient? = null,
 ) : SettingsProfilePaneRenderer {
 
     constructor(
@@ -101,8 +103,16 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
         onOpenLogin: () -> Unit,
         contentPadding: PaddingValues,
     ) {
-        val settingsFactory = remember(appContext, settingsRepository, notificationScheduler, notificationPoster, imageLoader) {
-            viewModelFactory { initializer { SettingsViewModel(settingsRepository, notificationScheduler, AndroidSettingsCacheManager(appContext, imageLoader), AndroidSettingsErrorLogStore(appContext), notificationPoster) } }
+        val settingsFactory = remember(appContext, settingsRepository, notificationScheduler, notificationPoster, imageLoader, forumClient) {
+            viewModelFactory {
+                initializer {
+                    SettingsViewModel(
+                        settingsRepository, notificationScheduler,
+                        AndroidSettingsCacheManager(appContext, imageLoader, forumClient?.cache),
+                        AndroidSettingsErrorLogStore(appContext), notificationPoster,
+                    )
+                }
+            }
         }
         val blacklistFactory = remember(authRepository, blacklistRepository) {
             viewModelFactory { initializer { BlacklistViewModel(authRepository, blacklistRepository) } }

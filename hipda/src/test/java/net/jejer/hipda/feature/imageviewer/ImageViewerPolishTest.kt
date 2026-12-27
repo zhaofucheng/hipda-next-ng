@@ -68,7 +68,6 @@ import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
@@ -251,8 +250,7 @@ class ImageViewerPolishTest {
                         .build(),
                 )
             }
-            val cacheDir = File(appContext.cacheDir, "m7p1_probe_12000").apply { deleteRecursively() }
-            val downloader = OkHttpOriginalImageDownloader(OkHttpClient(), cacheDir, Dispatchers.IO)
+            val downloader = CoilOriginalImageDownloader(appContext, realCoil)
             val url12k = server.url("/huge_12000x12000.png").toString()
 
             val snackbars = RecordingSnackbarController()
@@ -297,22 +295,23 @@ class ImageViewerPolishTest {
             )
 
             val percentMatcher = SemanticsMatcher("percentProgressText") { node ->
-                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.endsWith("%") } == true
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("%") } == true
             }
-            composeRule.onNodeWithText("查看原图").performClick()
+            composeRule.onNodeWithText("查看原图", substring = true).performClick()
             composeRule.waitUntil(10_000L) {
                 recorded.any { it.data is File && it.decodedWidth > 0 } &&
                     "已加载原图" in snackbars.messages &&
-                    composeRule.onAllNodesWithText("查看原图").fetchSemanticsNodes().isEmpty() &&
+                    composeRule.onAllNodesWithText("查看原图", substring = true).fetchSemanticsNodes().isEmpty() &&
                     composeRule.onAllNodesWithContentDescription("正在加载图片，点击取消").fetchSemanticsNodes().isEmpty() &&
                     composeRule.onAllNodes(percentMatcher).fetchSemanticsNodes().isEmpty()
             }
             composeRule.waitForIdle()
             assertEquals("原图解码完成后必须发出完成通知", 1, snackbars.messages.count { it == "已加载原图" })
-            assertTrue("淡出结束后不得残留「查看原图」节点", composeRule.onAllNodesWithText("查看原图").fetchSemanticsNodes().isEmpty())
-            assertTrue("淡出结束后不得残留取消下载胶囊", composeRule.onAllNodesWithContentDescription("正在加载图片，点击取消").fetchSemanticsNodes().isEmpty())
-            assertTrue("淡出结束后不得残留百分比进度节点", composeRule.onAllNodes(percentMatcher).fetchSemanticsNodes().isEmpty())
+            assertTrue("完成后不得残留「查看原图」节点", composeRule.onAllNodesWithText("查看原图", substring = true).fetchSemanticsNodes().isEmpty())
+            assertTrue("完成后不得残留取消下载胶囊", composeRule.onAllNodesWithContentDescription("正在加载图片，点击取消").fetchSemanticsNodes().isEmpty())
+            assertTrue("完成后不得残留百分比进度节点", composeRule.onAllNodes(percentMatcher).fetchSemanticsNodes().isEmpty())
 
+            assertEquals("放大查看已缓存的原图无需重复传输", 1, server.requestCount)
             val origExec = recorded.last { it.data is File }
             val origReqW = (origExec.resolvedSize.width as? Dimension.Pixels)?.px ?: -1
             val origReqH = (origExec.resolvedSize.height as? Dimension.Pixels)?.px ?: -1

@@ -956,6 +956,7 @@ class NotifyRepositoryTest {
         val provideStore = MessageModule.Companion::class.java.getDeclaredMethod(
             "provideNotifyReadStateDataStore",
             Context::class.java,
+            CoroutineScope::class.java,
         )
         assertTrue(provideStore.isAnnotationPresent(Provides::class.java))
         assertTrue(provideStore.isAnnotationPresent(Singleton::class.java))

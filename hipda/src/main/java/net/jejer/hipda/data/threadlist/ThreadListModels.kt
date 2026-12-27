@@ -19,8 +19,14 @@ data class ThreadListItem(
     val summary: ThreadSummary,
     val isVisited: Boolean,
     val isAuthorBlocked: Boolean = false,
+    val lastReadReplies: Int? = null,
 ) {
     val tid: String get() = summary.tid
+    val replyCount: Int? get() = summary.replyCountText.trim().replace(",", "").toIntOrNull()?.takeIf { it >= 0 }
+    val newReplies: Int get() {
+        if (!isVisited || lastReadReplies == null || lastReadReplies < 0) return 0
+        return ((replyCount ?: return 0) - lastReadReplies).coerceAtLeast(0)
+    }
 }
 
 /**

@@ -6,9 +6,14 @@ import androidx.datastore.core.DataStore
 import androidx.test.core.app.ApplicationProvider
 import dagger.Provides
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import net.jejer.hipda.di.SettingsModule
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +24,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class SettingsModuleTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @After
+    fun tearDown() = scope.cancel()
 
     @Test
     fun provideSettingsDataStore_usesExpectedPreferencesPbFileNameAndPersists() = runBlocking {
@@ -28,8 +37,8 @@ class SettingsModuleTest {
         assertEquals("settings.preferences_pb", expectedFile.name)
         assertEquals("datastore", expectedFile.parentFile?.name)
 
-        val dataStore = SettingsModule.provideSettingsDataStore(context)
-        val repository = SettingsModule.provideSettingsRepository(dataStore)
+        val dataStore = SettingsModule.provideSettingsDataStore(context, scope)
+        val repository = SettingsModule.provideSettingsRepository(dataStore, scope)
 
         assertEquals(AppSettings(), repository.settings.first())
         repository.setThemeMode(ThemeMode.DARK)
@@ -44,8 +53,8 @@ class SettingsModuleTest {
         settingsFile.parentFile?.mkdirs()
         settingsFile.writeBytes(byteArrayOf(0x00, 0xFF.toByte(), 0x42, 0x13, 0x7F))
 
-        val dataStore = SettingsModule.provideSettingsDataStore(context)
-        val repository = SettingsModule.provideSettingsRepository(dataStore)
+        val dataStore = SettingsModule.provideSettingsDataStore(context, scope)
+        val repository = SettingsModule.provideSettingsRepository(dataStore, scope)
 
         assertEquals(AppSettings(), repository.settings.first())
         repository.setThemeMode(ThemeMode.DARK)
@@ -57,10 +66,12 @@ class SettingsModuleTest {
         val provideDataStore = SettingsModule::class.java.getDeclaredMethod(
             "provideSettingsDataStore",
             Context::class.java,
+            CoroutineScope::class.java,
         )
         val provideRepository = SettingsModule::class.java.getDeclaredMethod(
             "provideSettingsRepository",
             DataStore::class.java,
+            CoroutineScope::class.java,
         )
 
         assertTrue(

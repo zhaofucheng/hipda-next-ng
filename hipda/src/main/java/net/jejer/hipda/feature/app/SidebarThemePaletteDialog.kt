@@ -48,16 +48,22 @@ import androidx.compose.ui.window.DialogProperties
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DarkBackground
+import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.ui.designsystem.HiColorPresets
+import net.jejer.hipda.ui.designsystem.HiLightBackground
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.hiColorSchemeFromSeed
+import net.jejer.hipda.ui.designsystem.toLightBackground
 
 /**
  * 侧边栏调色盘快捷弹窗（参考 NG 原版布局与交互，所有改动实时生效并持久化）：
  * - 顶部三态主题按钮：浅色主题 / 跟随系统 / 深色主题；
- * - 深色主题色调：深灰 / 暗黑 / 纯黑三档；
+ * - 当前生效的背景档位：深色三档、浅色五档，墨水屏隐藏；
  * - 浅色主题色调：5 列色块网格（含 Android 12+ 跟随壁纸快捷开关）；
  * - 底部：导航栏着色开关（顶部状态栏与底部虚拟导航栏统一实色着色）+ 完成按钮。
  */
@@ -66,6 +72,7 @@ internal fun SidebarThemePaletteDialog(
     settings: AppSettings,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectDarkBackground: (DarkBackground) -> Unit,
+    onSelectLightBackground: (LightBackground) -> Unit,
     onSelectThemeSeed: (String) -> Unit,
     onToggleNavBarTinted: (Boolean) -> Unit,
     onToggleEInkMode: ((Boolean) -> Unit)? = null,
@@ -133,66 +140,37 @@ internal fun SidebarThemePaletteDialog(
                     )
                 }
 
-                // 2. 深色主题色调：灰 / 黑 / 纯黑
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.settings_dark_background_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = cs.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val darkOptions = listOf(
-                            Triple(DarkBackground.GRAY, R.string.settings_dark_background_gray, Color(0xFF282B30)),
-                            Triple(DarkBackground.DARK, R.string.settings_dark_background_dark, Color(0xFF141619)),
-                            Triple(DarkBackground.PURE_BLACK, R.string.settings_dark_background_pure_black, Color(0xFF000000)),
-                        )
-                        darkOptions.forEach { (bg, labelRes, swatchColor) ->
-                            val isSelected = settings.darkBackground == bg
-                            val label = stringResource(labelRes)
-                            val interaction = remember { MutableInteractionSource() }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(HiShapeTokens.Small)
-                                    .clickable(interaction, hiListItemPressIndication(), role = Role.RadioButton) {
-                                        onSelectDarkBackground(bg)
-                                    }
-                                    .hiPressScale(interaction)
-                                    .semantics {
-                                        contentDescription = label
-                                        selected = isSelected
-                                    },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(38.dp)
-                                        .clip(HiShapeTokens.Small)
-                                        .background(swatchColor)
-                                        .border(
-                                            width = if (isSelected) 2.dp else 0.75.dp,
-                                            color = if (isSelected) cs.primary else cs.outlineVariant,
-                                            shape = HiShapeTokens.Small,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (isSelected) {
-                                        Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) cs.primary else cs.onSurfaceVariant,
-                                    maxLines = 1,
+                // 墨水屏固定黑白纸面，普通模式只展示当前生效的背景档位（含跟随系统）。
+                if (!HiTheme.state.eInkMode) {
+                    if (HiTheme.state.darkTheme) {
+                        BackgroundSelector(
+                            title = stringResource(R.string.settings_dark_background_title),
+                            options = remember {
+                                listOf(
+                                    Triple(DarkBackground.GRAY, R.string.settings_dark_background_gray, Color(0xFF282B30)),
+                                    Triple(DarkBackground.DARK, R.string.settings_dark_background_dark, Color(0xFF141619)),
+                                    Triple(DarkBackground.PURE_BLACK, R.string.settings_dark_background_pure_black, Color.Black),
                                 )
-                            }
-                        }
+                            },
+                            current = settings.darkBackground,
+                            onSelect = onSelectDarkBackground,
+                        )
+                    } else {
+                        BackgroundSelector(
+                            title = stringResource(R.string.settings_light_background_title),
+                            options = remember(cs.primary) {
+                                val base = hiColorSchemeFromSeed(cs.primary, darkTheme = false)
+                                listOf(
+                                    Triple(LightBackground.NG_CLASSIC, R.string.settings_light_background_ng_classic, HiNgClassicTokens.TopBarBackground),
+                                    Triple(LightBackground.STANDARD, R.string.settings_light_background_standard, base.surface),
+                                    Triple(LightBackground.PURE_WHITE, R.string.settings_light_background_pure_white, Color.White),
+                                    Triple(LightBackground.WARM_PAPER, R.string.settings_light_background_warm_paper, base.toLightBackground(HiLightBackground.WARM_PAPER).surface),
+                                    Triple(LightBackground.PALE_GREEN, R.string.settings_light_background_pale_green, base.toLightBackground(HiLightBackground.PALE_GREEN).surface),
+                                )
+                            },
+                            current = settings.lightBackground,
+                            onSelect = onSelectLightBackground,
+                        )
                     }
                 }
 
@@ -371,6 +349,72 @@ private fun ThemeModeTile(
                 maxLines = 1,
                 softWrap = false,
             )
+        }
+    }
+}
+
+@Composable
+private fun <T> BackgroundSelector(
+    title: String,
+    options: List<Triple<T, Int, Color>>,
+    current: T,
+    onSelect: (T) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = cs.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { (bg, labelRes, swatchColor) ->
+                val isSelected = current == bg
+                val label = stringResource(labelRes)
+                val interaction = remember { MutableInteractionSource() }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(HiShapeTokens.Small)
+                        .clickable(interaction, hiListItemPressIndication(), role = Role.RadioButton) {
+                            onSelect(bg)
+                        }
+                        .hiPressScale(interaction)
+                        .semantics {
+                            contentDescription = label
+                            selected = isSelected
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .clip(HiShapeTokens.Small)
+                            .background(swatchColor)
+                            .border(
+                                width = if (isSelected) 2.dp else 0.75.dp,
+                                color = if (isSelected) cs.primary else cs.outlineVariant,
+                                shape = HiShapeTokens.Small,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Icon(Icons.Rounded.Check, null, tint = if (swatchColor.luminance() > 0.55f) Color.Black else Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSelected) cs.primary else cs.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

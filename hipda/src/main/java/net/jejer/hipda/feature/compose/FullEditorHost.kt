@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -26,7 +25,6 @@ import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.feature.app.resolveEffectiveMiddlePaneWidthDp
 import net.jejer.hipda.feature.common.*
-import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.hiHorizontalSafeInsets
 import net.jejer.hipda.ui.shell.*
 
@@ -75,9 +73,6 @@ class FullEditorRequestBus @Inject constructor() : FullEditorLauncher {
     val pendingRequest: StateFlow<PendingFullEditorRequest?> = _pendingRequest.asStateFlow()
 
     override fun open(handoff: FullEditorHandoff) = enqueue(FullEditorRequest.fromHandoff(handoff))
-    fun openNewThread(initialFid: Int? = null) = enqueue(FullEditorRequest.NewThread(initialFid))
-    fun openEditPost(fid: Int, tid: String, pid: String, page: Int = 1, isFirstFloor: Boolean = false, floorNumber: Int? = null, author: String? = null) =
-        enqueue(FullEditorRequest.EditPost(fid, tid, pid, page, isFirstFloor, floorNumber, author))
     fun enqueue(request: FullEditorRequest) { _pendingRequest.value = PendingFullEditorRequest(seq.incrementAndGet(), request) }
     fun consume(id: Long) { val cur = _pendingRequest.value; if (cur?.id == id) _pendingRequest.compareAndSet(cur, null) }
 }
@@ -114,6 +109,7 @@ data class FullEditorSavedState(
     val editOriginalTypeId: String = "0",
     val editOriginalSerializedBody: String = "",
     val editOriginalImageIds: List<String> = emptyList(),
+    val ownerUid: String? = null,
 )
 
 val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
@@ -127,7 +123,7 @@ val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
         } + listOf(
             s.selectedFid ?: -1, s.selectedTypeId, s.subject, s.serializedBody, s.selectionStart, s.selectionEnd,
             s.uploadedImageIds, s.hadPersistedDraft, s.showDraftRestoredBanner, s.activeTextBlockOrdinal,
-            s.editOriginalSubject.orEmpty(), s.editOriginalSubject != null, s.editOriginalTypeId, s.editOriginalSerializedBody, s.editOriginalImageIds,
+            s.editOriginalSubject.orEmpty(), s.editOriginalSubject != null, s.editOriginalTypeId, s.editOriginalSerializedBody, s.editOriginalImageIds, s.ownerUid.orEmpty(),
         )
     },
     restore = { r ->
@@ -151,7 +147,7 @@ val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
                 true, mode, (r[7] as Int).takeIf { it > 0 }, r[8] as String, r[9] as String, r[10] as String, r[11] as Int, r[12] as Int,
                 (r[13] as? List<String>).orEmpty(), r[14] as Boolean, r[15] as Boolean, (r.getOrNull(16) as? Int)?.coerceAtLeast(0) ?: 0,
                 if (hasOrig) (r.getOrNull(17) as? String).orEmpty() else null, (r.getOrNull(19) as? String) ?: "0",
-                (r.getOrNull(20) as? String).orEmpty(), (r.getOrNull(21) as? List<String>).orEmpty(),
+                (r.getOrNull(20) as? String).orEmpty(), (r.getOrNull(21) as? List<String>).orEmpty(), (r.getOrNull(22) as? String)?.ifBlank { null },
             )
         }
     },
@@ -184,9 +180,7 @@ fun rememberFullEditorHostController(
     var pendingReq by remember { mutableStateOf<PendingFullEditorRequest?>(null) }
     var mountedVm by remember(injectedViewModel) { mutableStateOf(injectedViewModel) }
     var backAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val latestSelectedTid by rememberUpdatedState(selectedThreadTid)
     val latestRefreshForum by rememberUpdatedState(onRefreshForum)
-    val latestOpenThread by rememberUpdatedState(onOpenThread)
     val latestOpenLogin by rememberUpdatedState(onOpenLogin)
     val latestEmojiSlot by rememberUpdatedState(emojiPanelSlot)
     val replyResults = remember {
@@ -194,6 +188,10 @@ fun rememberFullEditorHostController(
     }
 
     val open: (FullEditorRequest) -> Unit = { req -> reqSeq += 1L; pendingReq = PendingFullEditorRequest(reqSeq, req) }
+    val sendQueue = injectedViewModel?.sendQueue ?: rememberComposeSlotsEntryPoint()?.postSendQueue()
+    if (sendQueue != null) {
+        PostSendFeedback(sendQueue, snackbarController, selectedThreadTid, onRefreshForum, onOpenThread, replyResults::emit, open)
+    }
     val resolvedBus = injectedRequestBus ?: rememberHiltFullEditorRequestBus()
     val busPending = resolvedBus?.pendingRequest?.collectAsStateWithLifecycle()?.value
     LaunchedEffect(busPending?.id) { val item = busPending ?: return@LaunchedEffect; resolvedBus.consume(item.id); open(item.request) }
@@ -222,16 +220,6 @@ fun rememberFullEditorHostController(
         targetVm.events.collect { ev ->
             when (ev) {
                 is FullEditorEvent.DraftSaved -> showBar(R.string.compose_snackbar_draft_saved, if (ev.isReply) PaneSnackbarTarget.DetailPane else PaneSnackbarTarget.ContentArea, R.string.compose_action_discard_draft) { targetVm.discardSavedDraft(ev.draftKey) }
-                is FullEditorEvent.NewThreadSubmitted -> {
-                    savedState = FullEditorSavedState(); latestRefreshForum()
-                    val forumName = ForumMetadataRegistry.resolve(ev.fid).fullName
-                    showBar(R.string.compose_snackbar_thread_sent, PaneSnackbarTarget.ContentArea, R.string.compose_action_view) { latestOpenThread(ThreadNavArgs(ev.tid, ev.title, ev.fid, forumName)) }
-                }
-                is FullEditorEvent.ReplySubmitted -> {
-                    savedState = FullEditorSavedState()
-                    if (latestSelectedTid == ev.tid) replyResults.emit(FullEditorReplySubmitted(ev.tid, ev.redirectedPage))
-                    else showBar(R.string.compose_snackbar_reply_sent, PaneSnackbarTarget.DetailPane, R.string.compose_action_view) { latestOpenThread(ThreadNavArgs(ev.tid, targetPid = ev.redirectedPage?.floors?.lastOrNull()?.postId)) }
-                }
                 is FullEditorEvent.PostEdited -> {
                     savedState = FullEditorSavedState()
                     if (ev.isFirstFloor) latestRefreshForum()

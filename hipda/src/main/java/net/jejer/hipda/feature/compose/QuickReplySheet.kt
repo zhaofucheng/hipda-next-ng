@@ -57,7 +57,6 @@ private const val EXPAND_VELOCITY_DP_PER_SEC = -720f
 
 @Immutable
 data class QuickReplyLayoutMetrics(
-    val visibleNetHeightDp: Dp,
     val maxSheetHeightDp: Dp,
     val isCompactShortScreen: Boolean,
     val shouldLiftUnderlyingList: Boolean,
@@ -70,7 +69,7 @@ fun calculateQuickReplyLayoutMetrics(paneHeightDp: Dp, statusBarTopDp: Dp, imeBo
     val maxSheet = minOf(QuickReplyMaxHeight, netHeight * QuickReplyMaxHeightFraction)
     val compact = netHeight < QuickReplyCompactNetHeightThreshold
     val liftList = paneHeightDp >= QuickReplyNormalWindowMinHeight && netHeight >= QuickReplyCompactNetHeightThreshold
-    return QuickReplyLayoutMetrics(netHeight, maxSheet, compact, liftList)
+    return QuickReplyLayoutMetrics(maxSheet, compact, liftList)
 }
 
 /** 计算表情面板高度：优先复用最近键盘高度，缺失时按窗口高比例回退。 */
@@ -605,6 +604,7 @@ private fun QuickReplyInputBox(
     Box(
         modifier = modifier.heightIn(min = minHeight).clip(HiShapeTokens.Medium)
             .background(cs.surfaceContainerHigh.copy(alpha = 0.72f))
+            .then(if (HiTheme.state.eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Medium) else Modifier)
             .nestedScroll(nestedScrollConnection).verticalScroll(scrollState)
             .padding(horizontal = 12.dp, vertical = verticalInnerPadding),
     ) {
@@ -742,7 +742,7 @@ internal fun ComposeSendCapsuleButton(
                 if (isSubmitting) {
                     HiLoadingSpinner(Modifier.size(16.dp), strokeWidth = 2.dp, color = cs.onSurface.copy(alpha = 0.72f), trackColor = cs.onSurface.copy(alpha = 0.2f))
                 } else {
-                    AnimatedContent(
+                    HiAnimatedContent(
                         targetState = cooldownSeconds > 0,
                         contentAlignment = Alignment.Center,
                         label = "ComposeSendCooldown",
@@ -775,6 +775,31 @@ internal object ComposeVectorIcons {
             path(stroke = strokeBrush, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = draw)
         }.build()
 
+    val Bold = stroked("Bold") {
+        moveTo(7f, 5f); verticalLineTo(19f); horizontalLineTo(13.5f)
+        curveTo(19.5f, 19f, 19.5f, 12f, 13.5f, 12f); horizontalLineTo(7f)
+        moveTo(7f, 5f); horizontalLineTo(13f); curveTo(18f, 5f, 18f, 12f, 13f, 12f)
+        moveTo(8.3f, 5f); verticalLineTo(19f)
+    }
+    val Strike = stroked("Strike") {
+        moveTo(16.5f, 7f); curveTo(15f, 3f, 7f, 4f, 7f, 8f); curveTo(7f, 13f, 17f, 11f, 17f, 16f)
+        curveTo(17f, 20f, 9f, 21f, 7f, 17f); moveTo(3f, 12f); horizontalLineTo(21f)
+    }
+    val Quote = stroked("Quote") {
+        for (x in listOf(5f, 14f)) {
+            moveTo(x, 7f); horizontalLineTo(x + 5f); verticalLineTo(12f); lineTo(x + 2f, 17f)
+            moveTo(x, 7f); verticalLineTo(12f); horizontalLineTo(x + 5f)
+        }
+    }
+    val Code = stroked("Code") {
+        moveTo(7f, 7f); lineTo(2f, 12f); lineTo(7f, 17f)
+        moveTo(17f, 7f); lineTo(22f, 12f); lineTo(17f, 17f); moveTo(14f, 5f); lineTo(10f, 19f)
+    }
+    val Link = stroked("Link") {
+        moveTo(10f, 7f); horizontalLineTo(7f); curveTo(0.5f, 7f, 0.5f, 17f, 7f, 17f); horizontalLineTo(10f)
+        moveTo(14f, 7f); horizontalLineTo(17f); curveTo(23.5f, 7f, 23.5f, 17f, 17f, 17f); horizontalLineTo(14f)
+        moveTo(8f, 12f); horizontalLineTo(16f)
+    }
     val ExpandFullScreen: ImageVector = stroked("ExpandFullScreen") {
         moveTo(14f, 4f); horizontalLineTo(20f); verticalLineTo(10f); moveTo(20f, 4f); lineTo(13.5f, 10.5f)
         moveTo(10f, 20f); horizontalLineTo(4f); verticalLineTo(14f); moveTo(4f, 20f); lineTo(10.5f, 13.5f)

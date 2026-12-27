@@ -2,13 +2,13 @@ package net.jejer.hipda.feature.threaddetail
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,7 +27,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +58,7 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.*
 import net.jejer.hipda.feature.routing.DefaultPostLinkDispatcher
+import net.jejer.hipda.feature.threaddetail.body.LocalReplyPreviewLoader
 import net.jejer.hipda.feature.threaddetail.chrome.*
 import net.jejer.hipda.feature.threaddetail.interact.FloorContextMenuOverlay
 import net.jejer.hipda.feature.threaddetail.interact.FloorDeleteConfirmDialog
@@ -70,11 +72,14 @@ import net.jejer.hipda.feature.threaddetail.media.AboveViewportHeightCompensatio
 import net.jejer.hipda.feature.threaddetail.media.ActiveInlineVideoController
 import net.jejer.hipda.feature.threaddetail.media.LocalAboveViewportHeightCompensationAuthority
 import net.jejer.hipda.feature.threaddetail.media.LocalActiveInlineVideoController
+import net.jejer.hipda.feature.imageviewer.LocalImageFloorJump
 import net.jejer.hipda.feature.threaddetail.media.LocalThreadImageGallery
+import net.jejer.hipda.feature.threaddetail.media.LocalThreadImageRequests
+import net.jejer.hipda.feature.threaddetail.media.rememberThreadImageRequests
 import net.jejer.hipda.feature.threaddetail.media.extractThreadGalleryItems
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
-import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
@@ -83,6 +88,7 @@ import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -90,6 +96,7 @@ import net.jejer.hipda.ui.designsystem.motion.hiSlideInVertically
 import net.jejer.hipda.ui.designsystem.motion.hiSlideOutVertically
 import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
+import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
 import net.jejer.hipda.ui.shell.rememberScrollHideBarController
 
 private enum class DetailBodySlot { CHALLENGE, PENDING, SKELETON, ERROR, EMPTY, CONTENT }
@@ -763,7 +770,12 @@ fun ThreadDetailPane(
             val prev = prevPos; prevPos = curPos
             val movedDown = prev != null && (curPos.first > prev.first || (curPos.first == prev.first && curPos.second > prev.second))
             val movedUp = prev != null && (curPos.first < prev.first || (curPos.first == prev.first && curPos.second < prev.second))
-            if (movedDown && w.hasNext && w.lastFloorIndex >= w.totalFloors - 1 - PREFETCH_FLOOR_THRESHOLD) viewModel.loadNextPage()
+            if (movedDown && w.hasNext && w.lastFloorIndex >= 0) {
+                when (w.totalFloors - 1 - w.lastFloorIndex) {
+                    0 -> viewModel.loadNextPage()
+                    in 1..PREFETCH_FLOOR_THRESHOLD -> viewModel.prefetchNextPage()
+                }
+            }
             if (movedUp && w.hasPrev && w.firstFloorIndex <= PREFETCH_FLOOR_THRESHOLD) viewModel.loadPreviousPage()
         }
     }
@@ -794,7 +806,6 @@ fun ThreadDetailPane(
     val shareReplyPrefix = stringResource(R.string.thread_detail_share_reply_prefix)
     val draftSavedMsg = stringResource(R.string.compose_snackbar_draft_saved)
     val discardDraftLabel = stringResource(R.string.compose_action_discard_draft)
-    val replySentMsg = stringResource(R.string.compose_snackbar_reply_sent)
     val bottomInset = contentPadding.calculateBottomPadding()
     val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance
     val effectiveListBottomClearance = if (isQuickReplyOpen && shouldLiftListForQuickReply) {
@@ -886,23 +897,6 @@ fun ThreadDetailPane(
         }
     }
 
-    val handleReplySubmitted: (net.jejer.hipda.parser.threaddetail.ThreadDetailPage?) -> Unit = { redirectedPage ->
-        val snap = latestUiState
-        if (isNearLastPageTail(snap, latestResolvedTitle, listState)) {
-            viewModel.onReplySuccessAtTail(redirectedPage)
-        } else {
-            val anchor = resolveViewportAnchor(snap, latestResolvedTitle, listState, fallbackToFirst = true)
-            val targetPid = redirectedPage?.floors?.lastOrNull()?.postId
-            viewModel.jumpToNewReply(targetPid = targetPid, fromAnchor = anchor, redirectedPage = redirectedPage)
-            coroutineScope.launch {
-                snackbarController.show(
-                    message = replySentMsg,
-                    target = PaneSnackbarTarget.DetailPane,
-                )
-            }
-        }
-    }
-
     LaunchedEffect(boundQuickReplyVm) {
         val qrVm = boundQuickReplyVm ?: return@LaunchedEffect
         qrVm.events.collect { event ->
@@ -917,10 +911,7 @@ fun ThreadDetailPane(
                         )
                     }
                 }
-                is QuickReplyEvent.Submitted -> {
-                    activeReplyTarget = null
-                    handleReplySubmitted(event.redirectedPage)
-                }
+                QuickReplyEvent.Queued -> activeReplyTarget = null
             }
         }
     }
@@ -936,7 +927,13 @@ fun ThreadDetailPane(
                 if (!submitted.editedPid.isNullOrBlank()) {
                     viewModel.onPostEdited(submitted.editedPid, submitted.editedPage, submitted.redirectedPage)
                 } else {
-                    handleReplySubmitted(submitted.redirectedPage)
+                    val snap = latestUiState
+                    if (isNearLastPageTail(snap, latestResolvedTitle, listState)) {
+                        viewModel.onReplySuccessAtTail(submitted.redirectedPage, submitted.targetPid)
+                    } else {
+                        val anchor = resolveViewportAnchor(snap, latestResolvedTitle, listState, fallbackToFirst = true)
+                        viewModel.jumpToNewReply(submitted.targetPid, anchor, submitted.redirectedPage)
+                    }
                 }
             }
         }
@@ -986,7 +983,7 @@ fun ThreadDetailPane(
     Surface(modifier = modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 严格兄弟节点 1：正文内容区（仅 LazyColumn 挂载 detailGlassState，底部固定预留工具条高度不随展开/IME 跳动）
-            AnimatedContent(
+            HiAnimatedContent(
                 targetState = bodySlot,
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
@@ -1025,10 +1022,20 @@ fun ThreadDetailPane(
                     DetailBodySlot.CONTENT -> {
                         SideEffect { anchorController.syncBeforeMeasure(uiState, resolvedTitle, listState, viewModel::consumePendingScroll) }
                         val threadImageGallery = remember(uiState.floors) { extractThreadGalleryItems(uiState.floors) }
+                        val imageRequests = rememberThreadImageRequests(args.tid, listState, uiState.floors, threadImageGallery)
+                        val jumpToImageFloor: (Int) -> Unit = remember(viewModel, listState) {
+                            { number ->
+                                val from = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
+                                viewModel.jumpToFloorNumber(number, from)
+                            }
+                        }
                         val highlightKeywords = remember(args.highlightQuery) { parseSearchHighlightKeywords(args.highlightQuery) }
                         CompositionLocalProvider(
                             LocalAboveViewportHeightCompensationAuthority provides scrollCompensationAuthority,
                             LocalThreadImageGallery provides threadImageGallery,
+                            LocalThreadImageRequests provides imageRequests,
+                            LocalImageFloorJump provides jumpToImageFloor,
+                            LocalReplyPreviewLoader provides viewModel::loadReplyPreview,
                             LocalActiveInlineVideoController provides inlineVideoController,
                             LocalSearchHighlightKeywords provides highlightKeywords,
                         ) {
@@ -1099,19 +1106,26 @@ fun ThreadDetailPane(
                                     )
                                     val themeState = HiTheme.state
                                     HorizontalDivider(
-                                        modifier = Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = if (themeState.isNgClassic) 0.dp else 16.dp),
-                                        thickness = hiListDividerThickness(themeState),
-                                        color = hiListDividerColor(cs, themeState),
+                                        modifier = if (themeState.eInkMode) Modifier.fillMaxWidth() else
+                                            Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth()
+                                                .padding(horizontal = if (themeState.isNgClassic) 0.dp else 16.dp),
+                                        thickness = if (themeState.eInkMode) 1.5.dp else hiListDividerThickness(themeState),
+                                        color = if (themeState.eInkMode) HiEInkTokens.InkBlack else hiListDividerColor(cs, themeState),
                                     )
                                 }
                                 val tailFooter = when {
                                     uiState.isAppending -> HiFooterState.Loading
                                     uiState.appendError != null -> HiFooterState.Failed { viewModel.retryAppend() }
-                                    !uiState.hasNextPage -> HiFooterState.End
                                     else -> null
                                 }
                                 if (tailFooter != null) {
                                     item(key = KEY_APPEND_FOOTER) { HiListFooter(tailFooter, modifier = Modifier.widthIn(max = PostMaxContentWidth)) }
+                                } else if (uiState.lastLoadedPage == uiState.lastPage && !uiState.isLoading &&
+                                    !uiState.showPrependHeader && uiState.error == null && uiState.floors.isNotEmpty()
+                                ) {
+                                    item(key = KEY_APPEND_FOOTER) {
+                                        CheckRepliesFooter(uiState.replyCheck, viewModel::checkNewReplies)
+                                    }
                                 }
                             }
                         }
@@ -1129,9 +1143,7 @@ fun ThreadDetailPane(
                 }
             }
             val currentTid = uiState.tid.ifBlank { args.tid }
-            LaunchedEffect(context) {
-                PinnedThreadsStore.ensureStorageInitialized(context)
-            }
+            val canPin = LocalPinnedThreadOpener.current != null
             val pinnedEntries by PinnedThreadsStore.entries.collectAsStateWithLifecycle()
             val isThreadPinned = remember(pinnedEntries, currentTid) { pinnedEntries.any { it.tid == currentTid } }
             val pinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_pinned)
@@ -1148,6 +1160,7 @@ fun ThreadDetailPane(
                 uiState.isFavorited,
                 uiState.isAttention,
                 uiState.isLoading,
+                canPin,
                 isThreadPinned,
                 readingTypographyController,
                 currentTid,
@@ -1174,24 +1187,26 @@ fun ThreadDetailPane(
                         viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
                     },
                     onToggleFavorite = viewModel::toggleFavorite,
-                    onTogglePin = {
-                        val snap = latestUiState
-                        val nowPinned = PinnedThreadsStore.toggle(
-                            PinnedThreadEntry(
-                                tid = currentTid,
-                                title = latestResolvedTitle,
-                                fid = snap.fid.takeIf { it > 0 } ?: args.fid,
-                                forumName = args.forumName,
-                                author = snap.threadAuthorName ?: args.author,
-                            ),
-                        )
-                        coroutineScope.launch {
-                            snackbarController.show(
-                                if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
-                                target = PaneSnackbarTarget.DetailPane,
+                    onTogglePin = if (canPin) {
+                        {
+                            val snap = latestUiState
+                            val nowPinned = PinnedThreadsStore.toggle(
+                                PinnedThreadEntry(
+                                    tid = currentTid,
+                                    title = latestResolvedTitle,
+                                    fid = snap.fid.takeIf { it > 0 } ?: args.fid,
+                                    forumName = args.forumName,
+                                    author = snap.threadAuthorName ?: args.author,
+                                ),
                             )
+                            coroutineScope.launch {
+                                snackbarController.show(
+                                    if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
+                                    target = PaneSnackbarTarget.DetailPane,
+                                )
+                            }
                         }
-                    },
+                    } else null,
                     onExportThread = if (hasFloors) {
                         {
                             isJumpBarExpanded = false
@@ -1502,6 +1517,27 @@ private fun ThreadDetailSkeleton(topPadding: Dp) {
 }
 
 @Composable
+private fun CheckRepliesFooter(state: ReplyCheckState, onCheck: () -> Unit) {
+    val checking = state == ReplyCheckState.Checking
+    Row(
+        modifier = Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth()
+            .clickable(enabled = state == ReplyCheckState.Idle, role = Role.Button, onClick = onCheck)
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (checking && !HiTheme.isReducedMotion) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        }
+        Text(
+            text = stringResource(if (checking) R.string.thread_detail_checking_replies else R.string.thread_detail_check_replies),
+            style = MaterialTheme.typography.labelLarge,
+            color = if (state == ReplyCheckState.Idle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun ThreadRefreshFeedbackPill(
     feedback: ThreadRefreshFeedback?,
     onJumpToLatest: () -> Unit,
@@ -1549,18 +1585,18 @@ private fun ThreadRefreshFeedbackPill(
             val themeState = HiTheme.state
             val eInkMode = themeState.eInkMode
             val pillBg = when {
-                eInkMode -> net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
+                eInkMode -> HiEInkTokens.PaperWhite
                 darkTheme -> cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.92f else 0.86f)
-                else -> Color.White.copy(alpha = 0.90f)
+                else -> cs.surfaceContainerLowest.copy(alpha = 0.90f)
             }
             val pillBorder = BorderStroke(
                 if (eInkMode) 1.dp else 0.75.dp,
-                if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState),
+                if (eInkMode) HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState),
             )
             Surface(
                 shape = HiShapeTokens.Full,
                 color = pillBg,
-                contentColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.InkBlack else cs.onSurfaceVariant,
+                contentColor = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurfaceVariant,
                 border = pillBorder,
                 shadowElevation = if (eInkMode) 0.dp else 2.dp,
             ) {

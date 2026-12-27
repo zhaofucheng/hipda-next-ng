@@ -50,10 +50,6 @@ data class ThreadDetailPage(
     val meta: DiscuzPageMeta,
     val hasPostList: Boolean,
 ) {
-    /** 当前页全部楼层图片（按楼层与块出现顺序展开）。 */
-    val allImages: List<ContentBlock.Image>
-        get() = floors.flatMap { it.images }
-
     /** 按 `postId` 查找当前页内对应楼层。 */
     fun findFloorByPostId(postId: String): PostFloor? = floors.firstOrNull { it.postId == postId }
 }

@@ -33,8 +33,10 @@ import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.search.*
 import net.jejer.hipda.data.settings.*
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
+import net.jejer.hipda.feature.common.LocalResolvingSearchPostId
 import net.jejer.hipda.feature.common.SingleHostPaneSnackbarController
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.mine.PagedTabState
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
 import net.jejer.hipda.parser.common.PromptCounts
@@ -636,6 +638,49 @@ class SearchPaneTest {
     }
 
     @Test
+    fun fullTextResults_loadingDisablesOnlyTheResolvingRowAndClearsAfterCompletion() {
+        val first = SearchItem(
+            tid = null, pid = "21", title = "第一项", snippet = null, author = null,
+            authorUid = null, avatarUrl = null, time = null, forumName = null,
+        )
+        val state = SearchUiState(
+            query = "结果", fullText = true, hasSubmitted = true,
+            results = PagedTabState(
+                items = listOf(
+                    first,
+                    first.copy(pid = "22", title = "第二项"),
+                    first.copy(tid = "103", pid = null, title = "普通主题"),
+                ),
+                page = 1, hasLoadedOnce = true,
+            ),
+        )
+        var pending by mutableStateOf<String?>(null)
+        val opened = mutableListOf<ThreadNavArgs>()
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                CompositionLocalProvider(LocalResolvingSearchPostId provides pending) {
+                    SearchScreenContent(uiState = state, onOpenThread = {
+                        opened += it
+                        pending = it.targetPid
+                    })
+                }
+            }
+        }
+        composeRule.onNodeWithText("普通主题").assertIsEnabled().performClick()
+        assertEquals("103", opened.single().tid)
+        composeRule.onNodeWithText("第一项").performClick()
+        composeRule.onNodeWithText("正在加载…").assertIsDisplayed()
+        composeRule.onNodeWithText("第一项").assertIsNotEnabled()
+        composeRule.onNodeWithText("普通主题").assertIsEnabled()
+        composeRule.onNodeWithText("第二项").assertIsEnabled().performClick()
+        composeRule.onNodeWithText("第一项").assertIsEnabled()
+        composeRule.onNodeWithText("第二项").assertIsNotEnabled()
+        composeRule.runOnIdle { pending = null }
+        composeRule.onNodeWithText("正在加载…").assertDoesNotExist()
+        composeRule.onNodeWithText("第二项").assertIsEnabled()
+    }
+
+    @Test
     fun fullTextMode_hidesUnsupportedFiltersShowsSummaryAndOpensThreadWithBlankTidAndHighlight() {
         val harness = SearchTestHarness(initialHistory = emptyList())
         harness.nextSearchResult = SearchResult.Success(
@@ -726,6 +771,58 @@ class SearchPaneTest {
         }
     }
 
+    @Test
+    fun paginationWithoutSearchIdKeepsSubmittedQueryAndAuthorWhileEditing() {
+        val harness = SearchTestHarness(emptyList())
+        val vm = harness.viewModel
+        val item = SearchItem("8", null, "旧词", null, "作者", "2", null, null, null)
+        harness.nextSearchResult = SearchResult.Success(1, false, SearchPage(null, 2, listOf(item), emptyMeta()))
+        composeRule.runOnIdle {
+            vm.onQueryChange("旧词")
+            vm.onAuthorChange("作者")
+            vm.submitSearch()
+        }
+        composeRule.runOnIdle {
+            vm.onQueryChange("新词")
+            vm.onAuthorChange("另一人")
+            vm.loadMore()
+        }
+        composeRule.runOnIdle {
+            assertEquals(listOf(1, 2), harness.requestedPages)
+            assertEquals("旧词" to "作者", harness.lastSearchTerms)
+            vm.submitSearch()
+        }
+        composeRule.runOnIdle {
+            assertEquals(listOf(1, 2, 1), harness.requestedPages)
+            assertEquals("新词" to "另一人", harness.lastSearchTerms)
+        }
+    }
+
+    @Test
+    fun retryAndRefreshKeepLastSubmittedTermsWithAnEditedInput() {
+        val harness = SearchTestHarness(emptyList())
+        val vm = harness.viewModel
+        harness.nextSearchResult = SearchError.NetworkError("offline")
+        composeRule.runOnIdle {
+            vm.onQueryChange("屏幕")
+            vm.onAuthorChange("作者甲")
+            vm.submitSearch()
+        }
+        composeRule.runOnIdle {
+            vm.onQueryChange("屏幕草稿")
+            vm.onAuthorChange("作者乙")
+            vm.retry()
+        }
+        composeRule.runOnIdle {
+            assertEquals("屏幕" to "作者甲", harness.lastSearchTerms)
+            vm.refresh()
+        }
+        composeRule.runOnIdle {
+            assertEquals(listOf(1, 1, 1), harness.requestedPages)
+            assertEquals("屏幕" to "作者甲", harness.lastSearchTerms)
+        }
+    }
+
     private class SearchTestHarness(initialHistory: List<String>) {
         val historyFlow = MutableStateFlow(initialHistory)
         var nextSearchResult: SearchResult = SearchResult.Success(1, false, SearchPage("sid-1", 1, emptyList(), emptyMeta()))
@@ -734,11 +831,13 @@ class SearchPaneTest {
         var lastForumId: Int? = null
         var lastFullText: Boolean = false
         var lastSearchId: String? = null
+        var lastSearchTerms: Pair<String, String>? = null
 
         private val searchRepo = object : SearchRepository {
             override val searchHistory: Flow<List<String>> = historyFlow
             override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean): SearchResult {
                 requestedPages += page
+                lastSearchTerms = query to author
                 lastForumId = forumId
                 lastFullText = fullText
                 lastSearchId = searchId

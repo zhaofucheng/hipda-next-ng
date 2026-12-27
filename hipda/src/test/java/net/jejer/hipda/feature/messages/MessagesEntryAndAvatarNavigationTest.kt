@@ -40,13 +40,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import net.jejer.hipda.data.message.NotifyEntry
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.update.UpdateController
 import net.jejer.hipda.data.update.UpdateState
 import net.jejer.hipda.data.user.BlacklistMutationResult
@@ -89,7 +90,7 @@ import org.robolectric.annotation.Config
 
 /**
  * M1 验收 4–5 端到端 UI 行为测试（全离线，经真实 `NextAppRoot` + `MessagesPaneRendererImpl` + `SettingsProfilePaneRendererImpl`）：
- * 4. 仅提醒未读时从其他目的地进入消息页直落「提醒」，其余组合维持默认标签且手动切换不受干预；
+ * 4. 仅短消息未读时直落「短消息」，其余组合默认落「提醒」，手动切换不受干预；
  * 5. 短消息会话列表（宽 40dp / 窄 20dp）与对话气泡（32dp）对方头像具 `≥ 48×48dp` 触控区、`Role.Button`
  *    与无障碍描述，点击直达资料页「TA 的帖子」并加载帖子列表，空 uid 不可点、不触发会话打开、不干扰长按复制；
  *    手动切至「资料」后配置变更与 `StateRestorationTester` 恢复均保「资料」，关闭再点同 uid 获新 `navId` 重落「TA 的帖子」。
@@ -107,12 +108,12 @@ class MessagesEntryAndAvatarNavigationTest {
     val composeRule = createComposeRule()
 
     // -------------------------------------------------------------------------
-    // 验收 4：仅提醒未读时进入消息页直落「提醒」
+    // 验收 4：消息入口按未读分布选择默认标签
     // -------------------------------------------------------------------------
 
     @Test
-    fun messagesEntry_notifyOnlyUnreadLandsOnNotifyTab_andOtherCasesKeepDefaultAndAllowManualSwitch() {
-        val harness = MultiPaneTestHarness()
+    fun messagesEntry_onlySmsUnreadOpensSms_otherwiseOpensNotify_andAllowsManualSwitch() {
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         // 构造离线提醒夹具（非空 notice.php 真实 DOM 尚无样本，按 NotifyParser 契约构造）
         val notifyEntry = NotifyEntry(
@@ -120,9 +121,9 @@ class MessagesEntryAndAvatarNavigationTest {
             item = NotifyItem(
                 kind = NotifyKind.REPLY,
                 title = "有人回复了你的帖子",
-                info = "Alice 回复了您",
-                author = "Alice",
-                authorUid = "20001",
+                info = "Bob 回复了您",
+                author = "Bob",
+                authorUid = "20002",
                 avatarUrl = null,
                 tid = "1001",
                 pid = "10",
@@ -176,28 +177,22 @@ class MessagesEntryAndAvatarNavigationTest {
             assertEquals(ShellSidebarEntry.Sms, harness.hostViewModel.state.value.activeMessageEntry)
             composeRule.onNodeWithText("短消息").assertIsSelected()
             composeRule.onNodeWithText("Alice").assertIsDisplayed()
+            composeRule.onNodeWithText("短消息内容").assertIsDisplayed()
 
-            // 3. 切回论坛，改为 smsUnread > 0 && notifyUnread > 0 -> 保持默认/原标签「短消息」
-            composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Forum)).performClick()
-            composeRule.waitForIdle()
-            harness.smsUnread.value = 1
-            harness.notifyUnread.value = 2
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Messages)).performClick()
-            composeRule.waitForIdle()
-            assertEquals(ShellSidebarEntry.Sms, harness.hostViewModel.state.value.activeMessageEntry)
-            composeRule.onNodeWithText("短消息").assertIsSelected()
-
-            // 4. 切回论坛，改为 0 / 0 -> 保持原标签「短消息」
-            composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Forum)).performClick()
-            composeRule.waitForIdle()
-            harness.smsUnread.value = 0
-            harness.notifyUnread.value = 0
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Messages)).performClick()
-            composeRule.waitForIdle()
-            assertEquals(ShellSidebarEntry.Sms, harness.hostViewModel.state.value.activeMessageEntry)
-            composeRule.onNodeWithText("短消息").assertIsSelected()
+            fun reenterMessages(sms: Int, notify: Int, expected: ShellSidebarEntry, label: String) {
+                composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Forum)).performClick()
+                composeRule.waitForIdle()
+                harness.smsUnread.value = sms
+                harness.notifyUnread.value = notify
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Messages)).performClick()
+                composeRule.waitForIdle()
+                assertEquals(expected, harness.hostViewModel.state.value.activeMessageEntry)
+                composeRule.onNodeWithText(label).assertIsSelected()
+            }
+            reenterMessages(1, 2, ShellSidebarEntry.Notify, "提醒")
+            reenterMessages(1, 0, ShellSidebarEntry.Sms, "短消息")
+            reenterMessages(0, 0, ShellSidebarEntry.Notify, "提醒")
         } finally {
             scope.cancel()
         }

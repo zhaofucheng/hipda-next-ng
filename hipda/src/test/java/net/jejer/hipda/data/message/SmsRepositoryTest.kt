@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -52,11 +51,8 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.parser.SampleTestLoader
+import net.jejer.hipda.parser.message.SmsConversationItem
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okio.Buffer
@@ -199,8 +195,64 @@ class SmsRepositoryTest {
             notifyRepository = notifyRepo,
             nowMs = { virtualClockMs.get() },
             scope = scope,
+            previewStore = testSmsPreviewStore(tempFolder.newFolder(), scope),
         )
         return SmsTestStack(authRepo, notifyRepo, smsRepo)
+    }
+
+    @Test
+    fun backfillPreview_rechecksUnreadOwnerAndTime_neverMarksReadOrLoadsTwice() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val item = SmsConversationItem("20000", "Peer", null, "2025-12-28 18:32", "", false)
+        val repo = stack.smsRepo
+        stack.notifyRepo.updateSmsUnreadState(setOf("20000"))
+        repo.backfillPreview("10000", item)
+        stack.notifyRepo.updateSmsUnreadState(emptySet(), unreadCount = 1)
+        repo.backfillPreview("10000", item)
+        stack.notifyRepo.updateSmsUnreadState(setOf("20001"))
+        repo.backfillPreview("10000", item.copy(isNew = true))
+        repo.backfillPreview("10000", item.copy(summary = "服务器已有摘要"))
+        repo.backfillPreview("10001", item)
+        assertEquals(0, server.requestCount)
+
+        server.enqueue(gbkHtmlResponse(SampleTestLoader.loadSample("sms/sms_detail.html")))
+        repo.backfillPreview("10000", item)
+        val preview = repo.observePreviews("10000").first().getValue("20000")
+        assertEquals(item.time, preview.lastMessageTime)
+        assertFalse(preview.isMine)
+        assertTrue(preview.snippet.isNotBlank())
+        assertTrue(repo.observePreviews("10001").first().isEmpty())
+        repo.backfillPreview("10000", item)
+        assertEquals(1, server.requestCount)
+        assertEquals(1, stack.notifyRepo.smsUnreadCount.value)
+        assertEquals("/forum/pm.php?daterange=5&uid=20000", server.takeRequest().target)
+    }
+
+    @Test
+    fun previews_followServerSummaryDetailSendAndClear_withoutExtraRequests() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.smsRepo
+        val previews = repo.observePreviews("10000")
+        val list = """<ul class="pm_list"><li><p class="cite"><cite><a href="space.php?uid=20000">Peer</a></cite>
+            2025-12-28 18:31</p><div class="summary">列表摘要</div></li></ul>"""
+        server.enqueue(gbkHtmlResponse(MessageTestFixtures.loggedInHtml("10000", "HiUser", list)))
+        repo.getConversations()
+        assertEquals("列表摘要", previews.first()["20000"]?.snippet)
+        server.enqueue(gbkHtmlResponse(SampleTestLoader.loadSample("sms/sms_detail.html")))
+        repo.getConversationDetail("20000")
+        assertEquals("2025-12-28 18:32", previews.first()["20000"]?.lastMessageTime)
+        server.enqueue(gbkHtmlResponse(MessageTestFixtures.smsPrefetchHtml("fh")))
+        server.enqueue(gbkXmlResponse("""<root><![CDATA[<div class="summary">ok</div>]]></root>"""))
+        assertEquals(SmsSendOutcome.Sent, repo.sendSms("20000", null, "   已发出\n 消息  "))
+        val sent = previews.first().getValue("20000")
+        assertEquals("已发出 消息", sent.snippet)
+        assertTrue(sent.isMine)
+        server.enqueue(gbkHtmlResponse(MessageTestFixtures.loggedInHtml("10000", "HiUser")))
+        assertEquals(SmsClearOutcome.Cleared, repo.clearConversation("20000"))
+        assertTrue(previews.first().isEmpty())
+        assertEquals(5, server.requestCount)
     }
 
     @Test
@@ -739,6 +791,7 @@ class SmsRepositoryTest {
             notifyRepository = notifyRepo,
             nowMs = { virtualClockMs.get() },
             scope = scope,
+            previewStore = testSmsPreviewStore(tempFolder.newFolder(), scope),
         )
 
         assertTrue(collectorCapturedNull.await(5, TimeUnit.SECONDS))

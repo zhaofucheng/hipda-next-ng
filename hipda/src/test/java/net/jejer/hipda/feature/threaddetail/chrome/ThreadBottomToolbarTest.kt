@@ -59,7 +59,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import mockwebserver3.MockResponse
@@ -84,10 +83,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.threaddetail.PollVoteResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
@@ -136,7 +131,6 @@ import net.jejer.hipda.ui.designsystem.glass.HiGlassBlurActive
 import net.jejer.hipda.ui.designsystem.glass.HiGlassMarker
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
-import net.jejer.hipda.ui.designsystem.glass.HiGlassTokens
 import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
@@ -415,7 +409,7 @@ class ThreadBottomToolbarTest {
     }
 
     @Test
-    fun u2_floorNumberIsFullOnSurfaceVariantTabular_opBadgeIsBorderlessPrimary_andAll20PresetsMeetWcag45() {
+    fun u2_floorNumberIsFullOnSurfaceVariantTabular_opBadgeIsPrimary_andAll20PresetsMeetWcag45() {
         assertEquals(20, HiColorPresets.ALL.size)
         val modes = listOf(
             Triple("Light", false, false),
@@ -450,7 +444,6 @@ class ThreadBottomToolbarTest {
 
         var expectedOnSurfaceVariant = Color.Unspecified
         var expectedPrimary = Color.Unspecified
-        var expectedLabelSmallSize = 0f
         val opFloor = ThreadDetailFloorItem(
             floor = PostFloor(
                 postId = "op_1", floor = 1, page = 1, uid = "1001", author = "linus_hi",
@@ -465,7 +458,6 @@ class ThreadBottomToolbarTest {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 expectedOnSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
                 expectedPrimary = MaterialTheme.colorScheme.primary
-                expectedLabelSmallSize = MaterialTheme.typography.labelSmall.fontSize.value
                 val listState = rememberLazyListState()
                 PostFloorCard(
                     item = opFloor,
@@ -492,16 +484,13 @@ class ThreadBottomToolbarTest {
         assertTrue("应能读取 楼主 TextLayoutResult", opLayouts.isNotEmpty())
         val opStyle = opLayouts.first().layoutInput.style
         assertEquals("楼主徽标必须为纯 primary 文字", expectedPrimary, opStyle.color)
-        assertEquals("楼主徽标字号必须为 labelSmall", expectedLabelSmallSize, opStyle.fontSize.value, 0.01f)
-        assertFalse("楼主徽标不得带容器底色", hasModifierNamed(opBadgeNode.layoutInfo, "Background"))
-        val opParent = opBadgeNode.layoutInfo.parentInfo
-        if (opParent != null) {
-            assertFalse("楼主徽标父容器不得为带底色 Surface", hasModifierNamed(opParent, "Background"))
-        }
+        assertEquals("楼主徽标字号", 10.5f, opStyle.fontSize.value, 0.01f)
+        assertEquals("楼主徽标行高", 13f, opStyle.lineHeight.value, 0.01f)
+        assertFalse("徽标的容器底色不得重复绘制在文字上", hasModifierNamed(opBadgeNode.layoutInfo, "Background"))
     }
 
     @Test
-    fun floorButtonAlwaysClickable_singlePageExpandsFloorJumpAndMultiPageExpandsPageJump() {
+    fun pageCapsule_singlePageIsStaticAndMultiPageExpandsPageJump() {
         var lastPage by mutableIntStateOf(1)
         var expanded by mutableStateOf(false)
         var expandCalls = 0
@@ -538,41 +527,27 @@ class ThreadBottomToolbarTest {
         }
         composeRule.waitForIdle()
 
-        // 1. 单页（lastPage == 1）：当前楼层入口恒可点击，收起态仅显示当前楼层无页码文字，点按原地展开「顶楼 / 最新回复 / 楼层切换」
-        val singleFloorNode = composeRule.onNodeWithContentDescription("第 5 楼，点按展开楼层跳转")
-            .assertIsDisplayed()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
-            .fetchSemanticsNode()
-        assertTrue("单页时当前楼层入口必须可点", SemanticsActions.OnClick in singleFloorNode.config)
-        assertEquals("单页时当前楼层入口必须为 Role.Button", Role.Button, singleFloorNode.config[SemanticsProperties.Role])
-        assertEquals("收起态底栏不得出现页码文字", 0, composeRule.onAllNodesWithText("页", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals("收起态底栏不得出现斜杠页码", 0, composeRule.onAllNodesWithText("/", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+        val single = composeRule.onNodeWithText("1/1").assertIsDisplayed().fetchSemanticsNode()
+        assertFalse(SemanticsActions.OnClick in single.config)
+        assertEquals(0, expandCalls)
+        composeRule.onNodeWithContentDescription("顶楼").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("最新回复").assertIsDisplayed()
 
-        composeRule.onNodeWithContentDescription("第 5 楼，点按展开楼层跳转").performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, expandCalls)
-        assertTrue("点击单页楼层入口应展开楼层跳转条", expanded)
-        composeRule.onNodeWithText("顶楼").assertIsDisplayed()
-        composeRule.onNodeWithText("最新回复").assertIsDisplayed()
-        composeRule.onNodeWithText("第 5 / 20 楼").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("关闭").performClick()
-        composeRule.waitForIdle()
-
-        // 2. 多页（lastPage = 3）：同样点击当前楼层入口原地展开「顶楼 / 最新回复 / 页码切换」
         lastPage = 3
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 5 楼，点按展开楼层跳转").performClick()
+        val page = composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").assertIsDisplayed()
+        assertEquals(Role.Button, page.fetchSemanticsNode().config[SemanticsProperties.Role])
+        page.performClick()
         composeRule.waitForIdle()
-        assertEquals(2, expandCalls)
-        assertTrue("点击多页楼层入口应展开跳页条", expanded)
+        assertEquals(1, expandCalls)
+        assertTrue("点击页码应展开跳页条", expanded)
         composeRule.onNodeWithText("顶楼").assertIsDisplayed()
         composeRule.onNodeWithText("最新回复").assertIsDisplayed()
         composeRule.onNodeWithText("第 1 / 3 页").assertIsDisplayed()
     }
 
     @Test
-    fun u2_replySlotStretchesLeftAligned_andFloorCapsuleSyncsWithVisibleFloorOnScroll() {
+    fun u2_compactReplyFollowsPageCapsule_andScrollPreservesVisiblePage() {
         val gateway = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled })
         val vm = ThreadDetailViewModel(SimpleDetailRepository(floorCount = 18), gateway)
         lateinit var listState: androidx.compose.foundation.lazy.LazyListState
@@ -594,25 +569,16 @@ class ThreadBottomToolbarTest {
         }
         composeRule.waitForIdle()
 
-        // 左侧回复槽为可伸缩主段（明显宽于楼层入口，且左对齐图标 + 「回复」）
-        val replyBounds = composeRule.onNodeWithText("回复").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val floorBounds = composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val favBounds = composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val replyWidthDp = with(composeRule.density) { replyBounds.width.toDp() }
-        val floorWidthDp = with(composeRule.density) { floorBounds.width.toDp() }
-        assertTrue("411dp 下左侧回复槽应为可伸缩主段（>= 160dp），实际 $replyWidthDp", replyWidthDp >= 160.dp)
-        assertTrue("左侧回复槽应宽于贴合内容的楼层入口：reply=$replyWidthDp floor=$floorWidthDp", replyWidthDp > floorWidthDp * 2f)
-        assertTrue("一体化底栏内部控件从左至右零重叠：reply=${replyBounds.right} floor=${floorBounds.left} fav=${favBounds.left}", replyBounds.right <= floorBounds.left + 0.5f && floorBounds.right <= favBounds.left + 0.5f)
-        val replyTextBounds = composeRule.onNodeWithText("回复", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue(
-            "左侧「回复」文字应靠左对齐（左半区内），reply=$replyBounds text=$replyTextBounds",
-            replyTextBounds.center.x < replyBounds.center.x,
-        )
-
-        // 滚动至第 6 楼（含顶部标题项 index = 6）：楼层入口同步更新为「第 6 楼，点按展开楼层跳转」
+        val page = composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页")
+        val reply = composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed().fetchSemanticsNode()
+        val latest = composeRule.onNodeWithContentDescription("最新回复").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(page.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right <= latest.boundsInRoot.left)
+        assertTrue(latest.boundsInRoot.right <= reply.boundsInRoot.left)
+        assertEquals(reply.boundsInRoot.height, reply.boundsInRoot.width, 1f)
         composeRule.runOnIdle { listState.requestScrollToItem(index = 6, scrollOffset = 0) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 6 楼，点按展开楼层跳转").assertIsDisplayed()
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:f6" })
+        page.assertIsDisplayed()
         assertEquals("同屏玻璃数仍严格 <= 2", 2, countNodes(SemanticsMatcher.expectValue(HiGlassMarker, true)))
     }
 
@@ -882,7 +848,8 @@ class ThreadBottomToolbarTest {
 
             // 1. 收藏 -> 立即切为取消收藏 + DetailPane Snackbar「已收藏」「撤销」-> 点击撤销恢复「收藏」
             server.enqueue(ajaxXmlResponse("主题已成功添加到收藏夹中"))
-            composeRule.onNodeWithContentDescription("收藏")
+            composeRule.onNodeWithContentDescription("更多").performClick()
+            composeRule.onNodeWithText("收藏")
                 .assertIsDisplayed()
                 .assertWidthIsAtLeast(48.dp)
                 .assertHeightIsAtLeast(48.dp)
@@ -892,7 +859,8 @@ class ThreadBottomToolbarTest {
             }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithContentDescription("取消收藏").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("更多").performClick()
+            composeRule.onNodeWithText("取消收藏").assertIsDisplayed()
             assertEquals("已收藏", snackbars.last().message)
             assertEquals(PaneSnackbarTarget.DetailPane, snackbars.last().target)
             assertEquals("撤销", snackbars.last().actionLabel)
@@ -905,21 +873,15 @@ class ThreadBottomToolbarTest {
                 !vm.uiState.value.isFavorited && !favoriteRepo.isFavorite("2602293") && server.requestCount >= 2
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
+            composeRule.onNodeWithText("收藏").assertIsDisplayed()
             val favUndoReq = server.takeRequest()
             assertTrue(favUndoReq.target.contains("item=favorites") && favUndoReq.target.contains("action=remove"))
 
-            // 2. 更多菜单含 只看楼主（顶部收纳）+ 刷新/关注/复制链接/在浏览器中打开/分享，不含重复的 收藏/举报
-            composeRule.onNodeWithContentDescription("更多")
-                .assertIsDisplayed()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
-                .performClick()
-            composeRule.waitForIdle()
-            for (item in listOf("只看楼主", "刷新", "关注", "复制链接", "在浏览器中打开", "分享")) {
+            // 刷新为独立顶栏操作，收藏与关注在更多菜单内。
+            for (item in listOf("只看楼主", "收藏", "关注", "复制链接", "在浏览器中打开", "分享")) {
                 composeRule.onNodeWithText(item).assertIsDisplayed()
             }
-            assertEquals("更多菜单不得重复出现收藏", 0, composeRule.onAllNodesWithText("收藏").fetchSemanticsNodes().size)
+            assertEquals("更多菜单只出现一次收藏", 1, composeRule.onAllNodesWithText("收藏").fetchSemanticsNodes().size)
             assertEquals("更多菜单不得出现举报", 0, composeRule.onAllNodesWithText("举报").fetchSemanticsNodes().size)
 
             // 点击 关注 -> DetailPane Snackbar「已关注」「撤销」
@@ -966,7 +928,8 @@ class ThreadBottomToolbarTest {
             authRepo.signOut()
             composeRule.waitForIdle()
             val reqCountBefore = server.requestCount
-            composeRule.onNodeWithContentDescription("收藏").performClick()
+            composeRule.onNodeWithContentDescription("更多").performClick()
+            composeRule.onNodeWithText("收藏").performClick()
             composeRule.waitForIdle()
             assertEquals("游客态点击收藏不得发网", reqCountBefore, server.requestCount)
             assertEquals("登录后即可操作", snackbars.last().message)
@@ -1127,7 +1090,7 @@ class ThreadBottomToolbarTest {
 
     @Test
     @Config(qualifiers = "w360dp-h800dp-xhdpi")
-    fun narrow340dpAnd360dpWith125FontScale_autoShrinksReplyTo48dpIconOnlyWithoutClipping() {
+    fun narrow340dpAnd360dpWith125FontScale_compactButtonsHave48dpTouchTargetsWithoutClipping() {
         var containerWidthDp by mutableStateOf(340.dp)
         composeRule.setContent {
             val base = LocalDensity.current
@@ -1164,32 +1127,16 @@ class ThreadBottomToolbarTest {
             composeRule.waitForIdle()
             val maxRightPx = with(composeRule.density) { widthDp.toPx() + 1f }
 
-            // 合并为一体化玻璃条后，340dp / 360dp + 1.25× 空间更充裕，仍完整显示「回复」且全部 ≥ 48×48dp 无重叠/越界
-            val replyBounds = composeRule.onNodeWithText("回复")
-                .assertIsDisplayed()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
-                .fetchSemanticsNode().boundsInRoot
-            val floorBounds = composeRule.onNodeWithContentDescription("第 111 楼，点按展开楼层跳转")
-                .assertIsDisplayed()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
-                .fetchSemanticsNode().boundsInRoot
-            val favBounds = composeRule.onNodeWithContentDescription("收藏")
-                .assertIsDisplayed()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
-                .fetchSemanticsNode().boundsInRoot
-            val moreBounds = composeRule.onNodeWithContentDescription("更多")
-                .assertIsDisplayed()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
-                .fetchSemanticsNode().boundsInRoot
-
-            assertTrue("[$widthDp] 回复槽不得左越界", replyBounds.left >= -0.5f)
-            assertTrue("[$widthDp] 回复与楼层入口不得重叠", replyBounds.right <= floorBounds.left + 0.5f)
-            assertTrue("[$widthDp] 楼层与收藏入口不得重叠", floorBounds.right <= favBounds.left + 0.5f)
-            assertTrue("[$widthDp] 更多按钮不得右溢出 $widthDp", moreBounds.right <= maxRightPx)
+            val controls = listOf("顶楼", "第 12 / 45 页，点按展开跳页", "最新回复", "回复主题")
+            val minTouch = with(composeRule.density) { 48.dp.toPx() - 1f }
+            val bounds = controls.map { label ->
+                val node = composeRule.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode()
+                assertTrue("$label 触控宽度不足", node.touchBoundsInRoot.width >= minTouch)
+                assertTrue("$label 触控高度不足", node.touchBoundsInRoot.height >= minTouch)
+                node.boundsInRoot
+            }
+            assertTrue(bounds.first().left >= -0.5f && bounds.last().right <= maxRightPx)
+            assertTrue(bounds.zipWithNext().all { (a, b) -> a.right <= b.left + 0.5f })
         }
     }
 

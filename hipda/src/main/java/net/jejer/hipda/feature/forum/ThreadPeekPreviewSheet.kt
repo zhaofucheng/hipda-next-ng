@@ -34,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,10 +46,9 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.extractDigestThumbImages
 import net.jejer.hipda.data.threaddetail.extractPlainTextFromSpans
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
+import net.jejer.hipda.feature.common.ImageViewerPageMeta
 import net.jejer.hipda.feature.common.ThreadNavArgs
-import net.jejer.hipda.feature.threaddetail.media.ImageLoadMode
-import net.jejer.hipda.feature.threaddetail.media.ImageLoadingPolicy
-import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
@@ -118,6 +116,10 @@ internal fun ThreadPeekPreviewDialog(
         }
     }
 
+    // Dialog 是独立窗口，必须把窗口本身撤掉才能让 Activity 内的看图器接收触摸和返回。
+    // 加载结果和滚动位置仍属于原速览，退出看图时原地恢复。
+    val scrollState = rememberScrollState()
+    if (LocalImageViewerVisible.current) return
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -177,7 +179,7 @@ internal fun ThreadPeekPreviewDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 120.dp, max = 360.dp)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scrollState)
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -205,12 +207,7 @@ internal fun ThreadPeekPreviewDialog(
                             } else {
                                 PeekFloorBodySummary(
                                     floor = floor,
-                                    onOpenImageViewer = onOpenImageViewer?.let { opener ->
-                                        { launchArgs ->
-                                            onDismiss()
-                                            opener(launchArgs)
-                                        }
-                                    },
+                                    onOpenImageViewer = onOpenImageViewer,
                                 )
                             }
                         }
@@ -273,11 +270,6 @@ private fun PeekFloorBodySummary(
 ) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
-    val imageQuality = LocalPostImageQuality.current
-    val context = LocalContext.current
-    val allowAutoImages = remember(context, imageQuality) {
-        ImageLoadingPolicy.resolveForContext(context, imageQuality) == ImageLoadMode.AutoLoad
-    }
 
     val bodyBlocks = remember(floor.blocks) {
         buildList(8) {
@@ -339,28 +331,17 @@ private fun PeekFloorBodySummary(
     val allThumbImages = remember(floor.blocks) {
         extractDigestThumbImages(floor.blocks, maxCount = Int.MAX_VALUE)
     }
-    val previewImages = remember(allThumbImages, allowAutoImages) {
-        if (allowAutoImages) allThumbImages.take(3) else emptyList()
-    }
-    val viewerUrls = remember(allThumbImages) {
-        allThumbImages.map { it.viewerUrl }
-    }
-    val viewerThumbUrls = remember(allThumbImages) {
-        allThumbImages.map { it.thumbUrl }
+    val previewImages = rememberPreviewImages(allThumbImages)
+    val viewer = remember(allThumbImages) {
+        ImageViewerLaunchArgs(
+            urls = allThumbImages.map { it.viewerUrl },
+            thumbnailUrls = allThumbImages.map { it.thumbUrl },
+            pageMeta = allThumbImages.map { ImageViewerPageMeta(fileSizeBytes = it.fileSizeBytes) },
+        )
     }
 
-    if (!allowAutoImages && allThumbImages.isNotEmpty()) {
-        val openFirstImage: (() -> Unit)? = if (onOpenImageViewer != null && viewerUrls.isNotEmpty()) {
-            {
-                onOpenImageViewer(
-                    ImageViewerLaunchArgs(
-                        urls = viewerUrls,
-                        initialIndex = 0,
-                        thumbnailUrls = viewerThumbUrls,
-                    ),
-                )
-            }
-        } else null
+    if (previewImages.isEmpty() && allThumbImages.isNotEmpty()) {
+        val openFirstImage: (() -> Unit)? = onOpenImageViewer?.let { open -> { open(viewer) } }
         Surface(
             onClick = { openFirstImage?.invoke() },
             enabled = openFirstImage != null,
@@ -386,18 +367,12 @@ private fun PeekFloorBodySummary(
                     ThreadPreviewThumb(
                         image = img,
                         modifier = Modifier.weight(1f).height(88.dp),
-                        onClick = if (onOpenImageViewer != null && viewerUrls.isNotEmpty()) {
+                        onClick = onOpenImageViewer?.let { open ->
                             {
-                                val idx = viewerUrls.indexOf(img.viewerUrl).coerceAtLeast(0)
-                                onOpenImageViewer(
-                                    ImageViewerLaunchArgs(
-                                        urls = viewerUrls,
-                                        initialIndex = idx,
-                                        thumbnailUrls = viewerThumbUrls,
-                                    ),
-                                )
+                                val idx = allThumbImages.indexOfFirst { it.thumbUrl == img.thumbUrl }.coerceAtLeast(0)
+                                open(viewer.copy(initialIndex = idx))
                             }
-                        } else null,
+                        },
                     )
                 }
             }

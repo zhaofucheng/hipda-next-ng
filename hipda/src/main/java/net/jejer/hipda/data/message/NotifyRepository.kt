@@ -13,6 +13,9 @@ interface NotifyRepository {
     /** Unread private message count (strictly separate from [notifyUnreadCount]). */
     val smsUnreadCount: StateFlow<Int>
 
+    /** If a poll has reported new mail without identifying its peer, defer all speculative reads. */
+    fun canBackfillSmsPreview(accountUid: String, peerUid: String): Boolean = smsUnreadCount.value == 0
+
     /** Unread forum notification count (strictly separate from [smsUnreadCount]). */
     val notifyUnreadCount: StateFlow<Int>
 

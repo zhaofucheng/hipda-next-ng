@@ -1,7 +1,6 @@
 package net.jejer.hipda.feature.imageviewer
 
 import android.app.Application
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -36,7 +34,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.unit.dp
-import androidx.test.core.app.ApplicationProvider
 import coil3.asImage
 import coil3.decode.DataSource
 import coil3.request.SuccessResult
@@ -539,7 +536,7 @@ class ImageViewerGestureAndFeaturesTest {
         downloadStream.tryEmit(OriginalDownloadState.Downloading(bytesRead = 4500L, totalBytes = 10_000L, progress = 0.45f))
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("正在加载图片，点击取消").assertIsDisplayed()
-        composeRule.onNodeWithText("45%").assertIsDisplayed()
+        composeRule.onNodeWithText("45% · 9.8 KB").assertIsDisplayed()
 
         // 2. 再次点击 -> 立即取消下载并复位回“查看原图”
         composeRule.onNodeWithContentDescription("正在加载图片，点击取消").performClick()
@@ -547,7 +544,7 @@ class ImageViewerGestureAndFeaturesTest {
         assertEquals("二次点击必须取消下载协程", 1, downloader.cancelledCount.get())
         composeRule.onNodeWithText("查看原图").assertIsDisplayed()
 
-        // 3. 再次点击下载直至完成 -> 等待 IO 解码后原图胶囊淡出消失，且仍弹“已加载原图”Snackbar
+        // 3. 再次点击下载直至完成 -> 等待 IO 解码后改为只读标签，且仍弹“已加载原图”Snackbar
         composeRule.onNodeWithText("查看原图").performClick()
         composeRule.waitForIdle()
         val pngFile = writeTempPngFile(tempDir, "full_orig.png")
@@ -556,7 +553,7 @@ class ImageViewerGestureAndFeaturesTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             "已加载原图" in snackbars.messages &&
                 composeRule.onAllNodesWithText("查看原图").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("60%").fetchSemanticsNodes().isEmpty()
+                composeRule.onAllNodesWithText("60%", substring = true).fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithText("查看原图").assertDoesNotExist()
         composeRule.onNodeWithText("已加载原图").assertDoesNotExist()

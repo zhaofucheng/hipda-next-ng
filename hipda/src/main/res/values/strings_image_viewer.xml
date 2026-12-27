@@ -16,4 +16,12 @@
     <string name="image_viewer_action_retry">重试</string>
     <string name="image_viewer_action_cancel">取消</string>
     <string name="image_viewer_gif_badge">GIF</string>
+    <string name="image_thumbnail">缩略图</string>
+    <string name="image_thumbnail_retry">缩略图 · 重试</string>
+    <string name="image_original">原图</string>
+    <string name="image_original_retry">重试原图</string>
+    <string name="image_original_decoding">正在显示原图</string>
+    <string name="image_downloaded">已下载 %1$s</string>
+    <string name="image_loading">加载中</string>
+    <string name="image_cached">已缓存</string>
 </resources>

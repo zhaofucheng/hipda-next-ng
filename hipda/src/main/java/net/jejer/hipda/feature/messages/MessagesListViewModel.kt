@@ -9,9 +9,12 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.*
@@ -40,6 +43,9 @@ data class SmsTabUiState(
     val items: List<SmsConversationItem> = emptyList(),
     val hasLoadedOnce: Boolean = false, val isLoading: Boolean = false, val isRefreshing: Boolean = false,
     val clearingUid: String? = null, val error: UiError? = null, val challengeFailure: ChallengeFailureKind? = null,
+    val ownerUid: String? = null,
+    val previews: Map<String, SmsLastMessagePreview> = emptyMap(),
+    val loadingPreviews: Set<String> = emptySet(),
 )
 
 @Immutable
@@ -89,6 +95,9 @@ class MessagesListViewModel internal constructor(
     private var syncedNotifyUnread = 0
     private var smsNeedsRefreshOnEntry = false
     private var notifyNeedsRefreshOnEntry = false
+    private val previewSlots = Semaphore(2)
+    // Keep server eligibility separate from optimistic local read markers.
+    private val previewCandidates = MutableStateFlow<Map<String, SmsConversationItem>>(emptyMap())
 
     private val isSignedIn: Boolean get() = authRepository.currentAccount.value != null
     private val smsState = MutableStateFlow(if (isSignedIn) SmsTabUiState() else signedOutSms())
@@ -106,9 +115,11 @@ class MessagesListViewModel internal constructor(
         val repoEntries = v[3] as List<NotifyEntry>
         val notify = v[5] as NotifyTabUiState
         val visible = if (account == null || notify.error?.action == UiErrorAction.Login) emptyList() else repoEntries
-        MessagesListUiState(account != null, v[1] as Int, v[2] as Int, v[4] as SmsTabUiState, notify.copy(entries = visible), v[6] as ChallengeState, v[7] as NewSmsComposeUiState)
+        val sms = v[4] as SmsTabUiState
+        val currentSms = if (sms.ownerUid == null || sms.ownerUid == account?.uid) sms else SmsTabUiState()
+        MessagesListUiState(account != null, v[1] as Int, v[2] as Int, currentSms, notify.copy(entries = visible), v[6] as ChallengeState, v[7] as NewSmsComposeUiState)
     }.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000L),
+        viewModelScope, SharingStarted.WhileSubscribed(5_000L, replayExpirationMillis = 0L),
         MessagesListUiState(isSignedIn, notifyRepository.smsUnreadCount.value, notifyRepository.notifyUnreadCount.value, smsState.value, notifyState.value, siteAccessGateway.challengeState.value, composeState.value),
     )
 
@@ -130,6 +141,7 @@ class MessagesListViewModel internal constructor(
             authRepository, { smsState.value.error?.action == UiErrorAction.Login || notifyState.value.error?.action == UiErrorAction.Login || composeState.value.sendError?.requiresLogin == true },
         ) { uidChanged, signedIn ->
             authGeneration++; smsLoadJob?.cancel(); notifyLoadJob?.cancel(); composeSendJob?.cancel()
+            previewCandidates.value = emptyMap()
             smsRequestedInGen = false; notifyRequestedInGen = false
             syncedSmsUnread = 0; syncedNotifyUnread = 0
             smsNeedsRefreshOnEntry = false; notifyNeedsRefreshOnEntry = false
@@ -142,6 +154,52 @@ class MessagesListViewModel internal constructor(
                 composeState.value = NewSmsComposeUiState()
                 applySignedOutState()
             }
+        }
+    }
+
+    /** The caller owns this collection, so leaving the SMS tab also cancels queued and active GETs. */
+    internal suspend fun observeVisibleSms(visibleUids: Flow<List<String>>) {
+        authRepository.currentAccount.map { it?.uid }.distinctUntilChanged().collectLatest { owner ->
+            if (owner.isNullOrBlank()) return@collectLatest
+            coroutineScope {
+                val attempted = mutableSetOf<Pair<String, String>>()
+                val jobs = mutableMapOf<Pair<String, String>, Job>()
+                val listOwner = smsState.map { it.ownerUid }.distinctUntilChanged()
+                combine(visibleUids, previewCandidates, smsRepository.observePreviews(owner), listOwner) { visible, candidates, cache, loadedOwner ->
+                    if (owner != loadedOwner || smsState.value.ownerUid != owner) return@combine emptyMap()
+                    smsState.update { it.copy(previews = cache) }
+                    visible.take(10).mapNotNull { candidates[it] }
+                        .filter { cache[it.uid]?.lastMessageTime != it.time }
+                        .associateBy { it.uid to it.time }
+                }.collect { wanted ->
+                    for (key in jobs.keys - wanted.keys) jobs.remove(key)?.cancel()
+                    for ((key, item) in wanted) {
+                        if (key in jobs || key in attempted) continue
+                        jobs[key] = launch {
+                            setPreviewLoading(owner, item.uid, true)
+                            try {
+                                previewSlots.withPermit {
+                                    if (authRepository.currentAccount.value?.uid != owner ||
+                                        smsState.value.ownerUid != owner ||
+                                        previewCandidates.value[item.uid] != item || !attempted.add(key)
+                                    ) return@withPermit
+                                    smsRepository.backfillPreview(owner, item)
+                                }
+                            } finally {
+                                setPreviewLoading(owner, item.uid, false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setPreviewLoading(owner: String, peer: String, loading: Boolean) {
+        smsState.update { state ->
+            if (state.ownerUid != owner) state else state.copy(
+                loadingPreviews = if (loading) state.loadingPreviews + peer else state.loadingPreviews - peer,
+            )
         }
     }
 
@@ -199,11 +257,8 @@ class MessagesListViewModel internal constructor(
         val isNotify = activeTab == ShellSidebarEntry.Notify
         if (!(if (isNotify) notifyRequestedInGen else smsRequestedInGen)) { loadTab(activeTab, false, AccessPriority.UserBlocking); return }
         syncUnreadWatermark(isNotify, if (isNotify) notifyRepository.notifyUnreadCount.value else notifyRepository.smsUnreadCount.value)
-        val hasNewUnreadSmsWithoutBadge = !isNotify &&
-            notifyRepository.smsUnreadCount.value > 0 &&
-            smsState.value.items.none { it.isNew }
         val shouldRefresh = if (isNotify) notifyNeedsRefreshOnEntry && notifyLoadJob?.isActive != true
-        else (smsNeedsRefreshOnEntry || hasNewUnreadSmsWithoutBadge) && smsLoadJob?.isActive != true
+        else smsNeedsRefreshOnEntry && smsLoadJob?.isActive != true
         if (!shouldRefresh) return
         val hasItems = if (isNotify) uiState.value.notify.entries.isNotEmpty() else smsState.value.items.isNotEmpty()
         loadTab(activeTab, hasItems, AccessPriority.UserBlocking)
@@ -218,6 +273,7 @@ class MessagesListViewModel internal constructor(
 
     fun markConversationLocallyRead(uid: String) {
         val trimmed = uid.trim().ifEmpty { return }
+        previewCandidates.update { it - trimmed }
         smsNeedsRefreshOnEntry = true
         smsState.update { cur -> cur.copy(items = cur.items.map { if (it.uid == trimmed && it.isNew) it.copy(isNew = false) else it }) }
     }
@@ -226,6 +282,7 @@ class MessagesListViewModel internal constructor(
         val trimmed = uid.trim()
         if (trimmed.isEmpty() || smsState.value.clearingUid != null) return
         val gen = authGeneration
+        previewCandidates.update { it - trimmed }
         smsState.update { it.copy(clearingUid = trimmed) }
         viewModelScope.launch {
             val outcome = smsRepository.clearConversation(trimmed, AccessPriority.UserBlocking)
@@ -254,20 +311,37 @@ class MessagesListViewModel internal constructor(
 
     private fun loadTab(entry: ShellSidebarEntry, isRefresh: Boolean, priority: AccessPriority) {
         if (entry == ShellSidebarEntry.Sms) {
+            val owner = authRepository.currentAccount.value?.uid
+            previewCandidates.value = emptyMap()
+            // Consume this batch at dispatch. Failure must not retry until a new rise or an explicit refresh.
             smsRequestedInGen = true
+            smsNeedsRefreshOnEntry = false
             syncedSmsUnread = notifyRepository.smsUnreadCount.value
             smsLoadJob?.cancel()
             val had = smsState.value.items.isNotEmpty()
             smsState.update { it.copy(isLoading = !isRefresh && !had, isRefreshing = isRefresh && had, error = if (had) it.error else null, challengeFailure = if (had) it.challengeFailure else null) }
             smsLoadJob = launchTabFetch({ smsRepository.getConversations(false, priority) }, { smsState.value.items.isNotEmpty() },
                 { page ->
+                    if (owner == null || owner != authRepository.currentAccount.value?.uid) return@launchTabFetch
                     smsNeedsRefreshOnEntry = false; syncedSmsUnread = notifyRepository.smsUnreadCount.value
-                    smsState.update { it.copy(items = page.items, hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = null, challengeFailure = null) }
+                    smsState.update { it.copy(ownerUid = owner, items = page.items, hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = null, challengeFailure = null) }
+                    // Ambiguous duplicate UIDs can include an unread row. Never request them by UID.
+                    previewCandidates.value = page.items.groupBy { it.uid }.mapNotNull { (uid, rows) ->
+                        val item = rows.singleOrNull() ?: return@mapNotNull null
+                        if (item.isNew || item.summary.isNotBlank() || uid.isBlank() || uid == smsState.value.clearingUid) null
+                        else uid to item
+                    }.toMap()
                 },
-                { err, ch, ex, auth -> smsState.update { it.copy(hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = if (!ex || auth) err else null, challengeFailure = if (!ex) ch else null, items = if (auth) emptyList() else it.items) } },
+                { err, ch, ex, auth ->
+                    smsState.update {
+                        if (auth) SmsTabUiState(hasLoadedOnce = true, error = err)
+                        else it.copy(hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = if (!ex) err else null, challengeFailure = if (!ex) ch else null)
+                    }
+                },
             )
         } else {
             notifyRequestedInGen = true
+            notifyNeedsRefreshOnEntry = false
             syncedNotifyUnread = notifyRepository.notifyUnreadCount.value
             notifyLoadJob?.cancel()
             val had = uiState.value.notify.entries.isNotEmpty()
@@ -286,7 +360,10 @@ class MessagesListViewModel internal constructor(
         if (isNotify) {
             if (notifyRequestedInGen) { if (count < syncedNotifyUnread) syncedNotifyUnread = count else if (count > syncedNotifyUnread) notifyNeedsRefreshOnEntry = true }
         } else if (smsRequestedInGen) {
-            if (count < syncedSmsUnread) syncedSmsUnread = count else if (count > syncedSmsUnread) smsNeedsRefreshOnEntry = true
+            if (count < syncedSmsUnread) syncedSmsUnread = count else if (count > syncedSmsUnread) {
+                smsNeedsRefreshOnEntry = true
+                previewCandidates.value = emptyMap()
+            }
         }
     }
 

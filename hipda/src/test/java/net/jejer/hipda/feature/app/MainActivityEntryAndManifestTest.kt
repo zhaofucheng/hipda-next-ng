@@ -95,10 +95,19 @@ class MainActivityEntryAndManifestTest {
             .filter { it.activityInfo.packageName == context.packageName }
             .map { it.activityInfo.name }
             .toSet()
-        assertTrue(
-            "LAUNCHER 必须包含正式主入口 ${MainActivity::class.java.name}，实际：$appLaunchers",
-            MainActivity::class.java.name in appLaunchers,
-        )
+        val classic = "net.jejer.hipda.LauncherClassic"
+        val mascot = "net.jejer.hipda.LauncherMascot"
+        assertEquals(setOf(classic), appLaunchers.intersect(setOf(classic, mascot, MainActivity::class.java.name)))
+        for (alias in listOf(classic, mascot)) {
+            @Suppress("DEPRECATION")
+            val launcher = pm.getActivityInfo(
+                ComponentName(context.packageName, alias),
+                PackageManager.GET_META_DATA or PackageManager.MATCH_DISABLED_COMPONENTS,
+            )
+            assertTrue(launcher.exported)
+            assertEquals(MainActivity::class.java.name, launcher.targetActivity)
+            assertEquals(R.xml.shortcuts, launcher.metaData?.getInt("android.app.shortcuts"))
+        }
         assertFalse(
             "旧 MainFrameActivity 必须已移出 LAUNCHER",
             "net.jejer.hipda.ui.MainFrameActivity" in appLaunchers,
@@ -121,11 +130,6 @@ class MainActivityEntryAndManifestTest {
             "MainActivity 必须声明 adjustResize",
             adjustResizeFlag,
             mainActivityInfo.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST,
-        )
-        assertEquals(
-            "MainActivity 必须挂载 @xml/shortcuts",
-            R.xml.shortcuts,
-            mainActivityInfo.metaData?.getInt("android.app.shortcuts"),
         )
 
         val removedLegacyActivities = listOf(
@@ -150,22 +154,25 @@ class MainActivityEntryAndManifestTest {
             )
         }
 
-        // 2. .ng.IntentActivity 别名必须保留、指向 MainActivity，并准确解析 5 条 4d4y.com pathPrefix
-        val fiveDeepLinkUrls = listOf(
+        // 2. .ng.IntentActivity 应覆盖新旧域名、HTTP(S) 和伪静态帖子路径。
+        val deepLinkUrls = listOf(
             "https://www.4d4y.com/forum/forumdisplay.php?fid=2",
             "https://www.4d4y.com/forum/viewthread.php?tid=2602293",
             "https://www.4d4y.com/forum/gotopost.php?pid=74880921",
             "https://www.4d4y.com/forum/redirect.php?goto=lastpost&tid=3468951",
             "https://www.4d4y.com/forum/space.php?uid=10000",
+            "http://4d4y.com/forum/viewthread.php?tid=123&pid=456",
+            "https://www.hi-pda.com/forum/redirect.php?goto=findpost&pid=456",
+            "http://hi-pda.com/forum/thread-123-2-1.html",
         )
-        for (url in fiveDeepLinkUrls) {
+        for (url in deepLinkUrls) {
             val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addCategory(Intent.CATEGORY_DEFAULT)
                 .addCategory(Intent.CATEGORY_BROWSABLE)
             @Suppress("DEPRECATION")
             val selfMatches = pm.queryIntentActivities(viewIntent, 0)
                 .filter { it.activityInfo.packageName == context.packageName }
-            assertEquals("每条 4d4y.com 链接应精确命中 .ng.IntentActivity：$url", 1, selfMatches.size)
+            assertEquals("每条论坛链接应精确命中 .ng.IntentActivity：$url", 1, selfMatches.size)
             val info = selfMatches.single().activityInfo
             assertEquals("net.jejer.hipda.ng.IntentActivity", info.name)
             assertTrue(info.exported)
@@ -194,8 +201,8 @@ class MainActivityEntryAndManifestTest {
             el.getAttributeNS(ANDROID_NS, "host").takeIf { it.isNotEmpty() }?.let(hosts::add)
             el.getAttributeNS(ANDROID_NS, "pathPrefix").takeIf { it.isNotEmpty() }?.let(prefixes::add)
         }
-        assertEquals(setOf("https"), schemes)
-        assertEquals(setOf("www.4d4y.com"), hosts)
+        assertEquals(setOf("https", "http"), schemes)
+        assertEquals(setOf("www.4d4y.com", "4d4y.com", "www.hi-pda.com", "hi-pda.com"), hosts)
         assertEquals(
             setOf(
                 "/forum/forumdisplay.php",
@@ -203,6 +210,7 @@ class MainActivityEntryAndManifestTest {
                 "/forum/gotopost.php",
                 "/forum/redirect.php",
                 "/forum/space.php",
+                "/forum/thread-",
             ),
             prefixes,
         )

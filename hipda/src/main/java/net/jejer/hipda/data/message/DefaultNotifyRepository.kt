@@ -5,9 +5,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +28,8 @@ import net.jejer.hipda.data.network.access.ChallengeAbandonedException
 import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.di.ApplicationScope
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.PromptCounts
 import net.jejer.hipda.parser.message.NotifyParser
 import net.jejer.hipda.parser.message.SmsParser
@@ -50,13 +50,14 @@ class DefaultNotifyRepository internal constructor(
         settingsRepository: SettingsRepository,
         authRepository: AuthRepository,
         readStateStore: NotifyReadStateStore,
+        @ApplicationScope scope: CoroutineScope,
     ) : this(
         forumHttpClient = forumHttpClient,
         settingsRepository = settingsRepository,
         authRepository = authRepository,
         readStateStore = readStateStore,
         nowMs = System::currentTimeMillis,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
     )
 
     private data class InternalState(
@@ -88,6 +89,11 @@ class DefaultNotifyRepository internal constructor(
     private val _smsUnreadCount = MutableStateFlow(0)
     override val smsUnreadCount: StateFlow<Int> = _smsUnreadCount.asStateFlow()
 
+    override fun canBackfillSmsPreview(accountUid: String, peerUid: String): Boolean = synchronized(stateLock) {
+        state.activeOwnerUid == accountUid && state.smsUnreadCount <= state.unreadSmsUids.size &&
+            peerUid !in state.unreadSmsUids
+    }
+
     private val _notifyUnreadCount = MutableStateFlow(0)
     override val notifyUnreadCount: StateFlow<Int> = _notifyUnreadCount.asStateFlow()
 
@@ -110,7 +116,7 @@ class DefaultNotifyRepository internal constructor(
         priority: AccessPriority,
     ): MessageResult<NotifyFeed> {
         val (startUid, startGen) = ensureAccountSynchronized()
-        val avatarBaseUrl = deriveAvatarBaseUrl(settingsRepository.settings.first().forumServer)
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(settingsRepository.settings.first().forumServer)
         val response = try {
             forumHttpClient.getHtml(
                 relativePath = NOTIFY_PATH,

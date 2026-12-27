@@ -11,8 +11,6 @@
     <string name="preview_pure_black">纯黑深色背景</string>
     <string name="preview_seed_label">主题色</string>
     <string name="preview_seed_wallpaper">跟随壁纸</string>
-    <string name="preview_font_size_label">字号</string>
-    <string name="preview_line_height_label">行距</string>
     <string name="preview_line_height_compact">紧凑 1.5</string>
     <string name="preview_line_height_standard">标准 1.65</string>
     <string name="preview_line_height_relaxed">宽松 1.8</string>

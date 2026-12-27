@@ -5,7 +5,6 @@ import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -85,6 +84,7 @@ import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.LocalHiGlassSuspended
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
+import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -476,7 +476,7 @@ fun MultiPaneReadingContainer(
             ShellSidebarEntry.Notify -> Icons.Outlined.Notifications
             else -> Icons.AutoMirrored.Outlined.List
         }
-        AnimatedContent(
+        HiAnimatedContent(
             targetState = slot,
             contentKey = { it.slotKey },
             modifier = Modifier.fillMaxSize(),
@@ -898,6 +898,7 @@ internal fun detailSaveableKey(tid: String): String = "detail:$tid"
 internal fun sidebarSaveableKey(entry: ShellSidebarEntry): String = when (entry) {
     is ShellSidebarEntry.Forum -> "sidebar:forum_${entry.fid}"
     ShellSidebarEntry.Notify, ShellSidebarEntry.Sms -> "sidebar:Messages"
+    ShellSidebarEntry.MyThreads, ShellSidebarEntry.MyReplies -> "sidebar:MyPosts"
     else -> "sidebar:${entry::class.simpleName}"
 }
 

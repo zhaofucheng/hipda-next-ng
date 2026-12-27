@@ -3,7 +3,6 @@ package net.jejer.hipda.feature.messages
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -449,7 +448,7 @@ private fun SmsSolidInputBar(
                 onClick = onSend, enabled = canSend, interactionSource = sendInteraction,
                 modifier = Modifier.padding(bottom = 4.dp).defaultMinSize(48.dp, 48.dp).hiPressScale(sendInteraction).semantics { contentDescription = sendCd },
             ) {
-                AnimatedContent(
+                HiAnimatedContent(
                     targetState = inCooldown, label = "SmsSendCooldownButton",
                     transitionSpec = { ((hiScaleIn(HiMotion.spatialFast()) + hiFadeIn(HiMotion.effectsFast())) togetherWith (hiScaleOut(HiMotion.exit(HiMotion.spatialFast())) + hiFadeOut(HiMotion.exit(HiMotion.effectsFast())))).using(null) },
                 ) { cooling ->

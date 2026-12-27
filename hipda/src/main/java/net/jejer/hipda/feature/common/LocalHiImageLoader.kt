@@ -14,3 +14,6 @@ val LocalHiImageLoader = staticCompositionLocalOf<ImageLoader?> { null }
 @ReadOnlyComposable
 fun currentHiImageLoader(): ImageLoader =
     LocalHiImageLoader.current ?: SingletonImageLoader.get(LocalContext.current)
+
+/** 列表、正文占位和查看器共用的缩略图内存键。 */
+internal fun previewThumbMemoryKey(url: String) = "preview_thumb:$url"

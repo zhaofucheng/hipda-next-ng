@@ -4,9 +4,7 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +20,7 @@ import net.jejer.hipda.data.auth.AuthRequiredReason
 import net.jejer.hipda.data.auth.ForumHtmlResponse
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.post.FavoriteParser
 import net.jejer.hipda.parser.simplelist.SimpleListParser
 
@@ -40,12 +39,13 @@ class DefaultFavoriteRepository internal constructor(
         forumHttpClient: ForumHttpClient,
         authRepository: AuthRepository,
         favoriteCacheStore: FavoriteCacheStore,
+        @ApplicationScope scope: CoroutineScope,
     ) : this(
         forumHttpClient = forumHttpClient,
         authRepository = authRepository,
         favoriteCacheStore = favoriteCacheStore,
         clock = System::currentTimeMillis,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
     )
 
     private val operationMutex = Mutex()
@@ -138,7 +138,7 @@ class DefaultFavoriteRepository internal constructor(
             is SessionOwnership.Invalid -> return ownership.error
         }
 
-        val parsed = SimpleListParser.parseFavoritesList(response.parsedDocumentOrParse())
+        val parsed = response.parseDocument(SimpleListParser::parseFavoritesList)
         val siteError = parsed.meta.errorMessage
         if (siteError != null) {
             return FavoriteError.SiteError(siteError.trim().ifEmpty { "加载列表失败" })

@@ -11,6 +11,25 @@ import org.junit.jupiter.api.Test
 class DiscuzCommonParserTest {
 
     @Test
+    fun forumAndAvatarUrlsHandleRootCustomPathAndMissingServer() {
+        val site = "https://example.org/community"
+        for (server in listOf(site, "$site/", " $site/forum/// ")) {
+            assertEquals("$site/forum/", DiscuzUrlHelper.forumBaseUrl(server))
+            assertEquals("$site/forum/uc_server/data/avatar/", DiscuzUrlHelper.avatarBaseUrl(server))
+        }
+        assertEquals("$site/Forum/", DiscuzUrlHelper.forumBaseUrl("$site/Forum"))
+        assertNull(DiscuzUrlHelper.avatarBaseUrl("  ///"))
+        assertNull(DiscuzUrlHelper.forumBaseUrl("  "))
+    }
+
+    @Test
+    fun searchIdAcceptsOnlyTheIdFromPagination() {
+        assertEquals("Ab_01-z", DiscuzUrlHelper.validateSearchId(" Ab_01-z "))
+        assertNull(DiscuzUrlHelper.validateSearchId(" "))
+        assertNull(DiscuzUrlHelper.validateSearchId("abc&page=2"))
+    }
+
+    @Test
     fun urlHelper_middleStringAndExtractQueryParamCoverEdgeCases() {
         assertEquals("20000", DiscuzUrlHelper.middleString("space.php?uid=20000&foo=1", "uid=", "&"))
         assertEquals("20000", DiscuzUrlHelper.middleString("space.php?uid=20000", "uid=", "&"))

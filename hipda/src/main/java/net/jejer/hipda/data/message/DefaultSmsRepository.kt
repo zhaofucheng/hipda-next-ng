@@ -2,18 +2,25 @@ package net.jejer.hipda.data.message
 
 import java.io.IOException
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -28,7 +35,10 @@ import net.jejer.hipda.data.network.access.ChallengeAbandonedException
 import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
+import net.jejer.hipda.parser.message.SmsConversationItem
 import net.jejer.hipda.parser.message.SmsDetailPage
 import net.jejer.hipda.parser.message.SmsListPage
 import net.jejer.hipda.parser.message.SmsParser
@@ -42,6 +52,7 @@ class DefaultSmsRepository internal constructor(
     private val notifyRepository: NotifyRepository,
     private val nowMs: () -> Long,
     private val scope: CoroutineScope,
+    private val previewStore: SmsPreviewStore,
 ) : SmsRepository {
 
     @Inject
@@ -50,17 +61,24 @@ class DefaultSmsRepository internal constructor(
         settingsRepository: SettingsRepository,
         authRepository: AuthRepository,
         notifyRepository: NotifyRepository,
+        previewStore: SmsPreviewStore,
+        @ApplicationScope scope: CoroutineScope,
     ) : this(
         forumHttpClient = forumHttpClient,
         settingsRepository = settingsRepository,
         authRepository = authRepository,
         notifyRepository = notifyRepository,
         nowMs = System::currentTimeMillis,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
+        previewStore = previewStore,
     )
 
     private val sendMutex = Mutex()
     private val cooldownLock = Any()
+    // A response started before a send/clear must not overwrite or resurrect that preview.
+    private val previewVersion = AtomicLong()
+    private class NamedSend(val owner: String, val username: String, val preview: SmsLastMessagePreview)
+    private val namedSend = AtomicReference<NamedSend?>()
 
     @Volatile
     private var cooldownOwnerUid: String? = authRepository.currentAccount.value?.uid
@@ -78,7 +96,23 @@ class DefaultSmsRepository internal constructor(
                     syncCooldownAccount()
                 }
         }
+        scope.launch {
+            // savedAccounts starts empty while credentials hydrate. Don't wipe the store on startup.
+            var hydrated = false
+            authRepository.savedAccounts.map { accounts -> accounts.map { it.uid }.toSet() }
+                .distinctUntilChanged().collect { owners ->
+                    if (owners.isNotEmpty()) hydrated = true
+                    if (hydrated) previewStore.retainAccounts(owners)
+                }
+        }
     }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    override fun observePreviews(accountUid: String): Flow<Map<String, SmsLastMessagePreview>> =
+        authRepository.currentAccount.map { it?.uid }.distinctUntilChanged().flatMapLatest { active ->
+            if (accountUid.isNotBlank() && active == accountUid) previewStore.observe(accountUid)
+            else flowOf(emptyMap())
+        }
 
     override fun getRemainingCooldownSeconds(): Int {
         syncCooldownAccount()
@@ -93,6 +127,7 @@ class DefaultSmsRepository internal constructor(
         priority: AccessPriority,
     ): MessageResult<SmsListPage> {
         val accountUidAtStart = authRepository.currentAccount.value?.uid
+        val version = previewVersion.get()
         val path = if (unreadOnly) NEW_PM_PATH else PRIVATE_PM_PATH
         val response = try {
             forumHttpClient.getHtml(
@@ -111,18 +146,62 @@ class DefaultSmsRepository internal constructor(
             return MessageResult.Error(page.meta.errorMessage!!)
         }
 
-        if (shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
-            val unreadItems = if (unreadOnly) page.items else page.items.filter { it.isNew }
-            val unreadUids = unreadItems.mapNotNull { it.uid.trim().ifEmpty { null } }.toSet()
-            notifyRepository.updateSmsUnreadState(unreadUids, unreadItems.size)
-            notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
+        if (!shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
+            return MessageResult.AuthRequired()
+        }
+        val unreadItems = if (unreadOnly) page.items else page.items.filter { it.isNew }
+        val unreadUids = unreadItems.mapNotNull { it.uid.trim().ifEmpty { null } }.toSet()
+        // A header count above the identified rows can indicate an omitted unread icon.
+        val unreadCount = if (unreadOnly) unreadItems.size else maxOf(unreadItems.size, page.meta.promptCounts.pm)
+        notifyRepository.updateSmsUnreadState(unreadUids, unreadCount)
+        notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
+        val owner = accountUidAtStart ?: page.meta.session.uid
+        if (owner != null && owner == authRepository.currentAccount.value?.uid) {
+            cacheList(owner, page.items, unreadOnly, version)
         }
         return MessageResult.Success(page)
+    }
+
+    private suspend fun cacheList(owner: String, items: List<SmsConversationItem>, unreadOnly: Boolean, version: Long) {
+        val now = nowMs()
+        val previews = items.distinctBy { it.uid }.mapNotNull { item ->
+            val snippet = SmsParser.plainPreview(item.summary).ifEmpty { return@mapNotNull null }
+            SmsLastMessagePreview(item.uid, item.time, snippet, isMine = false, updatedAtMs = now)
+        }.toMutableList()
+        // Sending by username does not return a peer UID. Resolve it only on the regular list
+        // refresh, never by guessing from an avatar or fetching another conversation.
+        val sent = namedSend.get()
+        if (!unreadOnly && sent?.owner == owner && version == previewVersion.get() && namedSend.compareAndSet(sent, null)) {
+            val match = items.singleOrNull { it.author == sent.username }
+            if (match != null && !match.isNew && match.summary.isBlank() && now - sent.preview.updatedAtMs in 0L..60_000L) {
+                previews += sent.preview.copy(peerUid = match.uid)
+            }
+        }
+        previewStore.put(owner, previews, fromList = true) {
+            owner == authRepository.currentAccount.value?.uid && version == previewVersion.get()
+        }
     }
 
     override suspend fun getConversationDetail(
         uid: String,
         priority: AccessPriority,
+    ): MessageResult<SmsDetailPage> = loadDetail(uid, priority, previewOwner = null)
+
+    override suspend fun backfillPreview(accountUid: String, item: SmsConversationItem) {
+        if (item.isNew || item.summary.isNotBlank() || item.uid.isBlank() || item.uid.any { it !in '0'..'9' }) return
+        if (!canBackfill(accountUid, item.uid)) return
+        if (previewStore.observe(accountUid).first()[item.uid]?.lastMessageTime == item.time) return
+        loadDetail(item.uid, AccessPriority.BackgroundSilent, previewOwner = accountUid)
+    }
+
+    private fun canBackfill(owner: String, peer: String): Boolean =
+        owner.isNotBlank() && owner == authRepository.currentAccount.value?.uid &&
+            notifyRepository.canBackfillSmsPreview(owner, peer)
+
+    private suspend fun loadDetail(
+        uid: String,
+        priority: AccessPriority,
+        previewOwner: String?,
     ): MessageResult<SmsDetailPage> {
         val trimmedUid = uid.trim()
         if (trimmedUid.isEmpty()) {
@@ -130,8 +209,11 @@ class DefaultSmsRepository internal constructor(
         }
 
         val accountUidAtStart = authRepository.currentAccount.value?.uid
+        val version = previewVersion.get()
         val encodedUid = encodeQueryValue(trimmedUid)
-        val avatarBaseUrl = deriveAvatarBaseUrl(settingsRepository.settings.first().forumServer)
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(settingsRepository.settings.first().forumServer)
+        currentCoroutineContext().ensureActive()
+        if (previewOwner != null && !canBackfill(previewOwner, trimmedUid)) return MessageResult.AuthRequired()
         val response = try {
             forumHttpClient.getHtml(
                 relativePath = "pm.php?daterange=5&uid=$encodedUid",
@@ -149,12 +231,26 @@ class DefaultSmsRepository internal constructor(
             return MessageResult.Error(page.meta.errorMessage!!)
         }
 
-        if (shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
+        currentCoroutineContext().ensureActive()
+        if (!shouldSyncForAccount(accountUidAtStart, page.myUid) || !shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
+            return MessageResult.AuthRequired()
+        }
+        if (previewOwner == null) {
             notifyRepository.markSmsConversationRead(
                 uid = trimmedUid,
                 hadUnreadMessages = page.messages.any { it.isNew },
             )
             notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
+        }
+        val owner = accountUidAtStart ?: page.myUid
+        val last = page.messages.lastOrNull()
+        if (owner != null && last != null && (last.isMine || last.uid.isBlank() || last.uid == trimmedUid)) {
+            val snippet = SmsParser.detailPreview(last.contentHtml)
+            val preview = SmsLastMessagePreview(trimmedUid, last.time, snippet, last.isMine, nowMs())
+            previewStore.put(owner, listOf(preview)) {
+                owner == authRepository.currentAccount.value?.uid && version == previewVersion.get() &&
+                    (previewOwner == null || canBackfill(previewOwner, trimmedUid))
+            }
         }
         return MessageResult.Success(page)
     }
@@ -199,6 +295,9 @@ class DefaultSmsRepository internal constructor(
             }
 
             val formhash = DiscuzCommonParser.parseFormhash(prefetchResponse.parsedDocumentOrParse())
+            if (!shouldSyncForAccount(activeUidAtStart, prefetchResponse.meta.session.uid)) {
+                return@withLock SmsSendOutcome.AuthRequired()
+            }
             if (formhash.isNullOrBlank()) {
                 return@withLock SmsSendOutcome.FormhashMissing
             }
@@ -288,6 +387,19 @@ class DefaultSmsRepository internal constructor(
                             _cooldownUntilMs.value = sentAt + SMS_COOLDOWN_MS
                         }
                     }
+                    val owner = activeUidAtStart ?: prefetchResponse.meta.session.uid
+                    if (owner != null && owner == authRepository.currentAccount.value?.uid) {
+                        val version = previewVersion.incrementAndGet()
+                        val time = SMS_TIME.format(Instant.ofEpochMilli(sentAt).atZone(ZoneId.systemDefault()))
+                        val preview = SmsLastMessagePreview(normalizedUid.orEmpty(), time, SmsParser.plainPreview(message), true, sentAt)
+                        if (normalizedUid != null) {
+                            previewStore.put(owner, listOf(preview)) {
+                                owner == authRepository.currentAccount.value?.uid && version == previewVersion.get()
+                            }
+                        } else {
+                            namedSend.set(NamedSend(owner, normalizedUsername!!, preview))
+                        }
+                    }
                     SmsSendOutcome.Sent
                 }
 
@@ -336,6 +448,9 @@ class DefaultSmsRepository internal constructor(
 
         if (shouldSyncForAccount(accountUidAtStart, response.meta.session.uid)) {
             notifyRepository.markSmsConversationRead(uid = trimmedUid, hadUnreadMessages = false)
+            previewVersion.incrementAndGet()
+            namedSend.set(null)
+            (accountUidAtStart ?: response.meta.session.uid)?.let { previewStore.remove(it, trimmedUid) }
         }
         return SmsClearOutcome.Cleared
     }
@@ -343,7 +458,7 @@ class DefaultSmsRepository internal constructor(
     private fun shouldSyncForAccount(accountUidAtStart: String?, responseSessionUid: String?): Boolean {
         val currentUid = authRepository.currentAccount.value?.uid
         if (accountUidAtStart != null) {
-            return currentUid == accountUidAtStart
+            return currentUid == accountUidAtStart && (responseSessionUid == null || responseSessionUid == currentUid)
         }
         return currentUid == null || responseSessionUid == null || responseSessionUid == currentUid
     }
@@ -358,6 +473,8 @@ class DefaultSmsRepository internal constructor(
         if (previousUid == null) {
             cooldownOwnerUid = currentUid
         } else if (previousUid != currentUid) {
+            namedSend.set(null)
+            previewVersion.incrementAndGet()
             cooldownOwnerUid = currentUid
             _cooldownUntilMs.value = 0L
         }

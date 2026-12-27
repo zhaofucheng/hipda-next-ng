@@ -13,8 +13,7 @@ import dagger.hilt.components.SingletonComponent
 import java.io.File
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.data.security.AeadProvider
 
 @Module
@@ -44,8 +43,8 @@ object CookieStoreModule {
     fun provideSiteCookieStore(
         @ApplicationContext context: Context,
         aeadProvider: AeadProvider,
+        @ApplicationScope scope: CoroutineScope,
     ): SiteCookieStore {
-        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         val dataStore = createCookieDataStore(
             produceFile = { cookieStoreFile(context, aeadProvider) },
             aeadProvider = aeadProvider,

@@ -2,6 +2,7 @@ package net.jejer.hipda.feature.forum
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
@@ -10,6 +11,7 @@ import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
@@ -24,6 +26,7 @@ import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -124,9 +127,10 @@ class ThreadPeekPreviewDialogTest {
     }
 
     @Test
-    fun dialog_clickToLoadModeShowsImagePillAndOpensViewer() = withAnimatorDurationScale(1f) {
+    fun dialog_clickToLoadModeHidesWindowAndRestoresPreviewAfterViewer() = withAnimatorDurationScale(1f) {
         var dismissed = false
         var viewerArgs: ImageViewerLaunchArgs? = null
+        val viewerVisible = mutableStateOf(false)
         val navArgs = ThreadNavArgs(
             tid = "777001",
             title = "长按速览回归测试标题",
@@ -138,14 +142,20 @@ class ThreadPeekPreviewDialogTest {
 
         setContent {
             HiTheme(HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
-                CompositionLocalProvider(LocalPostImageQuality provides PostImageQuality.CLICK_TO_LOAD) {
+                CompositionLocalProvider(
+                    LocalPostImageQuality provides PostImageQuality.CLICK_TO_LOAD,
+                    LocalImageViewerVisible provides viewerVisible.value,
+                ) {
                     ThreadPeekPreviewDialog(
                         navArgs = navArgs,
                         initialCached = cached,
                         loadPreview = { _, _, _ -> cached },
                         onDismiss = { dismissed = true },
                         onOpenThread = {},
-                        onOpenImageViewer = { viewerArgs = it },
+                        onOpenImageViewer = {
+                            viewerArgs = it
+                            viewerVisible.value = true
+                        },
                     )
                 }
             }
@@ -155,7 +165,12 @@ class ThreadPeekPreviewDialogTest {
         onNodeWithText("含 4 张图片 · 点此查看").assertIsDisplayed().performClick()
         waitForIdle()
 
-        assertTrue(dismissed)
+        assertFalse(dismissed)
+        onNodeWithText("速览正文内容测试").assertDoesNotExist()
+        runOnIdle { viewerVisible.value = false }
+        waitForIdle()
+        onNodeWithText("速览正文内容测试").assertIsDisplayed()
+        assertFalse(dismissed)
         assertNotNull(viewerArgs)
         assertEquals(
             listOf(

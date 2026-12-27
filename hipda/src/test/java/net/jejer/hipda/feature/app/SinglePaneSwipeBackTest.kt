@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -33,7 +32,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
@@ -61,12 +59,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
-import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.threaddetail.PollVoteResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
@@ -76,15 +73,11 @@ import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.ImageViewerRenderer
 import net.jejer.hipda.feature.common.LoginOverlayMode
-import net.jejer.hipda.feature.common.MessagesPaneRenderer
-import net.jejer.hipda.feature.common.SearchMinePaneRenderer
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.feature.common.SettingsProfilePaneRenderer
 import net.jejer.hipda.feature.common.SmsConversationArgs
 import net.jejer.hipda.feature.common.ThreadNavArgs
-import net.jejer.hipda.feature.compose.FakeImageUploadRepository
 import net.jejer.hipda.feature.compose.FakePostRepository
-import net.jejer.hipda.feature.compose.FullEditorViewModel
 import net.jejer.hipda.feature.compose.QuickReplyViewModel
 import net.jejer.hipda.feature.imageviewer.ImageViewerMediaActions
 import net.jejer.hipda.feature.imageviewer.ImageViewerOverlay
@@ -451,7 +444,7 @@ class SinglePaneSwipeBackTest {
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun singlePaneSmsConversation_andSettingsSubPage_andSliderChildPriority_workCorrectly() {
         shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val settingsVm = SettingsViewModel(
             settingsRepository = harness.settingsRepo,
             notificationScheduler = object : NotificationScheduler {
@@ -543,19 +536,19 @@ class SinglePaneSwipeBackTest {
         composeRule.waitForIdle()
         assertNull("短消息对话右滑过半应关闭对话回到消息列表", harness.hostViewModel.state.value.selectedSmsConversation)
 
-        // 2. 设置子页（外观与阅读）：向右拖动字号 Slider 时子控件优先消费横向拖动，不触发整屏右滑返回
+        // 2. 设置子页（字号与排版）：向右拖动字号 Slider 时子控件优先消费横向拖动，不触发整屏右滑返回
         composeRule.runOnIdle {
-            harness.hostViewModel.openSettingsGroup(SettingsGroup.Appearance, openDetailInSinglePane = true)
+            harness.hostViewModel.openSettingsGroup(SettingsGroup.Typography, openDetailInSinglePane = true)
         }
         composeRule.waitForIdle()
         val sliderMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
-        val initialFontStep = harness.settingsRepo.settingsFlow.value.fontStep
-        composeRule.onNode(sliderMatcher).performScrollTo().performTouchInput {
+        val initialTitleSize = harness.settingsRepo.settingsFlow.value.titleFontSizeSp
+        composeRule.onAllNodes(sliderMatcher).onFirst().performScrollTo().performTouchInput {
             swipeRight(startX = width * 0.20f, endX = width * 0.90f, durationMillis = 250L)
         }
         composeRule.waitForIdle()
         assertTrue("拖动字号滑块时设置详情页必须仍保持打开", harness.hostViewModel.state.value.isSettingsDetailOpen)
-        assertTrue("拖动字号滑块应增大字号档位", harness.settingsRepo.settingsFlow.value.fontStep > initialFontStep)
+        assertTrue("拖动字号滑块应增大字号档位", harness.settingsRepo.settingsFlow.value.titleFontSizeSp > initialTitleSize)
 
         // 3. 设置子页（论坛与发帖 -> 管理版块内部子页）：第 1 次右滑关闭管理版块（SettingsScreens.kt:226），第 2 次关闭设置详情，第 3 次退回我的菜单
         composeRule.runOnIdle {
@@ -594,7 +587,7 @@ class SinglePaneSwipeBackTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun conflictCounterExample_rootForumListSwipeRight_switchesToPreviousForumAndDoesNotTriggerBack() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS, followedForums = listOf(2, 6, 7)))
         // 停在 Buy & Sell（followedForums = [2, 6, 7] 中索引 1；前一项是 Discovery fid=2）
         harness.hostViewModel.selectForumSource(ForumListSource.Forum(6))
         composeRule.setContent { harness.RenderRoot() }
@@ -761,7 +754,7 @@ class SinglePaneSwipeBackTest {
         assertFalse(detailVm.uiState.value.canPopPositionStack)
 
         // 跳到最新回复（末页），压入位置栈
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()
@@ -830,7 +823,7 @@ class SinglePaneSwipeBackTest {
         composeRule.waitForIdle()
 
         // 1. 展开内联跳页条后，整屏右滑不得触发 OnBackPressedDispatcher，且不关帖
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").assertIsDisplayed()
         spyActive = true
@@ -851,7 +844,7 @@ class SinglePaneSwipeBackTest {
         }
 
         // 2. 展开快速回复面板后，在输入框区域右滑不得触发 OnBackPressedDispatcher，且快速回复与帖子保持打开
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("收起回复面板").assertIsDisplayed()
         val sendBounds = composeRule.onNodeWithText("发送").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -1154,7 +1147,7 @@ class SinglePaneSwipeBackTest {
         // 1. 打开帖子并压入位置栈，再下钻到用户资料页
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 3 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()
@@ -1184,7 +1177,7 @@ class SinglePaneSwipeBackTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun predictiveBackAnimation_duringBottomPillExit_neverExceedsThreeGlassMarkers() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         var dispatcher: OnBackPressedDispatcher? = null
 
         composeRule.setContent {

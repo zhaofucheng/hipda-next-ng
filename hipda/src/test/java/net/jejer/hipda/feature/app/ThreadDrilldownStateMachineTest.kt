@@ -77,7 +77,6 @@ import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 import net.jejer.hipda.parser.threaddetail.ThreadDetailParser
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import okhttp3.OkHttp
-import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -629,6 +628,7 @@ class ThreadDrilldownStateMachineTest {
                 browseHistoryDao = db.browseHistoryDao(),
                 readingPositionDao = db.readingPositionDao(),
                 notifyRepository = FakeNotifyRepository(),
+                prefetchScope = ioScope,
                 clock = { nowMs.get() },
                 maxBrowseHistory = DefaultThreadDetailRepository.DEFAULT_MAX_BROWSE_HISTORY,
             )

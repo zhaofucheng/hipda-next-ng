@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -201,7 +200,7 @@ fun ThreadBottomToolbar(
     val pillBg = when {
         eInkMode -> net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
         darkTheme -> cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.90f else 0.84f)
-        else -> Color.White.copy(alpha = 0.86f)
+        else -> cs.surfaceContainerLowest.copy(alpha = 0.86f)
     }
     val pillBorder = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState)
     val pillBorderWidth = if (eInkMode) 1.dp else 0.75.dp
@@ -234,7 +233,7 @@ fun ThreadBottomToolbar(
                     val isTwoRowJumpBar = isMultiPage && containerWidth < InlinePageJumpCompactBreakpoint
                     val expandedJumpHeight = if (isTwoRowJumpBar) InlinePageJumpTwoRowHeight else InlinePageJumpSingleRowHeight
 
-                    AnimatedContent(
+                    HiAnimatedContent(
                         targetState = isJumpBarExpanded,
                         modifier = Modifier
                             .graphicsLayer { translationY = scrollController?.hiddenOffsetPx ?: 0f }

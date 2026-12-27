@@ -89,6 +89,7 @@ data class FullEditorHandoff(
     val editPage: Int = 1,
     val isFirstFloor: Boolean = false,
     val quoteRestoredFromDraft: Boolean = false,
+    val ownerUid: String? = null,
 )
 
 /** 零耦合完整编辑器交接插槽：由 [ComposeSlotBindingModule] `@BindsOptionalOf` 暴露，`E6` 绑定后启用「展开全屏」与「插入图片」。 */
@@ -122,6 +123,7 @@ abstract class ComposeSlotBindingModule {
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface ComposeSlotsEntryPoint {
+    fun postSendQueue(): PostSendQueue
     fun fullEditorLauncher(): Optional<FullEditorLauncher>
     fun emojiPanelRenderer(): Optional<QuickReplyEmojiPanelRenderer>
 }
@@ -133,6 +135,7 @@ data class FullEditorReplySubmitted(
     val redirectedPage: ThreadDetailPage?,
     val editedPid: String? = null,
     val editedPage: Int? = null,
+    val targetPid: String? = null,
 )
 
 /** 宿主向 `ThreadDetailPane` 下发的完整编辑器回复成功事件流（可选，未提供时由宿主兜底提示）。 */

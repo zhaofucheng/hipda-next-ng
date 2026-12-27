@@ -34,6 +34,7 @@ import coil3.size.Size
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.LocalHiImageLoader
 import net.jejer.hipda.parser.threaddetail.ContentBlock
@@ -238,6 +239,7 @@ class PostImageBlockTest {
             listOf(
                 "https://img.example.invalid/thumb_1.jpg",
                 "http://img.example.invalid/http_only.jpg",
+                "https://img.example.invalid/full_1.jpg", // 高清升级只请求一次原图
             ),
             loader.requestedUrls,
         )
@@ -360,6 +362,58 @@ class PostImageBlockTest {
         assertEquals(1, opened.size)
         assertEquals(listOf("https://img.example.invalid/metered_sized.jpg"), opened.single().urls)
         assertNotNull(opened.single().sourceBoundsInWindow)
+    }
+
+    @Test
+    fun thumbnailOnly_doesNotFallBackToFullResolutionOnFailureOrPrefetchMissingThumbnails() {
+        val loader = OfflineTestImageLoader.failure()
+        val thumb = "https://img.example.invalid/small.jpg"
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalHiImageLoader provides loader,
+                LocalPostImageQuality provides PostImageQuality.THUMB_ONLY,
+            ) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    val list = rememberLazyListState()
+                    Column {
+                        PostImageBlock(ContentBlock.Image("https://img.example.invalid/a.jpg", thumb, 0L), "a", list, {})
+                        PostImageBlock(ContentBlock.Image("https://img.example.invalid/b.jpg", null, 0L), "b", list, {})
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(thumb), loader.requestedUrls)
+        composeRule.onNodeWithText("点击加载图片").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(thumb, "https://img.example.invalid/b.jpg"), loader.requestedUrls)
+    }
+
+    @Test
+    fun singleUrl_fourVisibleImagesStartImmediatelyAndCancelTogetherOnExit() {
+        val gate = CompletableDeferred<Unit>()
+        val loader = OfflineTestImageLoader { request ->
+            gate.await()
+            SuccessResult(createSyntheticBitmap(400, 300).asImage(), request, DataSource.NETWORK)
+        }
+        val visible = androidx.compose.runtime.mutableStateOf(true)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalHiImageLoader provides loader) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    val list = rememberLazyListState()
+                    if (visible.value) Column {
+                        repeat(4) { i ->
+                            PostImageBlock(ContentBlock.Image("https://img.example.invalid/$i.jpg", null, 0L), "$i", list, {})
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(4, loader.requestCount)
+        composeRule.runOnIdle { visible.value = false }
+        composeRule.waitForIdle()
+        assertEquals(4, loader.cancelledCount.get())
     }
 
     @Test

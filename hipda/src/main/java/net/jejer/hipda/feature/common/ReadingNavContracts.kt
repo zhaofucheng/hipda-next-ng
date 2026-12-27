@@ -57,6 +57,7 @@ data class ThreadNavArgs(
     val listFingerprint: String? = null,
     val navSeq: Long = 0L,
     val highlightQuery: String? = null,
+    val replyCountAtOpen: Int? = null,
 )
 
 @Immutable
@@ -158,6 +159,7 @@ data class ImageViewerPageMeta(
     val floorNumber: Int? = null,
     val author: String? = null,
     val boundsKey: String? = null,
+    val fileSizeBytes: Long = 0L,
 )
 
 @Immutable

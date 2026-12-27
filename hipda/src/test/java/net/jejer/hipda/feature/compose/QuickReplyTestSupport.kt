@@ -2,6 +2,8 @@ package net.jejer.hipda.feature.compose
 
 import androidx.compose.ui.semantics.SemanticsNode
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,10 +32,7 @@ import net.jejer.hipda.data.post.PostSubmitResult
 import net.jejer.hipda.data.post.PrePostRequest
 import net.jejer.hipda.data.post.PrePostResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.threaddetail.PollVoteResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
@@ -50,6 +49,27 @@ import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 import okhttp3.OkHttpClient
+
+// Non-Hilt test hosts run application work on the same dispatcher as their UI/test scheduler.
+internal fun QuickReplyViewModel(
+    postRepository: PostRepository,
+    authRepository: AuthRepository,
+    clockMs: () -> Long = System::currentTimeMillis,
+) = QuickReplyViewModel(
+    postRepository, authRepository,
+    PostSendQueue(postRepository, authRepository, CoroutineScope(Dispatchers.Main.immediate)), clockMs,
+)
+
+internal fun FullEditorViewModel(
+    postRepository: PostRepository,
+    imageUploadRepository: ImageUploadRepository,
+    authRepository: AuthRepository,
+    settingsRepository: SettingsRepository,
+    clockMs: () -> Long = System::currentTimeMillis,
+) = FullEditorViewModel(
+    postRepository, imageUploadRepository, authRepository, settingsRepository,
+    PostSendQueue(postRepository, authRepository, CoroutineScope(Dispatchers.Main.immediate)), clockMs,
+)
 
 internal class FakeQuickReplyAuthRepository(
     initialAccount: SavedAccount? = SavedAccount(uid = "1001", username = "linus_hi", passwordMd5 = "0".repeat(32), lastLoginAt = 100L),
@@ -88,6 +108,8 @@ internal class FakePostRepository(
     private val _cooldownUntilMs = MutableStateFlow(0L)
     override val cooldownUntilMs: StateFlow<Long> = _cooldownUntilMs.asStateFlow()
 
+    var failSave = false
+    private var draftVersion = 0L
     val saveDraftCalls = CopyOnWriteArrayList<DraftEntity>()
     val deleteDraftCalls = CopyOnWriteArrayList<DraftKey>()
     val prePostRequests = CopyOnWriteArrayList<PrePostRequest>()
@@ -145,7 +167,9 @@ internal class FakePostRepository(
         // 严格模拟真实 DefaultPostRepository.saveDraft：全空白直接 return 不写库（锁定 R-D6 S2 真实语义）
         val cleanedAttachments = attachments.map { it.trim() }.filter { it.isNotEmpty() }
         if (subject.isBlank() && content.isBlank() && cleanedAttachments.isEmpty()) return
-        val entity = DraftEntity(key.value, subject, typeId, content, quotePid?.trim()?.ifEmpty { null }, cleanedAttachments, nowMs())
+        check(!failSave)
+        draftVersion = maxOf(draftVersion + 1, nowMs())
+        val entity = DraftEntity(key.value, subject, typeId, content, quotePid?.trim()?.ifEmpty { null }, cleanedAttachments, draftVersion)
         saveDraftCalls += entity
         draftsFlow.value = draftsFlow.value + (key.value to entity)
     }
@@ -163,10 +187,11 @@ internal data class RecordedSnackbar(
     val onAction: (() -> Unit)?,
 )
 
-internal class RecordingPaneSnackbarController : PaneSnackbarController {
+internal class RecordingPaneSnackbarController(private val performAction: (String?) -> Boolean = { false }) : PaneSnackbarController {
     val events = CopyOnWriteArrayList<RecordedSnackbar>()
     override suspend fun show(message: String, target: PaneSnackbarTarget, actionLabel: String?, onAction: (() -> Unit)?) {
         events += RecordedSnackbar(message, target, actionLabel, onAction)
+        if (performAction(actionLabel)) onAction?.invoke()
     }
 }
 

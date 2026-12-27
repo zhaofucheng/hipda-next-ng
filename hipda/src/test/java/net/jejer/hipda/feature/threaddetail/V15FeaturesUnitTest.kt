@@ -16,7 +16,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
-import net.jejer.hipda.data.network.IdempotentGetRetryInterceptor
+import net.jejer.hipda.data.network.access.retryGet
+import kotlin.time.Duration.Companion.seconds
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DataStoreSettingsRepository
@@ -176,44 +177,20 @@ class V15FeaturesUnitTest {
     }
 
     @Test
-    fun idempotentGetRetryInterceptor_skipsRetryForBackgroundSilentPrefetch() {
-        val server = mockwebserver3.MockWebServer()
-        server.start()
-        try {
-            val attempts = java.util.concurrent.atomic.AtomicInteger(0)
-            val client = okhttp3.OkHttpClient.Builder()
-                .addInterceptor(
-                    IdempotentGetRetryInterceptor(
-                        isEnabled = { true },
-                        maxRetries = 2,
-                        backoffMs = { 0L },
-                    ),
-                )
-                .addInterceptor {
-                    attempts.incrementAndGet()
-                    throw java.io.IOException("simulated transient failure")
-                }
-                .build()
-
-            val bgReq = okhttp3.Request.Builder()
-                .url(server.url("/forum/viewthread.php?tid=1&page=1"))
-                .tag(AccessPriority::class.java, AccessPriority.BackgroundSilent)
-                .get()
-                .build()
-            runCatching { client.newCall(bgReq).execute() }
-            assertEquals("后台静默预加载失败不得自动重试", 1, attempts.get())
-
-            attempts.set(0)
-            val fgReq = okhttp3.Request.Builder()
-                .url(server.url("/forum/viewthread.php?tid=2&page=1"))
-                .tag(AccessPriority::class.java, AccessPriority.UserBlocking)
-                .get()
-                .build()
-            runCatching { client.newCall(fgReq).execute() }
-            assertEquals("前台 GET 遇瞬时故障应重试 2 次（共 3 次）", 3, attempts.get())
-        } finally {
-            server.close()
+    fun foregroundGetRetriesUseSuspendingBackoffOnlyForReadRequests() = runTest {
+        val get = okhttp3.Request.Builder().url("https://forum.example/thread").build()
+        suspend fun countAttempts(request: okhttp3.Request, failure: java.io.IOException = java.io.IOException()): Int {
+            var count = 0
+            try {
+                retryGet(request, 10.seconds, enabled = true) { count++; throw failure }
+            } catch (_: java.io.IOException) { /* expected */ }
+            return count
         }
+        assertEquals(1, countAttempts(get.newBuilder().tag(AccessPriority::class.java, AccessPriority.BackgroundSilent).build()))
+        assertEquals(1, countAttempts(get.newBuilder().post(okhttp3.FormBody.Builder().build()).build()))
+        assertEquals(1, countAttempts(get, javax.net.ssl.SSLHandshakeException("rejected")))
+        assertEquals(3, countAttempts(get))
+        assertEquals(750L, testScheduler.currentTime)
     }
 
     @Test

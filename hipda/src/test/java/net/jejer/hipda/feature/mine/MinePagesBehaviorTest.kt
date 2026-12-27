@@ -238,6 +238,15 @@ class MinePagesBehaviorTest {
         }
         assertTrue(recordedTargets.any { it.contains("item=attention&action=remove") && it.contains("tid=8001") })
         assertTrue(recordedTargets.any { it.contains("item=attention&action=add") && it.contains("tid=8001") })
+
+        composeRule.onRoot().performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("收藏").assertIsSelected()
+        composeRule.onNodeWithText("收藏主题一").assertIsDisplayed()
+        composeRule.onRoot().performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("关注").assertIsSelected()
+        composeRule.onNodeWithText("关注主题一").assertIsDisplayed()
     }
 
     @Test
@@ -697,6 +706,38 @@ class MinePagesBehaviorTest {
     }
 
     @Test
+    fun myPosts_swipeAndTabClick_keepSeparateOffsetsAndReportEachChangeOnce() {
+        val repo = FakeMyPostsSearchRepo(
+            threads = (1..40).map { MyThreadItem("$it", "我的主题 $it", "昨天", "Discovery") },
+            replies = listOf(MyReplyItem("9002", "778899", "回复首帖", "回复预览", "昨天", "Geek Talks")),
+        )
+        val gateway = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled })
+        val vm = MyPostsViewModel(repo, MutableAuthRepo(testAccount), gateway)
+        val changes = mutableListOf<ShellSidebarEntry>()
+        var entry by mutableStateOf<ShellSidebarEntry>(ShellSidebarEntry.MyThreads)
+        val threads = androidx.compose.foundation.lazy.LazyListState()
+        composeRule.setContent {
+            MineTestHost {
+                MyPostsPane(
+                    viewModel = vm, entry = entry, isSidebar = false, showBack = true, onBack = {},
+                    onSelectMineEntry = { changes += it; entry = it }, onOpenThread = {}, onOpenLogin = {}, listState = threads,
+                )
+            }
+        }
+        composeRule.runOnIdle { threads.requestScrollToItem(15) }
+        composeRule.onNodeWithText("我的主题 16").assertIsDisplayed()
+        composeRule.onRoot().performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("回复").assertIsSelected()
+        composeRule.onNodeWithText("回复首帖").assertIsDisplayed()
+        composeRule.onNodeWithText("主题").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("我的主题 16").assertIsDisplayed()
+        assertEquals(15, threads.firstVisibleItemIndex)
+        assertEquals(listOf(ShellSidebarEntry.MyReplies, ShellSidebarEntry.MyThreads), changes)
+    }
+
+    @Test
     fun myPosts_wideSidebar_hidesDuplicateTabsAndShowsSingleEntry() {
         val authRepo = MutableAuthRepo(testAccount)
         val searchRepo = FakeMyPostsSearchRepo(
@@ -874,6 +915,45 @@ class MinePagesBehaviorTest {
     }
 
     @Test
+    fun browseHistory_liveFilterMatchesTitleAuthorAndForum_andTracksRoomChanges() {
+        val dao = database.browseHistoryDao()
+        val rows = listOf(
+            BrowseHistoryEntity("101", "Kotlin 入门", "2", "Discovery", "Alice", 3000L),
+            BrowseHistoryEntity("102", "折叠屏", "7", "Geek Talks", "Bob", 2000L),
+            BrowseHistoryEntity("103", "旧物", "6", "Buy & Sell", "Carol", 1000L),
+        )
+        runBlocking { rows.forEach { dao.upsert(it) } }
+        val vm = BrowseHistoryViewModel(dao)
+        composeRule.setContent {
+            MineTestHost { BrowseHistoryPane(vm, showBack = true, onBack = {}, onOpenThread = {}) }
+        }
+        waitUntilIdleAnd { vm.uiState.value.items.size == 3 }
+        composeRule.onNodeWithContentDescription("搜索浏览历史").performClick()
+        composeRule.onNodeWithText("清空").assertDoesNotExist()
+        val field = composeRule.onNode(hasSetTextAction())
+        for ((query, expected) in listOf("  KOTLIN  " to 0, "boB" to 1, "buy & sell" to 2)) {
+            field.performTextReplacement(query)
+            composeRule.onNodeWithText(rows[expected].title).assertIsDisplayed()
+            composeRule.onAllNodesWithContentDescription("删除").assertCountEquals(1)
+        }
+        composeRule.onNodeWithContentDescription("删除").performClick()
+        waitUntilIdleAnd { vm.uiState.value.items.size == 2 }
+        composeRule.onNodeWithText("没有找到相关内容").assertIsDisplayed()
+        composeRule.onNodeWithText("撤销").performClick()
+        waitUntilIdleAnd { vm.uiState.value.items.size == 3 }
+        composeRule.onNodeWithText("旧物").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("删除").assertCountEquals(1)
+        composeRule.onNodeWithContentDescription("清除").performClick()
+        composeRule.onAllNodesWithContentDescription("删除").assertCountEquals(3)
+        field.performTextReplacement("nobody")
+        composeRule.onNodeWithText("没有找到相关内容").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("关闭历史搜索").performClick()
+        composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
+        composeRule.onNodeWithText("清空").assertIsDisplayed()
+        assertEquals(rows, runBlocking { dao.observeRecent(10).first() })
+    }
+
+    @Test
     fun browseHistory_twoDeletesThenUndo_restoresOnlySecondRecordInOrder() {
         val dao = database.browseHistoryDao()
         val entries = (1..4).map { i ->
@@ -902,7 +982,7 @@ class MinePagesBehaviorTest {
     @Test
     fun secondaryThreadRows_formatHistoryAndRawSiteTimeAgainstFixedDate() {
         val today = LocalDate.of(2026, 11, 29)
-        val nearDates = listOf(today, today.minusDays(1), today.minusDays(2), today.minusYears(1))
+        val nearDates = listOf(today, today.minusDays(1), today.minusDays(2), today.minusDays(3), today.minusYears(1))
         val entries = nearDates.mapIndexed { i, date ->
             val timestamp = date.atTime(9, 5).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             BrowseHistoryEntity("$i", "历史帖子 $i", "2", "Discovery", "alice", timestamp)
@@ -918,10 +998,10 @@ class MinePagesBehaviorTest {
                 }
             }
         }
-        listOf("09:05", "昨天", "11-27", "2025-11-29", "5分钟前").forEach {
+        listOf("09:05", "昨天", "前天", "11-26", "2025-11-29", "5分钟前").forEach {
             composeRule.onNodeWithText(it).assertIsDisplayed()
         }
-        composeRule.onAllNodesWithText("Discovery · alice").assertCountEquals(4)
+        composeRule.onAllNodesWithText("Discovery · alice").assertCountEquals(5)
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText("09:05", useUnmergedTree = true).fetchSemanticsNode()
             .config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)

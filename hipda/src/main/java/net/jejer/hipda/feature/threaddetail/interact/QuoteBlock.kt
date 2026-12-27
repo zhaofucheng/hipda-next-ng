@@ -75,7 +75,7 @@ internal fun buildQuoteContentAnnotatedString(
 
 /**
  * 楼层引用块：超 4 行默认折叠并以 `HiMotion.spatialDefault()` 自顶向下展开（减动效 0ms）；
- * 短引用点击（或长引用点击作者行/展开后点击卡片）经 [onJumpToFloor] 跳往被引楼层；链接经渲染/点击双层 [sanitizePostUrl] 守卫。
+ * 作者行负责跳楼，右下角按钮负责展开和收起，正文中的链接独立响应点击。
  */
 @Composable
 fun QuoteBlock(
@@ -100,11 +100,6 @@ fun QuoteBlock(
     val targetPid = quote.targetPid?.takeIf { it.isNotBlank() }
     val canJump = targetPid != null && onJumpToFloor != null
     val jumpAction: () -> Unit = { if (targetPid != null) onJumpToFloor?.invoke(targetPid, quote.targetTid) }
-    val cardClickModifier = when {
-        isTruncated && !expanded -> Modifier.clickable(onClickLabel = stringResource(R.string.thread_detail_quote_expand)) { expanded = true }
-        canJump -> Modifier.clickable(onClickLabel = stringResource(R.string.thread_detail_quote_jump), onClick = jumpAction)
-        else -> Modifier
-    }
     val sizeAnimModifier = if (reducedMotion) Modifier else Modifier.hiAnimateContentSize(HiMotion.spatialDefault(IntSize.VisibilityThreshold), Alignment.TopStart)
 
     val themeState = HiTheme.state
@@ -136,7 +131,6 @@ fun QuoteBlock(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
-                .then(cardClickModifier)
                 .padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -151,9 +145,13 @@ fun QuoteBlock(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                if (formattedHeader.isNotBlank()) {
-                    val headerJumpMod = if (canJump && isTruncated && !expanded) {
-                        Modifier.clickable(onClickLabel = stringResource(R.string.thread_detail_quote_jump), onClick = jumpAction)
+                if (formattedHeader.isNotBlank() || canJump) {
+                    val headerJumpMod = if (canJump) {
+                        Modifier.clickable(
+                            role = Role.Button,
+                            onClickLabel = stringResource(R.string.thread_detail_quote_jump),
+                            onClick = jumpAction,
+                        ).heightIn(min = 32.dp)
                     } else {
                         Modifier
                     }
@@ -171,6 +169,11 @@ fun QuoteBlock(
                             modifier = Modifier.weight(1f),
                         )
                         if (canJump) {
+                            Text(
+                                text = stringResource(R.string.thread_detail_quote_jump_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.primary,
+                            )
                             Icon(
                                 imageVector = QuoteJumpArrowVectorIcon,
                                 contentDescription = null,
@@ -195,7 +198,9 @@ fun QuoteBlock(
                         text = stringResource(if (expanded) R.string.thread_detail_quote_collapse else R.string.thread_detail_quote_expand),
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.primary,
-                        modifier = Modifier.clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 2.dp),
+                        modifier = Modifier.align(Alignment.End)
+                            .clickable(role = Role.Button) { expanded = !expanded }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                     )
                 }
             }

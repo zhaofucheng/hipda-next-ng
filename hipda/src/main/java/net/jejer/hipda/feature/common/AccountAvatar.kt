@@ -10,12 +10,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import net.jejer.hipda.data.message.deriveAvatarBaseUrl
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 
 /** 由账号 UID 与论坛服务器地址派生并经白名单校验的真实头像 URL；地址无效或非 http(s) 时返回 `null`。 */
 internal fun accountAvatarUrl(uid: String, forumServer: String): String? =
-    SafeLinkPolicy.sanitizeHttpUrl(DiscuzUrlHelper.avatarUrlForUid(uid, deriveAvatarBaseUrl(forumServer)))
+    SafeLinkPolicy.sanitizeHttpUrl(DiscuzUrlHelper.avatarUrlForUid(uid, DiscuzUrlHelper.avatarBaseUrl(forumServer)))
 
 /** 账号头像叠加层：白名单校验通过后按 [size] 像素解码并铺满占位 [BoxScope]，加载中或失败时透出下层占位。 */
 @Composable

@@ -1,7 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.body
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -51,7 +49,6 @@ import net.jejer.hipda.feature.threaddetail.media.PostExternalShareCard
 import net.jejer.hipda.feature.threaddetail.media.PostImageBlock
 import net.jejer.hipda.feature.threaddetail.media.PostVideoCard
 import net.jejer.hipda.feature.threaddetail.media.VideoLinkParser
-import net.jejer.hipda.feature.threaddetail.media.VideoPlatform
 import net.jejer.hipda.feature.threaddetail.media.hasValidGalleryViewerUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
@@ -237,6 +234,7 @@ fun PostBodyRenderer(
                         }
                     }
                 }
+                is ContentBlock.Code -> PostCodeBlock(block.text)
                 is ContentBlock.Quote -> QuoteBlock(block, onJumpToFloor = onJumpToFloor, onLinkClick = resolvedLinkHandler)
                 is ContentBlock.GoToFloor -> PostGoToFloorBlockView(block, onJumpToFloor)
                 is ContentBlock.Image -> {
@@ -346,13 +344,20 @@ private fun PostGoToFloorBlockView(
         }
     }
     if (canJump) {
-        Surface(
-            onClick = { onJumpToFloor(targetPid, goTo.targetTid) },
-            shape = RoundedCornerShape(6.dp),
-            color = pillColor,
-            border = pillBorder,
-            content = pillContent,
-        )
+        val jump = { onJumpToFloor(targetPid, goTo.targetTid) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                onClick = jump,
+                modifier = Modifier.weight(1f, fill = false),
+                shape = RoundedCornerShape(6.dp),
+                color = pillColor,
+                border = pillBorder,
+                content = pillContent,
+            )
+            LocalReplyPreviewLoader.current?.let { load ->
+                ReplyPreviewButton(targetPid, goTo.targetTid, displayText, load, jump)
+            }
+        }
     } else {
         Surface(
             shape = RoundedCornerShape(6.dp),

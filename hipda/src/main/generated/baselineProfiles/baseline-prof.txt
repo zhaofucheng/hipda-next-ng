@@ -26496,13 +26496,6 @@ Lnet/jejer/hipda/feature/imageviewer/ImageViewerMediaActions;
 Lnet/jejer/hipda/feature/imageviewer/ImageViewerRendererImpl;
 SPLnet/jejer/hipda/feature/imageviewer/ImageViewerRendererImpl;-><clinit>()V
 SPLnet/jejer/hipda/feature/imageviewer/ImageViewerRendererImpl;-><init>(Lnet/jejer/hipda/feature/imageviewer/OriginalImageDownloader;Lnet/jejer/hipda/feature/imageviewer/ImageViewerMediaActions;)V
-Lnet/jejer/hipda/feature/imageviewer/OkHttpOriginalImageDownloader;
-SPLnet/jejer/hipda/feature/imageviewer/OkHttpOriginalImageDownloader;-><clinit>()V
-SPLnet/jejer/hipda/feature/imageviewer/OkHttpOriginalImageDownloader;-><init>(Lokhttp3/Call$Factory;Ljava/io/File;Lkotlinx/coroutines/CoroutineDispatcher;)V
-SPLnet/jejer/hipda/feature/imageviewer/OkHttpOriginalImageDownloader;-><init>(Lokhttp3/OkHttpClient;Landroid/content/Context;)V
-Lnet/jejer/hipda/feature/imageviewer/OkHttpOriginalImageDownloader$Companion;
-SPLnet/jejer/hipda/feature/imageviewer/OkHttpOriginalImageDownloader$Companion;-><init>()V
-SPLnet/jejer/hipda/feature/imageviewer/OkHttpOriginalImageDownloader$Companion;-><init>(Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 Lnet/jejer/hipda/feature/imageviewer/OriginalImageDownloader;
 Lnet/jejer/hipda/feature/login/LoginOverlayRendererImpl;
 SPLnet/jejer/hipda/feature/login/LoginOverlayRendererImpl;-><clinit>()V

@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.firstMatch
@@ -22,8 +23,7 @@ object UserParser {
 
     fun parseUserInfo(html: String): UserProfile = parseUserInfo(Jsoup.parse(html))
 
-    fun parseUserInfo(doc: Document): UserProfile {
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
+    fun parseUserInfo(doc: Document, meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc)): UserProfile {
         val username = doc.firstMatch("div#profilecontent div.itemtitle h1")
             ?.text()
             ?.trim()

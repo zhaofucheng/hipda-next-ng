@@ -148,7 +148,7 @@ interface ThreadDetailRepository {
     ): PollVoteResult
 
     /** 后台异步记录浏览历史（供命中内存缓存秒开路径调用，避免阻塞首帧）。 */
-    fun scheduleRecordBrowseHistory(result: ThreadDetailLoadResult.Success, forumName: String?) {}
+    fun scheduleRecordBrowseHistory(result: ThreadDetailLoadResult.Success, forumName: String?, replyCountAtOpen: Int? = null) {}
 
     /** 非阻塞读取阅读进度内存镜像，用于进帖首帧 0ms 判断是否可直接展示第 1 页缓存。 */
     fun peekReadingPosition(tid: String): CachedReadingPosition = CachedReadingPosition.Unknown

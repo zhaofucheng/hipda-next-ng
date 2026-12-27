@@ -23,8 +23,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
@@ -32,17 +37,18 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
-/** 关于页与版本升级首启提示展示的内置 `assets/` 文本文档。 */
+/** 设置帮助、关于页与版本升级首启提示共用的本地文档。 */
 enum class AboutAssetDocument(
     val assetFileName: String,
     @param:StringRes val titleRes: Int,
 ) {
     ReleaseNotes("release-notes.txt", R.string.settings_about_release_notes),
-    Donors("donors.txt", R.string.settings_about_donors),
     License("license.txt", R.string.settings_about_license),
+    Help("usage-help.txt", R.string.settings_help_title),
 }
 
 private sealed interface AssetDocumentLoadState {
@@ -62,7 +68,7 @@ suspend fun loadAboutAssetText(
     }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
-/** 可滚动 `assets/` 长文本文档弹窗（供设置「关于」三项文档与版本变化后首次启动更新记录复用，零毛玻璃）。 */
+/** 可滚动的本地文档弹窗。 */
 @Composable
 fun AboutAssetDocumentDialog(
     document: AboutAssetDocument,
@@ -89,6 +95,10 @@ fun AboutAssetDocumentDialog(
         loadState = if (text.isNullOrBlank()) AssetDocumentLoadState.Failed else AssetDocumentLoadState.Loaded(text)
     }
 
+    val colors = MaterialTheme.colorScheme
+    val accent = remember(colors.primary, colors.surfaceContainerHigh) {
+        TextColorContrastAdjuster.adjustForBackground(colors.primary, colors.surfaceContainerHigh)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = HiShapeTokens.Large,
@@ -106,7 +116,7 @@ fun AboutAssetDocumentDialog(
                         modifier = Modifier.align(Alignment.Center),
                     )
                     is AssetDocumentLoadState.Loaded -> Text(
-                        text = cur.text,
+                        text = if (document == AboutAssetDocument.Help) helpText(cur.text, accent) else AnnotatedString(cur.text),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -116,8 +126,24 @@ fun AboutAssetDocumentDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) {
-                Text(stringResource(R.string.settings_action_close))
+                Text(stringResource(R.string.settings_action_close), color = accent)
             }
         },
     )
+}
+
+/** 帮助各节以空行分隔，每节首行为小标题。 */
+@Composable
+private fun helpText(text: String, accent: Color): AnnotatedString {
+    val heading = MaterialTheme.typography.titleSmall.toSpanStyle().copy(color = accent, fontWeight = FontWeight.SemiBold)
+    return remember(text, heading) {
+        buildAnnotatedString {
+            var sectionStart = true
+            text.trimEnd().lineSequence().forEachIndexed { index, line ->
+                if (index > 0) append('\n')
+                if (sectionStart) withStyle(heading) { append(line) } else append(line)
+                sectionStart = line.isBlank()
+            }
+        }
+    }
 }

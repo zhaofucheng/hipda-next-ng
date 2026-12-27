@@ -18,7 +18,16 @@ private const val BROWSE_HISTORY_OBSERVE_LIMIT: Int = 500
 data class BrowseHistoryUndoToken(val id: Long, val entities: List<BrowseHistoryEntity>, val anchorTid: String?)
 
 @Immutable
-data class BrowseHistoryUiState(val items: List<BrowseHistoryEntity> = emptyList(), val isLoading: Boolean = true)
+data class BrowseHistoryUiState(val items: List<BrowseHistoryEntity> = emptyList(), val isLoading: Boolean = true) {
+    fun matchingItems(query: String): List<BrowseHistoryEntity> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return items
+        return items.filter { item ->
+            item.title.contains(keyword, ignoreCase = true) || item.author.contains(keyword, ignoreCase = true) ||
+                item.forumName.contains(keyword, ignoreCase = true)
+        }
+    }
+}
 
 sealed interface BrowseHistorySnackbarEvent {
     data class Deleted(val token: BrowseHistoryUndoToken) : BrowseHistorySnackbarEvent
