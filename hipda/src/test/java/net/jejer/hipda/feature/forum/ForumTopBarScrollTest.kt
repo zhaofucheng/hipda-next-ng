@@ -24,10 +24,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -37,6 +41,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import org.robolectric.annotation.GraphicsMode
 import java.util.Collections
@@ -71,8 +76,11 @@ import net.jejer.hipda.data.threadlist.ThreadListLoadResult
 import net.jejer.hipda.data.threadlist.ThreadListLoadState
 import net.jejer.hipda.data.threadlist.ThreadListQuery
 import net.jejer.hipda.data.threadlist.ThreadListRepository
+import net.jejer.hipda.feature.common.FloatingRefreshConfig
 import net.jejer.hipda.feature.common.ForumChromeSpec
 import net.jejer.hipda.feature.common.ForumListSource
+import net.jejer.hipda.feature.common.LocalAutoHideTopBarOnScroll
+import net.jejer.hipda.feature.common.LocalFloatingRefreshConfig
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
 import net.jejer.hipda.parser.common.PromptCounts
@@ -81,10 +89,14 @@ import net.jejer.hipda.parser.threadlist.ThreadSummary
 import net.jejer.hipda.testing.RecompositionCounter
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
+import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.glass.HiGlassMarker
 import net.jejer.hipda.ui.designsystem.glass.assertGlassSurfaceCountAtMost
+import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.ShellDestination
 import okhttp3.OkHttpClient
@@ -292,6 +304,174 @@ class ForumTopBarScrollTest {
         } finally {
             mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun eInkSidebar_restoresHiddenActionsOnFirstFrame_andKeepsScrollToTop() = withAnimatorDurationScale(0f) {
+        val vm = createForumViewModel()
+        val list = LazyListState()
+        var eInk by mutableStateOf(false)
+        var opened = false
+        setContent {
+            HiTheme(eInkMode = eInk) {
+                ForumPane(
+                    source = ForumListSource.Forum(2),
+                    chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = true, onOpenSidebar = { opened = true }),
+                    selectedTid = null,
+                    onSelectSource = {},
+                    onOpenThread = {},
+                    onOpenLogin = {},
+                    listState = list,
+                    viewModel = vm,
+                )
+            }
+        }
+        val menu = onNodeWithContentDescription("展开侧栏")
+        val initialY = menu.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        fun assertPinned() {
+            assertEquals(initialY, menu.assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().positionInRoot.y, 0.5f)
+            onNodeWithContentDescription("发新帖").assertIsDisplayed().assertIsEnabled()
+        }
+
+        dragListUp()
+        menu.assertDoesNotExist()
+        onFirstFrameAfterSwitch({ eInk = true }) { assertPinned() }
+        dragListUp()
+        assertPinned()
+        menu.performClick()
+        assertTrue(opened)
+        assertTrue(list.canScrollBackward)
+        onNodeWithText(ForumMetadataRegistry.resolve(2).topBarTitle).performClick()
+        waitForIdle()
+        assertFalse(list.canScrollBackward)
+        onFirstFrameAfterSwitch({ eInk = false }) { assertPinned() }
+        dragListUp()
+        menu.assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun eInkTabs_ignoreInjectedCollapseAndDragReversals_thenReuseTheOriginalState() = withAnimatorDurationScale(1f) {
+        val vm = createForumViewModel()
+        val list = LazyListState()
+        var eInk by mutableStateOf(false)
+        var autoHide by mutableStateOf(true)
+        lateinit var injected: ForumTopBarScrollState
+        setContent {
+            // 刻意在主题与偏好之外创建，切换时仍是同一个可折叠状态。
+            injected = rememberForumTopBarScrollState(collapsible = true)
+            HiTheme(eInkMode = eInk) {
+                CompositionLocalProvider(LocalAutoHideTopBarOnScroll provides autoHide) {
+                    ForumPane(
+                        source = ForumListSource.Forum(2),
+                        chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = false),
+                        selectedTid = null,
+                        onSelectSource = {},
+                        onOpenThread = {},
+                        onOpenLogin = {},
+                        listState = list,
+                        topBarScrollState = injected,
+                        viewModel = vm,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val tab = onNodeWithText("今日新帖")
+        val action = onNodeWithContentDescription("发新帖")
+        val tabY = tab.fetchSemanticsNode().positionInRoot.y
+        val actionY = action.fetchSemanticsNode().positionInRoot.y
+        val padding = list.layoutInfo.beforeContentPadding
+        fun assertPinned() {
+            assertEquals(tabY, tab.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+            assertEquals(actionY, action.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+            assertEquals(padding, list.layoutInfo.beforeContentPadding)
+            assertEquals(0f, injected.collapseOffsetPx, 0.01f)
+        }
+        dragListUp()
+        assertEquals(1f, injected.collapseFraction, 0.01f)
+        assertEquals(tabY - injected.maxCollapseOffsetPx, tab.fetchSemanticsNode().positionInRoot.y, 1f)
+        onFirstFrameAfterSwitch({ eInk = true }) { assertPinned() }
+
+        fun position() = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        val target = onNode(verticalScrollMatcher())
+        target.performTouchInput { down(center) }
+        for (dy in listOf(-180f, 8f, -8f, 8f, -8f)) {
+            val before = position()
+            target.performTouchInput { moveBy(Offset(0f, dy)) }
+            waitForIdle()
+            assertTrue("反向拖动应实际滚动帖子列表", before != position())
+            assertPinned()
+        }
+        target.performTouchInput {
+            advanceEventTime(200L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        waitForIdle()
+        onFirstFrameAfterSwitch({ eInk = false }) { assertPinned() }
+        dragListUp()
+        assertEquals(1f, injected.collapseFraction, 0.01f)
+
+        // 第二次在普通模式的展开动画途中切换，旧动画不能把偏移带回固定顶栏。
+        mainClock.autoAdvance = false
+        try {
+            runOnIdle { injected.expand() }
+            mainClock.advanceTimeBy(48L)
+            assertTrue(injected.collapseFraction > 0f && injected.collapseFraction < 1f)
+            onFirstFrameAfterSwitch({ eInk = true }) { assertPinned() }
+        } finally {
+            mainClock.autoAdvance = true
+        }
+        runOnIdle { autoHide = false }
+        onFirstFrameAfterSwitch({ eInk = false }) { assertPinned() }
+        dragListUp()
+        assertPinned()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun eInkFloatingActions_hideRefreshOnly_keepPagingAvailableAndTitleFixed() = withAnimatorDurationScale(0f) {
+        val vm = createForumViewModel(itemCount = 60)
+        val list = LazyListState()
+        var config by mutableStateOf(FloatingRefreshConfig(enabled = true))
+        setContent {
+            HiTheme(eInkMode = true) {
+                CompositionLocalProvider(LocalFloatingRefreshConfig provides config) {
+                    ForumPane(
+                        source = ForumListSource.Forum(2),
+                        chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = false),
+                        selectedTid = null,
+                        onSelectSource = {},
+                        onOpenThread = {},
+                        onOpenLogin = {},
+                        listState = list,
+                        viewModel = vm,
+                    )
+                }
+            }
+        }
+        // 可回顶时父容器合并无障碍语义。始终测量同一文字节点。
+        val title = onNodeWithText(ForumMetadataRegistry.resolve(2).topBarTitle, useUnmergedTree = true)
+        val top = title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        onAllNodesWithContentDescription("刷新").assertCountEquals(2)
+        dragListUp()
+        onAllNodesWithContentDescription("刷新").assertCountEquals(1)
+        title.performClick()
+        waitForIdle()
+        onAllNodesWithContentDescription("刷新").assertCountEquals(2)
+        runOnIdle { config = FloatingRefreshConfig(pagingEnabled = true) }
+        repeat(2) {
+            val before = list.firstVisibleItemIndex
+            onNodeWithContentDescription("下一屏").assertIsDisplayed().assertIsEnabled().performClick()
+            waitForIdle()
+            assertTrue(list.firstVisibleItemIndex > before)
+            assertEquals(top, title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+        }
+        runOnIdle { config = FloatingRefreshConfig() }
+        onNodeWithContentDescription("下一屏").assertDoesNotExist()
+        onAllNodesWithContentDescription("刷新").assertCountEquals(1)
     }
 
     /** 验收 5：单栏与外壳胶囊协同满足 HiGlassMarker ≤ 2、顶栏与 LazyColumn 严格兄弟拓扑、铰链双栏顶栏 0 玻璃节点。 */
@@ -578,7 +758,7 @@ class ForumTopBarScrollTest {
         // 单击顶栏标题（减动效 0ms）：一帧滚回 (0, 0)
         mainClock.autoAdvance = false
         try {
-            onNodeWithText("Discovery").performClick()
+            onNodeWithText(ForumMetadataRegistry.resolve(2).topBarTitle).performClick()
             mainClock.advanceTimeByFrame()
             assertEquals(0, state.firstVisibleItemIndex)
             assertEquals(0, state.firstVisibleItemScrollOffset)
@@ -594,8 +774,10 @@ class ForumTopBarScrollTest {
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun forumTopBar_height48dp_andBottomDividerHiddenAtRestFadesInOnScroll() = withAnimatorDurationScale(1f) {
         var scrolled by mutableStateOf(false)
+        var eInk by mutableStateOf(false)
+        var useGlass by mutableStateOf(false)
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, eInkMode = eInk) {
                 val scrollState = rememberForumTopBarScrollState(collapsible = false)
                 Box(Modifier.fillMaxWidth().testTag("forum_top_bar_host")) {
                     ForumTopBar(
@@ -604,7 +786,7 @@ class ForumTopBarScrollTest {
                         followedForums = listOf(2, 6, 7),
                         sortByPostTime = false,
                         showForumTabs = false,
-                        glassState = null,
+                        glassState = if (useGlass) rememberHiGlassState() else null,
                         isScrolled = { scrolled },
                         scrollState = scrollState,
                         onSelectSource = {},
@@ -637,6 +819,12 @@ class ForumTopBarScrollTest {
 
         assertEquals("静止态论坛顶栏底线透明度必须为 0f（底缘与顶栏底色完全一致）", 0, bottomLineMaxChannelDelta())
 
+        fun assertInkColors() {
+            val bmp = onNodeWithTag("forum_top_bar_host").captureToImage().asAndroidBitmap()
+            assertEquals(HiEInkTokens.PaperWhite.toArgb(), bmp.getPixel(bmp.width / 2, bmp.height - 4))
+            assertEquals(HiEInkTokens.SubtleDivider.toArgb(), bmp.getPixel(bmp.width / 2, bmp.height - 1))
+        }
+
         mainClock.autoAdvance = false
         try {
             scrolled = true
@@ -649,9 +837,45 @@ class ForumTopBarScrollTest {
             val settledDelta = bottomLineMaxChannelDelta()
             assertTrue("滚动后底线应渐显（settledDelta=$settledDelta 应 >= 10）", settledDelta >= 10)
             assertTrue("渐显过程中应平滑淡入而非突跳（midDelta=$midDelta, settledDelta=$settledDelta）", midDelta in 1 until settledDelta)
+
+            // 回顶淡出尚未结束时切入墨水屏，玻璃与纯色布局都应立即固定白底和分隔线。
+            runOnIdle { scrolled = false }
+            mainClock.advanceTimeBy(48L)
+            onFirstFrameAfterSwitch({ eInk = true }) { assertInkColors() }
+            onFirstFrameAfterSwitch({ scrolled = true }) { assertInkColors() }
+            onFirstFrameAfterSwitch({ useGlass = true }) { assertInkColors() }
+            onFirstFrameAfterSwitch({ scrolled = false }) { assertInkColors() }
+            mainClock.advanceTimeBy(1_000L)
+            assertInkColors()
         } finally {
             mainClock.autoAdvance = true
         }
+    }
+
+    private fun ComposeUiTest.onFirstFrameAfterSwitch(change: () -> Unit, check: () -> Unit) {
+        val wasAutoAdvance = mainClock.autoAdvance
+        mainClock.autoAdvance = false
+        try {
+            runOnIdle {
+                change()
+                Snapshot.sendApplyNotifications()
+            }
+            mainClock.advanceTimeByFrame()
+            check()
+        } finally {
+            mainClock.autoAdvance = wasAutoAdvance
+        }
+    }
+
+    private fun ComposeUiTest.dragListUp() {
+        onNode(verticalScrollMatcher()).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -200f))
+            advanceEventTime(200L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        waitForIdle()
     }
 
     private fun verticalScrollMatcher(): SemanticsMatcher =

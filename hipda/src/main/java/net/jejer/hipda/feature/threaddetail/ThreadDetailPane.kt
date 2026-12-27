@@ -549,7 +549,7 @@ fun ThreadDetailPane(
         }
     }
     val toolbarScrollController = rememberScrollHideBarController(args.tid, snapByDirectionOnReducedMotion = true) { !toolbarForceVisibleState.value }
-    val autoHideTopBar = LocalAutoHideTopBarOnScroll.current && !HiTheme.state.eInkMode
+    val autoHideTopBar = effectiveAutoHideTopBarOnScroll()
     var isTopBarMoreMenuExpanded by remember(args.tid) { mutableStateOf(false) }
     val topBarForceVisibleState = remember(args.tid, listState, touchExplorationState) {
         derivedStateOf {

@@ -33,9 +33,11 @@ import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.forum.ForumTopBar
 import net.jejer.hipda.feature.forum.ForumTopBarScrollState
 import net.jejer.hipda.feature.forum.rememberForumTopBarScrollState
+import net.jejer.hipda.feature.mine.PagedTabState
 import net.jejer.hipda.feature.search.SearchScreenContent
 import net.jejer.hipda.feature.search.SearchUiState
 import net.jejer.hipda.feature.threaddetail.ThreadDetailTopBar
+import net.jejer.hipda.parser.search.SearchItem
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -289,7 +291,13 @@ class HiTopBarScrollToTopTest {
                             searchListState = state
                             SearchScreenContent(
                                 uiState = SearchUiState(
-                                    recentHistory = (1..30).map { "历史记录 $it" },
+                                    hasSubmitted = true,
+                                    results = PagedTabState(
+                                        hasLoadedOnce = true,
+                                        items = (1..30).map {
+                                            SearchItem("$it", null, "测试结果 $it", null, "作者", null, null, "刚刚", "Discovery")
+                                        },
+                                    ),
                                 ),
                                 listState = state,
                             )
@@ -341,8 +349,10 @@ class HiTopBarScrollToTopTest {
             waitForIdle()
             assertEquals("搜索页列表在顶部时不得暴露回到顶部", 0, onAllNodes(hasScrollToTopLabel).fetchSemanticsNodes().size)
             val sState = requireNotNull(searchListState)
+            assertTrue(sState.canScrollForward)
             runOnIdle { sState.requestScrollToItem(10, 12) }
             waitForIdle()
+            assertTrue(sState.canScrollBackward)
             assertEquals("搜索页列表滚动后应暴露回到顶部", 1, onAllNodes(hasScrollToTopLabel).fetchSemanticsNodes().size)
         }
 }

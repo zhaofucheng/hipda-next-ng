@@ -130,10 +130,12 @@ fun ForumPane(
     topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(collapsible = LocalAutoHideTopBarOnScroll.current),
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
 ) {
+    // 横滑手势和滚动监听的生命周期可能跨越模式切换。
+    val barState by rememberUpdatedState(topBarScrollState.forCurrentMode())
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
     LaunchedEffect(source) {
         viewModel.bindSource(source)
-        if (!chromeSpec.showForumTabs) topBarScrollState.expand()
+        if (!chromeSpec.showForumTabs) barState.expand()
     }
     var handledScrollResetToken by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(uiState.scrollResetToken) {
@@ -141,7 +143,7 @@ fun ForumPane(
             handledScrollResetToken = 0L
         } else if (uiState.scrollResetToken != handledScrollResetToken) {
             handledScrollResetToken = uiState.scrollResetToken
-            topBarScrollState.expand()
+            barState.expand()
             listState.scrollToItem(0)
         }
     }
@@ -157,7 +159,6 @@ fun ForumPane(
     val resources = LocalResources.current
     val context = LocalContext.current
     val threadPrefetchConfig = LocalThreadPrefetchConfig.current
-    val autoHideTopBar = LocalAutoHideTopBarOnScroll.current
     val previewDigests by threadPrefetchConfig.previewDigestsFlow.collectAsStateWithLifecycle()
     val previewExpanded = threadPrefetchConfig.previewExpanded
     val revealedDigestTids = remember(source, previewExpanded) { HashSet<String>() }
@@ -267,11 +268,11 @@ fun ForumPane(
 
     // U19：切版块保持顶栏上行收起/展开状态；仅标签行模式下收起态切版块时对齐首帧偏移，避免标签行下方露空条
     val canAlignList = chromeSpec.showForumTabs && sourceMatched && uiState.items.isNotEmpty() && !uiState.refreshOnForumSwitch
-    val pendingCollapseAlign = remember(source, listState, topBarScrollState) { booleanArrayOf(true) }
+    val pendingCollapseAlign = remember(source, listState, barState) { booleanArrayOf(true) }
     SideEffect {
         if (canAlignList && pendingCollapseAlign[0]) {
             pendingCollapseAlign[0] = false
-            val collapsePx = Snapshot.withoutReadObservation { topBarScrollState.collapseOffsetPx }.roundToInt()
+            val collapsePx = Snapshot.withoutReadObservation { barState.collapseOffsetPx }.roundToInt()
             if (collapsePx > 0) {
                 val idx = Snapshot.withoutReadObservation { listState.firstVisibleItemIndex }
                 val off = Snapshot.withoutReadObservation { listState.firstVisibleItemScrollOffset }
@@ -295,15 +296,13 @@ fun ForumPane(
         snapshotFlow { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
             .distinctUntilChanged()
             .collect { scrolled ->
+                // 切版块时新列表在首帧对齐前也会报 (0, 0)，只在同一列表滚回顶部时展开。
+                if (isListScrolled && !scrolled) barState.expand()
                 isListScrolled = scrolled
-                if (!scrolled) topBarScrollState.expand()
             }
     }
-    LaunchedEffect(autoHideTopBar, topBarScrollState) {
-        if (!autoHideTopBar) topBarScrollState.expand()
-    }
     val coroutineScope = rememberCoroutineScope()
-    val scrollToTop = rememberHiScrollToTopAction(listState) { topBarScrollState.expand() }
+    val scrollToTop = rememberHiScrollToTopAction(listState) { barState.expand() }
     val latestScrollToTop by rememberUpdatedState(scrollToTop)
     LaunchedEffect(reselectCommands, viewModel) {
         reselectCommands.collect { command ->
@@ -315,18 +314,18 @@ fun ForumPane(
         }
     }
     val latestSelectedTypeId by rememberUpdatedState(uiState.selectedTypeId)
-    val onSelectTypeId = remember(viewModel, listState, topBarScrollState, coroutineScope) {
+    val onSelectTypeId = remember(viewModel, listState, coroutineScope) {
         { typeId: String? ->
             val normalized = typeId?.trim()?.takeIf { it.isNotEmpty() }
             if (normalized != latestSelectedTypeId) {
                 viewModel.selectTypeId(normalized)
-                topBarScrollState.expand()
+                barState.expand()
                 coroutineScope.launch { listState.scrollToItem(0) }
             }
         }
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize().nestedScroll(topBarScrollState.nestedScrollConnection)) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().nestedScroll(barState.nestedScrollConnection)) {
         val rowAvailableWidth = (maxWidth - contentPadding.calculateStartPadding(layoutDir) - contentPadding.calculateEndPadding(layoutDir)).coerceAtLeast(0.dp)
         val compactRow = rowAvailableWidth < FORUM_COMPACT_ROW_WIDTH_THRESHOLD
         val widthPx = constraints.maxWidth.toFloat()
@@ -353,7 +352,7 @@ fun ForumPane(
             Modifier.fillMaxSize().clipToBounds().forumHorizontalSwipe(
                 swipeState = swipeState,
                 getWidthPx = { latestWidthPx },
-                getTopBarBottomPx = { ((topBarHeightRef[0].takeIf { it > 0f } ?: defaultTopBarHeightPx) - topBarScrollState.collapseOffsetPx).coerceAtLeast(0f) },
+                getTopBarBottomPx = { ((topBarHeightRef[0].takeIf { it > 0f } ?: defaultTopBarHeightPx) - barState.collapseOffsetPx).coerceAtLeast(0f) },
                 getNeighbor = { step -> adjacentForumSource(source, latestFollowed, step) },
                 onCommitSwitch = { neighbor, enterSign ->
                     if (enterSign != 0f) viewModel.armSwipeHandoff(neighbor, enterSign) else viewModel.clearSwipeHandoff()
@@ -390,7 +389,7 @@ fun ForumPane(
                         (chromeSpec.externalGlassState ?: topBarGlassState)?.let(Modifier::hiGlassSource) ?: Modifier
                     }
                     val latestUiState by rememberUpdatedState(uiState)
-                    LaunchedEffect(listState, uiState.source, topBarScrollState) {
+                    LaunchedEffect(listState, uiState.source) {
                         var pausedAnchor: Pair<Int, Int>? = null
                         var lastTriggeredCount: Int? = null
                         snapshotFlow {
@@ -412,7 +411,7 @@ fun ForumPane(
                                 return@collect
                             }
                             if (s.isLoadingMore) return@collect
-                            val atInitialTop = pos.first == 0 && pos.second <= topBarScrollState.maxCollapseOffsetPx.roundToInt()
+                            val atInitialTop = pos.first == 0 && pos.second <= barState.maxCollapseOffsetPx.roundToInt()
                             if (s.autoLoadMorePaused) {
                                 val anchor = pausedAnchor ?: return@collect
                                 if (atInitialTop || !isScrolledPast(pos, anchor)) return@collect
@@ -558,27 +557,9 @@ fun ForumPane(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topBarExpandedHeight + 8.dp)
-                .graphicsLayer { translationY = -topBarScrollState.collapseOffsetPx },
+                .graphicsLayer { translationY = -barState.collapseOffsetPx },
         )
 
-        var floatingRefreshScrollHidden by remember(source) { mutableStateOf(false) }
-        LaunchedEffect(listState, source) {
-            var prevIndex = listState.firstVisibleItemIndex
-            var prevOffset = listState.firstVisibleItemScrollOffset
-            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                .distinctUntilChanged()
-                .collect { (index, offset) ->
-                    when {
-                        index == 0 && offset == 0 -> floatingRefreshScrollHidden = false
-                        index > prevIndex || (index == prevIndex && offset > prevOffset + 12) ->
-                            floatingRefreshScrollHidden = true
-                        index < prevIndex || (index == prevIndex && offset < prevOffset - 12) ->
-                            floatingRefreshScrollHidden = false
-                    }
-                    prevIndex = index
-                    prevOffset = offset
-                }
-        }
         val onRefreshForum = remember(viewModel, scrollToTop) {
             {
                 scrollToTop()
@@ -586,29 +567,14 @@ fun ForumPane(
             }
         }
 
-        val instantPaging = HiTheme.state.eInkMode || HiTheme.isReducedMotion
-        val latestInstantPaging by rememberUpdatedState(instantPaging)
-        BindVolumeKeyPaging(
-            enabled = LocalFloatingRefreshConfig.current.volumeKeyPagingEnabled &&
-                sourceMatched &&
-                uiState.items.isNotEmpty() &&
-                peekTargetArgs == null,
-            priority = VOLUME_PAGING_PRIORITY_LIST,
-        ) { down ->
-            coroutineScope.launch { listState.pageByViewport(down = down, instant = latestInstantPaging) }
-            true
-        }
-        HiFloatingRefreshButton(
+        ForumFloatingActions(
+            source = source,
+            listState = listState,
+            available = sourceMatched && uiState.items.isNotEmpty() && peekTargetArgs == null,
             isRefreshing = uiState.isRefreshing,
             onRefresh = onRefreshForum,
             topInset = topBarExpandedHeight + 12.dp,
             bottomInset = contentPadding.calculateBottomPadding() + 16.dp,
-            visible = sourceMatched && uiState.items.isNotEmpty() && !floatingRefreshScrollHidden,
-            suppressForOverlay = !sourceMatched || uiState.items.isEmpty() || peekTargetArgs != null,
-            onPageUp = { coroutineScope.launch { listState.pageByViewport(down = false, instant = latestInstantPaging) } },
-            onPageDown = { coroutineScope.launch { listState.pageByViewport(down = true, instant = latestInstantPaging) } },
-            canPageUp = listState.canScrollBackward,
-            canPageDown = listState.canScrollForward,
         )
 
         ForumTopBar(
@@ -619,7 +585,7 @@ fun ForumPane(
             showForumTabs = chromeSpec.showForumTabs,
             glassState = topBarGlassState,
             isScrolled = { sourceMatched && uiState.items.isNotEmpty() && isListScrolled },
-            scrollState = topBarScrollState,
+            scrollState = barState,
             onSelectSource = onTopBarSelectSource,
             onNewThreadClick = onNewThreadClick,
             onSelectSortByPostTime = viewModel::setSortByPostTime,
@@ -666,6 +632,58 @@ fun ForumPane(
             )
         }
     }
+}
+
+/** 只在悬浮控件内观察滚动方向，避免一次转向让整个列表和顶栏重新组合。 */
+@Composable
+private fun ForumFloatingActions(
+    source: ForumListSource,
+    listState: LazyListState,
+    available: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    topInset: Dp,
+    bottomInset: Dp,
+) {
+    val config = LocalFloatingRefreshConfig.current
+    val scope = rememberCoroutineScope()
+    val instant = HiTheme.isReducedMotion
+    fun page(down: Boolean) {
+        scope.launch { listState.pageByViewport(down = down, instant = instant) }
+    }
+    BindVolumeKeyPaging(enabled = config.volumeKeyPagingEnabled && available) { down ->
+        page(down)
+        true
+    }
+    if (!config.enabled && !config.pagingEnabled) return
+
+    var hidden by remember(source, listState) { mutableStateOf(false) }
+    LaunchedEffect(listState, source) {
+        var prevIndex = listState.firstVisibleItemIndex
+        var prevOffset = listState.firstVisibleItemScrollOffset
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                when {
+                    index == 0 && offset == 0 -> hidden = false
+                    index > prevIndex || (index == prevIndex && offset > prevOffset + 12) -> hidden = true
+                    index < prevIndex || (index == prevIndex && offset < prevOffset - 12) -> hidden = false
+                }
+                prevIndex = index
+                prevOffset = offset
+            }
+    }
+    HiFloatingRefreshButton(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        topInset = topInset,
+        bottomInset = bottomInset,
+        visible = !hidden,
+        suppressForOverlay = !available,
+        onPageUp = { page(false) },
+        onPageDown = { page(true) },
+        canPageUp = config.pagingEnabled && listState.canScrollBackward,
+        canPageDown = config.pagingEnabled && listState.canScrollForward,
+    )
 }
 
 @Composable

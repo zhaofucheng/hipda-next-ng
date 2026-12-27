@@ -80,8 +80,9 @@ fun BalancedForumTabRow(
                 val fitBalanced = tabs.isNotEmpty() && (tabMinWidths.maxOrNull() ?: HI_HIGHLIGHTER_TAB_MIN_WIDTH) * tabs.size <= maxWidth
                 val scrollState = rememberScrollState()
                 val trailingPaddingPx = with(density) { (HI_HIGHLIGHTER_TAB_HORIZONTAL_PADDING + 4.dp).roundToPx() }
-                val showRightFade by remember(scrollState, trailingPaddingPx) {
-                    derivedStateOf { scrollState.maxValue - scrollState.value > trailingPaddingPx }
+                val eInkMode = HiTheme.state.eInkMode
+                val showRightFade by remember(scrollState, trailingPaddingPx, eInkMode) {
+                    derivedStateOf { !eInkMode && scrollState.maxValue - scrollState.value > trailingPaddingPx }
                 }
                 val tabBounds = remember { mutableStateMapOf<ForumListSource, Pair<Int, Int>>() }
                 val viewportPx = with(density) { maxWidth.roundToPx() }
