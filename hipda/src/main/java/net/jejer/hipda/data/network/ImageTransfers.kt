@@ -1,6 +1,7 @@
 package net.jejer.hipda.data.network
 
 import coil3.intercept.Interceptor as CoilInterceptor
+import java.net.ProtocolException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -10,7 +11,7 @@ import kotlinx.coroutines.flow.flow
 import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.Response
-import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import okio.ForwardingSource
 import okio.buffer
@@ -19,8 +20,12 @@ internal data class ImageBytes(val read: Long, val total: Long?) {
     val fraction: Float? get() = total?.takeIf { it > 0 }?.let { (read.toDouble() / it).coerceIn(0.0, 1.0).toFloat() }
 }
 
-/** 只在观察或传输期间保留 URL。复用请求的组件可中途加入，不会额外读取或复制响应。 */
+/** 正文、预取和查看器共用一条传输及进度。观察者可以中途加入。 */
 internal object ImageTransfers : Interceptor {
+    private val partials = ImageResumeCache()
+
+    fun clearPartialImages() = partials.clear()
+
     private class Entry {
         val state = MutableStateFlow<ImageBytes?>(null)
         var users = 0
@@ -67,23 +72,31 @@ internal object ImageTransfers : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val response = chain.proceed(request)
-        if (response.code != 200 || request.method != "GET") return response
-        val url = request.url.toString()
-        val body = response.body
-        val total = body.contentLength().takeIf { it > 0 }
-        val entry = acquire(url)
+        if (request.method != "GET" || request.header("Range") != null) return chain.proceed(request)
+        val (response, part, prefix) = partials.open(chain)
+        if (response.code != 200 && prefix == null) return response
         val call = chain.call()
+        val url = call.request().url.toString()
+        val body = response.body
+        val total = part?.total ?: body.contentLength().takeIf { it > 0 }
+        val entry = acquire(url)
         synchronized(entries) { entry.calls.add(call) }
-        entry.state.value = ImageBytes(0, total)
+        val offset = prefix?.size ?: 0L
+        entry.state.value = ImageBytes(offset, total)
         val source = object : ForwardingSource(body.source()) {
-            private var bytes = 0L
+            private var bytes = offset
             private var lastUpdate = System.nanoTime()
             private var finished = false
 
             override fun read(sink: Buffer, byteCount: Long): Long {
                 val count = super.read(sink, byteCount)
-                if (count > 0) bytes += count
+                if (count > 0) {
+                    if (part != null) partials.record(part, bytes, sink, count)
+                    bytes += count
+                }
+                if (part != null && (bytes > part.total || (count < 0 && bytes != part.total))) {
+                    throw ProtocolException("Incomplete image response")
+                }
                 val now = System.nanoTime()
                 if (count < 0 || bytes == total || now - lastUpdate >= 80_000_000L) {
                     lastUpdate = now
@@ -103,10 +116,13 @@ internal object ImageTransfers : Interceptor {
                 }
             }
         }.buffer()
-        return response.newBuilder().body(object : ResponseBody() {
-            override fun contentType() = body.contentType()
-            override fun contentLength() = body.contentLength()
-            override fun source() = source
-        }).build()
+        val result = response.newBuilder()
+        if (prefix != null) {
+            // 先回放本地前缀，进度只统计新读到的网络数据。Coil 接收一份完整的 200 响应。
+            source.buffer.writeAll(prefix)
+            result.code(200).message("OK").request(request)
+                .removeHeader("Content-Range").header("Content-Length", total.toString())
+        }
+        return result.body(source.asResponseBody(body.contentType(), total ?: body.contentLength())).build()
     }
 }

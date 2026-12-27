@@ -1,0 +1,206 @@
+package net.jejer.hipda.data.network
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import java.net.ProtocolException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttp
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** 以固定长度的内存响应精确控制中断点，真实网络与磁盘交接由 ForumImageTransferTest 验证。 */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34])
+class ImageResumeTest {
+    private val url = "https://images.example.invalid/full.jpg"
+    private val original = ByteArray(128 * 1024) { (it % 251).toByte() }
+    private val requests = mutableListOf<Request>()
+    private var respond: Response.Builder.() -> Unit = {}
+    private lateinit var client: OkHttpClient
+
+    @Before
+    fun setup() {
+        OkHttp.initialize(ApplicationProvider.getApplicationContext())
+        client = OkHttpClient.Builder()
+            .addInterceptor(ManualRedirectInterceptor())
+            .addInterceptor(ImageTransfers)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                requests += request
+                val offset = request.header("Range")?.removePrefix("bytes=")?.removeSuffix("-")?.toInt()
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test")
+                    .code(if (offset == null) 200 else 206)
+                    .header("ETag", TAG)
+                    .body(original.copyOfRange(offset ?: 0, original.size).toResponseBody(JPEG))
+                    .apply {
+                        if (offset != null) header("Content-Range", "bytes $offset-${original.lastIndex}/${original.size}")
+                    }.apply(respond).build()
+            }.build()
+    }
+
+    @After
+    fun cleanup() = ImageTransfers.clearPartialImages()
+
+    private fun get(cookie: String? = null, change: Response.Builder.() -> Unit = {}): Response {
+        respond = change
+        val request = Request.Builder().url(url).apply { if (cookie != null) header("Cookie", cookie) }.build()
+        return client.newCall(request).execute()
+    }
+
+    private fun interrupt(size: Long = CHUNK, cookie: String? = null, change: Response.Builder.() -> Unit = {}) {
+        get(cookie, change).use { it.body.source().readByteArray(size) }
+    }
+
+    @Test
+    fun twoInterruptionsAdvanceRangeAndProgressWithoutDoubleCountingReplayedBytes() {
+        interrupt()
+        interrupt(CHUNK * 2)
+        get().use { response ->
+            assertEquals(listOf(null, "bytes=8192-", "bytes=16384-"), requests.map { it.header("Range") })
+            assertEquals("identity", requests.last().header("Accept-Encoding"))
+            assertEquals(200, response.code)
+            assertNull(response.header("Content-Range"))
+            assertEquals(original.size.toString(), response.header("Content-Length"))
+            fun progress() = runBlocking { ImageTransfers.observe(url).first() }
+            assertEquals(ImageBytes(CHUNK * 2, original.size.toLong()), progress())
+            assertArrayEquals(original, response.body.source().readByteArray())
+            assertEquals(1f, progress()?.fraction)
+        }
+        get().close()
+        assertNull(requests.last().header("Range"))
+    }
+
+    @Test
+    fun changedEntityOrIgnoredRangeUsesFullResponseWithoutAnotherGet() {
+        interrupt()
+        val changed = ByteArray(96 * 1024) { 42 }
+        get {
+            code(200).removeHeader("Content-Range").header("ETag", "\"new\"").body(changed.toResponseBody(JPEG))
+        }.use { assertArrayEquals(changed, it.body.bytes()) }
+        assertEquals(2, requests.size)
+        assertEquals(TAG, requests.last().header("If-Range"))
+    }
+
+    @Test
+    fun invalidRangeOrWrongEntityFallsBackOnceWithoutSplicing() {
+        val badResponses = listOf<Response.Builder.() -> Unit>(
+            { code(416) },
+            { header("Content-Range", "bytes 0-131071/131072") },
+            { header("Content-Range", "bytes 8192-131071/200000") },
+            { header("ETag", "\"other\"") },
+            { header("Content-Encoding", "gzip") },
+            { body(byteArrayOf(1, 2).toResponseBody(JPEG)) },
+        )
+        for (invalid in badResponses) {
+            requests.clear()
+            interrupt()
+            get { if (requests.size == 2) invalid() }.use { assertArrayEquals(original, it.body.bytes()) }
+            assertEquals(listOf(null, "bytes=8192-", null), requests.map { it.header("Range") })
+            assertNull(requests.last().header("If-Range"))
+        }
+    }
+
+    @Test
+    fun unsolicitedPartialAndBrokenFallbackAreRejected() {
+        assertThrows(ProtocolException::class.java) { get { code(206) }.close() }
+        interrupt()
+        assertThrows(ProtocolException::class.java) { get { code(206).removeHeader("ETag") }.close() }
+        assertEquals(4, requests.size)
+    }
+
+    @Test
+    fun unsafeOrSmallResponsesDoNotLeaveFragments() {
+        val excluded = listOf<Response.Builder.() -> Unit>(
+            { header("Cache-Control", "public, PRIVATE") },
+            { header("Cache-Control", "no-store") },
+            { header("Set-Cookie", "id=test") },
+            { header("ETag", "W/$TAG") },
+            { removeHeader("ETag") },
+            { header("Accept-Ranges", "none") },
+            { header("Content-Encoding", "gzip") },
+            { body(original.toResponseBody("text/html".toMediaType())) },
+            { body(original.copyOf(16384).toResponseBody(JPEG)) },
+        )
+        for (change in excluded) {
+            interrupt(change = change)
+            get().close()
+            assertNull(requests.last().header("Range"))
+        }
+    }
+
+    @Test
+    fun changesOfSessionAndRedirectTargetNeverReuseAnotherPrefix() {
+        interrupt(cookie = "account=one")
+        interrupt(cookie = "account=two")
+        assertNull(requests.last().header("Range"))
+        get(cookie = "account=two") {
+            if (requests.last().url.toString() == url) code(302).header("Location", "https://other.invalid/new.jpg")
+        }.use { assertArrayEquals(original, it.body.bytes()) }
+        assertEquals(TAG, requests[2].header("If-Range"))
+        assertNull(requests.last().header("Range"))
+        assertNull(requests.last().header("If-Range"))
+    }
+
+    @Test
+    fun clearingDuringTransferPreventsLaterReadsFromRestoringFragments() {
+        get().use {
+            it.body.source().skip(CHUNK)
+            ImageTransfers.clearPartialImages()
+            it.body.source().skip(CHUNK)
+        }
+        get().close()
+        assertNull(requests.last().header("Range"))
+    }
+
+    @Test
+    fun fragmentsHonorGlobalBudgetAndExpiry() {
+        var time = 0L
+        val cache = ImageResumeCache(maxBytes = 2 * CHUNK, now = { time })
+        val probe = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val (response, part, prefix) = cache.open(chain)
+                if (part != null && prefix == null) {
+                    val bytes = Buffer().write(original, 0, CHUNK.toInt())
+                    cache.record(part, 0, bytes, CHUNK)
+                }
+                response
+            }
+            .addInterceptor(client.interceptors.last())
+            .build()
+        fun range(id: Int): String? {
+            probe.newCall(Request.Builder().url("$url?id=$id").build()).execute().close()
+            return requests.last().header("Range")
+        }
+        assertNull(range(1))
+        assertNull(range(2))
+        assertEquals("bytes=8192-", range(1))
+        assertNull(range(3))
+        assertEquals("bytes=8192-", range(1))
+        assertNull(range(2))
+        time += 5L * 60 * 1_000_000_000
+        assertNull(range(1))
+        assertNull(range(2))
+    }
+
+    private companion object {
+        const val CHUNK = 8192L
+        const val TAG = "\"v1\""
+        val JPEG = "image/jpeg".toMediaType()
+    }
+}

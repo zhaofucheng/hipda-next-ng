@@ -13,6 +13,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
+import net.jejer.hipda.data.network.ImageTransfers
 import net.jejer.hipda.data.user.UserError
 import net.jejer.hipda.di.ImageLoaderModule
 import net.jejer.hipda.feature.imageviewer.ORIGINAL_TEMP_DIR
@@ -124,6 +125,7 @@ class AndroidSettingsCacheManager(
     }
 
     override suspend fun clearImageCache(): Long = withContext(Dispatchers.IO) {
+        ImageTransfers.clearPartialImages()
         imageLoader.memoryCache?.clear()
         ImageAspectRatioCache.Default.clear()
         val originals = File(context.cacheDir, ORIGINAL_TEMP_DIR)

@@ -10,6 +10,7 @@ import dagger.hilt.android.HiltAndroidApp
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
+import net.jejer.hipda.data.network.ImageTransfers
 import net.jejer.hipda.data.network.cookie.SiteCookieStore
 import net.jejer.hipda.di.ApplicationScope
 import kotlinx.coroutines.launch
@@ -83,6 +84,7 @@ class HiNextApplication : Application(), Configuration.Provider, Application.Act
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         ) {
+            ImageTransfers.clearPartialImages()
             if (::threadDetailRepository.isInitialized) {
                 threadDetailRepository.invalidatePrefetchCache(null)
             }
