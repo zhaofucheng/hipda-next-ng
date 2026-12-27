@@ -44,7 +44,7 @@
     <string name="settings_video_card_title">视频与第三方分享卡片</string>
     <string name="settings_video_card_summary">在可识别的视频和分享链接下方显示快捷卡片，保留正文中的原链接</string>
     <string name="settings_auto_hide_top_bar_title">滑动时自动隐藏顶栏</string>
-    <string name="settings_auto_hide_top_bar_summary">向下阅读时收起顶栏，往回滚动时显示。墨水屏模式下帖子顶栏始终显示</string>
+    <string name="settings_auto_hide_top_bar_summary">向下阅读时收起顶栏，往回滚动时显示。墨水屏模式下，帖子列表和详情的顶栏始终显示</string>
     <string name="settings_app_icon_title">应用图标</string>
     <string name="settings_app_icon_classic">NG 经典</string>
     <string name="settings_app_icon_mascot">极客掌机</string>
@@ -180,8 +180,8 @@
     <string name="settings_post_image_click_summary">已缓存的图片直接显示，其他图片点按后加载</string>
     <string name="settings_post_image_legacy_summary">沿用旧版设置，仅在非计费网络自动加载高清图。改选后无法恢复此选项</string>
     <string name="settings_thread_prefetch_title">帖子预加载</string>
-    <string name="settings_thread_prefetch_summary">列表停止滚动后，预加载屏幕内最多 8 个帖子的首页。非计费网络下还会预取少量缩略图。阅读时，接近页末就会预加载下一页</string>
-    <string name="settings_thread_prefetch_limited">选择「点击加载」后，论坛列表暂停预加载。开启此项仍可在接近页末时预加载下一页</string>
+    <string name="settings_thread_prefetch_summary">列表停止滚动后，预加载屏幕内最多 8 个帖子的首页。非计费网络下还会预取少量缩略图。进入多页帖子后，预读下一页和末页的正文</string>
+    <string name="settings_thread_prefetch_limited">选择「点击加载」后，论坛列表暂停预加载。开启此项后，进帖仍会预读下一页和末页的正文</string>
     <string name="settings_data_saver_summary">%1$s。在计费网络上启用系统省流模式时，图片需点按加载，论坛列表暂停预加载</string>
     <string name="settings_section_theme_colors">主题与配色</string>
     <string name="settings_section_list_interaction">列表外观</string>
@@ -209,6 +209,7 @@
     <string name="settings_support">支持开发</string>
     <string name="settings_support_message">赞赏会用来补充开发所需的 Token，帮我继续打磨 HiPDA NG+。谢谢你！</string>
     <string name="settings_support_code">微信赞赏码</string>
+    <string name="settings_support_unavailable">赞赏码暂时无法显示</string>
     <string name="settings_support_save">保存赞赏码</string>
     <string name="settings_support_hint">微信扫一扫，或保存后从相册识别</string>
     <string name="settings_support_saved">已保存。打开微信扫一扫，从相册选择赞赏码</string>

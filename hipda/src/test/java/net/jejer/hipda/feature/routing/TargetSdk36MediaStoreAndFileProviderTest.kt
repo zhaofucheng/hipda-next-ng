@@ -46,6 +46,7 @@ import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import net.jejer.hipda.R
+import net.jejer.hipda.data.update.sha256Hex
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.app.NextAppRoot
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
@@ -59,11 +60,13 @@ import net.jejer.hipda.feature.imageviewer.AndroidImageViewerMediaActions
 import net.jejer.hipda.feature.imageviewer.ImageViewerOverlay
 import net.jejer.hipda.feature.imageviewer.OriginalDownloadState
 import net.jejer.hipda.feature.imageviewer.OriginalImageDownloader
+import net.jejer.hipda.feature.settings.ORIGINAL_SUPPORT_SHA256
 import net.jejer.hipda.feature.settings.SettingsCacheManager
 import net.jejer.hipda.feature.settings.SettingsDetailPane
 import net.jejer.hipda.feature.settings.SettingsErrorLogStore
 import net.jejer.hipda.feature.settings.SettingsViewModel
 import net.jejer.hipda.feature.settings.SupportDialog
+import net.jejer.hipda.feature.settings.useReleaseSigner
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.service.NotificationScheduler
@@ -500,7 +503,7 @@ class TargetSdk36MediaStoreAndFileProviderTest {
             attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
         }
         ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, provider)
-        val expected = app.resources.openRawResource(R.drawable.wechat_support).use { it.readBytes() }
+        useReleaseSigner()
         composeRule.setContent { HiTheme { SupportDialog {} } }
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText(app.getString(R.string.settings_support_hint)).fetchSemanticsNodes().isNotEmpty()
@@ -510,7 +513,8 @@ class TargetSdk36MediaStoreAndFileProviderTest {
             composeRule.onAllNodesWithText(app.getString(R.string.settings_support_saved)).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(1, provider.updates.size)
-        assertTrue(expected.contentEquals(provider.backingFileFor(provider.updates.single().first).readBytes()))
+        val saved = provider.backingFileFor(provider.updates.single().first)
+        assertEquals(ORIGINAL_SUPPORT_SHA256, sha256Hex(saved.readBytes()))
     }
 
     private class RecordingMediaStoreProvider(private val backingDir: File) : ContentProvider() {

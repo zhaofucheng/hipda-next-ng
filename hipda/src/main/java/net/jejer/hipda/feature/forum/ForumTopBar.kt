@@ -53,6 +53,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.RootSidebarMenuButton
+import net.jejer.hipda.feature.common.effectiveAutoHideTopBarOnScroll
 import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
@@ -102,11 +103,9 @@ private val FilterListVectorIcon: ImageVector by lazy {
 class ForumTopBarScrollState internal constructor(
     private val scope: CoroutineScope,
     private val isReducedMotion: () -> Boolean,
-    private val isEInkMode: () -> Boolean = { false },
+    val maxCollapseOffsetPx: Float,
 ) {
-    private val offsetAnim = Animatable(0f)
-    var maxCollapseOffsetPx: Float by mutableFloatStateOf(0f)
-        private set
+    private val offsetAnim = Animatable(0f).apply { updateBounds(0f, maxCollapseOffsetPx) }
     var isCollapsePaused: Boolean = false
     val collapseOffsetPx: Float get() = offsetAnim.value
     val collapseFraction: Float get() = if (maxCollapseOffsetPx > 0f) (collapseOffsetPx / maxCollapseOffsetPx).coerceIn(0f, 1f) else 0f
@@ -117,12 +116,7 @@ class ForumTopBarScrollState internal constructor(
             val scrollUp = if (consumed.y > 0f || available.y > 0f) consumed.y.coerceAtLeast(0f) + available.y.coerceAtLeast(0f) else 0f
             val deltaY = if (scrollUp > 0f) scrollUp else consumed.y
             if (deltaY != 0f) {
-                val target = if (isEInkMode()) {
-                    if (deltaY < 0f) maxCollapseOffsetPx else 0f
-                } else {
-                    (collapseOffsetPx - deltaY).coerceIn(0f, maxCollapseOffsetPx)
-                }
-                snapOffsetTo(target)
+                snapOffsetTo((collapseOffsetPx - deltaY).coerceIn(0f, maxCollapseOffsetPx))
             }
             return Offset.Zero
         }
@@ -135,13 +129,7 @@ class ForumTopBarScrollState internal constructor(
 
     fun expand() { if (maxCollapseOffsetPx > 0f || collapseOffsetPx != 0f) animateOffsetTo(0f) }
 
-    internal fun syncMaxCollapseOffsetPx(newMaxPx: Float) {
-        val clamped = newMaxPx.coerceAtLeast(0f)
-        if (clamped == maxCollapseOffsetPx) return
-        maxCollapseOffsetPx = clamped
-        offsetAnim.updateBounds(0f, clamped)
-        if (clamped == 0f || collapseOffsetPx > clamped) snapOffsetTo(collapseOffsetPx.coerceIn(0f, clamped))
-    }
+    internal suspend fun resetOffset() = offsetAnim.snapTo(0f)
 
     private fun snapOffsetTo(target: Float) { scope.launch(start = CoroutineStart.UNDISPATCHED) { offsetAnim.snapTo(target) } }
 
@@ -156,11 +144,17 @@ class ForumTopBarScrollState internal constructor(
 fun rememberForumTopBarScrollState(collapsible: Boolean): ForumTopBarScrollState {
     val scope = rememberHiMotionCoroutineScope()
     val reducedMotion by rememberUpdatedState(HiTheme.isReducedMotion)
-    val eInkMode by rememberUpdatedState(HiTheme.state.eInkMode)
-    val state = remember(scope) { ForumTopBarScrollState(scope, { reducedMotion }, { eInkMode }) }
-    val maxPx = with(LocalDensity.current) { if (collapsible) FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() else 0f }
-    SideEffect { state.syncMaxCollapseOffsetPx(maxPx) }
-    return state
+    val canCollapse = effectiveAutoHideTopBarOnScroll(collapsible)
+    val maxPx = with(LocalDensity.current) { if (canCollapse) FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() else 0f }
+    return remember(scope, maxPx) { ForumTopBarScrollState(scope, { reducedMotion }, maxPx) }
+}
+
+/** 外部状态可能来自另一层主题。固定时首帧就使用零偏移，清掉旧吸附以便退出时复用。 */
+@Composable
+internal fun ForumTopBarScrollState.forCurrentMode(): ForumTopBarScrollState {
+    if (maxCollapseOffsetPx == 0f || effectiveAutoHideTopBarOnScroll()) return this
+    LaunchedEffect(this) { resetOffset() }
+    return rememberForumTopBarScrollState(collapsible = false)
 }
 
 @Composable
@@ -197,19 +191,20 @@ fun ForumTopBar(
     previewExpanded: Boolean = false,
     onTogglePreviewExpanded: (() -> Unit)? = null,
 ) {
+    val barState = scrollState.forCurrentMode()
     val showCategoryFilter = source == ForumListSource.Forum(BUY_AND_SELL_FID)
     val latestIsScrolled by rememberUpdatedState(isScrolled)
-    val canScrollToTop by remember(scrollState) {
-        derivedStateOf { latestIsScrolled() || scrollState.collapseOffsetPx > 0f }
+    val canScrollToTop by remember(barState) {
+        derivedStateOf { latestIsScrolled() || barState.collapseOffsetPx > 0f }
     }
     val dividerThicknessPx = with(LocalDensity.current) { 0.5.dp.toPx() }
     val topBarHeightRef = remember { floatArrayOf(0f) }
     Box(modifier = modifier.fillMaxWidth().onSizeChanged { topBarHeightRef[0] = it.height.toFloat() }.clipToBounds()) {
-        ForumTopBarBackground(glassState, isScrolled, Modifier.matchParentSize().graphicsLayer { translationY = -scrollState.collapseOffsetPx })
+        ForumTopBarBackground(glassState, isScrolled, Modifier.matchParentSize().graphicsLayer { translationY = -barState.collapseOffsetPx })
         Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
             Box(Modifier.fillMaxWidth().clipToBounds()) {
-                Box(Modifier.fillMaxWidth().graphicsLayer { translationY = -scrollState.collapseOffsetPx }) {
+                Box(Modifier.fillMaxWidth().graphicsLayer { translationY = -barState.collapseOffsetPx }) {
                     Column(Modifier.fillMaxWidth()) {
                         ForumTopBarUpperRow(
                             title = title,
@@ -218,7 +213,7 @@ fun ForumTopBar(
                             selectedTypeId = if (showCategoryFilter) selectedTypeId else null,
                             showSortMenu = source is ForumListSource.Forum,
                             sortByPostTime = sortByPostTime,
-                            scrollState = scrollState,
+                            scrollState = barState,
                             canScrollToTop = canScrollToTop,
                             onOpenSidebar = onOpenSidebar,
                             sidebarUnreadCount = sidebarUnreadCount,
@@ -239,7 +234,7 @@ fun ForumTopBar(
         }
         ForumTopBarDivider(
             isScrolled = isScrolled,
-            translationY = { -scrollState.collapseOffsetPx.coerceAtMost((topBarHeightRef[0] - dividerThicknessPx).coerceAtLeast(0f)) },
+            translationY = { -barState.collapseOffsetPx.coerceAtMost((topBarHeightRef[0] - dividerThicknessPx).coerceAtLeast(0f)) },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -247,7 +242,12 @@ fun ForumTopBar(
 
 @Composable
 private fun ForumTopBarDivider(isScrolled: () -> Boolean, translationY: () -> Float, modifier: Modifier = Modifier) {
-    val isNgClassic = HiTheme.state.isNgClassic
+    val theme = HiTheme.state
+    if (theme.eInkMode) {
+        HorizontalDivider(modifier = modifier, color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+        return
+    }
+    val isNgClassic = theme.isNgClassic
     val alpha = animateFloatAsState(if (isNgClassic || isScrolled()) 1f else 0f, HiMotion.effectsDefault(), label = "ForumTopBarDividerAlpha")
     HorizontalDivider(
         modifier = modifier.graphicsLayer { this.alpha = alpha.value; this.translationY = translationY() },
@@ -259,7 +259,12 @@ private fun ForumTopBarDivider(isScrolled: () -> Boolean, translationY: () -> Fl
 @Composable
 private fun ForumTopBarBackground(glassState: HiGlassState?, isScrolled: () -> Boolean, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val isNgClassic = HiTheme.state.isNgClassic
+    val theme = HiTheme.state
+    if (theme.eInkMode) {
+        Box(modifier.background(cs.surface))
+        return
+    }
+    val isNgClassic = theme.isNgClassic
     val scrolled = isScrolled()
     val restSurfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
     if (glassState != null) {

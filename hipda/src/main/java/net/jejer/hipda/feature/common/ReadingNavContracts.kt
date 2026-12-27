@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.HiCountBadge
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
@@ -97,6 +98,11 @@ val LocalRootSidebarMenuSpec = compositionLocalOf<RootSidebarMenuSpec?> { null }
 
 /** 列表与详情顶栏滚动自动隐藏全局开关（默认开启，由 `NextAppRoot` 注入）。 */
 val LocalAutoHideTopBarOnScroll = staticCompositionLocalOf { true }
+
+/** 墨水屏固定列表和详情顶栏，不改动普通模式的偏好。 */
+@Composable
+internal fun effectiveAutoHideTopBarOnScroll(enabled: Boolean = LocalAutoHideTopBarOnScroll.current): Boolean =
+    enabled && !HiTheme.state.eInkMode
 
 /** 窄屏侧边栏模式四个根页面共用的 48×48dp 顶栏菜单按钮（复用论坛顶栏图标，未读 > 0 时右上角显示与胶囊同款角标）。 */
 @Composable

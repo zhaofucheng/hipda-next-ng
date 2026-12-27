@@ -245,8 +245,7 @@ class ThreadChromeScreenshotTest {
             composeRule.waitForIdle()
         }
         if (expandJumpBar) {
-            val initialFloor = (initialPage - 1) * 10 + 1
-            composeRule.onNodeWithContentDescription("第 $initialFloor 楼，点按展开楼层跳转").performClick()
+            composeRule.onNodeWithContentDescription("第 $initialPage / $lastPage 页，点按展开跳页").performClick()
             composeRule.waitForIdle()
         }
         if (hideToolbarByScroll) {

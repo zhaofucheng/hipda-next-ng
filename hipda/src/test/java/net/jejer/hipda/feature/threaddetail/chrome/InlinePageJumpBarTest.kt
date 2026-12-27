@@ -69,7 +69,6 @@ import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
-import net.jejer.hipda.testing.assertFrameContinuity
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -95,7 +94,7 @@ import org.robolectric.annotation.Config
  * 3. 滑块拖动仅更新本地预览与输入（零滚屏、零发网），`首页`/`末页` 边界禁用，动态 `关闭`/`跳转`；
  * 4. 模拟 IME 弹出仅上移跳页条，底层楼层 `LazyColumn` 偏移变化严格 `== 0dp`；
  * 5. 任何跳转先压 `PositionStack` 并自动收起；`关闭`/空白点击/系统返回收起不跳；
- * 6. TalkBack 播报、减动效 0ms 及展开/收起中途反向点击 `assertFrameContinuity` 逐帧连续。
+ * 6. TalkBack 播报、减动效 0ms 及展开/收起中途反向点击时逐帧对齐。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
@@ -157,20 +156,12 @@ class InlinePageJumpBarTest {
                         ThreadBottomToolbar(
                             page = 4,
                             lastPage = 45,
-                            isFavorited = false,
-                            isAttention = false,
                             glassState = glassState,
                             suppressBottomGlass = false,
                             isJumpBarExpanded = true,
                             onExpandedChange = {},
                             onReplyClick = {},
                             onJumpToPage = {},
-                            onToggleFavorite = {},
-                            onRefreshClick = {},
-                            onToggleAttention = {},
-                            onCopyLinkClick = {},
-                            onOpenInBrowserClick = {},
-                            onShareClick = {},
                         )
                     }
                 }
@@ -216,12 +207,12 @@ class InlinePageJumpBarTest {
             }
         }
         composeRule.waitForIdle()
-        assertEquals(1, repo.requestedPages.size)
+        assertEquals(listOf(1, 2, 10), repo.requestedPages.toList())
         val scrollIndexBefore = listState.firstVisibleItemIndex
         val scrollOffsetBefore = listState.firstVisibleItemScrollOffset
 
         // 展开内联跳页条：验证展开无障碍播报与边界按钮（第 1 页顶楼禁用、最新回复可用）
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 10 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
 
         val expandedAnnouncement = composeRule.onNodeWithContentDescription("已展开跳页，当前第 1 页，共 10 页").fetchSemanticsNode()
@@ -239,7 +230,7 @@ class InlinePageJumpBarTest {
             .performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
         composeRule.waitForIdle()
 
-        assertEquals("拖动滑块严禁触发网络请求", 1, repo.requestedPages.size)
+        assertEquals("拖动滑块严禁触发网络请求", listOf(1, 2, 10), repo.requestedPages.toList())
         assertEquals("拖动滑块严禁滚动底层列表索引", scrollIndexBefore, listState.firstVisibleItemIndex)
         assertEquals("拖动滑块严禁滚动底层列表偏移", scrollOffsetBefore, listState.firstVisibleItemScrollOffset)
         composeRule.onNodeWithText("第 6 / 10 页").assertIsDisplayed()
@@ -264,29 +255,24 @@ class InlinePageJumpBarTest {
         // 跳转后自动收起并已压入 PositionStack
         assertEquals(7, vm.uiState.value.page)
         assertTrue(vm.uiState.value.canPopPositionStack)
-        composeRule.onNodeWithContentDescription("第 73 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 7 / 10 页，点按展开跳页").assertIsDisplayed()
 
         // 点击「最新回复」跳至末页末楼（第 10 页第 120 楼）后展开验证：顶楼可用、最新回复禁用
-        composeRule.onNodeWithContentDescription("第 73 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 7 / 10 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最新回复").performClick()
         composeRule.waitForIdle()
         assertEquals(10, vm.uiState.value.page)
         assertTrue("点击最新回复应落位至末页最新楼层 floor:jp10_12", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:jp10_12" })
 
-        composeRule.onNode(
-            SemanticsMatcher("floorJumpTrigger") { node ->
-                node.config.contains(SemanticsProperties.ContentDescription) &&
-                    node.config[SemanticsProperties.ContentDescription].any { it.contains("点按展开楼层跳转") }
-            },
-        ).performClick()
+        composeRule.onNodeWithContentDescription("第 10 / 10 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("顶楼").assertIsEnabled()
         composeRule.onNodeWithText("最新回复").assertIsNotEnabled()
     }
 
     @Test
-    fun singlePageThread_floorJumpBarSupportsTopLatestAndFloorSwitchInPlace() {
+    fun singlePageThread_toolbarAndImageFloorJumpStayInPlace() {
         val repo = JumpTestRepository(totalPages = 1)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         lateinit var listState: LazyListState
@@ -307,45 +293,21 @@ class InlinePageJumpBarTest {
         composeRule.waitForIdle()
         assertEquals(1, repo.requestedPages.size)
 
-        // 1. 单页展开楼层跳转条：顶楼禁用、最新回复可用、展示「第 1 / 12 楼」并可按楼层输入直达第 9 楼（零发网、压栈）
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        // 单页中间仅显示页数。通过正文已有的跳楼入口定位，底栏首尾操作均无需网络。
+        composeRule.onNodeWithText("1").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("顶楼").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("最新回复").assertIsEnabled()
+        composeRule.runOnIdle { vm.jumpToFloorNumber(9) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("顶楼").assertIsNotEnabled()
-        composeRule.onNodeWithText("最新回复").assertIsEnabled()
-        composeRule.onNodeWithText("第 1 / 12 楼").assertIsDisplayed()
-
-        val floorInput = composeRule.onNodeWithContentDescription("楼层")
-        floorInput.performTextClearance()
-        floorInput.performTextInput("9")
+        assertTrue(vm.uiState.value.canPopPositionStack)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:jp1_9" })
+        composeRule.onNodeWithContentDescription("顶楼").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("跳转").assertIsDisplayed().performClick()
+        assertFalse(listState.canScrollBackward)
+        composeRule.onNodeWithContentDescription("最新回复").performClick()
         composeRule.waitForIdle()
-
-        assertEquals("单页跳楼严禁触发额外网络请求", 1, repo.requestedPages.size)
-        assertTrue("单页跳楼应压入 PositionStack", vm.uiState.value.canPopPositionStack)
-        assertTrue("应落位至第 9 楼", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:jp1_9" })
-
-        // 2. 从第 9 楼再展开：点「顶楼」原地回到第 1 楼（零发网）
-        composeRule.onNode(
-            SemanticsMatcher("floorJumpTrigger") { node ->
-                node.config.contains(SemanticsProperties.ContentDescription) &&
-                    node.config[SemanticsProperties.ContentDescription].any { it.contains("点按展开楼层跳转") }
-            },
-        ).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("顶楼").assertIsEnabled().performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, repo.requestedPages.size)
-        assertEquals(0, listState.firstVisibleItemIndex)
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").assertIsDisplayed()
-
-        // 3. 点「最新回复」原地跳到第 12 楼（零发网）
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("最新回复").assertIsEnabled().performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, repo.requestedPages.size)
-        assertTrue("点击最新回复应落位至最后一条 floor:jp1_12", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:jp1_12" })
+        assertFalse(listState.canScrollForward)
+        assertEquals(listOf(1), repo.requestedPages.toList())
     }
 
     @Test
@@ -374,7 +336,7 @@ class InlinePageJumpBarTest {
         // 先滚至第 4 楼偏移 36px，再展开内联跳页条
         composeRule.runOnIdle { listState.requestScrollToItem(index = 4, scrollOffset = 36) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 4 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 8 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
 
         val floorTopBefore = composeRule.onNodeWithText("第 1 页第 5 楼正文", substring = true).fetchSemanticsNode().boundsInRoot.top
@@ -424,7 +386,7 @@ class InlinePageJumpBarTest {
         composeRule.waitForIdle()
 
         // 1. 点击关闭收起不跳页
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("关闭").performClick()
         composeRule.waitForIdle()
@@ -432,15 +394,15 @@ class InlinePageJumpBarTest {
         assertFalse(vm.uiState.value.canPopPositionStack)
 
         // 2. 系统返回收起不跳页
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").assertIsDisplayed()
         assertEquals(1, vm.uiState.value.page)
 
         // 3. 输入页码 4 后触发键盘 Go 动作：压栈、跳至第 4 页并自动收起
-        composeRule.onNodeWithContentDescription("第 1 楼，点按展开楼层跳转").performClick()
+        composeRule.onNodeWithContentDescription("第 1 / 6 页，点按展开跳页").performClick()
         composeRule.waitForIdle()
         val input = composeRule.onNodeWithContentDescription("页码")
         input.performTextClearance()
@@ -450,7 +412,7 @@ class InlinePageJumpBarTest {
 
         assertEquals(4, vm.uiState.value.page)
         assertTrue(vm.uiState.value.canPopPositionStack)
-        composeRule.onNodeWithContentDescription("第 37 楼，点按展开楼层跳转").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("第 4 / 6 页，点按展开跳页").assertIsDisplayed()
     }
 
     @Test
@@ -464,12 +426,10 @@ class InlinePageJumpBarTest {
                         val glassState = rememberHiGlassState()
                         Box(Modifier.fillMaxSize()) {
                             ThreadBottomToolbar(
-                                page = 2, lastPage = 10, isFavorited = false, isAttention = false,
+                                page = 2, lastPage = 10,
                                 glassState = glassState, suppressBottomGlass = false,
                                 isJumpBarExpanded = expanded, onExpandedChange = { expanded = it },
-                                onReplyClick = {}, onJumpToPage = {}, onToggleFavorite = {},
-                                onRefreshClick = {}, onToggleAttention = {}, onCopyLinkClick = {},
-                                onOpenInBrowserClick = {}, onShareClick = {},
+                                onReplyClick = {}, onJumpToPage = {},
                             )
                         }
                     }
@@ -484,7 +444,7 @@ class InlinePageJumpBarTest {
             onNodeWithText("顶楼").assertIsDisplayed()
         }
 
-        // 2. 展开中途反向点击收起：中段胶囊位置逐帧连续可打断，平滑弹回原位
+        // 2. 展开中途反向点击收起：交叉淡化可打断，两个表面均保持底部对齐
         withAnimatorDurationScale(1f) {
             var expanded by mutableStateOf(false)
             setContent {
@@ -493,12 +453,10 @@ class InlinePageJumpBarTest {
                         val glassState = rememberHiGlassState()
                         Box(Modifier.fillMaxSize()) {
                             ThreadBottomToolbar(
-                                page = 2, lastPage = 10, isFavorited = false, isAttention = false,
+                                page = 2, lastPage = 10,
                                 glassState = glassState, suppressBottomGlass = false,
                                 isJumpBarExpanded = expanded, onExpandedChange = { expanded = it },
-                                onReplyClick = {}, onJumpToPage = {}, onToggleFavorite = {},
-                                onRefreshClick = {}, onToggleAttention = {}, onCopyLinkClick = {},
-                                onOpenInBrowserClick = {}, onShareClick = {},
+                                onReplyClick = {}, onJumpToPage = {},
                             )
                         }
                     }
@@ -506,29 +464,35 @@ class InlinePageJumpBarTest {
             }
             waitForIdle()
 
-            // 中段 HiGlassSurface 是节点列表中最后一个挂载的 HiGlassBlurActive（展开/收起全程持久存活）
-            val middleGlassNode = {
-                onAllNodes(SemanticsMatcher.keyIsDefined(HiGlassBlurActive), useUnmergedTree = true).let { list ->
-                    list[list.fetchSemanticsNodes().lastIndex]
-                }
-            }
-            val startPos = middleGlassNode().fetchSemanticsNode().positionInRoot
-
-            val reversal = assertFrameContinuity(
-                nodeProvider = middleGlassNode,
-                frameCount = 24,
-                maxStepDp = 36.dp,
-                minTotalTravelDp = 12.dp,
-                onFrame = { frame ->
+            // 两个独立表面做交叉淡化，不能把后出现的宽条当成同一个移动的胶囊。
+            val surfaces = onAllNodes(SemanticsMatcher.keyIsDefined(HiGlassBlurActive), useUnmergedTree = true)
+            val initial = surfaces.fetchSemanticsNodes().single().boundsInRoot
+            var overlapSeen = false
+            mainClock.autoAdvance = false
+            try {
+                repeat(24) { frame ->
                     if (frame == 0) expanded = true
-                    else if (frame == 3) expanded = false
-                },
-            )
-            val endPos = reversal.positionsPx.last()
-            assertTrue(
-                "中途反向打断后应平滑回落原位：start=$startPos end=$endPos",
-                (endPos - startPos).getDistance() < with(density) { 4.dp.toPx() },
-            )
+                    if (frame == 3) expanded = false
+                    Snapshot.sendApplyNotifications()
+                    mainClock.advanceTimeByFrame()
+                    val bounds = surfaces.fetchSemanticsNodes().map { it.boundsInRoot }
+                    assertTrue("第 $frame 帧不应空白或叠加重复工具条", bounds.size in 1..2)
+                    if (bounds.size == 2) {
+                        overlapSeen = true
+                        assertTrue(bounds.any { it.width > initial.width })
+                    }
+                    for (rect in bounds) {
+                        assertEquals("淡化时底部对齐", initial.bottom, rect.bottom, 1f)
+                        if (rect.width <= initial.width) assertEquals(initial.left, rect.left, 1f)
+                    }
+                }
+            } finally {
+                mainClock.autoAdvance = true
+            }
+            waitForIdle()
+            assertTrue("普通模式需经历交叉淡化", overlapSeen)
+            assertEquals(initial, surfaces.fetchSemanticsNodes().single().boundsInRoot)
+            onNodeWithContentDescription("第 2 / 10 页，点按展开跳页").assertIsDisplayed()
         }
     }
 

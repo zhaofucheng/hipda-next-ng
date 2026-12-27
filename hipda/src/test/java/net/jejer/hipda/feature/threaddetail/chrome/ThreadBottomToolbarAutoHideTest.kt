@@ -45,8 +45,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -642,6 +644,21 @@ class ThreadBottomToolbarAutoHideTest {
             "跳到末楼后，末楼底边（${lastFloorTextBounds.bottom}）必须位于工具条顶边（${toolbarBounds.top}）之上",
             lastFloorTextBounds.bottom <= toolbarBounds.top + 1f,
         )
+
+        // 短按翻回末页时先显示该页第一楼，只有再点「最新回复」才抵达帖底。
+        onNodeWithContentDescription("最新回复").assertIsNotEnabled()
+        onNodeWithContentDescription("上一页").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("第 2 / 3 页，点按展开跳页").assertIsDisplayed()
+        onNodeWithText("第 2 页第 17 楼正文内容", substring = true).assertIsDisplayed()
+        onNodeWithContentDescription("下一页").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("第 3 / 3 页，点按展开跳页").assertIsDisplayed()
+        onNodeWithText("第 3 页第 33 楼正文内容", substring = true).assertIsDisplayed()
+        onNodeWithContentDescription("最新回复").assertIsEnabled().performClick()
+        waitForIdle()
+        onNodeWithText("第 3 页第 48 楼正文内容", substring = true).assertIsDisplayed()
+        onNodeWithContentDescription("最新回复").assertIsNotEnabled()
     }
 
     // ---- 验收 5：Snackbar 跟随工具条偏移（隐藏时安全区上方 8dp±1，可见时工具条上方 8dp±1，连续变化不跳） ----
@@ -990,10 +1007,14 @@ class ThreadBottomToolbarAutoHideTest {
             awaitWallCondition(5_000L, { "state=${vm.uiState.value} reqs=$requestedTargets" }) {
                 vm.uiState.value.floors.size == 16 && !vm.uiState.value.isLoading
             }
-            val initialRequests = requestedTargets.count { it.contains("viewthread.php") }
-            assertEquals("首屏应仅发起 1 次 viewthread 请求", 1, initialRequests)
+            awaitWallCondition(5_000L, { "进帖预读请求 $requestedTargets" }) {
+                requestedTargets.count { it.contains("viewthread.php") } >= 3
+            }
+            assertEquals("预读不能提前追加楼层", 1, vm.uiState.value.lastLoadedPage)
+            assertEquals(1, requestedTargets.count { it.contains("page=2") })
+            assertEquals(1, requestedTargets.count { it.contains("page=3") })
 
-            // 一次手势向下滚 ~1000dp 到第 1 页末尾（同时触发工具条隐藏与第 2 页预取，但不越过第 2 页预取阈值）
+            // 滚至第 1 页末尾，追加时复用预读。
             val stepPx = with(density) { 200.dp.toPx() }
             onRoot().performTouchInput {
                 down(Offset(center.x, bottom * 0.8f))
@@ -1010,7 +1031,7 @@ class ThreadBottomToolbarAutoHideTest {
             }
             waitForIdle()
 
-            // 再做两轮小幅上滚显栏 + 下滚隐栏，验证纯隐显往返绝不触发第 3 页请求
+            // 再做两轮小幅上滚显栏 + 下滚隐栏，验证纯隐显往返不会重复预取或提前追加第 3 页
             val togglePx = with(density) { 120.dp.toPx() }
             repeat(2) {
                 onRoot().performTouchInput {
@@ -1034,13 +1055,10 @@ class ThreadBottomToolbarAutoHideTest {
             }
 
             val viewThreadRequests = requestedTargets.filter { it.contains("viewthread.php") }
-            val nextPageRequests = viewThreadRequests.drop(1)
-            assertEquals(
-                "单次向下滚动到页尾的手势中，下一页请求数应严格为 1 批（改动前相同，不因隐显额外触发），实际：$viewThreadRequests",
-                1,
-                nextPageRequests.size,
-            )
-            assertTrue("唯一追加请求应为 page=2：$nextPageRequests", nextPageRequests.single().contains("page=2"))
+            assertEquals("首屏、下一页、末页各一次，显隐与追加不得重复请求", 3, viewThreadRequests.size)
+            assertEquals(1, viewThreadRequests.count { it.contains("page=2") })
+            assertEquals(1, viewThreadRequests.count { it.contains("page=3") })
+            assertEquals(2, vm.uiState.value.lastLoadedPage)
         } finally {
             repoScope.cancel()
             database.close()
@@ -1327,9 +1345,8 @@ class ThreadBottomToolbarAutoHideTest {
         var topClicks = 0
         var midClicks = 0
         var replyClicks = 0
+        var navigationClicks = 0
         var jumpExpands = 0
-        var favoriteClicks = 0
-        var moreOpens = 0
         var jumpExpanded by mutableStateOf(false)
 
         setContent {
@@ -1351,10 +1368,8 @@ class ThreadBottomToolbarAutoHideTest {
                             }
                         }
                         ThreadBottomToolbar(
-                            page = 1,
+                            page = 2,
                             lastPage = 3,
-                            isFavorited = false,
-                            isAttention = false,
                             glassState = glassState,
                             suppressBottomGlass = false,
                             isJumpBarExpanded = jumpExpanded,
@@ -1363,15 +1378,10 @@ class ThreadBottomToolbarAutoHideTest {
                                 jumpExpanded = it
                             },
                             onReplyClick = { replyClicks++ },
-                            onJumpToPage = {},
-                            onToggleFavorite = { favoriteClicks++ },
-                            onRefreshClick = {},
-                            onToggleAttention = {},
-                            onCopyLinkClick = {},
-                            onOpenInBrowserClick = {},
-                            onShareClick = {},
+                            onJumpToPage = { navigationClicks++ },
+                            onJumpToFirstFloor = { navigationClicks++ },
+                            onJumpToLatestReply = { navigationClicks++ },
                             scrollController = controller,
-                            onMoreMenuExpandedChange = { if (it) moreOpens++ },
                         )
                     }
                 }
@@ -1380,6 +1390,8 @@ class ThreadBottomToolbarAutoHideTest {
         waitForIdle()
 
         val controller = requireNotNull(controllerRef)
+        onNodeWithContentDescription("上一页").assertIsDisplayed()
+        onNodeWithContentDescription("下一页").assertIsDisplayed()
         // 先聚焦「回复」，再完全隐藏工具条 -> 焦点立即释放，按 Enter 不触发 onReplyClick
         runOnIdle { requireNotNull(inputModeManager).requestInputMode(InputMode.Keyboard) }
         onNodeWithContentDescription("回复主题").requestFocus()
@@ -1389,6 +1401,8 @@ class ThreadBottomToolbarAutoHideTest {
         runOnIdle { controller.hideImmediate() }
         waitForIdle()
         assertTrue("工具条应处于完全隐藏态", controller.isFullyHidden)
+        onNodeWithContentDescription("上一页").assertDoesNotExist()
+        onNodeWithContentDescription("下一页").assertDoesNotExist()
 
         onRoot().performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -1414,9 +1428,8 @@ class ThreadBottomToolbarAutoHideTest {
             onRoot().performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             assertEquals("第 $step 步按 Enter 不得触发 onReplyClick", 0, replyClicks)
+            assertEquals("第 $step 步按 Enter 不得翻页或跳至首尾", 0, navigationClicks)
             assertEquals("第 $step 步按 Enter 不得触发 onExpandedChange", 0, jumpExpands)
-            assertEquals("第 $step 步按 Enter 不得触发 onToggleFavorite", 0, favoriteClicks)
-            assertEquals("第 $step 步按 Enter 不得触发更多菜单", 0, moreOpens)
         }
         assertTrue("单步遍历应多轮经过并激活「可见顶部按钮」，实际 topClicks=$topClicks", topClicks >= 2)
         assertTrue("单步遍历应多轮经过并激活「可见中部按钮」，实际 midClicks=$midClicks", midClicks >= 2)

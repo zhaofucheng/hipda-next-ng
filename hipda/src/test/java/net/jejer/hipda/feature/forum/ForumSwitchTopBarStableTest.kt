@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -69,6 +70,7 @@ import net.jejer.hipda.data.search.ResolvedForumLink
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.search.SearchResult
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.SettingsRepository
@@ -311,6 +313,7 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
         assertEquals(ForumListSource.Forum(2), harness.hostViewModel.state.value.activeForumSource)
         assertEquals("滑回版块 A 后滚动位置必须保持不变", scrollValueOnA, readVerticalScrollValue(), 2f)
+        assertEquals(visibleItemsOnA, visibleThreadTitles("版块2 帖子 "))
         onNodeWithText("版块2 帖子 $firstVisibleNumOnA").assertIsDisplayed()
         assertEquals("滑回版块 A 后上行必须仍保持收起", expectedCollapsedTabTop, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
     }
@@ -576,7 +579,7 @@ class ForumSwitchTopBarStableTest {
             server.start()
 
             val serverUrl = "${server.url("").toString().trimEnd('/')}/forum"
-            val settingsRepo = RecordingSettingsRepository(AppSettings(forumServer = serverUrl))
+            val settingsRepo = RecordingSettingsRepository(AppSettings(forumServer = serverUrl, forumSwitchStyle = ForumSwitchStyle.TABS, refreshOnForumSwitch = false))
             val authRepo = OfflineAuthRepository()
             val client = HttpClientModule.provideOkHttpClient(
                 siteCookieStore = InMemorySiteCookieStore(clock = { 1_700_000_000_000L }),
@@ -892,16 +895,15 @@ class ForumSwitchTopBarStableTest {
     private fun androidx.compose.ui.test.ComposeUiTest.readVerticalScrollValue(): Float =
         onNode(verticalScrollMatcher()).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
-    private fun androidx.compose.ui.test.ComposeUiTest.visibleThreadTitles(prefix: String): List<String> =
-        onAllNodes(
-            SemanticsMatcher("prefix=$prefix") { node ->
-                node.config.getOrElseNullable(SemanticsProperties.Text) { null }
-                    ?.any { it.text.startsWith(prefix) } == true
-            },
-        ).fetchSemanticsNodes().mapNotNull { node ->
+    private fun androidx.compose.ui.test.ComposeUiTest.visibleThreadTitles(prefix: String): List<String> {
+        // LazyColumn 预组合的屏外行也在语义树中，按实际显示的标题比较往返前后的视口。
+        val rows = onAllNodesWithText(prefix, substring = true)
+        return rows.fetchSemanticsNodes().mapIndexedNotNull { index, node ->
+            if (!rows[index].isDisplayed()) return@mapIndexedNotNull null
             node.config.getOrElseNullable(SemanticsProperties.Text) { null }
                 ?.firstOrNull { it.text.startsWith(prefix) }?.text
-        }
+        }.sorted()
+    }
 
     private fun TouchInjectionScope.slowHorizontalDrag(
         startXFraction: Float,
@@ -919,7 +921,9 @@ class ForumSwitchTopBarStableTest {
     }
 
     private class TopBarStableHarness {
-        private val settingsFlow = MutableStateFlow(AppSettings(followedForums = listOf(2, 6, 7)))
+        private val settingsFlow = MutableStateFlow(
+            AppSettings(followedForums = listOf(2, 6, 7), forumSwitchStyle = ForumSwitchStyle.TABS, refreshOnForumSwitch = false),
+        )
         private val states = ConcurrentHashMap<ThreadListQuery, MutableStateFlow<ThreadListLoadState>>()
         private fun stateFor(q: ThreadListQuery) = states.getOrPut(q) { MutableStateFlow(ThreadListLoadState(query = q)) }
 

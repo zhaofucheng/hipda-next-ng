@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onRoot
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
@@ -132,7 +134,7 @@ class QuickReplyIntegrationBackPriorityTest {
         // 1. 打开帖子 1001 并经底栏跳至末页建立非空 PositionStack（栈底第 1 页）
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("最新回复").performClick()
+        composeRule.onNodeWithContentDescription("下一页").performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
         assertEquals(3, detailVm.uiState.value.page)
@@ -285,7 +287,7 @@ class QuickReplyIntegrationBackPriorityTest {
         composeRule.waitForIdle()
 
         // 1. 跳至第 3 页建立非空 PositionStack，展开快速回复面板并输入草稿
-        composeRule.onNodeWithContentDescription("最新回复").performClick()
+        composeRule.onNodeWithContentDescription("下一页").performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitForIdle()
         assertEquals(3, detailVm.uiState.value.page)
         assertTrue(detailVm.uiState.value.canPopPositionStack)

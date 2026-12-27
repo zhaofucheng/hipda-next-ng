@@ -378,9 +378,10 @@ class FullEditorIntegrationTest {
         // 1. 打开帖子并建立 PositionStack（第 1 页 -> 末页）
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("最新回复").performClick()
+        composeRule.onNodeWithContentDescription("下一页").performTouchInput { longClick() }
         composeRule.waitForIdle()
         val detailVm = harness.createdDetailVms.single()
+        assertEquals(3, detailVm.uiState.value.page)
         assertTrue(detailVm.uiState.value.canPopPositionStack)
 
         // 2. 经单例 FullEditorRequestBus (FullEditorLauncher) 打开完整编辑器 -> 749dp 右栏 411 < 560 -> 全三栏水平居中模态（宽 680dp）

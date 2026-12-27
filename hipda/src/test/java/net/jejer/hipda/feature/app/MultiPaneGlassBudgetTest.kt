@@ -446,7 +446,7 @@ class MultiPaneGlassBudgetTest {
         assertEquals(3, composeRule.onAllNodes(SemanticsMatcher.expectValue(HiGlassMarker, true), useUnmergedTree = true).fetchSemanticsNodes().size)
 
         // 2. 点击底部工具条「回复」展开毛玻璃快速回复面板
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
 
         // 底部三段工具条必须已彻底卸载（页码胶囊不存在），快速回复面板把手可见且严格落在右栏（≥ 338dp）
@@ -456,7 +456,7 @@ class MultiPaneGlassBudgetTest {
             composeRule.onAllNodes(
                 SemanticsMatcher("pageCapsule") { node ->
                     node.config.contains(SemanticsProperties.ContentDescription) &&
-                        node.config[SemanticsProperties.ContentDescription].any { it.contains("点按展开楼层跳转") }
+                        node.config[SemanticsProperties.ContentDescription].any { it.contains("点按展开跳页") }
                 },
             ).fetchSemanticsNodes().size,
         )
@@ -478,7 +478,7 @@ class MultiPaneGlassBudgetTest {
         // 3. 收起快速回复面板：底部三段工具条自动恢复，预算保持 3 / 2 / ≤ 5
         composeRule.onNodeWithContentDescription("收起回复面板").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed()
         assertEquals(3, composeRule.onAllNodes(SemanticsMatcher.expectValue(HiGlassMarker, true), useUnmergedTree = true).fetchSemanticsNodes().size)
         val restoredAudit = auditGlassModifiers(composeRule.onRoot().fetchSemanticsNode().layoutInfo)
         assertEquals(2, restoredAudit.layerBackdropCount)
@@ -535,7 +535,7 @@ class MultiPaneGlassBudgetTest {
         // 1. 打开帖子 1001 -> 打开快速回复 -> 点击「展开全屏」在 1280dp 右栏（680dp ≥ 560dp）内展开完整编辑器
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
         composeRule.waitForIdle()
@@ -552,7 +552,7 @@ class MultiPaneGlassBudgetTest {
             composeRule.onAllNodes(
                 SemanticsMatcher("pageCapsule") { node ->
                     node.config.contains(SemanticsProperties.ContentDescription) &&
-                        node.config[SemanticsProperties.ContentDescription].any { it.contains("点按展开楼层跳转") }
+                        node.config[SemanticsProperties.ContentDescription].any { it.contains("点按展开跳页") }
                 },
             ).fetchSemanticsNodes().size,
         )
@@ -568,7 +568,7 @@ class MultiPaneGlassBudgetTest {
         // 2. 点击顶栏返回关闭编辑器，底部三段工具条与右栏玻璃采样自动恢复且守住 3 / 2 / ≤ 5
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("回复主题").assertIsDisplayed()
         assertEquals("关闭编辑器后应恢复 3 块 HiGlassMarker（中顶 + 右顶 + 右底）", 3, composeRule.onAllNodes(SemanticsMatcher.expectValue(HiGlassMarker, true), useUnmergedTree = true).fetchSemanticsNodes().size)
         val restoredAudit = auditGlassModifiers(composeRule.onRoot().fetchSemanticsNode().layoutInfo)
         assertEquals("关闭编辑器后独立 LayerBackdrop 应恢复为 2", 2, restoredAudit.layerBackdropCount)
@@ -620,7 +620,7 @@ class MultiPaneGlassBudgetTest {
 
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("表情").assertIsDisplayed().performClick()
         composeRule.waitForIdle()

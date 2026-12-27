@@ -47,10 +47,12 @@ import coil3.size.Size
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import kotlin.experimental.xor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
+import net.jejer.hipda.data.security.installedSignerDigests
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.imageviewer.requiresLegacyStoragePermission
@@ -59,7 +61,9 @@ import net.jejer.hipda.ui.designsystem.HiShapeTokens
 
 private const val SUPPORT_JPEG_SHA256 = "a1fe7bc82cf06de7ad88c5e6f833e603f30cb4d508df92cb046c22ef9a7c73e4"
 
-internal suspend fun readVerifiedSupportCode(openImage: () -> InputStream): ByteArray? = withContext(Dispatchers.IO) {
+// 微信圆形赞赏码保留原始字节。证书指纹仅用于混淆，完整性由原件摘要校验。
+internal suspend fun readVerifiedSupportCode(context: Context, openImage: () -> InputStream): ByteArray? = withContext(Dispatchers.IO) {
+    val signer = installedSignerDigests(context).singleOrNull() ?: return@withContext null
     val jpeg = try {
         openImage().use { it.readBytes() }
     } catch (_: Resources.NotFoundException) {
@@ -67,6 +71,7 @@ internal suspend fun readVerifiedSupportCode(openImage: () -> InputStream): Byte
     } catch (_: IOException) {
         return@withContext null
     }
+    for (i in jpeg.indices) jpeg[i] = jpeg[i] xor signer[i % signer.size]
     jpeg.takeIf { MessageDigest.getInstance("SHA-256").digest(it).toHexString() == SUPPORT_JPEG_SHA256 }
 }
 
@@ -84,11 +89,11 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val accent = colors.readablePrimaryOn(colors.surfaceContainerHigh)
     var saving by remember { mutableStateOf(false) }
-    var verifiedCode by remember(resources) { mutableStateOf<ByteArray?>(null) }
-    var hint by remember(resources) { mutableIntStateOf(R.string.image_loading) }
-    LaunchedEffect(resources) {
-        verifiedCode = readVerifiedSupportCode { resources.openRawResource(R.drawable.wechat_support) }
-        hint = if (verifiedCode != null) R.string.settings_support_hint else R.string.image_viewer_load_failed
+    var verifiedCode by remember(context, resources) { mutableStateOf<ByteArray?>(null) }
+    var hint by remember(context, resources) { mutableIntStateOf(R.string.image_loading) }
+    LaunchedEffect(context, resources) {
+        verifiedCode = readVerifiedSupportCode(context) { resources.openRawResource(R.raw.support_code) }
+        hint = if (verifiedCode != null) R.string.settings_support_hint else R.string.settings_support_unavailable
     }
     fun save() {
         val jpeg = verifiedCode ?: return

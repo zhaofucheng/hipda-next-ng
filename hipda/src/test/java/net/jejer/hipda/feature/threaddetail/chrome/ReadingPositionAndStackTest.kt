@@ -348,15 +348,13 @@ class ReadingPositionAndStackTest {
         }
         composeRule.waitForIdle()
 
-        // 先放行加载第 2 页作为起点
-        blockDirectional = false
+        // 直接加载第 2 页作为起点，进页即会预读第 3 页，需提前挂起。
         composeRule.runOnIdle { vm.loadPage(2) }
         composeRule.waitForIdle()
         assertEquals(2, vm.uiState.value.firstLoadedPage)
         assertEquals(2, vm.uiState.value.lastLoadedPage)
 
         // 同时发起向上（第 1 页）和向下（第 3 页）预取并挂起在途
-        blockDirectional = true
         composeRule.runOnIdle {
             vm.loadPreviousPage()
             vm.loadNextPage()

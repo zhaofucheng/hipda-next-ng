@@ -42,7 +42,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.abs
 import kotlinx.coroutines.Job
@@ -251,7 +254,16 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
             handledPendingScrollId = pending.id
             clearPending()
             clearFrameAuthorityState()
-            val idx = pending.postId?.let { pid -> uiState.floors.indexOfFirst { it.postId == pid }.takeIf { it >= 0 } } ?: 0
+            if (pending.alignToEnd) {
+                // 定位到末楼下方的检查回复行。末楼超过一屏时也能真正到底。
+                clearLandingAnchor()
+                listState.requestScrollToItem(leadingCount + uiState.floors.size)
+                onConsumePendingScroll(pending.id)
+                return
+            }
+            val idx = pending.startOfPage?.let { page ->
+                uiState.floors.indexOfFirst { it.floor.page >= page }.takeIf { it >= 0 } ?: uiState.floors.lastIndex
+            } ?: pending.postId?.let { pid -> uiState.floors.indexOfFirst { it.postId == pid }.takeIf { it >= 0 } } ?: 0
             val matched = pending.postId == null || uiState.floors.getOrNull(idx)?.postId == pending.postId
             val resolvedOffset = if (matched) pending.scrollOffset.coerceAtLeast(0) else 0
             val landOnTitleHeader = hasTitleHeader(uiState, resolvedTitle) &&
@@ -549,7 +561,7 @@ fun ThreadDetailPane(
         }
     }
     val toolbarScrollController = rememberScrollHideBarController(args.tid, snapByDirectionOnReducedMotion = true) { !toolbarForceVisibleState.value }
-    val autoHideTopBar = LocalAutoHideTopBarOnScroll.current && !HiTheme.state.eInkMode
+    val autoHideTopBar = effectiveAutoHideTopBarOnScroll()
     var isTopBarMoreMenuExpanded by remember(args.tid) { mutableStateOf(false) }
     val topBarForceVisibleState = remember(args.tid, listState, touchExplorationState) {
         derivedStateOf {
@@ -589,6 +601,12 @@ fun ThreadDetailPane(
         viewModel.popPosition()
     }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, viewModel, args.tid) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.prefetchWhileReading(args.tid)
+        }
+    }
     DisposableEffect(args.tid, viewModel) {
         onDispose { viewModel.flushReadingPosition() }
     }
@@ -609,6 +627,10 @@ fun ThreadDetailPane(
     val visiblePage by remember(listState) {
         derivedStateOf {
             val s = latestUiState
+            // 末页只有几楼时上一页仍占着屏幕上部，到底后页码和上翻键应指向末页。
+            if (!listState.canScrollForward && listState.canScrollBackward &&
+                s.lastLoadedPage == s.lastPage && listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key == KEY_APPEND_FOOTER
+            ) return@derivedStateOf s.lastPage
             val floorIdx = resolveFloorIndex(firstVisibleFloor(listState), s.floors, leadingItemCount(s, latestResolvedTitle))
             (s.floors.getOrNull(floorIdx)?.floor?.page?.takeIf { it > 0 } ?: s.page).coerceIn(1, s.lastPage.coerceAtLeast(1))
         }
@@ -775,7 +797,7 @@ fun ThreadDetailPane(
             if (movedDown && w.hasNext && w.lastFloorIndex >= 0) {
                 when (w.totalFloors - 1 - w.lastFloorIndex) {
                     0 -> viewModel.loadNextPage()
-                    in 1..PREFETCH_FLOOR_THRESHOLD -> viewModel.prefetchNextPage()
+                    in 1..PREFETCH_FLOOR_THRESHOLD -> viewModel.prefetchReadingPages()
                 }
             }
             if (movedUp && w.hasPrev && w.firstFloorIndex <= PREFETCH_FLOOR_THRESHOLD) viewModel.loadPreviousPage()
@@ -853,20 +875,21 @@ fun ThreadDetailPane(
     }
 
     LaunchedEffect(bodySlot, effectiveSuppressBottomGlass) {
-        if (bodySlot != DetailBodySlot.CONTENT || effectiveSuppressBottomGlass) isJumpBarExpanded = false
+        if (bodySlot != DetailBodySlot.CONTENT || effectiveSuppressBottomGlass || uiState.lastPage <= 1) isJumpBarExpanded = false
         if (bodySlot != DetailBodySlot.CONTENT) inlineVideoController.stopAll()
     }
 
     val floatingConfig = LocalFloatingRefreshConfig.current
     val instantPaging = HiTheme.state.eInkMode || reducedMotion
     val latestInstantPaging by rememberUpdatedState(instantPaging)
-    val onPageUpAction: () -> Unit = {
+    fun pageByScreen(down: Boolean) {
         anchorController.clearLandingAnchor()
-        coroutineScope.launch { listState.pageByViewport(down = false, instant = latestInstantPaging) }
-    }
-    val onPageDownAction: () -> Unit = {
-        anchorController.clearLandingAnchor()
-        coroutineScope.launch { listState.pageByViewport(down = true, instant = latestInstantPaging) }
+        val state = latestUiState
+        when {
+            down && !listState.canScrollForward && state.hasNextPage -> viewModel.loadNextPage()
+            !down && !listState.canScrollBackward && state.hasPreviousPage -> viewModel.loadPreviousPage()
+            else -> coroutineScope.launch { listState.pageByViewport(down = down, instant = latestInstantPaging) }
+        }
     }
     BindVolumeKeyPaging(
         enabled = floatingConfig.volumeKeyPagingEnabled &&
@@ -875,8 +898,7 @@ fun ThreadDetailPane(
             !inlineVideoController.hasActiveVideo,
         priority = VOLUME_PAGING_PRIORITY_DETAIL,
     ) { down ->
-        anchorController.clearLandingAnchor()
-        coroutineScope.launch { listState.pageByViewport(down = down, instant = latestInstantPaging) }
+        pageByScreen(down)
         true
     }
 
@@ -1298,6 +1320,7 @@ fun ThreadDetailPane(
                     },
                     onJumpToPage = { targetPage -> viewModel.jumpToPage(targetPage, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)) },
                     bottomInset = bottomInset,
+                    pageLoading = uiState.lastPage > 1 && (uiState.isLoading || uiState.isAppending || uiState.isPrepending),
                     isAtTop = isAtTop,
                     isAtBottom = isAtBottom,
                     onJumpToFirstFloor = {
@@ -1305,9 +1328,6 @@ fun ThreadDetailPane(
                     },
                     onJumpToLatestReply = {
                         viewModel.jumpToLastPage(resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
-                    },
-                    onJumpToFloorNumber = { targetFloor ->
-                        viewModel.jumpToFloorNumber(targetFloor, resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true))
                     },
                     scrollController = toolbarScrollController,
                 )
@@ -1318,8 +1338,8 @@ fun ThreadDetailPane(
                 onRefresh = refreshCurrentPageAnchored,
                 visible = toolbarScrollController.hiddenFraction < 0.5f,
                 suppressForOverlay = bodySlot != DetailBodySlot.CONTENT || hasInlineOverlay,
-                onPageUp = onPageUpAction,
-                onPageDown = onPageDownAction,
+                onPageUp = { pageByScreen(down = false) },
+                onPageDown = { pageByScreen(down = true) },
                 canPageUp = listState.canScrollBackward || uiState.hasPreviousPage,
                 canPageDown = listState.canScrollForward || uiState.hasNextPage,
             )
