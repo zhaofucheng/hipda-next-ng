@@ -8,6 +8,10 @@ import android.webkit.WebChromeClient.CustomViewCallback
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsCompat.Type
+import androidx.core.view.WindowInsetsControllerCompat
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -70,7 +74,10 @@ class InlineVideoFullscreenTest {
 
     @Test
     fun toolbarThenCustomView_reusesOverlayAndReleaseDoesNotReattachDeadPlayer() {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         player.enterFullscreen()
+        assertEquals(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE, bars.systemBarsBehavior)
         val overlay = player.webView.parent
         assertNotSame(player.inlineHost, overlay)
         assertSame(root, overlay.parent)
@@ -85,6 +92,37 @@ class InlineVideoFullscreenTest {
         assertNull(custom.parent)
         assertNull(player.webView.parent)
         assertEquals(1, root.childCount)
+        assertEquals(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT, bars.systemBarsBehavior)
+    }
+
+    @Test
+    fun systemBars_rememberStatusAndNavigationVisibilitySeparately() {
+        for (visible in listOf(0, Type.statusBars(), Type.navigationBars(), Type.statusBars() or Type.navigationBars())) {
+            val insets = WindowInsetsCompat.Builder()
+                .setVisible(Type.statusBars(), (visible and Type.statusBars()) != 0)
+                .setVisible(Type.navigationBars(), (visible and Type.navigationBars()) != 0)
+                .build()
+            assertEquals(visible, visibleVideoSystemBars(insets) and (Type.statusBars() or Type.navigationBars()))
+        }
+        assertEquals(Type.systemBars(), visibleVideoSystemBars(null))
+    }
+
+    @Test
+    fun failureExitsFullscreenRestoresWindowAndCannotBeOverwrittenByLateReady() {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        val original = activity.requestedOrientation
+        val behavior = bars.systemBarsBehavior
+        var hidden = 0
+        player.onShowCustomView(View(activity)) { hidden++ }
+        player.markFailed()
+        player.markReady()
+        player.enterFullscreen()
+        assertEquals(VideoLoadState.Failed, player.loadState)
+        assertEquals(1, hidden)
+        assertEquals(1, root.childCount)
+        assertSame(player.inlineHost, player.webView.parent)
+        assertEquals(original, activity.requestedOrientation)
+        assertEquals(behavior, bars.systemBarsBehavior)
     }
 
     @Test

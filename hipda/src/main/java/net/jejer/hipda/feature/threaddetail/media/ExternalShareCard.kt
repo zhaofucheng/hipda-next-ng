@@ -1,10 +1,7 @@
 package net.jejer.hipda.feature.threaddetail.media
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,17 +37,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.util.Locale
+import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.parser.threaddetail.InlineSpan
+import net.jejer.hipda.parser.threaddetail.ThreadDetailParser
+import net.jejer.hipda.parser.threaddetail.ThreadDetailParser.PlainTextLink
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class ExternalSharePlatform(
@@ -64,6 +65,10 @@ enum class ExternalSharePlatform(
     TAOBAO("淘宝", "淘", Color(0xFFFF5000), listOf("com.taobao.taobao")),
     HONGGUO("红果短剧", "果", Color(0xFFFF3B30), listOf("com.phoenix.read", "com.kylin.read")),
     DOUYIN("抖音", "抖", Color(0xFF161823), listOf("com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite")),
+    JD("京东", "京", Color(0xFFE1251B), listOf("com.jingdong.app.mall")),
+    PINDUODUO("拼多多", "拼", Color(0xFFE02E24), listOf("com.xunmeng.pinduoduo")),
+    WEIBO("微博", "微", Color(0xFFE6162D), listOf("com.sina.weibo")),
+    ZHIHU("知乎", "知", Color(0xFF0066FF), listOf("com.zhihu.android")),
 }
 
 @Immutable
@@ -77,14 +82,29 @@ data class ParsedExternalShare(
 )
 
 /**
- * 帖内第三方分享文案 / 短链 / 口令识别器（小红书、闲鱼、淘宝、抖音）：
+ * 帖内第三方分享文案 / 短链 / 口令识别器：
  * - 同时覆盖 `InlineSpan.Plain` 与 `InlineSpan.Link`（如带前导标题的完整小红书/闲鱼/淘宝分享文案）；
  * - 区分共用短链域名 `m.tb.cn` / `e.tb.cn`（结合上下文 `【闲鱼】` vs `【淘宝】` 归属）；
- * - 仅在用户主动点击卡片时读写剪贴板与拉起 App，浏览期零剪贴板访问。
+ * - 仅在用户主动点击时写入剪贴板或拉起 App。
  */
 object ExternalShareParser {
 
-    private val URL_REGEX = Regex("""https?://[^\s"'<>\]】）)，。、~～]+""", RegexOption.IGNORE_CASE)
+    private val PLATFORM_TAG_REGEX = Regex("""【\s*(?:闲鱼|淘宝|天猫|小红书|抖音|红果(?:免费)?短剧|京东|拼多多|微博|知乎)\s*】""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val JD_ITEM_PATH = Regex("""/[0-9]+\.html/?""")
+    private val JD_MOBILE_PATH = Regex("""/(?:product/)?[0-9]+\.html/?""")
+    private val SHORT_CODE_PATH = Regex("""/[a-zA-Z0-9_-]+/?""")
+    private val PDD_HOSTS = setOf(
+        "yangkeduo.com", "www.yangkeduo.com", "mobile.yangkeduo.com",
+        "pinduoduo.com", "www.pinduoduo.com", "mobile.pinduoduo.com",
+    )
+    private val PDD_GOODS_PATH = Regex("""/goods[12]?\.html""")
+    private val NUMERIC_ID = Regex("""[0-9]+""")
+    private val WEIBO_POST_PATH = Regex("""/[0-9]+/[a-zA-Z0-9]+/?""")
+    private val WEIBO_MOBILE_PATH = Regex("""/(?:status|detail)/[a-zA-Z0-9]+/?""")
+    private val ZHIHU_QUESTION_PATH = Regex("""/question/[0-9]+(?:/answer/[0-9]+)?/?""")
+    private val ZHIHU_ARTICLE_PATH = Regex("""/p/[0-9]+/?""")
+    private val XHS_NOTE_PATH = Regex("""/(?:explore|discovery/item|notes)/[a-zA-Z0-9_-]+/?""")
     private val SHARE_CODE_REGEX = Regex("""【#@红果[^】]{2,80}】|#@[^#\n]{4,60}#|[￥₴《₤€$¢¥🔐][0-9A-Za-z]{6,18}[￥₴《₤€$¢¥🔐/]""")
     private val QUOTED_TITLE_REGEX = Regex("""「([^」]{2,60})」""")
     private val XHS_NOISE_REGEX = Regex("""(?:戳进|打开|复制后打开|打开\s*)【?\s*小红书\s*】?.*$""")
@@ -94,53 +114,51 @@ object ExternalShareParser {
     private val TAOBAO_MARKER_REGEX = Regex("""【\s*(?:淘宝|天猫)\s*】|淘口令|淘宝\s*(?:APP|App|打开)|天猫\s*(?:APP|App)""")
     private val HONGGUO_MARKER_REGEX = Regex("""【\s*红果(?:免费)?短剧\s*】|红果(?:免费)?短剧|红果\s*(?:APP|App|短剧|口令|链接|打开)""")
 
+    fun parseText(
+        rawText: String,
+        excludedUrls: Set<String> = emptySet(),
+    ): List<ParsedExternalShare> = extractFromSpans(listOf(InlineSpan.Plain(rawText)), excludedUrls)
+
     fun extractFromSpans(
         spans: List<InlineSpan>,
         excludedUrls: Set<String> = emptySet(),
     ): List<ParsedExternalShare> {
         if (spans.isEmpty()) return emptyList()
-        val combinedText = buildString {
+        // 只在纯文本内推断 URL 边界。已有链接以实际目标为准，不将标签或紧邻正文当成 URL 的一部分。
+        val links = ArrayList<PlainTextLink>()
+        val text = buildString {
             for (span in spans) {
                 when (span) {
-                    is InlineSpan.Plain -> append(span.text)
-                    is InlineSpan.Link -> {
-                        val safe = SafeLinkPolicy.sanitizeHttpUrl(span.url)
-                        if (safe != null && !span.label.contains(safe)) {
-                            append(span.label).append(' ').append(safe)
-                        } else {
-                            append(span.label.ifBlank { span.url })
+                    is InlineSpan.Plain -> {
+                        for (link in ThreadDetailParser.findPlainTextLinks(span.text)) {
+                            if (!link.isEmail) links.add(link.copy(start = length + link.start))
                         }
+                        append(span.text)
+                    }
+                    is InlineSpan.Link -> {
+                        if (span.label.isNotBlank() && span.label != span.url) {
+                            append(span.label).append(' ')
+                        }
+                        links.add(PlainTextLink(length, span.url))
+                        append(span.url)
                     }
                     InlineSpan.LineBreak -> append('\n')
                     else -> Unit
                 }
             }
-        }.trim()
-        if (combinedText.isEmpty()) return emptyList()
-        return parseText(combinedText, excludedUrls)
-    }
-
-    fun parseText(
-        rawText: String,
-        excludedUrls: Set<String> = emptySet(),
-    ): List<ParsedExternalShare> {
-        val text = rawText.trim()
-        if (text.isEmpty()) return emptyList()
+        }
+        if (text.isBlank()) return emptyList()
 
         val results = ArrayList<ParsedExternalShare>(2)
         val seenKeys = HashSet<String>()
 
         // 1. 逐段/整段按 URL 识别第三方平台分享链接
-        for (match in URL_REGEX.findAll(text)) {
-            val cleanedUrl = match.value.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}')
-            val safeUrl = SafeLinkPolicy.sanitizeHttpUrl(cleanedUrl) ?: continue
+        for (match in links) {
+            val safeUrl = SafeLinkPolicy.sanitizeHttpUrl(match.value) ?: continue
             if (safeUrl in excludedUrls) continue
             val httpUrl = safeUrl.toHttpUrlOrNull() ?: continue
-            val host = httpUrl.host.lowercase(Locale.ROOT)
-            val path = httpUrl.encodedPath
-
-            val surrounding = extractContextAround(text, match.range.first, match.range.last + 1)
-            val platform = classifyUrlPlatform(host, path, surrounding) ?: continue
+            val surrounding = extractContextAround(text, match.start, match.start + match.value.length)
+            val platform = classifyUrlPlatform(httpUrl, surrounding) ?: continue
 
             val key = "${platform.name}:$safeUrl"
             if (!seenKeys.add(key)) continue
@@ -153,7 +171,7 @@ object ExternalShareParser {
                 else -> null
             }
             val token = SHARE_CODE_REGEX.find(surrounding)?.value?.trim()
-            val cleanTitle = extractCleanTitle(surrounding, safeUrl, token, platform)
+            val cleanTitle = extractCleanTitle(surrounding, match.value, token, platform)
 
             results.add(
                 ParsedExternalShare(
@@ -184,7 +202,7 @@ object ExternalShareParser {
                         ParsedExternalShare(
                             platform = platform,
                             title = cleanTitle,
-                            shareText = text,
+                            shareText = text.trim(),
                             targetUrl = null,
                             appDeepLink = null,
                             tokenSnippet = token,
@@ -197,26 +215,40 @@ object ExternalShareParser {
         return results
     }
 
-    private fun classifyUrlPlatform(host: String, path: String, contextText: String): ExternalSharePlatform? = when {
-        host == "xhslink.com" ->
-            if (path.length > 1) ExternalSharePlatform.XIAOHONGSHU else null
+    private fun classifyUrlPlatform(url: HttpUrl, contextText: String): ExternalSharePlatform? {
+        val path = url.encodedPath
+        if (path.all { it == '/' }) return null
+        return when (url.host) {
+            "item.jd.com" -> ExternalSharePlatform.JD.takeIf { JD_ITEM_PATH.matches(path) }
+            "item.m.jd.com" -> ExternalSharePlatform.JD.takeIf { JD_MOBILE_PATH.matches(path) }
+            "3.cn", "u.jd.com" -> ExternalSharePlatform.JD.takeIf { SHORT_CODE_PATH.matches(path) }
+            "p.pinduoduo.com" -> ExternalSharePlatform.PINDUODUO.takeIf { SHORT_CODE_PATH.matches(path) }
+            in PDD_HOSTS -> ExternalSharePlatform.PINDUODUO.takeIf {
+                PDD_GOODS_PATH.matches(path) && (
+                    NUMERIC_ID.matches(url.queryParameter("goods_id").orEmpty()) ||
+                        !url.queryParameter("ps").isNullOrBlank()
+                    )
+            }
+            "weibo.com", "www.weibo.com" -> ExternalSharePlatform.WEIBO.takeIf { WEIBO_POST_PATH.matches(path) }
+            "m.weibo.cn" -> ExternalSharePlatform.WEIBO.takeIf { WEIBO_MOBILE_PATH.matches(path) }
+            "zhihu.com", "www.zhihu.com" -> ExternalSharePlatform.ZHIHU.takeIf { ZHIHU_QUESTION_PATH.matches(path) }
+            "zhuanlan.zhihu.com" -> ExternalSharePlatform.ZHIHU.takeIf { ZHIHU_ARTICLE_PATH.matches(path) }
+            else -> classifyAppShare(url.host, path, contextText)
+        }
+    }
 
-        (host == "xiaohongshu.com" || host.endsWith(".xiaohongshu.com")) &&
-            (path.startsWith("/explore/") || path.startsWith("/discovery/item/")) ->
+    private fun classifyAppShare(host: String, path: String, contextText: String): ExternalSharePlatform? = when {
+        host == "xhslink.com" ->
             ExternalSharePlatform.XIAOHONGSHU
 
-        host == "goofish.com" || host.endsWith(".goofish.com") ->
-            if (path.length > 1 || contextText.contains("?")) ExternalSharePlatform.XIANYU else null
+        (host == "xiaohongshu.com" || host.endsWith(".xiaohongshu.com")) && XHS_NOTE_PATH.matches(path) ->
+            ExternalSharePlatform.XIAOHONGSHU
 
-        host == "2.taobao.com" ->
-            if (path.length > 1 || contextText.contains("?")) ExternalSharePlatform.XIANYU else null
+        host == "goofish.com" || host.endsWith(".goofish.com") || host == "2.taobao.com" ->
+            ExternalSharePlatform.XIANYU
 
-        host == "m.tb.cn" || host == "e.tb.cn" || host == "tb.cn" ->
-            if (path.length <= 1) null
-            else if (XIANYU_MARKER_REGEX.containsMatchIn(contextText)) ExternalSharePlatform.XIANYU
-            else ExternalSharePlatform.TAOBAO
-
-        host == "item.taobao.com" || host == "detail.tmall.com" ||
+        host == "m.tb.cn" || host == "e.tb.cn" || host == "tb.cn" ||
+            host == "item.taobao.com" || host == "detail.tmall.com" ||
             host == "s.click.taobao.com" || host == "h5.m.taobao.com" ->
             if (XIANYU_MARKER_REGEX.containsMatchIn(contextText)) ExternalSharePlatform.XIANYU
             else ExternalSharePlatform.TAOBAO
@@ -225,11 +257,9 @@ object ExternalShareParser {
             host == "hongguoweb.com" || host.endsWith(".hongguoweb.com") ||
             host == "hongguoapp.com" || host.endsWith(".hongguoapp.com") ||
             host == "hongguoapp.cn" || host.endsWith(".hongguoapp.cn") ||
-            host == "hongguo.com" || host.endsWith(".hongguo.com") ->
+            host == "hongguo.com" || host.endsWith(".hongguo.com") ||
+            host == "novelquickapp.com" || host.endsWith(".novelquickapp.com") ->
             ExternalSharePlatform.HONGGUO
-
-        host == "novelquickapp.com" || host.endsWith(".novelquickapp.com") ->
-            if (path.length > 1) ExternalSharePlatform.HONGGUO else null
 
         host == "changdunovel.com" || host.endsWith(".changdunovel.com") ||
             host == "fqnovel.com" || host.endsWith(".fqnovel.com") ||
@@ -238,7 +268,6 @@ object ExternalShareParser {
 
         host == "v.douyin.com" ->
             when {
-                path.length <= 1 -> null
                 // 字节系共用 v.douyin.com 短链，含红果上下文时优先归属红果短剧
                 HONGGUO_MARKER_REGEX.containsMatchIn(contextText) -> ExternalSharePlatform.HONGGUO
                 else -> ExternalSharePlatform.DOUYIN
@@ -288,11 +317,11 @@ object ExternalShareParser {
             ExternalSharePlatform.XIAOHONGSHU -> XHS_NOISE_REGEX.replace(cleaned, "")
             ExternalSharePlatform.XIANYU, ExternalSharePlatform.TAOBAO -> TB_NOISE_REGEX.replace(cleaned, "")
             ExternalSharePlatform.HONGGUO -> HONGGUO_NOISE_REGEX.replace(cleaned, "")
-            ExternalSharePlatform.DOUYIN -> cleaned
+            else -> cleaned
         }
         cleaned = cleaned
-            .replace(Regex("""【\s*(?:闲鱼|淘宝|天猫|小红书|抖音|红果(?:免费)?短剧)\s*】"""), "")
-            .replace(Regex("""\s+"""), " ")
+            .replace(PLATFORM_TAG_REGEX, "")
+            .replace(WHITESPACE_REGEX, " ")
             .trim(' ', '-', '—', '·', '：', ':', '，', ',', '。', '~', '～')
         return cleaned.take(42).ifEmpty {
             when (platform) {
@@ -301,6 +330,10 @@ object ExternalShareParser {
                 ExternalSharePlatform.TAOBAO -> "查看淘宝商品"
                 ExternalSharePlatform.HONGGUO -> "查看红果短剧分享"
                 ExternalSharePlatform.DOUYIN -> "查看抖音分享视频"
+                ExternalSharePlatform.JD -> "查看京东商品"
+                ExternalSharePlatform.PINDUODUO -> "查看拼多多商品"
+                ExternalSharePlatform.WEIBO -> "查看微博"
+                ExternalSharePlatform.ZHIHU -> "查看知乎分享"
             }
         }
     }
@@ -311,6 +344,7 @@ internal enum class ExternalShareLaunchOutcome {
     OPENED_DIRECT,
     COPIED_AND_OPENED_APP,
     COPIED_ONLY,
+    COPY_FAILED,
     FALLBACK_WEB,
 }
 
@@ -319,7 +353,11 @@ internal fun launchExternalShare(
     share: ParsedExternalShare,
     onFallbackOpenUrl: (String) -> Unit,
 ): ExternalShareLaunchOutcome {
-    val pm = context.packageManager
+    val label = share.platform.displayName
+
+    fun copyCode(): ExternalShareLaunchOutcome =
+        if (copyPlainTextToClipboard(context, label, share.shareText)) ExternalShareLaunchOutcome.COPIED_ONLY
+        else ExternalShareLaunchOutcome.COPY_FAILED
 
     // 1. 显式 DeepLink 直达（如淘宝 item ID -> taobao://item.taobao.com/item.htm?id=...）
     share.appDeepLink?.let { deep ->
@@ -335,17 +373,18 @@ internal fun launchExternalShare(
     val url = share.targetUrl
     if (share.platform == ExternalSharePlatform.HONGGUO) {
         for (pkg in share.platform.targetPackages) {
-            val launchIntent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() ?: continue
-            copyShareTextToClipboard(context, share.platform.displayName, share.shareText)
+            val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: continue
+            val copied = copyPlainTextToClipboard(context, label, share.shareText)
             if (url != null) {
                 val viewIntent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
                     setPackage(pkg)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 if (runCatching { context.startActivity(viewIntent); true }.getOrDefault(false)) {
-                    return ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP
+                    return if (copied) ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP else ExternalShareLaunchOutcome.OPENED_DIRECT
                 }
             }
+            if (!copied) break
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (runCatching { context.startActivity(launchIntent); true }.getOrDefault(false)) {
                 return ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP
@@ -355,12 +394,11 @@ internal fun launchExternalShare(
             onFallbackOpenUrl(url)
             return ExternalShareLaunchOutcome.FALLBACK_WEB
         }
-        copyShareTextToClipboard(context, share.platform.displayName, share.shareText)
-        return ExternalShareLaunchOutcome.COPIED_ONLY
+        return copyCode()
     }
 
-    // 3. 小红书 / 抖音：优先包名定向 ACTION_VIEW 直达链接
-    if (url != null && (share.platform == ExternalSharePlatform.XIAOHONGSHU || share.platform == ExternalSharePlatform.DOUYIN)) {
+    // 3. 链接优先定向打开。京东、拼多多、微博和知乎无需复制口令，失败直接回退网页。
+    if (url != null && share.platform != ExternalSharePlatform.XIANYU && share.platform != ExternalSharePlatform.TAOBAO) {
         for (pkg in share.platform.targetPackages) {
             val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
                 setPackage(pkg)
@@ -370,13 +408,17 @@ internal fun launchExternalShare(
                 return ExternalShareLaunchOutcome.OPENED_DIRECT
             }
         }
+        if (share.platform != ExternalSharePlatform.XIAOHONGSHU && share.platform != ExternalSharePlatform.DOUYIN) {
+            onFallbackOpenUrl(url)
+            return ExternalShareLaunchOutcome.FALLBACK_WEB
+        }
     }
 
-    // 3. 闲鱼 / 淘宝（或定向 VIEW 失败的小红书）：仅在检测到对应 App 已安装时写入剪贴板并拉起 App 识别口令
+    // 4. 闲鱼 / 淘宝（或定向 VIEW 失败的小红书 / 抖音）：仅在已安装对应 App 时复制并拉起识别口令。
     for (pkg in share.platform.targetPackages) {
-        val launchIntent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
+        val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
         if (launchIntent != null) {
-            copyShareTextToClipboard(context, share.platform.displayName, share.shareText)
+            if (!copyPlainTextToClipboard(context, label, share.shareText)) break
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (runCatching { context.startActivity(launchIntent); true }.getOrDefault(false)) {
                 return ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP
@@ -384,20 +426,12 @@ internal fun launchExternalShare(
         }
     }
 
-    // 4. 未安装目标 App：有链接则回退应用内/浏览器打开，纯口令则复制提示
+    // 5. 未安装目标 App：有链接则回退应用内/浏览器打开，纯口令则复制提示
     if (url != null) {
         onFallbackOpenUrl(url)
         return ExternalShareLaunchOutcome.FALLBACK_WEB
     }
-    copyShareTextToClipboard(context, share.platform.displayName, share.shareText)
-    return ExternalShareLaunchOutcome.COPIED_ONLY
-}
-
-private fun copyShareTextToClipboard(context: Context, label: String, text: String) {
-    runCatching {
-        context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText(label, text))
-    }
+    return copyCode()
 }
 
 /**
@@ -419,6 +453,7 @@ fun PostExternalShareCard(
     val copiedOpeningFmt = stringResource(R.string.thread_share_copied_opening)
     val copiedOnlyFmt = stringResource(R.string.thread_share_copied_only)
     val copiedLinkMsg = stringResource(R.string.thread_detail_snackbar_link_copied)
+    val copyFailedMsg = stringResource(R.string.thread_detail_copy_failed)
     val copyActionCd = stringResource(R.string.thread_detail_more_copy_link)
     val actionLabel = if (share.targetUrl != null) {
         stringResource(R.string.thread_share_open_app, share.platform.displayName)
@@ -449,27 +484,15 @@ fun PostExternalShareCard(
     Surface(
         onClick = {
             haptics.tap()
-            when (launchExternalShare(context, share, onFallbackOpenUrl)) {
-                ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP -> {
-                    scope.launch {
-                        snackbarController.show(
-                            String.format(copiedOpeningFmt, share.platform.displayName),
-                            PaneSnackbarTarget.DetailPane,
-                        )
-                    }
-                }
-                ExternalShareLaunchOutcome.COPIED_ONLY -> {
-                    scope.launch {
-                        snackbarController.show(
-                            String.format(copiedOnlyFmt, share.platform.displayName),
-                            PaneSnackbarTarget.DetailPane,
-                        )
-                    }
-                }
+            val message = when (launchExternalShare(context, share, onFallbackOpenUrl)) {
+                ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP -> String.format(copiedOpeningFmt, share.platform.displayName)
+                ExternalShareLaunchOutcome.COPIED_ONLY -> String.format(copiedOnlyFmt, share.platform.displayName)
+                ExternalShareLaunchOutcome.COPY_FAILED -> copyFailedMsg
                 ExternalShareLaunchOutcome.OPENED_DIRECT,
                 ExternalShareLaunchOutcome.FALLBACK_WEB,
-                -> Unit
+                -> null
             }
+            if (message != null) scope.launch { snackbarController.show(message, PaneSnackbarTarget.DetailPane) }
         },
         shape = HiShapeTokens.Medium,
         color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow,
@@ -525,12 +548,14 @@ fun PostExternalShareCard(
                 IconButton(
                     onClick = {
                         haptics.tap()
-                        copyShareTextToClipboard(context, share.platform.displayName, share.targetUrl ?: share.shareText)
+                        val copied = copyPlainTextToClipboard(context, share.platform.displayName, share.targetUrl ?: share.shareText)
+                        val message = when {
+                            !copied -> copyFailedMsg
+                            share.targetUrl != null -> copiedLinkMsg
+                            else -> String.format(copiedOnlyFmt, share.platform.displayName)
+                        }
                         scope.launch {
-                            snackbarController.show(
-                                if (share.targetUrl != null) copiedLinkMsg else String.format(copiedOnlyFmt, share.platform.displayName),
-                                PaneSnackbarTarget.DetailPane,
-                            )
+                            snackbarController.show(message, PaneSnackbarTarget.DetailPane)
                         }
                     },
                     modifier = Modifier.size(36.dp),

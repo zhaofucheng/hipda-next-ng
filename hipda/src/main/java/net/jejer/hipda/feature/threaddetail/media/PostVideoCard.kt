@@ -3,17 +3,10 @@ package net.jejer.hipda.feature.threaddetail.media
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import androidx.core.net.toUri
-import android.webkit.RenderProcessGoneDetail
 import android.view.ViewGroup
-import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -32,19 +26,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -61,20 +60,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import java.util.Locale
+import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.PostImageQuality
+import net.jejer.hipda.feature.common.LocalPaneSnackbarController
+import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 
 enum class VideoPlatform(
     val brandName: String,
@@ -91,10 +97,10 @@ data class ParsedVideoLink(
     val platform: VideoPlatform,
     val originalUrl: String,
     val videoIdOrLabel: String,
-    val embedUrl: String?,
-    val directVideoUrl: String?,
-    val coverUrl: String?,
-    val appDeepLink: String?,
+    val embedUrl: String? = null,
+    val directVideoUrl: String? = null,
+    val coverUrl: String? = null,
+    val appDeepLink: String? = null,
 ) {
     val supportsInlinePlay: Boolean
         get() = embedUrl != null || directVideoUrl != null
@@ -108,148 +114,33 @@ class ActiveInlineVideoController {
     var activeKey by mutableStateOf<String?>(null)
         private set
 
-    val hasActiveVideo: Boolean
-        get() = activeKey != null
+    // 失败卡片仍可收起或复制链接，已不占用音量键。
+    var hasActiveVideo by mutableStateOf(false)
+        private set
 
     fun play(key: String) {
         activeKey = key
+        hasActiveVideo = true
+    }
+
+    internal fun markFailed(key: String) {
+        if (activeKey == key) hasActiveVideo = false
     }
 
     fun stop(key: String) {
-        if (activeKey == key) activeKey = null
+        if (activeKey == key) stopAll()
     }
 
     fun stopAll() {
         activeKey = null
+        hasActiveVideo = false
     }
 }
 
 val LocalActiveInlineVideoController = staticCompositionLocalOf { ActiveInlineVideoController() }
 
 /**
- * 帖子正文视频链接解析器：
- * - 支持 B 站（`BV`/`av`/`b23.tv`）、YouTube（`watch`/`youtu.be`/`shorts`）、AcFun、直链视频（`.mp4`/`.m3u8`/`.webm`/`.mov`）原地播放；
- * - 抖音与小红书已统一交由 [ExternalShareParser] / [PostExternalShareCard] 解析展示。
- */
-object VideoLinkParser {
-
-    private val BILI_BV_REGEX = Regex("""(?i)\b(BV[0-9A-Za-z]{10})\b""")
-    private val BILI_AV_REGEX = Regex("""(?i)/video/av(\d+)""")
-    private val YT_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
-    private val ACFUN_AC_REGEX = Regex("""(?i)/v/ac(\d+)""")
-    private val DIRECT_EXTS = setOf("mp4", "m3u8", "webm", "mov")
-
-    fun parse(rawUrl: String?): ParsedVideoLink? {
-        val safeUrl = SafeLinkPolicy.sanitizeHttpUrl(rawUrl) ?: return null
-        val httpUrl = safeUrl.toHttpUrlOrNull() ?: return null
-        val host = httpUrl.host.lowercase(Locale.ROOT)
-        val path = httpUrl.encodedPath
-
-        // 1. Bilibili
-        if (host == "bilibili.com" || host.endsWith(".bilibili.com")) {
-            BILI_BV_REGEX.find(path)?.groupValues?.getOrNull(1)?.let { bvid ->
-                return ParsedVideoLink(
-                    platform = VideoPlatform.BILIBILI,
-                    originalUrl = safeUrl,
-                    videoIdOrLabel = bvid,
-                    embedUrl = "https://player.bilibili.com/player.html?bvid=$bvid&high_quality=1&danmaku=0&autoplay=1",
-                    directVideoUrl = null,
-                    coverUrl = null,
-                    appDeepLink = "bilibili://video/$bvid",
-                )
-            }
-            BILI_AV_REGEX.find(path)?.groupValues?.getOrNull(1)?.let { aid ->
-                return ParsedVideoLink(
-                    platform = VideoPlatform.BILIBILI,
-                    originalUrl = safeUrl,
-                    videoIdOrLabel = "av$aid",
-                    embedUrl = "https://player.bilibili.com/player.html?aid=$aid&high_quality=1&danmaku=0&autoplay=1",
-                    directVideoUrl = null,
-                    coverUrl = null,
-                    appDeepLink = "bilibili://video/$aid",
-                )
-            }
-        }
-        if (host == "b23.tv" && path.length > 1) {
-            val code = path.trim('/').substringBefore('/')
-            if (code.isNotEmpty()) {
-                return ParsedVideoLink(
-                    platform = VideoPlatform.BILIBILI,
-                    originalUrl = safeUrl,
-                    videoIdOrLabel = "b23.tv/$code",
-                    embedUrl = null,
-                    directVideoUrl = null,
-                    coverUrl = null,
-                    appDeepLink = null,
-                )
-            }
-        }
-
-        // 2. YouTube
-        if (host == "youtu.be") {
-            val vid = path.trim('/').substringBefore('/').takeIf { YT_ID_REGEX.matches(it) }
-            if (vid != null) return buildYouTubeLink(safeUrl, vid)
-        }
-        if (host == "youtube.com" || host.endsWith(".youtube.com")) {
-            val queryVid = httpUrl.queryParameter("v")?.takeIf { YT_ID_REGEX.matches(it) }
-            val pathVid = when {
-                path.startsWith("/shorts/") -> path.removePrefix("/shorts/").substringBefore('/')
-                path.startsWith("/embed/") -> path.removePrefix("/embed/").substringBefore('/')
-                else -> null
-            }?.takeIf { YT_ID_REGEX.matches(it) }
-            val vid = queryVid ?: pathVid
-            if (vid != null) return buildYouTubeLink(safeUrl, vid)
-        }
-
-        // 3. AcFun
-        if (host == "acfun.cn" || host.endsWith(".acfun.cn")) {
-            ACFUN_AC_REGEX.find(path)?.groupValues?.getOrNull(1)?.let { acid ->
-                return ParsedVideoLink(
-                    platform = VideoPlatform.ACFUN,
-                    originalUrl = safeUrl,
-                    videoIdOrLabel = "ac$acid",
-                    embedUrl = "https://www.acfun.cn/player/ac$acid",
-                    directVideoUrl = null,
-                    coverUrl = null,
-                    appDeepLink = null,
-                )
-            }
-        }
-
-        // 4. Direct video file
-        val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (ext in DIRECT_EXTS) {
-            val fileName = path.substringAfterLast('/').ifBlank { safeUrl }
-            return ParsedVideoLink(
-                platform = VideoPlatform.DIRECT,
-                originalUrl = safeUrl,
-                videoIdOrLabel = fileName,
-                embedUrl = null,
-                directVideoUrl = safeUrl,
-                coverUrl = null,
-                appDeepLink = null,
-            )
-        }
-
-        return null
-    }
-
-    private fun buildYouTubeLink(safeUrl: String, vid: String) = ParsedVideoLink(
-        platform = VideoPlatform.YOUTUBE,
-        originalUrl = safeUrl,
-        videoIdOrLabel = vid,
-        embedUrl = "https://www.youtube-nocookie.com/embed/$vid?autoplay=1&playsinline=1",
-        directVideoUrl = null,
-        coverUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
-        appDeepLink = "vnd.youtube:$vid",
-    )
-}
-
-/**
- * 帖子内高颜值紧凑视频媒体卡片（拒绝未播放时撑开突兀大黑块）：
- * - 未播放态：`64dp` 高精致横向媒体条（无 WebView 实例，0 额外内存）；
- * - 播放态：平滑展开 `16:9` 原地播放器，支持一键横竖屏全屏与收起销毁；
- * - 抖音/小红书/短链：优先唤起对应客户端直达视频，未安装则回退应用内网页浏览。
+ * 点击支持内嵌的视频后才创建 WebView。短链、番剧和直播优先交给客户端，失败时回退原链接。
  */
 @Composable
 fun PostVideoCard(
@@ -264,7 +155,7 @@ fun PostVideoCard(
     val eInkMode = themeState.eInkMode
     val context = LocalContext.current
     val controller = LocalActiveInlineVideoController.current
-    val isPlaying = video.supportsInlinePlay && controller.activeKey == slotKey
+    val expanded = video.supportsInlinePlay && controller.activeKey == slotKey
 
     DisposableEffect(controller, slotKey) {
         onDispose {
@@ -282,13 +173,10 @@ fun PostVideoCard(
     }
 
     val openNativeOrWeb: () -> Unit = {
-        val openedApp = tryLaunchNativeVideoApp(context, video)
-        if (!openedApp) {
-            onFallbackOpenUrl(video.originalUrl)
-        }
+        openVideoLink(context, video, onFallbackOpenUrl)
     }
 
-    if (!isPlaying) {
+    if (!expanded) {
         val imageQuality = LocalPostImageQuality.current
         val coverUrl = video.coverUrl?.takeIf { !eInkMode && imageQuality != PostImageQuality.CLICK_TO_LOAD }
         val border = if (eInkMode) {
@@ -398,7 +286,8 @@ fun PostVideoCard(
     }
 
     // 原地播放展开态（16:9 圆角窗口 + 顶部工具条 + 单例 WebView 复用支持横竖屏全屏不断播）
-    val player = rememberInlineVideoPlayer(video) { controller.stop(slotKey) }
+    val player = rememberInlineVideoPlayer(video, onFallbackOpenUrl) { controller.stop(slotKey) }
+    val failed = player.loadState == VideoLoadState.Failed
     val playerCardBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
     Surface(
         shape = HiShapeTokens.Medium,
@@ -423,25 +312,27 @@ fun PostVideoCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = stringResource(R.string.thread_video_open_external),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(role = Role.Button, onClick = openNativeOrWeb)
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                )
-                IconButton(
-                    onClick = player::enterFullscreen,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = VideoFullscreenVectorIcon,
-                        contentDescription = stringResource(R.string.thread_video_fullscreen),
-                        tint = cs.onSurface,
-                        modifier = Modifier.size(18.dp),
+                if (!failed) {
+                    Text(
+                        text = stringResource(R.string.thread_video_open_external),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(role = Role.Button, onClick = openNativeOrWeb)
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                     )
+                    IconButton(
+                        onClick = player::enterFullscreen,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = VideoFullscreenVectorIcon,
+                            contentDescription = stringResource(R.string.thread_video_fullscreen),
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
                 IconButton(
                     onClick = { controller.stop(slotKey) },
@@ -456,12 +347,48 @@ fun PostVideoCard(
                 }
             }
 
-            key(player) {
-                AndroidView(
-                    factory = { player.inlineHost },
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                )
+            if (failed) {
+                SideEffect { controller.markFailed(slotKey) }
+                VideoFailurePanel(video, openNativeOrWeb)
+            } else {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
+                    key(player) {
+                        AndroidView(factory = { player.inlineHost }, modifier = Modifier.fillMaxSize())
+                    }
+                    if (player.loadState == VideoLoadState.Loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = Color.White)
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val snackbar = LocalPaneSnackbarController.current
+    val scope = rememberCoroutineScope()
+    val copyLabel = stringResource(R.string.thread_detail_more_copy_link)
+    Column(
+        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
+            .heightIn(min = 120.dp).padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.thread_video_load_failed),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Row {
+            TextButton(onClick = onOpen) { Text(stringResource(R.string.thread_video_open_link)) }
+            TextButton(onClick = {
+                val copied = copyPlainTextToClipboard(context, copyLabel, video.originalUrl)
+                val message = if (copied) R.string.thread_detail_snackbar_link_copied else R.string.thread_detail_copy_failed
+                scope.launch { snackbar.show(context.getString(message), PaneSnackbarTarget.DetailPane) }
+            }) { Text(copyLabel) }
         }
     }
 }
@@ -470,15 +397,18 @@ fun PostVideoCard(
 @Composable
 private fun rememberInlineVideoPlayer(
     video: ParsedVideoLink,
+    onOpenUrl: (String) -> Unit,
     onRendererGone: () -> Unit,
 ): InlineVideoFullscreen {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val latestOnRendererGone = androidx.compose.runtime.rememberUpdatedState(onRendererGone)
+    val latestOnRendererGone by rememberUpdatedState(onRendererGone)
+    val latestOnOpenUrl by rememberUpdatedState(onOpenUrl)
     val player = remember(context, video) {
         val inlineHost = FrameLayout(context)
         val webView = WebView(context)
-        val fullscreen = InlineVideoFullscreen(inlineHost, webView)
+        val direct = video.directVideoUrl
+        val fullscreen = InlineVideoFullscreen(inlineHost, webView, directVideo = direct != null)
         webView.apply {
             setBackgroundColor(android.graphics.Color.BLACK)
             layoutParams = ViewGroup.LayoutParams(
@@ -493,39 +423,24 @@ private fun rememberInlineVideoPlayer(
                 allowContentAccess = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val url = request.url?.toString().orEmpty()
-                    return SafeLinkPolicy.sanitizeHttpUrl(url) == null
-                }
-
-                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    fullscreen.release()
-                    latestOnRendererGone.value()
-                    return true
-                }
-            }
+            webViewClient = InlineVideoWebViewClient(
+                video = video,
+                player = fullscreen,
+                onOpenUrl = { latestOnOpenUrl(it) },
+                onRendererGone = { latestOnRendererGone() },
+            )
             webChromeClient = fullscreen
-            val direct = video.directVideoUrl
-            val embed = video.embedUrl
-            when {
-                direct != null -> {
-                    val escaped = escapeHtmlAttr(direct)
-                    val html = """
-                        <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                        <style>html,body{margin:0;padding:0;background:#000;height:100%;display:flex;align-items:center;justify-content:center;}
-                        video{width:100%;height:100%;max-height:100%;background:#000;}</style></head>
-                        <body><video controls autoplay playsinline src="$escaped"></video></body></html>
-                    """.trimIndent()
-                    loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null)
-                }
-                embed != null -> loadUrl(embed)
+            if (direct != null) {
+                loadDataWithBaseURL(DIRECT_VIDEO_BASE, directVideoHtml(direct), "text/html", "UTF-8", null)
+            } else {
+                video.embedUrl?.let { loadUrl(it) }
             }
         }
         inlineHost.addView(webView)
         fullscreen
     }
 
+    if (player.loadState == VideoLoadState.Failed) return player
     DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
             if (!player.isReleased) {
@@ -545,23 +460,22 @@ private fun rememberInlineVideoPlayer(
     return player
 }
 
-private fun tryLaunchNativeVideoApp(context: Context, video: ParsedVideoLink): Boolean {
-    video.appDeepLink?.let { deep ->
-        val intent = Intent(Intent.ACTION_VIEW, deep.toUri()).apply {
+internal fun openVideoLink(context: Context, video: ParsedVideoLink, onFallbackOpenUrl: (String) -> Unit) {
+    val original = SafeLinkPolicy.sanitizeHttpUrl(video.originalUrl) ?: return
+    val targetPackage = when (video.platform) {
+        VideoPlatform.BILIBILI -> "tv.danmaku.bili"
+        VideoPlatform.YOUTUBE -> "com.google.android.youtube"
+        else -> null
+    }
+    if (targetPackage != null) {
+        val intent = Intent(Intent.ACTION_VIEW, (video.appDeepLink ?: original).toUri()).apply {
+            setPackage(targetPackage)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
-            return true
-        }
+        if (runCatching { context.startActivity(intent) }.isSuccess) return
     }
-    return false
+    onFallbackOpenUrl(original)
 }
-
-private fun escapeHtmlAttr(raw: String): String = raw
-    .replace("&", "&amp;")
-    .replace("\"", "&quot;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
 
 private val VideoFullscreenVectorIcon: ImageVector by lazy {
     ImageVector.Builder("PostVideo.Fullscreen", 24.dp, 24.dp, 24f, 24f).apply {

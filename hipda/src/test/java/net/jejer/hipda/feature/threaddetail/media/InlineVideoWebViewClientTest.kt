@@ -1,0 +1,199 @@
+package net.jejer.hipda.feature.threaddetail.media
+
+import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.widget.FrameLayout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34])
+class InlineVideoWebViewClientTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private val opened = mutableListOf<String>()
+    private var rendererGone = 0
+    private lateinit var player: InlineVideoFullscreen
+    private lateinit var client: InlineVideoWebViewClient
+    private val webView get() = player.webView
+    private val bili = "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=30"
+    private val direct = "https://cdn.example.org/test.mp4?a=1&b=2"
+
+    private fun createPlayer(url: String): String {
+        val video = requireNotNull(VideoLinkParser.parse(url))
+        val host = FrameLayout(context)
+        player = InlineVideoFullscreen(host, WebView(context).also { host.addView(it) }, video.directVideoUrl != null)
+        client = InlineVideoWebViewClient(video, player, { opened.add(it) }, { rendererGone++ })
+        return video.embedUrl ?: DIRECT_VIDEO_BASE
+    }
+
+    @After
+    fun release() {
+        if (::player.isInitialized) player.release()
+    }
+
+    @Test
+    fun failedPanelReleasesVolumeKeysAndLateFailureDoesNotAffectAnotherVideo() {
+        val controller = ActiveInlineVideoController()
+        controller.play("one")
+        controller.markFailed("one")
+        assertFalse(controller.hasActiveVideo)
+        assertEquals("one", controller.activeKey)
+        controller.play("two")
+        controller.markFailed("one")
+        controller.stop("one")
+        assertTrue(controller.hasActiveVideo)
+        controller.stop("two")
+        assertFalse(controller.hasActiveVideo)
+        assertNull(controller.activeKey)
+    }
+
+    @Test
+    fun mainFrameHttpFailureWinsOverLatePageFinishedAndSubresourceErrorsDoNotFail() {
+        val embed = createPlayer(bili)
+        val response = WebResourceResponse("text/html", "utf-8", 404, "Not Found", emptyMap(), null)
+        val subframe = request("https://cdn.example.org/logo.png", main = false)
+        client.onReceivedHttpError(webView, subframe, response)
+        client.onReceivedError(webView, subframe, null)
+        player.onReceivedTitle(webView, DIRECT_VIDEO_FAILED)
+        assertEquals(VideoLoadState.Loading, player.loadState)
+        client.onReceivedHttpError(webView, request(embed), response)
+        client.onPageFinished(webView, embed)
+        assertEquals(VideoLoadState.Failed, player.loadState)
+    }
+
+    @Test
+    fun mainFrameNetworkFailureCanArriveAfterPageFinished() {
+        val embed = createPlayer(bili)
+        client.onPageFinished(webView, embed)
+        assertEquals(VideoLoadState.Ready, player.loadState)
+        client.onReceivedError(webView, request(embed), null)
+        assertEquals(VideoLoadState.Failed, player.loadState)
+    }
+
+    @Test
+    fun directPageWaitsForMediaEventsAndCannotNavigateInPlace() {
+        val base = createPlayer(direct)
+        client.onPageStarted(webView, base, null)
+        client.onPageFinished(webView, base)
+        assertEquals(VideoLoadState.Loading, player.loadState)
+        player.onReceivedTitle(webView, DIRECT_VIDEO_READY)
+        assertEquals(VideoLoadState.Ready, player.loadState)
+        assertTrue(client.shouldOverrideUrlLoading(webView, request(direct)))
+        assertTrue(opened.isEmpty())
+        player.onReceivedTitle(webView, DIRECT_VIDEO_FAILED)
+        player.onReceivedTitle(webView, DIRECT_VIDEO_READY)
+        assertEquals(VideoLoadState.Failed, player.loadState)
+
+        val html = directVideoHtml(direct + "\"<test>")
+        assertTrue(html.contains("onerror=\"document.title='$DIRECT_VIDEO_FAILED'\""))
+        assertTrue(html.contains("oncanplay=\"document.title='$DIRECT_VIDEO_READY'\""))
+        assertTrue(html.contains("a=1&amp;b=2&quot;&lt;test&gt;"))
+    }
+
+    @Test
+    fun onlyCurrentHttpsPlayerPageStaysInlineAndOnlySafeMainFrameClicksOpenOutside() {
+        val embed = createPlayer(bili)
+        client.onPageFinished(webView, embed)
+        assertFalse(client.shouldOverrideUrlLoading(webView, request(embed)))
+        assertFalse(client.shouldOverrideUrlLoading(webView, request("$embed#player")))
+        for (url in listOf(
+            "https://player.bilibili.com.evil.example/player.html",
+            "https://player.bilibili.com:8443/player.html",
+            "http://player.bilibili.com/player.html",
+            "https://player.bilibili.com/other",
+            "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
+            "https://www.bilibili.com/",
+        )) {
+            assertTrue(client.shouldOverrideUrlLoading(webView, request(url)))
+        }
+        for (url in listOf("javascript:alert(1)", "intent://app", "file:///a", "https://user@example.org/")) {
+            assertTrue(client.shouldOverrideUrlLoading(webView, request(url, gesture = true)))
+        }
+        val outside = "https://www.bilibili.com/video/av42?t=8"
+        assertFalse(client.shouldOverrideUrlLoading(webView, request(outside, main = false, gesture = true)))
+        assertTrue(client.shouldOverrideUrlLoading(webView, request(outside, gesture = true, redirect = true)))
+        assertTrue(opened.isEmpty())
+        assertTrue(client.shouldOverrideUrlLoading(webView, request(outside, gesture = true)))
+        assertEquals(listOf(outside), opened)
+        assertEquals(VideoLoadState.Ready, player.loadState)
+    }
+
+    @Test
+    fun redirectedLoadingPageFailsWithoutLaunchingAnotherApp() {
+        createPlayer(bili)
+        assertTrue(client.shouldOverrideUrlLoading(webView, request("https://example.org/", redirect = true)))
+        assertEquals(VideoLoadState.Failed, player.loadState)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun unexpectedPageStartIsStoppedEvenIfNavigationCallbackWasSkipped() {
+        createPlayer("https://www.acfun.cn/v/ac41234567")
+        client.onPageStarted(webView, "https://www.acfun.cn/", null)
+        assertEquals(VideoLoadState.Failed, player.loadState)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun rendererGoneReleasesOnceAndIgnoresStaleCallbacks() {
+        val embed = createPlayer("https://youtu.be/dQw4w9WgXcQ")
+        assertTrue(client.onRenderProcessGone(webView, null))
+        assertTrue(client.onRenderProcessGone(webView, null))
+        assertTrue(player.isReleased)
+        assertNull(webView.parent)
+        assertEquals(1, rendererGone)
+        client.onPageFinished(webView, embed)
+        assertTrue(client.shouldOverrideUrlLoading(webView, request(bili, gesture = true)))
+        assertTrue(opened.isEmpty())
+        assertEquals(VideoLoadState.Loading, player.loadState)
+    }
+
+    @Test
+    fun shortLinkTargetsBilibiliAndFallsBackToOriginalOnlyIfLaunchFails() {
+        val video = requireNotNull(VideoLinkParser.parse("https://b23.tv/abc?p=2&t=30"))
+        var launched: Intent? = null
+        var installed = true
+        val launcher = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                launched = intent
+                if (!installed) throw ActivityNotFoundException()
+            }
+        }
+        openVideoLink(launcher, video) { opened.add(it) }
+        assertEquals(Intent.ACTION_VIEW, launched?.action)
+        assertEquals("tv.danmaku.bili", launched?.getPackage())
+        assertEquals(video.originalUrl, launched?.dataString)
+        assertTrue(opened.isEmpty())
+        installed = false
+        openVideoLink(launcher, video) { opened.add(it) }
+        assertEquals(listOf(video.originalUrl), opened)
+    }
+
+    private fun request(
+        url: String,
+        main: Boolean = true,
+        gesture: Boolean = false,
+        redirect: Boolean = false,
+    ) = object : WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(url)
+        override fun isForMainFrame(): Boolean = main
+        override fun isRedirect(): Boolean = redirect
+        override fun hasGesture(): Boolean = gesture
+        override fun getMethod(): String = "GET"
+        override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+    }
+}
