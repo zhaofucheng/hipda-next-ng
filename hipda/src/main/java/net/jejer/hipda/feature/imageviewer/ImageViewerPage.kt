@@ -48,7 +48,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.cachedImageSize
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.common.imageBytes
-import net.jejer.hipda.feature.common.imageProgressPercent
+import net.jejer.hipda.feature.common.imageProgressLabel
 import net.jejer.hipda.feature.common.previewThumbMemoryKey
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -473,14 +473,15 @@ internal fun ImageViewerPage(
 
 @Composable
 private fun ViewerLoadingHint(url: String?, thumbnail: Boolean, modifier: Modifier) {
-    val progress = imageBytes(url)?.fraction?.let(::imageProgressPercent)
+    val bytes = imageBytes(url)
+    val progress = if (url != null) imageProgressLabel(bytes?.fraction, bytes?.read ?: 0L) else null
     val text = if (thumbnail) listOfNotNull(stringResource(R.string.image_thumbnail), progress).joinToString(" · ") else progress
     Surface(modifier, shape = HiShapeTokens.Full,
         color = ImageViewerPalette.OriginalPillBackground) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (url != null && progress == null) {
-                HiLoadingSpinner(Modifier.size(if (thumbnail) 14.dp else 30.dp), 2.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
+            if (url != null && bytes?.fraction == null && !HiTheme.state.eInkMode) {
+                HiLoadingSpinner(Modifier.size(16.dp), 2.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
             }
             if (text != null) Text(text, style = MaterialTheme.typography.labelMedium, color = ImageViewerPalette.ForegroundPrimary)
         }

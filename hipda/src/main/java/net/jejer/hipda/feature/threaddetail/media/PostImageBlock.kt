@@ -35,11 +35,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import coil3.Image as CoilImage
 import coil3.compose.asPainter
@@ -64,7 +64,7 @@ import net.jejer.hipda.feature.common.LocalImageViewerBoundsRegistry
 import net.jejer.hipda.feature.common.cachedImageSize
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.common.imageBytes
-import net.jejer.hipda.feature.common.imageProgressPercent
+import net.jejer.hipda.feature.common.imageProgressLabel
 import net.jejer.hipda.feature.common.imageViewerBoundsKey
 import net.jejer.hipda.feature.common.previewThumbMemoryKey
 import net.jejer.hipda.feature.imageviewer.ImageViewerSources
@@ -77,7 +77,6 @@ import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
-import net.jejer.hipda.ui.designsystem.state.hiSkeleton
 
 private const val VIEWPORT_SETTLE_HD_UPGRADE_DELAY_MS = 180L
 
@@ -112,7 +111,10 @@ private class PostImageLayoutTracker {
     var position by mutableStateOf(ImagePosition.Far)
         private set
 
-    fun update(current: LayoutCoordinates, listState: LazyListState, floorPostId: String) {
+    private var hintOffsetPx by mutableIntStateOf(0)
+    val hintPosition = Modifier.offset { IntOffset(0, hintOffsetPx) }
+
+    fun update(current: LayoutCoordinates, listState: LazyListState, floorPostId: String, placeholder: Boolean) {
         coords = current
         val layout = listState.layoutInfo
         // 复用越顶补偿的坐标系。一个楼层可能有数十张图，只在跨过边界时通知加载协程。
@@ -125,6 +127,13 @@ private class PostImageLayoutTracker {
             bottom > -height && bottom - current.size.height < 2 * height -> ImagePosition.Nearby
             else -> ImagePosition.Far
         }
+        // 长图中心可能在数屏之外。只在布局阶段移动提示，保留图片原有高度和点击区域。
+        hintOffsetPx = if (placeholder && position == ImagePosition.Visible && bottom != null && current.size.height > height) {
+            val top = bottom - current.size.height
+            val clippedAbove = (-top).coerceAtLeast(0f)
+            val clippedBelow = (bottom - height).coerceAtLeast(0f)
+            ((clippedAbove - clippedBelow) / 2).roundToInt()
+        } else 0
     }
 
     fun boundsInWindow(): Rect? {
@@ -261,7 +270,9 @@ fun PostImageBlock(
         )
     }
 
-    var loadingUrl by remember(displayUrl, loadToken) { mutableStateOf<String?>(null) }
+    // 缩略图和原图可能并行。优先显示目标图，原图失败时仍可看到缩略图的下载进度。
+    val loadingTarget = remember(displayUrl, loadToken) { mutableStateOf(false) }
+    val loadingFallback = remember(fallbackUrl, loadToken) { mutableStateOf(false) }
 
     // 首次布局可能在协程启动前完成。使用本次组合的测量值，避免零宽和测宽后重复发起请求。
     val widthPx = containerWidthPx
@@ -300,7 +311,12 @@ fun PostImageBlock(
             }
 
             suspend fun fetch(): PostImageLoadState.Loaded? {
-                if (!cacheOnly) loadingUrl = targetUrl
+                val loading = when {
+                    cacheOnly -> null
+                    targetUrl == displayUrl -> loadingTarget
+                    else -> loadingFallback
+                }
+                loading?.value = true
                 val result = try {
                     requests.load(
                         targetUrl, widthPx, cacheOnly = cacheOnly, slots = slots, joinOnly = joinOnly,
@@ -322,7 +338,7 @@ fun PostImageBlock(
                     } ?: return null
                 } finally {
                     inFlight = false
-                    if (loadingUrl == targetUrl) loadingUrl = null
+                    loading?.value = false
                 }
                 return PostImageLoadState.Loaded(
                     image = result.image,
@@ -529,7 +545,7 @@ fun PostImageBlock(
         .aspectRatio(aspectRatioAnim.value)
         .onGloballyPositioned { coords ->
             if (!coords.isAttached) return@onGloballyPositioned
-            layoutTracker.update(coords, listState, floorPostId)
+            layoutTracker.update(coords, listState, floorPostId, placeholder = loaded == null)
             val w = coords.size.width
             if (w > 0 && containerWidthPx != w) containerWidthPx = w
             latestBoundsKey?.let { boundsRegistry?.update(it, coords) }
@@ -579,7 +595,9 @@ fun PostImageBlock(
                     if (current.thumbnail) {
                         ThumbnailBadge(
                             modifier = Modifier.align(Alignment.BottomEnd),
-                            upgradingUrl = loadingUrl?.takeIf { it == verifiedViewerUrl },
+                            upgradingUrl = displayUrl.takeIf {
+                                loadingTarget.value && it == verifiedViewerUrl && !viewerVisible && layoutTracker.position == ImagePosition.Visible
+                            },
                             retry = current.retryUpgrade,
                             onRetry = {
                                 loadState = current.copy(retryUpgrade = false)
@@ -590,27 +608,31 @@ fun PostImageBlock(
                 }
             }
             PostImageLoadState.TapToLoad -> TapToLoadContent(
+                hintPosition = layoutTracker.hintPosition,
                 fileSizeBytes = image.fileSizeBytes,
                 onTapLoad = {
                     loadState = PostImageLoadState.Loading(userInitiated = true)
                     loadToken = abs(loadToken) + 1
                 },
             )
-            is PostImageLoadState.Loading -> if (current.userInitiated) {
-                CancellableLoadingContent(
+            is PostImageLoadState.Loading -> if (!viewerVisible && layoutTracker.position == ImagePosition.Visible) {
+                val loadingUrl = when {
+                    loadingTarget.value -> displayUrl
+                    loadingFallback.value -> fallbackUrl
+                    else -> null
+                }
+                InlineImageProgress(
+                    hintPosition = layoutTracker.hintPosition,
                     url = loadingUrl,
-                    onCancel = {
-                        loadToken = -abs(loadToken).coerceAtLeast(1)
-                        loadState = PostImageLoadState.TapToLoad
-                    },
-                )
-            } else {
-                Box(Modifier.fillMaxSize().hiSkeleton(shape = HiShapeTokens.Medium), contentAlignment = Alignment.Center) {
-                    val url = loadingUrl
-                    if (url != null) InlineImageProgress(url)
+                    thumbnail = loadingUrl != null && loadingUrl == actualThumb,
+                    cancellable = current.userInitiated,
+                ) {
+                    loadToken = -abs(loadToken).coerceAtLeast(1)
+                    loadState = PostImageLoadState.TapToLoad
                 }
             }
             is PostImageLoadState.Failed -> FailedImageContent(
+                hintPosition = layoutTracker.hintPosition,
                 canRetry = current.canRetry,
                 onRetry = {
                     loadState = PostImageLoadState.Loading(userInitiated = initialMode == ImageLoadMode.ClickToLoad)
@@ -623,7 +645,7 @@ fun PostImageBlock(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TapToLoadContent(fileSizeBytes: Long, onTapLoad: () -> Unit) {
+private fun TapToLoadContent(hintPosition: Modifier, fileSizeBytes: Long, onTapLoad: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val sizeText = remember(fileSizeBytes) { ImageSizeFormatter.formatOrNull(fileSizeBytes) }
@@ -639,7 +661,8 @@ private fun TapToLoadContent(fileSizeBytes: Long, onTapLoad: () -> Unit) {
             .defaultMinSize(minHeight = 48.dp)
             .hiPressScale(interaction)
             .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onTapLoad)
-            .padding(16.dp),
+            .padding(16.dp)
+            .then(hintPosition),
         contentAlignment = Alignment.Center,
     ) {
         if (sizeText != null && label.startsWith(baseLabel)) {
@@ -661,10 +684,11 @@ private fun TapToLoadContent(fileSizeBytes: Long, onTapLoad: () -> Unit) {
 @Composable
 private fun ThumbnailBadge(modifier: Modifier, upgradingUrl: String?, retry: Boolean, onRetry: () -> Unit) {
     val label = stringResource(R.string.image_thumbnail)
-    val fraction = imageBytes(upgradingUrl)?.fraction
+    val bytes = imageBytes(upgradingUrl)
     val text = when {
         retry -> stringResource(R.string.image_thumbnail_retry)
-        fraction != null -> "$label · ${imageProgressPercent(fraction)}"
+        bytes != null -> "$label · ${imageProgressLabel(bytes.fraction, bytes.read)}"
+        upgradingUrl != null && HiTheme.state.eInkMode -> "$label · ${stringResource(R.string.image_loading)}"
         else -> label
     }
     Box(modifier.then(if (retry) Modifier.defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClick = onRetry) else Modifier)
@@ -672,7 +696,9 @@ private fun ThumbnailBadge(modifier: Modifier, upgradingUrl: String?, retry: Boo
         Surface(shape = HiShapeTokens.Full, color = Color.Black.copy(alpha = if (HiTheme.state.eInkMode) 1f else 0.58f)) {
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (upgradingUrl != null && fraction == null) HiLoadingSpinner(Modifier.size(12.dp), 1.5.dp, Color.White, Color.Gray)
+                if (upgradingUrl != null && bytes?.fraction == null && !HiTheme.state.eInkMode) {
+                    HiLoadingSpinner(Modifier.size(12.dp), 1.5.dp, Color.White, Color.Gray)
+                }
                 Text(text, style = MaterialTheme.typography.labelSmall, color = Color.White)
             }
         }
@@ -680,50 +706,64 @@ private fun ThumbnailBadge(modifier: Modifier, upgradingUrl: String?, retry: Boo
 }
 
 @Composable
-private fun InlineImageProgress(url: String?, cancel: Boolean = false) {
-    var visible by remember { mutableStateOf(cancel) }
-    if (!visible) {
-        LaunchedEffect(Unit) { delay(160L); visible = true }
+private fun InlineImageProgress(
+    hintPosition: Modifier,
+    url: String?,
+    thumbnail: Boolean,
+    cancellable: Boolean,
+    onCancel: () -> Unit,
+) {
+    // 自动加载仅在可见且未快速命中缓存时提示。手动点按后立即提供取消入口。
+    var visible by remember { mutableStateOf(false) }
+    if (!cancellable && !visible) {
+        LaunchedEffect(Unit) {
+            delay(HiMotion.loadingShowDelay)
+            visible = true
+        }
         return
     }
     val bytes = imageBytes(url)
     val fraction = bytes?.fraction
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            if (fraction != null) CircularProgressIndicator({ fraction }, Modifier.size(44.dp), strokeWidth = 2.5.dp)
-            else HiLoadingSpinner(modifier = Modifier.size(40.dp), strokeWidth = 2.5.dp)
-            if (cancel) Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val text = fraction?.let(::imageProgressPercent) ?: bytes?.read?.let(ImageSizeFormatter::formatOrNull)
-        if (text != null) Text(text, style = MaterialTheme.typography.labelMedium)
-    }
-}
-
-@Composable
-private fun CancellableLoadingContent(url: String?, onCancel: () -> Unit) {
-    val cancelDesc = stringResource(R.string.thread_media_loading_cancel)
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = cancelDesc
-                role = Role.Button
-            }
+    val label = imageProgressLabel(fraction, bytes?.read ?: 0L)
+    val cs = MaterialTheme.colorScheme
+    val eInk = HiTheme.state.eInkMode
+    val modifier = Modifier.fillMaxSize()
+    val target = if (!cancellable) modifier else {
+        val cancelDesc = stringResource(R.string.thread_media_loading_cancel)
+        val interaction = remember { MutableInteractionSource() }
+        modifier.semantics(mergeDescendants = true) { contentDescription = cancelDesc }
             .hiPressScale(interaction)
-            .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onCancel),
-        contentAlignment = Alignment.Center,
-    ) {
-        InlineImageProgress(url, cancel = true)
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = onCancel)
+    }
+    Box(target, contentAlignment = Alignment.Center) {
+        Row(
+            modifier = hintPosition,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!eInk || cancellable) {
+                Box(Modifier.size(if (!cancellable) 20.dp else 28.dp), contentAlignment = Alignment.Center) {
+                    if (!eInk) {
+                        if (fraction == null) HiLoadingSpinner(Modifier.fillMaxSize(), strokeWidth = 2.dp)
+                        else CircularProgressIndicator({ fraction }, Modifier.fillMaxSize(), strokeWidth = 2.dp)
+                    }
+                    if (cancellable) Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+                }
+            }
+            Text(
+                if (thumbnail) "${stringResource(R.string.image_thumbnail)} · $label" else label,
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.onSurfaceVariant,
+            )
+        }
     }
 }
 
 @Composable
-private fun FailedImageContent(canRetry: Boolean, onRetry: () -> Unit) {
+private fun FailedImageContent(hintPosition: Modifier, canRetry: Boolean, onRetry: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(16.dp).then(hintPosition),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
