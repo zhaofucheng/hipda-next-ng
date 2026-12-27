@@ -27,5 +27,4 @@ internal class ImageViewerSources {
 
 internal val LocalImageViewerSources = staticCompositionLocalOf<ImageViewerSources?> { null }
 internal val LocalImageViewerVisible = compositionLocalOf { false }
-internal val LocalViewerOpeningUrl = compositionLocalOf<String?> { null }
 internal val LocalImageFloorJump = compositionLocalOf<((Int) -> Unit)?> { null }

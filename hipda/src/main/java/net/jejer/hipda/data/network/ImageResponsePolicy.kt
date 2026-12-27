@@ -7,10 +7,12 @@ internal fun isImageErrorType(contentType: String?): Boolean {
 }
 
 /** 完整缓存和续传前缀遵循相同的响应存储限制。 */
-internal fun allowsImageStorage(setCookie: String?, cacheControl: List<String>): Boolean =
-    setCookie == null && cacheControl.none { value ->
+internal fun allowsImageStorage(setCookie: String?, cacheControl: List<String>, vary: List<String>): Boolean {
+    if (setCookie != null || vary.any { value -> value.split(',').any { it.trim() == "*" } }) return false
+    return cacheControl.none { value ->
         value.split(',').any {
             val directive = it.substringBefore('=').trim()
             directive.equals("no-store", ignoreCase = true) || directive.equals("private", ignoreCase = true)
         }
     }
+}

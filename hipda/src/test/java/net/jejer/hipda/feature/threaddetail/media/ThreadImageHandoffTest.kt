@@ -14,6 +14,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -60,11 +61,11 @@ class ThreadImageHandoffTest {
     }
 
     @Test
-    fun duplicateVisibleUrl_sharesOneLoadUntilLastConsumerExits() = runTest {
+    fun duplicateVisibleUrl_explicitCancellationStopsOnlyTheLastUser() = runTest {
         val requests = ThreadImageRequests(this)
         var starts = 0
         var cancellations = 0
-        suspend fun load() = requests.load(url, 640) {
+        suspend fun load() = requests.load(url, 640, keepOnDetach = { false }) {
             starts++
             try { awaitCancellation() } finally { cancellations++ }
         }
@@ -80,6 +81,28 @@ class ThreadImageHandoffTest {
         assertEquals(1, cancellations)
         val retry = success(640)
         assertSame(retry, requests.load(url, 640) { retry })
+    }
+
+    @Test
+    fun detachedLoad_holdsItsSlotUntilFinishedAndCanBeRejoinedWithoutQueuing() = runTest {
+        val requests = ThreadImageRequests(this)
+        val slots = Semaphore(1)
+        val gate = CompletableDeferred<SuccessResult>()
+        val first = launch { requests.load(url, 640, slots = slots) { gate.await() } }
+        runCurrent()
+        first.cancelAndJoin()
+        assertTrue(requests.isLoading(url, 640))
+        assertEquals(0, slots.availablePermits)
+        val queued = launch { requests.load("other", 640, slots = slots) { error("stale request") } }
+        val again = async { requests.load(url, 640, slots = slots) { error("duplicate") } }
+        runCurrent()
+        queued.cancelAndJoin()
+        val expected = success(640)
+        gate.complete(expected)
+        assertSame(expected, again.await())
+        assertFalse(requests.isLoading(url, 640))
+        assertEquals(1, slots.availablePermits)
+        assertNull(requests.load(url, 640, joinOnly = true) { error("unauthorized retry") })
     }
 
     @Test

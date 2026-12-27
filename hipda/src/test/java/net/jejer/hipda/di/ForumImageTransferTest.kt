@@ -15,8 +15,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -24,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -36,8 +40,10 @@ import net.jejer.hipda.data.network.InMemorySiteCookieStore
 import net.jejer.hipda.data.network.ManualRedirectInterceptor
 import net.jejer.hipda.feature.common.hasCachedOriginal
 import net.jejer.hipda.feature.settings.AndroidSettingsCacheManager
+import net.jejer.hipda.feature.threaddetail.media.ThreadImageRequests
 import net.jejer.hipda.feature.threaddetail.media.postImageRequest
 import okhttp3.Cache
+import okhttp3.Call
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okhttp3.brotli.BrotliInterceptor
@@ -67,6 +73,7 @@ class ForumImageTransferTest {
     private lateinit var httpCache: Cache
     private lateinit var png: ByteArray
     private val imageETag = "\"photo-v1\""
+    private val firstCall = CompletableDeferred<Call>()
 
     @Before
     fun start() {
@@ -75,6 +82,10 @@ class ForumImageTransferTest {
         httpCache = Cache(File(app.cacheDir, "http-test"), 1_048_576)
         val cookies = InMemorySiteCookieStore()
         client = OkHttpClient.Builder().cache(httpCache).followRedirects(false)
+            .addInterceptor { chain ->
+                firstCall.complete(chain.call())
+                chain.proceed(chain.request())
+            }
             .addInterceptor(ManualRedirectInterceptor())
             .addInterceptor(AppCookieInterceptor(cookies))
             .addInterceptor(BrotliInterceptor)
@@ -89,6 +100,7 @@ class ForumImageTransferTest {
     @After
     fun stop() {
         loader.shutdown()
+        ImageTransfers.clearPartialImages()
         httpCache.close()
         server.close()
     }
@@ -158,14 +170,17 @@ class ForumImageTransferTest {
         }
     }
 
+    private fun largePng() = png + Random(0).nextBytes(512 * 1024 - png.size)
+
     private fun cancelPartialDownload(url: String): ByteArray {
-        val original = png + Random(0).nextBytes(512 * 1024 - png.size)
+        val original = largePng()
         serveResumableImage(original)
         runWithMainLooper {
             val download = async { loader.execute(postImageRequest(app, url, 1080)) }
             val progress = ImageTransfers.observe(url).filterNotNull().first { it.read >= 64 * 1024L }
             download.cancelAndJoin()
             assertTrue(download.isCancelled)
+            assertTrue(firstCall.await().isCanceled())
             assertEquals(original.size.toLong(), progress.total)
             assertTrue(progress.read < original.size)
             assertFalse(loader.hasCachedOriginal(url))
@@ -190,6 +205,88 @@ class ForumImageTransferTest {
         assertEquals(DataSource.DISK, loadImage(cacheOnly = true).dataSource)
         assertEquals(2, server.requestCount)
         return second
+    }
+
+    @Test
+    fun onlyNetworkReadersKeepASharedTransferRunning() {
+        val url = server.url("/readers.png").toString()
+        val original = largePng()
+        serveResumableImage(original)
+        runWithMainLooper {
+            val first = async { loader.execute(postImageRequest(app, url, 1080)) }
+            val progress = ImageTransfers.observe(url).filterNotNull()
+            val initial = progress.first { it.read >= 64 * 1024L }
+            val call = firstCall.await()
+
+            // 进入取数阶段时已经过消费者登记，返回 null 继续交由 Coil 的网络 Fetcher 处理。
+            suspend fun joinReader(cacheOnly: Boolean): Deferred<ImageResult> {
+                val started = CompletableDeferred<Unit>()
+                val request = postImageRequest(app, url, 640, cacheOnly).newBuilder()
+                    .fetcherFactory<Any> { _, _, _ ->
+                        started.complete(Unit)
+                        null
+                    }
+                    .build()
+                val reader = async { loader.execute(request) }
+                started.await()
+                return reader
+            }
+            val second = joinReader(cacheOnly = false)
+            first.cancel()
+            assertFalse(call.isCanceled())
+            val continued = progress.first { it.read > initial.read }
+            assertTrue(continued.read < original.size)
+            val local = joinReader(cacheOnly = true)
+            second.cancelAndJoin()
+            assertTrue(call.isCanceled())
+            first.join()
+            assertTrue(local.await() is ErrorResult)
+            assertFalse(loader.hasCachedOriginal(url))
+        }
+        takeImageGet(url, expectedCount = 1)
+        val resumed = reloadAndCheckDiskCache(url, original)
+        val start = rangeStart(resumed)
+        assertTrue(start != null && start in 64 * 1024 until original.size)
+        assertEquals(imageETag, resumed.headers["If-Range"])
+    }
+
+    @Test
+    fun scrollingKeepsReadingBytesUntilPostExitThenReentryResumesAndCachesTheWholeFile() {
+        val url = server.url("/reader.png").toString()
+        val original = largePng()
+        serveResumableImage(original)
+        val lastRead = runWithMainLooper {
+            withContext(Dispatchers.Main.immediate) {
+                val post = Job(coroutineContext[Job])
+                val requests = ThreadImageRequests(CoroutineScope(coroutineContext + post))
+                val floor = async {
+                    requests.load(url, 640, slots = requests.hdSlots) {
+                        success(loader.execute(postImageRequest(app, url, 640)))
+                    }
+                }
+                try {
+                    val progress = ImageTransfers.observe(url).filterNotNull()
+                    val before = progress.first { it.read >= 64 * 1024 }.read
+                    floor.cancelAndJoin()
+                    val after = progress.first { it.read >= before + 64 * 1024 }.read
+                    assertTrue(after < original.size)
+                    assertFalse(firstCall.await().isCanceled())
+                    assertEquals(1, server.requestCount)
+                    after
+                } finally {
+                    post.cancelAndJoin()
+                }
+            }
+        }
+        runBlocking {
+            assertTrue(firstCall.await().isCanceled())
+            assertFalse(loader.hasCachedOriginal(url))
+        }
+        takeImageGet(url, expectedCount = 1)
+        val resumed = reloadAndCheckDiskCache(url, original)
+        val offset = requireNotNull(rangeStart(resumed))
+        assertTrue("Offset $offset, observed $lastRead", offset >= lastRead && offset < original.size)
+        assertEquals(imageETag, resumed.headers["If-Range"])
     }
 
     @Test
@@ -296,6 +393,16 @@ class ForumImageTransferTest {
         fetch()
         assertEquals(2, server.requestCount)
         assertTrue(httpCache.size() > 0)
+    }
+
+    @Test
+    fun wildcardVaryCannotBeReusedAsACompleteOriginal() {
+        server.enqueue(MockResponse.Builder().addHeader("Content-Type", "image/png")
+            .addHeader("Vary", "Origin, *").addHeader("Vary", "Accept-Encoding")
+            .body(Buffer().write(png)).build())
+        val path = "/vary.png"
+        success(load(path, 24).single())
+        loader.diskCache!!.openSnapshot(server.url(path).toString()).use { assertNull(it) }
     }
 
     @Test

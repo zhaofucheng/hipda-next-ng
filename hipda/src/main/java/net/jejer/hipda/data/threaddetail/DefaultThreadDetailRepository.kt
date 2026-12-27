@@ -92,13 +92,6 @@ class DefaultThreadDetailRepository internal constructor(
         val digest: ThreadPreviewDigest? = null,
     )
 
-    private class InFlightPrefetch(
-        val deferred: Deferred<ThreadDetailLoadResult>,
-        val listFingerprint: String? = null,
-        @Volatile var claimedByForeground: Boolean = false,
-        @Volatile var invalidated: Boolean = false,
-    )
-
     private val readingPositionMutex = Mutex()
     private val readingPositionCacheLock = Any()
     private val readingPositionCache = object : LinkedHashMap<String, Any>(MAX_READING_POSITION_CACHE_ENTRIES, 0.75f, true) {
@@ -299,8 +292,7 @@ class DefaultThreadDetailRepository internal constructor(
         val pageKey = prefetchKey(normalizedTid, page)
         if (filter == ThreadDetailFilter.All && page == 1 && !bypassCache) {
             // loadPage 仅消费尚未打开过的预取结果（消费后保留在缓存供 bindArgs 秒开与预取去重，但后续直接调用 loadPage 会走权威网络）
-            val unconsumedPrefetch = consumePrefetchFlagIfPresent(normalizedTid, expectedFingerprint)
-                ?: awaitInFlightPrefetch(normalizedTid, page, expectedFingerprint)
+            val unconsumedPrefetch = consumePrefetch(pageKey, expectedFingerprint)
             if (unconsumedPrefetch != null) {
                 val resolvedForumName = forumName?.trim().orEmpty().ifEmpty { unconsumedPrefetch.forumName.orEmpty() }
                 if (recordHistory) {
@@ -476,43 +468,27 @@ class DefaultThreadDetailRepository internal constructor(
         return result
     }
 
-    override suspend fun prefetchPage(
-        tid: String,
+    private inner class InFlightPrefetch(
+        key: PrefetchCacheKey,
         forumName: String?,
-        listFingerprint: String?,
-    ): ThreadPrefetchOutcome {
-        val normalizedTid = validatePositiveId(tid) ?: return ThreadPrefetchOutcome.SkipSingle
-        val key = prefetchKey(normalizedTid)
-        val now = clock()
-        synchronized(prefetchCacheLock) {
-            pruneExpiredPrefetchEntriesLocked(now)
-            val existing = prefetchCache[key]
-            if (existing != null &&
-                isFingerprintCompatible(existing.listFingerprint, listFingerprint)
-            ) {
-                return ThreadPrefetchOutcome.Prefetched
-            }
-            if (existing != null && !isFingerprintCompatible(existing.listFingerprint, listFingerprint)) {
-                prefetchCache.remove(key)
-            }
-            syncPrefetchedTidsLocked(now)
+        private var listFingerprint: String?,
+    ) {
+        var claimedByForeground = false
+        @Volatile var invalidated = false
+
+        fun tryJoinLocked(fingerprint: String?): Boolean {
+            if (invalidated || !isFingerprintCompatible(listFingerprint, fingerprint)) return false
+            if (listFingerprint.isNullOrBlank()) listFingerprint = fingerprint
+            return true
         }
-        inFlightPrefetches[key]?.let { existing ->
-            if (!existing.invalidated && isFingerprintCompatible(existing.listFingerprint, listFingerprint)) {
-                val joined = try {
-                    existing.deferred.await()
-                } catch (e: CancellationException) {
-                    if (!currentCoroutineContext().isActive) throw e
-                    return ThreadPrefetchOutcome.SkipSingle
-                }
-                return classifyPrefetchResult(joined)
-            }
-        }
-        val requireAuthAtStart = isSignedIn()
-        val deferred = prefetchScope.async(start = CoroutineStart.LAZY) {
-            fetchAndParseThreadPage(
-                relativePath = "viewthread.php?tid=$normalizedTid&page=1",
-                tidHint = normalizedTid,
+
+        private val requireAuthAtStart = isSignedIn()
+
+        // 共享请求在完成前统一发布首页和摘要。滚动可能取消任意等待方，接手时不重复写入或续期。
+        val deferred: Deferred<ThreadDetailLoadResult> = prefetchScope.async(start = CoroutineStart.LAZY) {
+            val result = fetchAndParseThreadPage(
+                relativePath = "viewthread.php?tid=${key.tid}&page=1",
+                tidHint = key.tid,
                 filter = ThreadDetailFilter.All,
                 knownThreadAuthorId = null,
                 fallbackOpAuthor = null,
@@ -522,59 +498,70 @@ class DefaultThreadDetailRepository internal constructor(
                 requireAuth = requireAuthAtStart,
                 priority = AccessPriority.BackgroundSilent,
             )
-        }
-        val candidateFlight = InFlightPrefetch(deferred, listFingerprint = listFingerprint)
-        var displacedToCancel: Deferred<ThreadDetailLoadResult>? = null
-        var activeFlight: InFlightPrefetch
-        var shouldStartNew = false
-        synchronized(prefetchCacheLock) {
-            val existing = inFlightPrefetches[key]
-            if (existing != null &&
-                !existing.invalidated &&
-                isFingerprintCompatible(existing.listFingerprint, listFingerprint)
-            ) {
-                activeFlight = existing
-            } else {
-                if (existing != null) {
-                    existing.invalidated = true
-                    if (!existing.claimedByForeground) {
-                        displacedToCancel = existing.deferred
+            if (result is ThreadDetailLoadResult.Success && key.isCurrent() && !invalidated) {
+                val digest = extractThreadPreviewDigest(result.page)
+                synchronized(prefetchCacheLock) {
+                    if (invalidated || !inFlightPrefetches.remove(key, this@InFlightPrefetch)) return@synchronized
+                    // 预取只在缓存未命中时登记。期间独立完成的前台请求已写入更新的首页。
+                    if (prefetchCache.containsKey(key)) {
+                        invalidated = true
+                        return@synchronized
                     }
+                    putPage1CacheEntryLocked(
+                        key = key,
+                        result = result,
+                        listFingerprint = listFingerprint,
+                        digest = digest,
+                        fromPrefetch = !claimedByForeground,
+                        pruneExpired = !claimedByForeground,
+                    )
                 }
-                inFlightPrefetches[key] = candidateFlight
-                activeFlight = candidateFlight
-                shouldStartNew = true
             }
+            result
+        }
+    }
+
+    override suspend fun prefetchPage(
+        tid: String,
+        forumName: String?,
+        listFingerprint: String?,
+    ): ThreadPrefetchOutcome {
+        val normalizedTid = validatePositiveId(tid) ?: return ThreadPrefetchOutcome.SkipSingle
+        val key = prefetchKey(normalizedTid)
+        var displacedToCancel: Deferred<ThreadDetailLoadResult>? = null
+        val activeFlight = synchronized(prefetchCacheLock) {
+            if (!key.isCurrent()) return ThreadPrefetchOutcome.AbortBatch
+            val now = clock()
+            pruneExpiredPrefetchEntriesLocked(now)
+            val cached = prefetchCache[key]
+            if (cached != null) {
+                if (isFingerprintCompatible(cached.listFingerprint, listFingerprint)) return ThreadPrefetchOutcome.Prefetched
+                prefetchCache.remove(key)
+            }
+            syncPrefetchedTidsLocked(now)
+            val existing = inFlightPrefetches[key]
+            if (existing != null && existing.tryJoinLocked(listFingerprint)) return@synchronized existing
+            if (existing != null) {
+                existing.invalidated = true
+                if (!existing.claimedByForeground) displacedToCancel = existing.deferred
+            }
+            val flight = InFlightPrefetch(key, forumName, listFingerprint)
+            inFlightPrefetches[key] = flight
+            flight.deferred.invokeOnCompletion { inFlightPrefetches.remove(key, flight) }
+            flight
         }
         displacedToCancel?.cancel()
-        if (shouldStartNew) {
-            deferred.invokeOnCompletion { inFlightPrefetches.remove(key, candidateFlight) }
-            deferred.start()
-        } else {
-            deferred.cancel()
-        }
         val result = try {
             activeFlight.deferred.await()
         } catch (e: CancellationException) {
             if (!currentCoroutineContext().isActive) throw e
             return ThreadPrefetchOutcome.SkipSingle
         }
-        if (result !is ThreadDetailLoadResult.Success) return classifyPrefetchResult(result)
-        // 仅当账号未在请求期间切换且本次请求未被并发失效时入缓存（即使已被前台认领也保留缓存供二次返回秒开）
-        if (!key.isCurrent()) return ThreadPrefetchOutcome.AbortBatch
-        val computedDigest = extractThreadPreviewDigest(result.page)
-        synchronized(prefetchCacheLock) {
-            if (!activeFlight.invalidated) {
-                putPage1CacheEntryLocked(
-                    key = key,
-                    result = result,
-                    listFingerprint = activeFlight.listFingerprint ?: listFingerprint,
-                    digest = computedDigest,
-                    fromPrefetch = !activeFlight.claimedByForeground,
-                )
-            }
+        if (result is ThreadDetailLoadResult.Success) {
+            if (!key.isCurrent()) return ThreadPrefetchOutcome.AbortBatch
+            if (activeFlight.invalidated) return ThreadPrefetchOutcome.SkipSingle
         }
-        return ThreadPrefetchOutcome.Prefetched
+        return classifyPrefetchResult(result)
     }
 
     private fun classifyPrefetchResult(result: ThreadDetailLoadResult): ThreadPrefetchOutcome = when (result) {
@@ -664,55 +651,40 @@ class DefaultThreadDetailRepository internal constructor(
         toCancel.forEach { it.cancel() }
     }
 
-    private suspend fun awaitInFlightPrefetch(
-        tid: String,
-        page: Int,
+    private suspend fun consumePrefetch(
+        key: PrefetchCacheKey,
         expectedFingerprint: String?,
     ): ThreadDetailLoadResult.Success? {
-        val key = prefetchKey(tid, page)
-        val flight = inFlightPrefetches[key] ?: return null
-        if (flight.invalidated || !isFingerprintCompatible(flight.listFingerprint, expectedFingerprint)) return null
-        // 标记已被前台认领，避免列表滑出取消在途请求
-        flight.claimedByForeground = true
+        // 命中缓存和认领在途请求必须在同一把锁内判断，避免恰好错过预取完成。
+        val flight = synchronized(prefetchCacheLock) {
+            if (!key.isCurrent()) return null
+            val entry = prefetchCache[key]
+            if (entry != null) {
+                val now = clock()
+                if (now - entry.cachedAtMs > PREFETCH_CACHE_MAX_AGE_MS ||
+                    !isFingerprintCompatible(entry.listFingerprint, expectedFingerprint)
+                ) {
+                    prefetchCache.remove(key)
+                    syncPrefetchedTidsLocked(now)
+                } else {
+                    if (!entry.fromPrefetch) return null
+                    prefetchCache[key] = entry.copy(fromPrefetch = false)
+                    return entry.result
+                }
+            }
+            val existing = inFlightPrefetches[key] ?: return null
+            if (!existing.tryJoinLocked(expectedFingerprint)) return null
+            existing.claimedByForeground = true
+            existing
+        }
         val result = try {
             flight.deferred.await()
         } catch (e: CancellationException) {
             if (!currentCoroutineContext().isActive) throw e
             return null
         }
-        if (result !is ThreadDetailLoadResult.Success) return null
         if (!key.isCurrent() || flight.invalidated) return null
-        val computedDigest = extractThreadPreviewDigest(result.page)
-        synchronized(prefetchCacheLock) {
-            if (!flight.invalidated) {
-                putPage1CacheEntryLocked(
-                    key = key,
-                    result = result,
-                    listFingerprint = expectedFingerprint ?: flight.listFingerprint,
-                    digest = computedDigest,
-                    fromPrefetch = false,
-                    pruneExpired = false,
-                )
-            }
-        }
-        return result
-    }
-
-    private fun consumePrefetchFlagIfPresent(tid: String, expectedFingerprint: String?): ThreadDetailLoadResult.Success? {
-        val key = prefetchKey(tid)
-        val now = clock()
-        synchronized(prefetchCacheLock) {
-            val entry = prefetchCache[key] ?: return null
-            val age = now - entry.cachedAtMs
-            if (age > PREFETCH_CACHE_MAX_AGE_MS || !isFingerprintCompatible(entry.listFingerprint, expectedFingerprint)) {
-                prefetchCache.remove(key)
-                syncPrefetchedTidsLocked(now)
-                return null
-            }
-            if (!entry.fromPrefetch) return null
-            prefetchCache[key] = entry.copy(fromPrefetch = false)
-            return entry.result
-        }
+        return result as? ThreadDetailLoadResult.Success
     }
 
     override fun peekReadingPosition(tid: String): CachedReadingPosition {

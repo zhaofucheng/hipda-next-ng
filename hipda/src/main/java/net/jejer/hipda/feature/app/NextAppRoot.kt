@@ -116,7 +116,6 @@ import net.jejer.hipda.feature.imageviewer.ImageViewerBottomBarHeight
 import net.jejer.hipda.feature.imageviewer.ImageViewerSources
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerSources
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
-import net.jejer.hipda.feature.imageviewer.LocalViewerOpeningUrl
 import net.jejer.hipda.feature.routing.AndroidExternalLinkOpener
 import net.jejer.hipda.feature.routing.AttachmentDownloadResult
 import net.jejer.hipda.feature.routing.AttachmentDownloader
@@ -720,7 +719,6 @@ fun NextAppRoot(
             LocalImageViewerBoundsRegistry provides imageViewerBoundsRegistry,
             LocalImageViewerSources provides imageViewerSources,
             LocalImageViewerVisible provides isImageViewerOpen,
-            LocalViewerOpeningUrl provides imageViewerArgs?.let { it.urls.getOrNull(it.initialIndex) },
             LocalResolvingSearchPostId provides resolvingPostId,
             LocalPostLinkDispatcher provides postLinkDispatcher,
             LocalAttachmentDownloadHandler provides attachmentDownloadHandler,

@@ -23,9 +23,11 @@ internal class ImageResumeCache(
 
     data class Download(val response: Response, val part: Part? = null, val prefix: Buffer? = null)
 
+    private class Generation
+
     private val parts = LinkedHashMap<HttpUrl, Part>(16, 0.75f, true)
     private var used = 0L
-    @Volatile private var generation = 0L
+    @Volatile private var generation = Generation()
 
     fun open(chain: Interceptor.Chain): Download {
         val request = chain.request()
@@ -35,8 +37,9 @@ internal class ImageResumeCache(
         val eligible = !policy.noStore && !policy.noCache &&
             request.header("Authorization") == null && request.header("If-Range") == null &&
             request.header("If-None-Match") == null && request.header("If-Modified-Since") == null
-        val startedIn = generation
-        val saved = if (eligible) lookup(request) else null
+        // 手动重定向逐跳重入拦截器，同一个 Call 必须沿用清理前的代次。
+        val startedIn = chain.call().tag(Generation::class) { generation }
+        val saved = if (eligible) lookup(request, startedIn) else null
         val response = if (saved == null) {
             chain.proceed(request)
         } else {
@@ -53,14 +56,15 @@ internal class ImageResumeCache(
                 }
                 if (prefix != null) return Download(result, part, prefix)
             }
-            // 200 已经是完整的新实体。范围错误只回退一次，鉴权、限流等错误留给原请求处理。
+            // 正常 200 直接使用。范围错误只回退一次，鉴权、限流等错误留给原请求处理。
             discard(part)
-            if (result.code == 206 || result.code == 416) {
+            if (result.isPartial() || result.code == 416) {
                 result.close()
+                if (chain.call().isCanceled()) throw IOException("Canceled")
                 chain.proceed(request)
             } else result
         }
-        if (response.code == 206 || (response.code == 200 && response.header("Content-Range") != null)) {
+        if (response.isPartial()) {
             response.close()
             throw ProtocolException("Unexpected partial image response")
         }
@@ -68,7 +72,9 @@ internal class ImageResumeCache(
         return Download(response, part)
     }
 
-    private fun start(request: Request, response: Response, startedIn: Long): Part? {
+    private fun Response.isPartial() = code == 206 || (code == 200 && header("Content-Range") != null)
+
+    private fun start(request: Request, response: Response, startedIn: Generation): Part? {
         val size = response.body.contentLength()
         if (size < MIN_IMAGE_BYTES || response.request.url != request.url ||
             response.header("Accept-Ranges").equals("none", true)
@@ -93,8 +99,8 @@ internal class ImageResumeCache(
             body.contentLength() == part.total - offset && resumableType() == part.type
 
     private fun Response.resumableType(): String? {
-        if (!allowsImageStorage(header("Set-Cookie"), headers.values("Cache-Control")) ||
-            header("Vary") == "*" || !header("Content-Encoding", "identity").equals("identity", true)
+        if (!allowsImageStorage(header("Set-Cookie"), headers.values("Cache-Control"), headers.values("Vary")) ||
+            headers.values("Content-Encoding").any { !it.equals("identity", true) }
         ) return null
         val type = body.contentType() ?: return null
         return "${type.type}/${type.subtype}".takeIf { type.type == "image" || it == "application/octet-stream" }
@@ -103,8 +109,8 @@ internal class ImageResumeCache(
     private fun Request.cookieKey() = header("Cookie")?.encodeUtf8()?.sha256()
 
     @Synchronized
-    private fun lookup(request: Request): Pair<Part, Long>? {
-        if (parts.isEmpty()) return null
+    private fun lookup(request: Request, startedIn: Generation): Pair<Part, Long>? {
+        if (startedIn != generation || parts.isEmpty()) return null
         val time = now()
         while (parts.isNotEmpty()) {
             val oldest = parts.values.first()
@@ -147,7 +153,7 @@ internal class ImageResumeCache(
 
     @Synchronized
     fun clear() {
-        generation++
+        generation = Generation()
         parts.values.forEach { it.data.clear() }
         parts.clear()
         used = 0L

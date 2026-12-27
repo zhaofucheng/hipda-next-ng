@@ -16,10 +16,12 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -2166,6 +2168,56 @@ class ThreadDetailRepositoryTest {
             repo.prefetchPage(tid = "9002", forumName = "Discovery", listFingerprint = "fp2"),
         )
     }
+
+    @Test
+    fun prefetchPage_cancelledStarterLeavesJoinedPageAndDigestReadyForFirstOpen() = runBlocking {
+        val repo = createRepository()
+        val tid = "9003"
+        // 两次调用都同步运行到等待共享请求，再给服务器响应，避免依赖延时猜测接手时机。
+        val starter = launch(start = CoroutineStart.UNDISPATCHED) { repo.prefetchPage(tid) }
+        starter.cancelAndJoin()
+        val joined = async(start = CoroutineStart.UNDISPATCHED) { repo.prefetchPage(tid, listFingerprint = "fp") }
+        server.enqueue(prefetchResponse(tid))
+        server.enqueue(MockResponse.Builder().code(503).build())
+
+        assertEquals(ThreadPrefetchOutcome.Prefetched, joined.await())
+        assertTrue(tid in repo.prefetchedTids.value)
+        assertEquals("正文", repo.previewDigests.value[tid]?.snippet)
+        val cached = requireNotNull(repo.peekCachedPage1(tid, "fp"))
+        assertEquals(cached.result, repo.loadPageFresh(tid, recordHistory = false, expectedFingerprint = "fp"))
+        assertEquals(1, server.requestCount)
+        assertNull(repo.peekCachedPage1(tid, "changed"))
+    }
+
+    @Test
+    fun prefetchPage_foregroundClaimDoesNotRenewOrRearmSharedPage() = runBlocking {
+        val repo = createRepository()
+        val tid = "9004"
+        // 同一线程上的两个等待方各推进一分钟。若后返回者重写缓存，条目只有一分钟而非两分钟。
+        val prefetch = async(start = CoroutineStart.UNDISPATCHED) {
+            repo.prefetchPage(tid, listFingerprint = "fp").also { nowMs.addAndGet(60_000L) }
+        }
+        val foreground = async(start = CoroutineStart.UNDISPATCHED) {
+            repo.loadPageFresh(tid, recordHistory = false, expectedFingerprint = "fp").also { nowMs.addAndGet(60_000L) }
+        }
+        repo.cancelUnclaimedPrefetchesExcept(emptySet())
+        server.enqueue(prefetchResponse(tid))
+        server.enqueue(prefetchResponse(tid))
+
+        assertEquals(ThreadPrefetchOutcome.Prefetched, prefetch.await())
+        assertTrue(foreground.await() is ThreadDetailLoadResult.Success)
+        assertEquals(1, server.requestCount)
+        assertTrue(requireNotNull(repo.peekCachedPage1(tid, "fp")).isStaleForRevalidate)
+        repo.loadPageFresh(tid, recordHistory = false, expectedFingerprint = "fp")
+        assertEquals(2, server.requestCount)
+    }
+
+    private fun prefetchResponse(tid: String) = gbkHtmlResponse(
+        syntheticThreadPageHtml(
+            tidInDom = tid, fid = 2, forumName = "Discovery", title = "预取接手", page = 1, lastPage = 1,
+            floors = listOf(SyntheticFloor(pid = "91001", floor = 1, uid = "1001", author = "OP", text = "正文")),
+        ),
+    )
 
     @Test
     fun prefetchCache_enforces40EntryLruEvictionAndPrunesExpired() = runBlocking {

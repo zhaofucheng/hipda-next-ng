@@ -109,8 +109,8 @@ object ImageLoaderModule {
 /** 旧的错误页会被当成图片一直读取。读写时都过滤它们，保留 CDN 的正常 JPEG 和二进制附件。 */
 private object ForumImageCacheStrategy : CacheStrategy {
     private fun NetworkResponse.canCache(): Boolean =
-        code == 200 && !isImageErrorType(headers["Content-Type"]) &&
-            allowsImageStorage(headers["Set-Cookie"], headers.getAll("Cache-Control"))
+        code == 200 && headers["Content-Range"] == null && !isImageErrorType(headers["Content-Type"]) &&
+            allowsImageStorage(headers["Set-Cookie"], headers.getAll("Cache-Control"), headers.getAll("Vary"))
 
     override suspend fun read(
         cacheResponse: NetworkResponse,

@@ -114,16 +114,21 @@ class PostImageCacheReentryTest {
     }
 
     @Test
-    fun progressive_diskHitDoesNotQueueBehindFourSlowNetworkUpgrades() {
+    fun progressive_diskHitDoesNotQueueBehindFourSlowNetworkUpgrades() = assertDiskHitBypassesQueue(thumb)
+
+    private fun assertDiskHitBypassesQueue(thumbUrl: String?) {
         repeat(4) { check(requests.hdSlots.tryAcquire()) }
         cache[MemoryCache.Key(full)] = MemoryCache.Value(createSyntheticBitmap(160, 120).asImage())
         moveOriginalToDisk()
         cacheCheck.complete(Unit)
-        val loader = show(PostImageQuality.HIGH_PROGRESSIVE, fullWidth = 960, thumbUrl = thumb)
+        val loader = show(PostImageQuality.HIGH_PROGRESSIVE, fullWidth = 960, thumbUrl = thumbUrl)
         compose.waitUntil(4_000) { loader.requestCount > 0 }
         assertOriginalDisplayed()
         assertEquals(CachePolicy.DISABLED, loader.requests.single().networkCachePolicy)
     }
+
+    @Test
+    fun singleUrl_diskHitBypassesOccupiedNetworkSlots() = assertDiskHitBypassesQueue(null)
 
     @Test
     fun progressive_diskOriginalBeatsMemoryThumbnailEvenWhileDecodeIsPending() {

@@ -21,8 +21,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -32,15 +30,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import java.time.LocalDate
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.data.threadlist.ThreadListItem
-import net.jejer.hipda.feature.common.SafeLinkPolicy
-import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.common.AccountAvatarImage
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
@@ -559,23 +554,16 @@ internal fun ThreadAuthorAvatar(
     val placeholderFg = resolveThreadAvatarPlaceholderForeground(cs)
     val initial = remember(author) { author.trim().firstOrNull()?.uppercase() ?: "?" }
     val density = LocalDensity.current
-    val sizePx = with(density) { size.roundToPx() }.coerceAtLeast(1)
     val initialRatio = if (size >= THREAD_ROW_LARGE_AVATAR_SIZE) THREAD_LARGE_AVATAR_INITIAL_FONT_RATIO else THREAD_AVATAR_INITIAL_FONT_RATIO
     val initialFontSize = with(density) { (size * initialRatio).toSp() }
     val initialStyle = MaterialTheme.typography.labelMedium.copy(fontSize = initialFontSize, lineHeight = initialFontSize)
-    val safeAvatarUrl = remember(avatarUrl) { SafeLinkPolicy.sanitizeHttpUrl(avatarUrl) }
-    val context = LocalContext.current
-    val imageLoader = currentHiImageLoader()
 
     Box(
         Modifier.size(size).clip(HiShapeTokens.Full).background(placeholderBg).clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
         Text(initial, style = initialStyle, color = placeholderFg, maxLines = 1, softWrap = false)
-        if (safeAvatarUrl != null) {
-            val request = remember(context, safeAvatarUrl, sizePx) { ImageRequest.Builder(context).data(safeAvatarUrl).size(sizePx).build() }
-            AsyncImage(model = request, contentDescription = null, imageLoader = imageLoader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
+        AccountAvatarImage(avatarUrl, size)
     }
 }
 
