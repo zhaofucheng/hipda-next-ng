@@ -73,9 +73,9 @@ val ThreadBottomToolbarClearance: Dp = ThreadBottomToolbarHeight + ThreadBottomT
 private val ToolbarHorizontalMargin: Dp = 14.dp
 private val PillDividerHeight: Dp = 16.dp
 
-/** 保留供单测与内部调用使用的柔和槽底色计算函数。 */
-internal fun resolveReplySlotBackground(colorScheme: ColorScheme, darkTheme: Boolean): Color =
-    colorScheme.onSurface.copy(alpha = if (darkTheme) 0.08f else 0.05f)
+internal fun replyButtonBackground(colors: ColorScheme, darkTheme: Boolean, pureBlack: Boolean): Color =
+    if (darkTheme) colors.surfaceContainerHigh.copy(alpha = if (pureBlack) 0.90f else 0.84f)
+    else colors.surfaceContainerLowest.copy(alpha = 0.86f)
 
 /** 外部链接 scheme 安全白名单：委托至 [SafeLinkPolicy.sanitizeHttpUrl]，仅允许无 `rawUserInfo` 的 `http`/`https` URL。 */
 fun sanitizeExternalHttpUrl(rawUrl: String?): String? = SafeLinkPolicy.sanitizeHttpUrl(rawUrl)
@@ -187,11 +187,8 @@ fun ThreadBottomToolbar(
         remember(style) { style.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium) }
     }
 
-    val pillBg = when {
-        eInkMode -> net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
-        darkTheme -> cs.surfaceContainerHigh.copy(alpha = if (themeState.pureBlack) 0.90f else 0.84f)
-        else -> cs.surfaceContainerLowest.copy(alpha = 0.86f)
-    }
+    val pillBg = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
+        else replyButtonBackground(cs, darkTheme, themeState.pureBlack)
     val pillBorder = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState)
     val pillBorderWidth = if (eInkMode) 1.dp else 0.75.dp
     val pillShadow = if (eInkMode) 0.dp else 4.dp

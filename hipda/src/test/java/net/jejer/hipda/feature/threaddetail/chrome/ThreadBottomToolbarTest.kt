@@ -423,19 +423,18 @@ class ThreadBottomToolbarTest {
                     assertWcagContrastAtLeast(4.5f, bg, cs.primary, "${preset.id}/$modeName opBadge(primary)")
                 }
                 val degradedSpec = resolveHiGlassStyleSpec(cs, darkTheme, GlassRenderTier.SOLID_DEGRADED, style = HiGlassStyle.Toolbar)
-                val replySlotTint = resolveReplySlotBackground(cs, darkTheme)
+                val buttonColor = replyButtonBackground(cs, darkTheme, pureBlack)
                 for (backdrop in listOf(Color.Black, Color.White)) {
                     val glassSurface = degradedSpec.degradedSurfaceColor.compositeOver(backdrop)
                     assertWcagContrastAtLeast(4.5f, glassSurface, cs.onSurfaceVariant, "${preset.id}/$modeName/ToolbarDegraded/onSurfaceVariant")
-                    val replySurface = replySlotTint.compositeOver(glassSurface)
-                    assertWcagContrastAtLeast(4.5f, replySurface, cs.onSurfaceVariant, "${preset.id}/$modeName/ToolbarDegraded/replySlot")
+                    val replySurface = buttonColor.compositeOver(backdrop)
+                    val icon = cs.onSurface.copy(alpha = 0.88f).compositeOver(replySurface)
+                    assertWcagContrastAtLeast(4.5f, replySurface, icon, "${preset.id}/$modeName/replyButton")
                 }
                 val activeSpec = resolveHiGlassStyleSpec(cs, darkTheme, GlassRenderTier.REFRACTION_AND_BLUR, style = HiGlassStyle.Toolbar)
                 for (backdrop in listOf(cs.background, cs.surface, cs.surfaceContainerLow, cs.surfaceContainer)) {
                     val glassSurface = activeSpec.activeTintColor.compositeOver(backdrop)
                     assertWcagContrastAtLeast(4.5f, glassSurface, cs.onSurfaceVariant, "${preset.id}/$modeName/ToolbarActive/onSurfaceVariant")
-                    val replySurface = replySlotTint.compositeOver(glassSurface)
-                    assertWcagContrastAtLeast(4.5f, replySurface, cs.onSurfaceVariant, "${preset.id}/$modeName/ToolbarActive/replySlot")
                 }
             }
         }
