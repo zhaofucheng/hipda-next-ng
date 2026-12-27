@@ -1,6 +1,8 @@
 package net.jejer.hipda.feature.common
 
 import android.app.Application
+import android.content.ContextWrapper
+import android.content.res.AssetManager
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -201,6 +203,19 @@ class OnlineFontLibraryPreviewTest {
         val items = runBlocking { manager.loadFullCatalog(app) }
         assertEquals(OnlineFontManager.CuratedFonts + extra, items)
         assertTrue(manager.catalogError.value.orEmpty().contains("上次保存"))
+    }
+
+    @Test
+    fun missingBundledCatalogKeepsSeedFontsAndCanRetry() {
+        cache.delete()
+        val missing = object : ContextWrapper(app) {
+            override fun getAssets(): AssetManager = throw IOException("missing catalog")
+        }
+        val fallback = runBlocking { manager.loadFullCatalog(missing) }
+        assertEquals(OnlineFontManager.BuiltInSeedCatalog, fallback)
+        assertTrue(requests.get() > 0)
+        assertTrue(!manager.isLoadingCatalog.value)
+        assertTrue(runBlocking { manager.loadFullCatalog(app) }.size > fallback.size)
     }
 
     @Test

@@ -210,6 +210,7 @@ class DefaultThreadDetailRepository internal constructor(
                     filter = filter,
                     forumName = forumName,
                     fallbackOpAuthor = fallbackOpAuthor,
+                    freshPage = false,
                     replyCountAtOpen = replyCountAtOpen,
                 )
             }
@@ -1012,6 +1013,7 @@ class DefaultThreadDetailRepository internal constructor(
                 filter = filter,
                 forumName = resolvedForumName.orEmpty(),
                 fallbackOpAuthor = fallbackOpAuthor,
+                freshPage = true,
             )
         }
 
@@ -1031,6 +1033,7 @@ class DefaultThreadDetailRepository internal constructor(
         filter: ThreadDetailFilter,
         forumName: String,
         fallbackOpAuthor: String?,
+        freshPage: Boolean,
         replyCountAtOpen: Int? = null,
     ): Unit = historyMutex.withLock {
         val validTid = parsed.tid?.let(::validatePositiveId) ?: return
@@ -1054,7 +1057,10 @@ class DefaultThreadDetailRepository internal constructor(
         val atEnd = if (filter == ThreadDetailFilter.All && parsed.page == parsed.lastPage) {
             parsed.floors.maxOfOrNull { it.floor }?.takeIf { it > 0 }?.minus(1)
         } else null
-        val replies = listOfNotNull(replyCountAtOpen, atEnd).maxOrNull() ?: existing?.lastReadReplies
+        // 旧列表或缓存页会比已读记录更早。只允许直接拉取的末页确认删楼后的总数。
+        val replies = if (freshPage && atEnd != null) atEnd else {
+            listOfNotNull(existing?.lastReadReplies, replyCountAtOpen, atEnd).maxOrNull()
+        }
         val author = verifiedOpAuthor ?: existing?.author?.trim().orEmpty()
         val effectiveForumName = forumName.ifEmpty { existing?.forumName.orEmpty() }
         val fidString = if (parsed.fid > 0) parsed.fid.toString() else existing?.fid.orEmpty()

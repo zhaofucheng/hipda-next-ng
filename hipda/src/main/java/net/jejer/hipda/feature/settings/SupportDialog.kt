@@ -3,6 +3,7 @@ package net.jejer.hipda.feature.settings
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -69,13 +70,18 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
         if (saving) return
         saving = true
         scope.launch {
-            hint = if (saveSupportCode(context)) R.string.settings_support_saved else R.string.image_viewer_save_failed
-            saving = false
+            try {
+                hint = if (saveSupportCode(context)) R.string.settings_support_saved else R.string.image_viewer_save_failed
+            } finally {
+                saving = false
+            }
         }
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) save() else hint = R.string.image_viewer_save_failed
-    }
+    val permission = if (requiresLegacyStoragePermission() && LocalActivityResultRegistryOwner.current != null) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) save() else hint = R.string.image_viewer_save_failed
+        }
+    } else null
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = HiShapeTokens.Large,
@@ -108,7 +114,10 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
             TextButton(onClick = {
                 if (requiresLegacyStoragePermission() &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-                ) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else save()
+                ) {
+                    if (permission != null) permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    else hint = R.string.image_viewer_save_failed
+                } else save()
             }, enabled = !saving) { Text(stringResource(R.string.settings_support_save), color = accent) }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_close), color = accent) } },
