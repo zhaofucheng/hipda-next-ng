@@ -209,6 +209,7 @@
     <string name="settings_support">支持开发</string>
     <string name="settings_support_message">赞赏会用来补充开发所需的 Token，帮我继续打磨 HiPDA NG+。谢谢你！</string>
     <string name="settings_support_code">微信赞赏码</string>
+    <string name="settings_support_unavailable">赞赏码暂时无法显示</string>
     <string name="settings_support_save">保存赞赏码</string>
     <string name="settings_support_hint">微信扫一扫，或保存后从相册识别</string>
     <string name="settings_support_saved">已保存。打开微信扫一扫，从相册选择赞赏码</string>

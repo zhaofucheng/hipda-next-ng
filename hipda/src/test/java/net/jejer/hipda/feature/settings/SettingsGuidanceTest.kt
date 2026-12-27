@@ -2,18 +2,11 @@ package net.jejer.hipda.feature.settings
 
 import android.app.Application
 import android.content.res.Resources
-import androidx.test.core.app.ApplicationProvider
-import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
-import net.jejer.hipda.data.settings.DirectConnectMode
-import net.jejer.hipda.data.network.DirectConnectConfig
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
-import net.jejer.hipda.ui.designsystem.HiThemeMode
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
@@ -24,26 +17,36 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.runBlocking
 import net.jejer.hipda.R
+import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.FakeSettingsRepository
 import net.jejer.hipda.data.settings.PostImageQuality
+import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
+import net.jejer.hipda.data.update.createTestSignature
+import net.jejer.hipda.data.update.createTestSigningInfo
+import net.jejer.hipda.data.update.sha256Hex
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.service.NotificationScheduler
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.HiThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -51,6 +54,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -60,40 +64,66 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsGuidanceTest {
     @Test
-    fun supportCodeAcceptsOnlyTheCompleteBundledJpeg() = runBlocking {
-        val resources = ApplicationProvider.getApplicationContext<Application>().resources
-        val original = resources.openRawResource(R.drawable.wechat_support).use { it.readBytes() }
+    fun supportCodeRequiresOriginalBytesAndReleaseSigner() = runBlocking {
+        useReleaseSigner()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val resources = app.resources
+        val encoded = resources.openRawResource(R.raw.support_code).use { it.readBytes() }
         val caller = Thread.currentThread()
-        val verified = readVerifiedSupportCode {
+        val verified = readVerifiedSupportCode(app) {
             assertTrue(Thread.currentThread() !== caller)
-            resources.openRawResource(R.drawable.wechat_support)
+            resources.openRawResource(R.raw.support_code)
         }
-        assertTrue(original.contentEquals(verified))
+        assertEquals(ORIGINAL_SUPPORT_SHA256, sha256Hex(requireNotNull(verified)))
+        assertFalse(encoded.contentEquals(verified))
+        assertFalse(encoded[0] == 0xff.toByte() && encoded[1] == 0xd8.toByte())
 
-        val replaced = original.copyOf()
+        val replaced = encoded.copyOf()
         val index = replaced.size / 2
         replaced[index] = (replaced[index].toInt() xor 1).toByte()
-        assertNull(readVerifiedSupportCode { replaced.inputStream() })
-        assertNull(readVerifiedSupportCode { original.inputStream(0, original.size - 1) })
-        assertNull(readVerifiedSupportCode { (original + 0.toByte()).inputStream() })
-        assertNull(readVerifiedSupportCode { byteArrayOf().inputStream() })
-        assertNull(readVerifiedSupportCode { throw Resources.NotFoundException() })
-        assertNull(readVerifiedSupportCode { throw IOException() })
+        assertNull(readVerifiedSupportCode(app) { replaced.inputStream() })
+        assertNull(readVerifiedSupportCode(app) { encoded.inputStream(0, encoded.size - 1) })
+        assertNull(readVerifiedSupportCode(app) { (encoded + 0.toByte()).inputStream() })
+        assertNull(readVerifiedSupportCode(app) { byteArrayOf().inputStream() })
+        assertNull(readVerifiedSupportCode(app) { throw Resources.NotFoundException() })
+        assertNull(readVerifiedSupportCode(app) { throw IOException() })
+        assertNull(readVerifiedSupportCode(app) { verified.inputStream() })
+
+        val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName)
+        val release = requireNotNull(info.signingInfo?.apkContentsSigners).single()
+        info.signingInfo = createTestSigningInfo(release, createTestSignature(primary = true))
+        assertNull(readVerifiedSupportCode(app) { encoded.inputStream() })
+        info.signingInfo = null
+        assertNull(readVerifiedSupportCode(app) { encoded.inputStream() })
+    }
+
+    @Test
+    fun wrongSignerHidesSupportCodeAndDisablesSave() = withAnimatorDurationScale(0f) {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).signingInfo =
+            createTestSigningInfo(createTestSignature(primary = false))
+        setContent { HiTheme { SupportDialog {} } }
+        assertSupportUnavailable()
     }
 
     @Test
     fun replacedSupportCodeHidesImageAndDisablesSave() = withAnimatorDurationScale(0f) {
+        useReleaseSigner()
         val base = ApplicationProvider.getApplicationContext<Application>().resources
         @Suppress("DEPRECATION")
         val resources = object : Resources(base.assets, base.displayMetrics, base.configuration) {
             override fun openRawResource(id: Int): InputStream =
-                if (id == R.drawable.wechat_support) byteArrayOf(1, 2, 3).inputStream() else super.openRawResource(id)
+                if (id == R.raw.support_code) byteArrayOf(1, 2, 3).inputStream() else super.openRawResource(id)
         }
         setContent {
             CompositionLocalProvider(LocalResources provides resources) { HiTheme { SupportDialog {} } }
         }
+        assertSupportUnavailable()
+    }
+
+    private suspend fun ComposeUiTest.assertSupportUnavailable() {
         waitUntil(timeoutMillis = 5_000) {
-            onAllNodes(hasText(base.getString(R.string.image_viewer_load_failed))).fetchSemanticsNodes().isNotEmpty()
+            onAllNodes(hasText("赞赏码暂时无法显示")).fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithContentDescription("微信赞赏码").assertDoesNotExist()
         onNodeWithText("保存赞赏码").assertIsNotEnabled()
@@ -109,6 +139,7 @@ class SettingsGuidanceTest {
 
     @Test
     fun supportAppearsOnlyOnDemandAndClosesBackToAbout() = withAnimatorDurationScale(0f) {
+        useReleaseSigner()
         showGroup(SettingsGroup.About, AppSettings())
         onNodeWithContentDescription("微信赞赏码").assertDoesNotExist()
         onNodeWithText("支持开发").performScrollTo().performClick()
@@ -128,6 +159,7 @@ class SettingsGuidanceTest {
     @Test
     @Config(qualifiers = "w760dp-h340dp-xhdpi")
     fun landscapeDarkSupportScrollsWithoutHidingSaveOrClose() = withAnimatorDurationScale(0f) {
+        useReleaseSigner()
         setContent { HiTheme(themeMode = HiThemeMode.DARK) { SupportDialog {} } }
         waitForSupportCode()
         onNodeWithText("关闭").assertIsDisplayed()
