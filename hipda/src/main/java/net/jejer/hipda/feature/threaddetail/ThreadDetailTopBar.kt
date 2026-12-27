@@ -107,13 +107,20 @@ internal fun ThreadDetailTopBar(
     onMoreMenuExpandedChange: ((Boolean) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val isNgClassic = HiTheme.state.isNgClassic
+    val themeState = HiTheme.state
+    val isNgClassic = themeState.isNgClassic
     val latestCollapseOffsetPx by rememberUpdatedState(collapseOffsetPxProvider)
     val density = LocalDensity.current
     val maxCollapsePx = with(density) { ThreadDetailTopBarHeight.toPx() }.coerceAtLeast(1f)
-    val glassRevealState = animateFloatAsState(if (isScrolledState.value) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarGlass")
-    val showTitle = titleVisible()
-    val titleAlphaState = animateFloatAsState(if (showTitle) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarTitle")
+    // 墨水屏的白底分隔线和标题常显，切换模式时不沿用滚动中的渐变进度。
+    val fixedAlpha = if (themeState.eInkMode) rememberUpdatedState(1f) else null
+    val glassRevealState = fixedAlpha ?: animateFloatAsState(
+        if (isScrolledState.value) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarGlass",
+    )
+    val showTitle = themeState.eInkMode || titleVisible()
+    val titleAlphaState = fixedAlpha ?: animateFloatAsState(
+        if (showTitle) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarTitle",
+    )
     val surfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
     val dividerColor = if (isNgClassic) HiNgClassicTokens.TopBarDivider else cs.outlineVariant
     val showTypographyButton = chromeSpec.showTypographyAction && onOpenTypography != null

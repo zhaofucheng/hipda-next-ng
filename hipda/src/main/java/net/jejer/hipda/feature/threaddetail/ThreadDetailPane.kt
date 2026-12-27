@@ -549,7 +549,7 @@ fun ThreadDetailPane(
         }
     }
     val toolbarScrollController = rememberScrollHideBarController(args.tid, snapByDirectionOnReducedMotion = true) { !toolbarForceVisibleState.value }
-    val autoHideTopBar = LocalAutoHideTopBarOnScroll.current
+    val autoHideTopBar = LocalAutoHideTopBarOnScroll.current && !HiTheme.state.eInkMode
     var isTopBarMoreMenuExpanded by remember(args.tid) { mutableStateOf(false) }
     val topBarForceVisibleState = remember(args.tid, listState, touchExplorationState) {
         derivedStateOf {
@@ -564,6 +564,8 @@ fun ThreadDetailPane(
     val topBarScrollController = rememberScrollHideBarController(args.tid, snapByDirectionOnReducedMotion = true) {
         autoHideTopBar && !topBarForceVisibleState.value
     }
+    // 切到固定顶栏的当帧就忽略旧偏移，随后由 syncMaxOffset(0f) 取消吸附并清零。
+    val topBarCollapseOffsetPx = { if (autoHideTopBar) topBarScrollController.hiddenOffsetPx else 0f }
     var activeReplyTarget by rememberSaveable(args.tid, stateSaver = QuickReplyTargetSaver) { mutableStateOf<QuickReplyTarget?>(null) }
     var boundQuickReplyVm by remember(args.tid, quickReplyViewModel) { mutableStateOf(quickReplyViewModel) }
     var quickReplyOccupiedBottomDp by remember(args.tid) { mutableStateOf(0.dp) }
@@ -1255,10 +1257,10 @@ fun ThreadDetailPane(
                         }
                     },
                     moreMenu = topBarMenu,
-                    collapseOffsetPxProvider = { topBarScrollController.hiddenOffsetPx },
+                    collapseOffsetPxProvider = topBarCollapseOffsetPx,
                     onMoreMenuExpandedChange = { isTopBarMoreMenuExpanded = it },
                 )
-                Box(Modifier.graphicsLayer { translationY = -topBarScrollController.hiddenOffsetPx }) {
+                Box(Modifier.graphicsLayer { translationY = -topBarCollapseOffsetPx() }) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         FilterCapsuleBar(uiState.filter, viewModel::clearFilter)
                         ThreadRefreshFeedbackPill(
