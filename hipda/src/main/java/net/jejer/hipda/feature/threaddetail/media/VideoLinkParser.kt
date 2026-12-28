@@ -83,7 +83,8 @@ object VideoLinkParser {
             platform = VideoPlatform.BILIBILI,
             originalUrl = url.toString(),
             videoIdOrLabel = bvid ?: "av$id",
-            embedUrl = "https://player.bilibili.com/player.html?$parameter=$id&danmaku=0&autoplay=1" +
+            // 移动播放器只把字面量 true 识别为开启，弹幕开关也与桌面版不同。
+            embedUrl = "https://player.bilibili.com/player.html?$parameter=$id&danmaku=0&danmakuClosed=true&autoplay=true" +
                 if (options.isEmpty()) "" else "&$options",
             appDeepLink = "bilibili://video/$id" + if (options.isEmpty()) "" else "?$options",
         )
