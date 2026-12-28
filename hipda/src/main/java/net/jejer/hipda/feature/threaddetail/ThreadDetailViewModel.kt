@@ -1,5 +1,8 @@
 package net.jejer.hipda.feature.threaddetail
 
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -1888,6 +1891,55 @@ class ThreadDetailViewModel(
             null
         }
 
+    /** 搜索与导出共享已有楼层和无历史读取。筛选页不能冒充普通页。 */
+    private suspend fun readExtraPage(
+        snap: DetailMetaState,
+        page: Int,
+        filter: ThreadDetailFilter,
+        cached: List<PostFloor>?,
+        priority: AccessPriority,
+    ): Pair<List<PostFloor>, Int>? {
+        if (cached != null && cached.isNotEmpty()) return cached to snap.lastPage
+        val preloaded = if (filter == ThreadDetailFilter.All && snap.filter == ThreadDetailFilterUi.All) {
+            readingPrefetch.peek(page)
+        } else null
+        val loaded = preloaded ?: threadDetailRepository.loadPage(
+            tid = snap.tid, page = page, filter = filter, recordHistory = false, forumName = snap.forumName, priority = priority,
+        ) as? ThreadDetailLoadResult.Success ?: return null
+        if (loaded.page.tid != snap.tid || loaded.pageNumber != page) return null
+        return loaded.page.floors to loaded.lastPage
+    }
+
+    internal suspend fun scanThread(search: ThreadSearch) {
+        val snap = metaState.value
+        val generation = sessionGeneration
+        val all = snap.filter == ThreadDetailFilterUi.All
+        val cached = if (all) snap.rawFloors.groupBy { it.page } else emptyMap()
+        if (search.total == 0) search.total = if (all) snap.lastPage.coerceAtLeast(1) else 1
+        suspend fun scan(page: Int): Boolean {
+            if (page in search.done) return true
+            val result = readExtraPage(snap, page, ThreadDetailFilter.All, cached[page], AccessPriority.BackgroundSilent)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (generation != sessionGeneration || result == null) {
+                search.failedPage = page
+                return false
+            }
+            if (!all && page == 1) search.total = result.second.coerceAtLeast(1)
+            val keyword = search.query
+            val matches = withContext(Dispatchers.Default) {
+                threadDetailRepository.filterBlockedFloors(result.first).mapNotNull { findThreadHit(it, keyword) }
+            }
+            search.append(page, matches)
+            return true
+        }
+        for (page in cached.keys.sorted()) if (page in 1..search.total && !scan(page)) return
+        var page = 1
+        while (page <= search.total) {
+            if (!scan(page)) return
+            page++
+        }
+    }
+
     /**
      * 为帖子导出（Markdown / 原生矢量 PDF）按页顺序拉取整帖楼层（上限 [maxPages] 页，优先复用内存中已加载楼层，不污染浏览历史）。
      */
@@ -1915,21 +1967,10 @@ class ThreadDetailViewModel(
             } else {
                 null
             }
-            val pageFloors = cachedPageFloors ?: when (
-                val res = threadDetailRepository.loadPage(
-                    tid = tid,
-                    page = p,
-                    filter = repoFilter,
-                    recordHistory = false,
-                    forumName = snap.forumName,
-                    priority = AccessPriority.UserBlocking,
-                )
-            ) {
-                is ThreadDetailLoadResult.Success -> res.page.floors
-                else -> {
-                    failedPages.add(p)
-                    emptyList()
-                }
+            val pageFloors = readExtraPage(snap, p, repoFilter, cachedPageFloors, AccessPriority.UserBlocking)?.first
+            if (pageFloors == null) {
+                failedPages.add(p)
+                continue
             }
             for (floor in pageFloors) {
                 val key = floor.postId.ifBlank { "f_${p}_${floor.floor}" }

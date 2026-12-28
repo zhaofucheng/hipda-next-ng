@@ -135,7 +135,7 @@ class MultiPaneStateMigrationTest {
     @Test
     @Config(qualifiers = "w749dp-h891dp-xhdpi")
     fun b2_forumScrollSwitchToSearchMineMessagesAndBack_preservesListAndDetailScrollWithZeroExtraRequests() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(net.jejer.hipda.data.settings.AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val windowSize = mutableStateOf(DpSize(411.dp, 891.dp))
 
         composeRule.setContent {

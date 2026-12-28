@@ -35,7 +35,13 @@ internal class ReadingPagePrefetch(
         if (last != next) start(last)
     }
 
-    suspend fun take(page: Int, requireLast: Boolean = false): ThreadDetailLoadResult.Success? {
+    /** 查找和导出可以共享已预读结果，无需消费读者稍后要用的缓存。 */
+    suspend fun peek(page: Int): ThreadDetailLoadResult.Success? = read(page, consume = false, requireLast = false)
+
+    suspend fun take(page: Int, requireLast: Boolean = false): ThreadDetailLoadResult.Success? =
+        read(page, consume = true, requireLast = requireLast)
+
+    private suspend fun read(page: Int, consume: Boolean, requireLast: Boolean): ThreadDetailLoadResult.Success? {
         val entry = pages[page] ?: return null
         if (entry.expires.hasPassedNow()) {
             pages.remove(page)?.result?.cancel()
@@ -49,7 +55,7 @@ internal class ReadingPagePrefetch(
             null
         }
         if (pages[page] !== entry) return null
-        pages.remove(page)
+        if (consume) pages.remove(page)
         return result?.takeIf {
             it.pageNumber == page && it.page.floors.isNotEmpty() && (!requireLast || !it.hasNextPage)
         }

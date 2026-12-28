@@ -87,6 +87,7 @@ internal data class ThreadDetailTopBarMenu(
     val onToggleFavorite: () -> Unit,
     val onToggleLater: (() -> Unit)? = null,
     val onSaveAndExit: (() -> Unit)? = null,
+    val onSearchThread: (() -> Unit)? = null,
     val onExportThread: (() -> Unit)? = null,
     val isRefreshing: Boolean = false,
     val onRefresh: () -> Unit,
@@ -210,7 +211,7 @@ internal fun ThreadDetailTopBar(
                                 enabled = !isCollapsed && (canRead || canScroll),
                                 onClickLabel = if (canRead) stringResource(R.string.later_full_title) else null,
                                 onClick = { if (canRead) fullTitle = true },
-                                onLongClickLabel = stringResource(R.string.later_scroll_top),
+                                onLongClickLabel = if (canScroll) stringResource(R.string.later_scroll_top) else null,
                                 onLongClick = if (canScroll) onScrollToTop else null,
                             )
                             .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (hasTrailingActions) 4.dp else 0.dp),
@@ -343,6 +344,9 @@ private fun ThreadTopBarMoreDropdownMenu(
         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         if (showRefresh) ThreadTopBarMoreMenuItem(stringResource(R.string.common_action_refresh)) { onDismiss(); menu.onRefresh() }
+        menu.onSearchThread?.let {
+            ThreadTopBarMoreMenuItem(stringResource(R.string.thread_find)) { onDismiss(); it() }
+        }
         if (menu.showAuthorOnlyAction) {
             ThreadTopBarMoreMenuItem(
                 stringResource(if (menu.isAuthorOnly) R.string.thread_detail_action_view_all else R.string.thread_detail_action_author_only),

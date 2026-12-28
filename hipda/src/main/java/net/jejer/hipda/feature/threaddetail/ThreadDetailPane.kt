@@ -587,11 +587,12 @@ fun ThreadDetailPane(
     var quickReplyOccupiedBottomDp by remember(args.tid) { mutableStateOf(0.dp) }
     var shouldLiftListForQuickReply by remember(args.tid) { mutableStateOf(false) }
     var showTypographySheet by remember(args.tid) { mutableStateOf(false) }
+    val search = remember(args.tid, uiState.currentUserUid, uiState.forumServer) { ThreadSearch() }
     var showExportSheet by remember(args.tid) { mutableStateOf(false) }
     val inlineVideoController = remember(args.tid) { ActiveInlineVideoController() }
     val readingTypographyController = LocalReadingTypographyController.current
     val isQuickReplyOpen = activeReplyTarget != null
-    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || showExportSheet ||
+    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || showExportSheet || search.open ||
         activeMenuFloor != null || activeSelectionFloor != null || activeWarningFloor != null || uiState.deleteDialog != null
     DisposableEffect(onInlineOverlayStateChanged, args.tid, hasInlineOverlay) {
         onInlineOverlayStateChanged?.invoke(args.tid, hasInlineOverlay)
@@ -1052,7 +1053,9 @@ fun ThreadDetailPane(
                         val threadImageGallery = remember(uiState.floors) { extractThreadGalleryItems(uiState.floors) }
                         val imageRequests = rememberThreadImageRequests(args.tid, listState, uiState.floors, threadImageGallery)
                         val jumpToImageFloor = remember(viewModel) { viewModel::jumpToFloorNumber }
-                        val highlightKeywords = remember(args.highlightQuery) { parseSearchHighlightKeywords(args.highlightQuery) }
+                        val highlightKeywords = remember(args.highlightQuery, search.query) {
+                            if (search.query.isNotEmpty()) listOf(search.query) else parseSearchHighlightKeywords(args.highlightQuery)
+                        }
                         CompositionLocalProvider(
                             LocalAboveViewportHeightCompensationAuthority provides scrollCompensationAuthority,
                             LocalThreadImageGallery provides threadImageGallery,
@@ -1186,7 +1189,7 @@ fun ThreadDetailPane(
                 uiState.isFavorited,
                 uiState.isAttention,
                 uiState.isLoading,
-                later, entry, saved,
+                later, entry, saved, search,
                 readingTypographyController,
                 currentTid,
                 resolvedTitle,
@@ -1218,6 +1221,7 @@ fun ThreadDetailPane(
                             }
                         }
                     },
+                    onSearchThread = if (hasFloors) ({ search.open = true }) else null,
                     onExportThread = if (hasFloors) {
                         {
                             isJumpBarExpanded = false
@@ -1458,6 +1462,7 @@ fun ThreadDetailPane(
                     onDismiss = { showTypographySheet = false },
                 )
             }
+            ThreadSearchOverlay(search, viewModel, bottomInset, hasInlineOverlay && !search.open)
             if (showExportSheet) {
                 val loadedRawFloors = remember(uiState.floors) { uiState.floors.map { it.floor } }
                 ThreadExportSheet(

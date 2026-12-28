@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.compositeOver
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import androidx.compose.foundation.BorderStroke
@@ -168,75 +169,81 @@ internal fun PostFloorCard(
                 onToggle = { temporarilyExpanded = false },
             )
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            // 先为操作留足热区，长用户名在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .then(authorClickModifier)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (showAvatars) {
-                        FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
-                    }
-                    Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = floor.author,
-                            modifier = Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (shortTime.isNotBlank()) {
-                            // 时间只响应自身区域，避免与相邻的作者入口争抢点击。
-                            val config = LocalViewConfiguration.current
-                            val timeConfig = remember(config) {
-                                object : ViewConfiguration by config {
-                                    override val minimumTouchTargetSize = DpSize.Zero
-                                }
-                            }
-                            CompositionLocalProvider(LocalViewConfiguration provides timeConfig) {
-                                val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
-                                    role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
-                                ) { showExactTime = true }
-                                Text(
-                                    text = shortTime,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = timeToggle.widthIn(max = 72.dp),
-                                )
-                                if (showExactTime) {
-                                    androidx.compose.material3.DropdownMenu(
-                                        expanded = true, onDismissRequest = { showExactTime = false },
-                                    ) {
-                                        Text(
-                                            floor.timePost,
-                                            Modifier.clickable { showExactTime = false }.padding(horizontal = 16.dp, vertical = 8.dp),
-                                        )
+        Box(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // 先为操作留足热区，长用户名在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .then(authorClickModifier)
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (showAvatars) {
+                            FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
+                        }
+                        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = floor.author,
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (shortTime.isNotBlank()) {
+                                // 时间只响应自身区域，避免与相邻的作者入口争抢点击。
+                                val config = LocalViewConfiguration.current
+                                val timeConfig = remember(config) {
+                                    object : ViewConfiguration by config {
+                                        override val minimumTouchTargetSize = DpSize.Zero
                                     }
+                                }
+                                CompositionLocalProvider(LocalViewConfiguration provides timeConfig) {
+                                    val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
+                                        role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
+                                    ) { showExactTime = true }
+                                    Text(
+                                        text = shortTime,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = timeToggle.widthIn(max = 72.dp),
+                                    )
+
                                 }
                             }
                         }
                     }
+                    if (isOp) {
+                        Spacer(Modifier.width(4.dp))
+                        FloorOpBadge(isAuthorOnly, onToggleAuthorOnly)
+                    }
                 }
-                if (isOp) {
-                    Spacer(Modifier.width(4.dp))
-                    FloorOpBadge(isAuthorOnly, onToggleAuthorOnly)
+                if (onReplyClick != null) {
+                    FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
                 }
+                FloorNumberBadge(floor, onOpenMenu)
             }
-            if (onReplyClick != null) {
-                FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
-            }
-            FloorNumberBadge(floor, onOpenMenu)
-        }
 
+            if (showExactTime) {
+                Surface(
+                    modifier = Modifier.align(Alignment.CenterStart).clip(HiShapeTokens.Small)
+                        .clickable(onClickLabel = stringResource(R.string.thread_detail_time_short)) { showExactTime = false },
+                    color = cs.surfaceContainerHigh,
+                ) {
+                    Text(floor.timePost, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall)
+                }
+                LaunchedEffect(floor.postId) {
+                    kotlinx.coroutines.delay(4000)
+                    showExactTime = false
+                }
+            }
+        }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PostBodyRenderer(
                 blocks = floor.blocks,

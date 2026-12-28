@@ -1,6 +1,5 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
-import androidx.compose.ui.test.isPopup
 import android.app.Application
 import android.content.Context
 import android.view.View
@@ -1298,11 +1297,6 @@ class ThreadBottomToolbarAutoHideTest {
             )
             onRoot().performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
-            // 键盘走到时间按钮时会出现独立的完整时间浮层，关闭后继续检查主窗口的焦点。
-            if (onAllNodes(isPopup()).fetchSemanticsNodes().isNotEmpty()) {
-                onNode(isPopup()).performKeyInput { pressKey(Key.Escape) }
-                waitForIdle()
-            }
             assertNoHiddenReplies()
             assertEquals("底端单步 moveFocus(Next) #$step 按 Enter 不得触发隐藏工具条「收藏」", 0, favoriteRepo.mutationCount)
             assertEquals("底端单步 moveFocus(Next) #$step 按 Enter 不得展开隐藏工具条「跳页条」", 0, onAllNodesWithText("顶楼").fetchSemanticsNodes().size)
