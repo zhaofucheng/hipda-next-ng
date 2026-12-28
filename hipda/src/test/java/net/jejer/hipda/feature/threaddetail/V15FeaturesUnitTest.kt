@@ -225,7 +225,8 @@ class V15FeaturesUnitTest {
         val biliShort = VideoLinkParser.parse("https://b23.tv/abcDEF1")
         assertNotNull(biliShort)
         assertEquals(VideoPlatform.BILIBILI, biliShort!!.platform)
-        assertFalse("短链需跳转客户端或网页解析", biliShort.supportsInlinePlay)
+        assertFalse("短链解析前不直接交给 WebView", biliShort.supportsInlinePlay)
+        assertEquals("abcDEF1", biliShort.shortCode)
 
         val yt = VideoLinkParser.parse("https://youtu.be/dQw4w9WgXcQ")
         assertNotNull(yt)

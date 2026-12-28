@@ -11,6 +11,16 @@ class ThreadDetailPlainTextLinkTest {
     }
 
     @Test
+    fun bilibiliPlayerBecomesALinkWithoutRenderingForeignFrameContent() {
+        val link = "https://player.bilibili.com/player.html?bvid=BV1B7411m7LV&cid=239"
+        for (tag in listOf("iframe", "embed")) {
+            val src = link.removePrefix("https:").replace("&", "&amp;")
+            val html = """<$tag src="$src"></$tag><iframe src="https://player.bilibili.com.invalid/player.html?aid=12"></iframe>"""
+            assertEquals(listOf(InlineSpan.Link(link, link)), spans(html))
+        }
+    }
+
+    @Test
     fun wrappersAndPunctuationRemainInTheOriginalText() {
         val first = "https://b23.tv/abc"
         val second = "HTTPS://Shop.Example.TECHNOLOGY:8443/path"

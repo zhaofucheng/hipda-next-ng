@@ -331,7 +331,7 @@ private fun ThreadListRowContent(
     // 只用起始侧留白，不参与标题测量，已读时也不会引起行高或断行变化。
     val newMarker = if (newThreadPulse != null && !item.isVisited && !summary.isSticky) {
         val label = stringResource(R.string.forum_badge_new_thread)
-        val color = if (eInkMode) HiEInkTokens.InkBlack else cs.readablePrimaryOn(rowBg)
+        val color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary
         Modifier.semantics { stateDescription = label }.drawBehind {
             val inset = horizontalPadding.toPx() / 2
             val x = if (layoutDirection == LayoutDirection.Ltr) inset else size.width - inset
@@ -530,7 +530,11 @@ private fun ThreadRowMetadata(
                     Icon(
                         PrefetchedBoltVectorIcon, contentDescription = stringResource(R.string.forum_badge_prefetched_cd),
                         modifier = Modifier.size(PrefetchedIconSize),
-                        tint = if (eInkMode) HiEInkTokens.InkSecondary else cs.primary.copy(alpha = 0.65f),
+                        tint = when {
+                            eInkMode -> HiEInkTokens.InkSecondary
+                            theme.isNgClassic -> cs.primary
+                            else -> cs.primary.copy(alpha = 0.65f)
+                        },
                     )
                 }
                 if (showExtras && summary.withPic) {

@@ -1366,6 +1366,17 @@ private fun SidebarQuickToggleChip(
     }
 }
 
+/** Selected NG icons use the preset itself. Labels keep the legible foreground on the tinted row. */
+@Composable
+internal fun sidebarIconTint(selected: Boolean): Color {
+    val colors = MaterialTheme.colorScheme
+    return when {
+        !selected -> colors.onSurfaceVariant
+        HiTheme.state.isNgClassic -> colors.primary
+        else -> colors.onSecondaryContainer
+    }
+}
+
 @Composable
 private fun SidebarNavigationRow(
     label: String,
@@ -1380,7 +1391,7 @@ private fun SidebarNavigationRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val accessibleDesc = if (unreadCount > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unreadCount) else label
-    val iconColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
+    val iconColor = sidebarIconTint(selected)
     val textColor = if (selected) cs.onSecondaryContainer else cs.onSurface
 
     if (expanded) {
@@ -1446,7 +1457,7 @@ private fun SidebarMineGroupItem(
             Icon(
                 imageVector = if (childSelected) Icons.Rounded.Person else Icons.Outlined.Person,
                 contentDescription = null,
-                tint = if (childSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                tint = sidebarIconTint(childSelected),
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -1474,7 +1485,7 @@ private fun SidebarMineGroupItem(
             Icon(
                 imageVector = if (headerSelected) Icons.Rounded.Person else Icons.Outlined.Person,
                 contentDescription = null,
-                tint = if (headerSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                tint = sidebarIconTint(headerSelected),
                 modifier = Modifier.size(22.dp),
             )
             Text(
@@ -1489,7 +1500,7 @@ private fun SidebarMineGroupItem(
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                tint = if (headerSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                tint = sidebarIconTint(headerSelected),
                 modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
             )
         }
@@ -1594,7 +1605,7 @@ private fun SidebarExpandedForumRow(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val iconColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
+    val iconColor = sidebarIconTint(selected)
     SidebarExpandedPillRow(
         tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(forum.fid)),
         selected = selected,
@@ -1626,8 +1637,7 @@ private fun SidebarCollapsedForumItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val contentTint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
+    val contentTint = sidebarIconTint(selected)
     SidebarCollapsedSlot(
         tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(forum.fid)),
         tooltip = forum.fullName,

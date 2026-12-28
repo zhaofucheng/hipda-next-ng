@@ -4,8 +4,9 @@ import net.jejer.hipda.feature.common.SafeLinkPolicy
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** 只解析链接本身。短链、番剧和直播保留原网址，不请求重定向或视频元数据。 */
+/** 列表和正文只做本地解析。B 站短链点按后再解析，番剧和直播保留原网址。 */
 object VideoLinkParser {
+    private val shortCode = Regex("[a-zA-Z0-9_-]{1,64}")
     private val bvId = Regex("""(?i)BV[0-9a-z]{10}""")
     private val avPath = Regex("""(?i)/video/av([0-9]+)(?:/|$)""")
     private val bangumiPath = Regex("""(?i)/bangumi/play/((?:ep|ss)[1-9][0-9]*)/?""")
@@ -23,8 +24,9 @@ object VideoLinkParser {
         val path = url.encodedPath
         when {
             host == "b23.tv" -> {
-                val code = path.trim('/').substringBefore('/')
-                if (code.isNotEmpty()) return ParsedVideoLink(VideoPlatform.BILIBILI, safeUrl, "b23.tv/$code")
+                val code = path.removePrefix("/").removeSuffix("/")
+                if (!shortCode.matches(code) || url.port != HttpUrl.defaultPort(url.scheme)) return null
+                return ParsedVideoLink(VideoPlatform.BILIBILI, safeUrl, "b23.tv/$code", shortCode = code)
             }
             host == "bilibili.com" || host.endsWith(".bilibili.com") -> {
                 parseBilibili(url)?.let { return it }
@@ -71,16 +73,17 @@ object VideoLinkParser {
         val parameter = if (bvid != null) "bvid" else "aid"
         val part = url.queryParameter("p").positiveInt()
             ?: if (player) url.queryParameter("page").positiveInt() else null
+        val cid = if (player) url.queryParameter("cid")?.takeIf { it.isDecimal() && (it.toLongOrNull() ?: 0L) > 0 } else null
         val time = url.queryParameter("t").positiveInt()
         val options = buildList {
-            if (part != null) add("p=$part")
+            if (cid != null) add("cid=$cid") else if (part != null) add("p=$part")
             if (time != null) add("t=$time")
         }.joinToString("&")
         return ParsedVideoLink(
             platform = VideoPlatform.BILIBILI,
             originalUrl = url.toString(),
             videoIdOrLabel = bvid ?: "av$id",
-            embedUrl = "https://player.bilibili.com/player.html?$parameter=$id&high_quality=1&danmaku=0&autoplay=1" +
+            embedUrl = "https://player.bilibili.com/player.html?$parameter=$id&danmaku=0&autoplay=1" +
                 if (options.isEmpty()) "" else "&$options",
             appDeepLink = "bilibili://video/$id" + if (options.isEmpty()) "" else "?$options",
         )

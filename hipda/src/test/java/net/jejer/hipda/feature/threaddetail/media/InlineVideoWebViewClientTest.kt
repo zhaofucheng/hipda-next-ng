@@ -9,6 +9,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.widget.FrameLayout
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -182,6 +187,35 @@ class InlineVideoWebViewClientTest {
         assertTrue(client.shouldOverrideUrlLoading(webView, request(bili, gesture = true)))
         assertTrue(opened.isEmpty())
         assertEquals(VideoLoadState.Loading, player.loadState)
+    }
+
+    @Test
+    fun bilibiliShortLinkChecksOnlyTheCodeThenReusesTheInlinePlayer() = runBlocking {
+        val short = requireNotNull(VideoLinkParser.parse("https://b23.tv/abc?p=2&t=30&share_token=private"))
+        val requests = mutableListOf<String>()
+        var location = "https://www.bilibili.com/video/BV1xx411c7mD/?p=4&share_token=discard"
+        val http = OkHttpClient.Builder().followRedirects(false).addInterceptor { chain ->
+            val request = chain.request()
+            requests += request.url.toString()
+            assertNull(request.header("Cookie"))
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(302).message("Found")
+                .header("Location", location).body("".toResponseBody()).build()
+        }.build()
+        assertEquals(emptyList<String>(), requests)
+        val resolved = requireNotNull(BilibiliShortLink.resolve(short, http))
+        assertEquals(listOf("https://b23.tv/abc"), requests)
+        assertEquals("https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&danmaku=0&autoplay=1&p=4&t=30", resolved.embedUrl)
+        val url = createPlayer(resolved.originalUrl)
+        assertEquals(resolved.embedUrl, url)
+        assertFalse(client.shouldOverrideUrlLoading(webView, request(url)))
+        client.onPageFinished(webView, url)
+        assertEquals(VideoLoadState.Ready, player.loadState)
+        for (unsupported in listOf("https://b23.tv/next", "https://bilibili.com.evil.org/video/BV1xx411c7mD",
+            "http://www.bilibili.com/video/BV1xx411c7mD", "https://live.bilibili.com/456", "https://m.bilibili.com/read/cv12")) {
+            location = unsupported
+            assertNull(BilibiliShortLink.resolve(short, http))
+        }
+        assertEquals(List(6) { "https://b23.tv/abc" }, requests)
     }
 
     @Test
