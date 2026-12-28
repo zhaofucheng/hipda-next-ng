@@ -1,5 +1,9 @@
 package net.jejer.hipda.data.user
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,6 +37,7 @@ class DefaultBlacklistRepository internal constructor(
     private val blacklistStore: BlacklistStore,
     private val clock: () -> Long,
     private val scope: CoroutineScope,
+    private val autoSync: Boolean = true,
 ) : BlacklistRepository {
 
     @Inject
@@ -82,6 +87,9 @@ class DefaultBlacklistRepository internal constructor(
                                 publishSnapshotLocked(BlacklistSnapshot(ownerUid = uid))
                             }
                         }
+                        if (autoSync) scope.launch {
+                            if (currentActiveUid() == uid) syncIfStale()
+                        }
                         blacklistStore.observe(uid)
                             .conflate()
                             .collect {
@@ -106,9 +114,41 @@ class DefaultBlacklistRepository internal constructor(
         return normalized in snapshot.usernames
     }
 
-    override suspend fun syncBlacklist(priority: AccessPriority): BlacklistSyncResult =
+    private val pendingSyncs = mutableMapOf<String, Deferred<BlacklistSyncResult>>()
+
+    override suspend fun syncIfStale(): BlacklistSyncResult = sync(AccessPriority.BackgroundSilent, true)
+
+    override suspend fun syncBlacklist(priority: AccessPriority): BlacklistSyncResult = sync(priority, false)
+
+    private suspend fun sync(priority: AccessPriority, onlyStale: Boolean): BlacklistSyncResult {
+        val uid = currentActiveUid() ?: return UserError.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
+        if (onlyStale) {
+            val saved = blacklistStore.read(uid)
+            val age = saved.lastSyncedAtMs?.let { clock() - it }
+            if (age != null && age in 0L until 6 * 60 * 60 * 1000L) {
+                return BlacklistSyncResult.Success(saved, saved.usernames.isEmpty())
+            }
+        }
+        val job = synchronized(pendingSyncs) {
+            pendingSyncs[uid]?.takeUnless { it.isCompleted } ?: scope.async(start = CoroutineStart.LAZY) {
+                try {
+                    fetchSnapshot(uid, priority)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    mapUserIoException(e)
+                }
+            }.also { next ->
+                pendingSyncs[uid] = next
+                next.invokeOnCompletion { synchronized(pendingSyncs) { pendingSyncs.remove(uid, next) } }
+            }
+        }
+        return job.await()
+    }
+
+    private suspend fun fetchSnapshot(accountUidBefore: String, priority: AccessPriority): BlacklistSyncResult =
         operationMutex.withLock {
-            val accountUidBefore = currentActiveUid()
+            if (currentActiveUid() != accountUidBefore) return@withLock UserError.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
             val response = try {
                 forumHttpClient.getHtml(
                     relativePath = VIEW_BLACKLIST_PATH,
@@ -133,7 +173,7 @@ class DefaultBlacklistRepository internal constructor(
             }
 
             val formhash = response.meta.formhash?.trim()?.takeIf { it.isNotEmpty() }
-            when (val parsed = UserParser.parseBlacklist(response.html)) {
+            when (val parsed = response.parseDocument { doc, _ -> UserParser.parseBlacklist(doc) }) {
                 is BlacklistParseResult.InvalidPage -> UserError.InvalidPage(parsed.reason)
 
                 is BlacklistParseResult.Success -> {

@@ -35,6 +35,9 @@ interface BlacklistRepository {
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): BlacklistSyncResult
 
+    /** 首次登录、切号和管理页共用有效期检查。 */
+    suspend fun syncIfStale(): BlacklistSyncResult = syncBlacklist(AccessPriority.BackgroundSilent)
+
     /**
      * Adds [username] to the server blacklist (`POST pm.php?action=addblack`), auto-fetching
      * `formhash` from `pm.php?action=viewblack` when [formhash] is null/blank. Updates local cache

@@ -1294,6 +1294,11 @@ class ThreadDetailViewModel(
         metaState.update { it.copy(isPollSubmitting = true, pollError = null) }
         pollJob = viewModelScope.launch {
             when (val res = threadDetailRepository.submitPollVote(fid, tid, formhash, distinctIds, maxChoices)) {
+                is PollVoteResult.NeedsRefresh -> {
+                    if (generation != sessionGeneration) return@launch
+                    val message = if (res.accepted) R.string.poll_refresh_needed else R.string.poll_unconfirmed
+                    metaState.update { it.copy(isPollSubmitting = false, pollError = UiError(message)) }
+                }
                 is PollVoteResult.Success -> {
                     if (generation != sessionGeneration) return@launch
                     metaState.update { state ->
@@ -1318,6 +1323,8 @@ class ThreadDetailViewModel(
                     val mapped = UiErrorMapper.map(res)
                     val uiError = if (res is ThreadDetailError.AuthRequired) {
                         UiError(R.string.thread_detail_login_to_operate, mapped.details, UiErrorAction.Login)
+                    } else if (res is ThreadDetailError.SiteError) {
+                        UiError(R.string.poll_failure, res.message.trim().take(200))
                     } else {
                         mapped
                     }
@@ -1717,7 +1724,7 @@ class ThreadDetailViewModel(
                 title = res.title.ifBlank { it.title }, threadAuthorId = opUid ?: it.threadAuthorId, threadAuthorName = opName ?: it.threadAuthorName,
                 page = resolvedPage, requestedPage = resolvedPage, lastLoadedPage = resolvedPage,
                 firstLoadedPage = if (keepEarlier) it.firstLoadedPage else resolvedPage,
-                lastPage = resolvedLastPage, filter = resolvedFilter, rawFloors = visibleFloors,
+                lastPage = resolvedLastPage, filter = resolvedFilter, rawFloors = visibleFloors, pollError = null,
                 isLoading = false, isPrepending = false, isAppending = false, isAuthRequired = false,
                 error = null, prependError = null, appendError = null, challengeFailure = null,
                 pendingScroll = pendingScroll, highlightedFloor = highlightedFloor, currentUserUid = resolvePageUserUid(res),

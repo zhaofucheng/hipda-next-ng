@@ -76,16 +76,18 @@ object UserParser {
         }
 
         val usernames = LinkedHashSet<String>()
-        for (anchor in doc.select("ul.commonlist a")) {
+        for (anchor in blacklistDivs.select("ul.commonlist a")) {
             val spaceUrl = anchor.attr("href")
-            if (spaceUrl.contains("space.php")) {
+            if (spaceUrl.substringBefore('?').substringAfterLast('/') == "space.php") {
                 val rawUsername = DiscuzUrlHelper.extractQueryParam(spaceUrl, "username")
                 val decoded = rawUsername?.let(::decodeDiscuzUsernameParam)
                     ?.let(DiscuzTextDecoder::decodeDoubleEscapedEntities)
                     ?.trim()
-                if (!decoded.isNullOrEmpty()) {
-                    usernames.add(decoded)
+                val username = decoded?.takeIf { it.isNotBlank() } ?: anchor.text().trim().takeIf { name ->
+                    DiscuzUrlHelper.isValidId(DiscuzUrlHelper.extractQueryParam(spaceUrl, "uid")) &&
+                        name.isNotBlank() && name.none(Char::isWhitespace) && !name.contains("…")
                 }
+                if (username != null) usernames.add(username)
             }
         }
 

@@ -1,5 +1,8 @@
 package net.jejer.hipda.data.threaddetail
 
+import net.jejer.hipda.data.auth.readForumHtml
+import net.jejer.hipda.data.post.PostSendSession
+import net.jejer.hipda.data.network.gbkFormBody
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -817,12 +820,11 @@ class DefaultThreadDetailRepository internal constructor(
         if (maxChoices != null && sortedOptionIds.size > maxChoices) {
             return ThreadDetailError.InvalidInput("最多可选 $maxChoices 项")
         }
-        if (!isSignedIn()) {
-            return ThreadDetailError.AuthRequired(
+        val session = PostSendSession.capture(authRepository)
+            ?: return ThreadDetailError.AuthRequired(
                 reason = AuthRequiredReason.NOT_LOGGED_IN,
                 message = "请先登录后再投票",
             )
-        }
 
         val fields = buildList(sortedOptionIds.size + 1) {
             add(FIELD_FORMHASH to normalizedFormhash)
@@ -831,65 +833,66 @@ class DefaultThreadDetailRepository internal constructor(
             }
         }
         val forumServer = settingsRepository.settings.first().forumServer
-        val accountUidAtStart = authRepository.currentAccount.value?.uid
-        val response = try {
-            forumHttpClient.postGbkForm(
-                relativePath = buildVotePollPath(fid = fid, tid = normalizedTid),
-                fields = fields,
-                priority = priority,
-                requireAuth = false,
-            )
-        } catch (e: IOException) {
-            return mapThreadDetailIoException(e)
-        }
-
-        val outcome = withContext(Dispatchers.Default) { classifyPollVoteResponse(response) }
-        return when (outcome) {
-            is PollVotePostOutcome.Failed -> outcome.error
-
-            is PollVotePostOutcome.Succeeded -> {
-                invalidatePrefetchCache(normalizedTid)
-                val landedDoc = outcome.landedPageDoc
-                if (landedDoc != null) {
-                    val forumBaseUrl = DiscuzUrlHelper.forumBaseUrl(forumServer)
-                    val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
-                    val landedPage = withContext(Dispatchers.Default) {
-                        ThreadDetailParser.parse(landedDoc, normalizedTid, avatarBaseUrl, forumBaseUrl, response.meta)
+        // AJAX 成功响应常缺少登录导航，不能触发自动重登后重放 POST。
+        val outcome = try {
+            forumHttpClient.postFormOnce(
+                buildVotePollPath(fid, normalizedTid), session.bodyFor(authRepository, gbkFormBody(fields)),
+                priority, PostSendSession.TIMEOUT,
+            ).use { raw ->
+                if (raw.isRedirect) null else {
+                    val response = raw.readForumHtml()
+                    withContext(Dispatchers.Default) {
+                        val result = classifyPollVoteResponse(response)
+                        val landed = (result as? PollVotePostOutcome.Succeeded)?.landedPageDoc
+                        if (landed != null) {
+                            val page = ThreadDetailParser.parse(
+                                landed, normalizedTid, DiscuzUrlHelper.avatarBaseUrl(forumServer),
+                                DiscuzUrlHelper.forumBaseUrl(forumServer), response.meta,
+                            )
+                            if (page.tid == normalizedTid && page.page == 1 && page.hasPostList && page.meta.errorMessage == null &&
+                                page.meta.session.isLoggedIn && session.isCurrent(authRepository) &&
+                                page.meta.session.uid?.let { it == session.uid } != false
+                            ) {
+                                invalidatePrefetchCache(normalizedTid)
+                                syncUnreadFromPageMeta(session.uid, page.meta)
+                                return@withContext PollVotePostOutcome.Landed(page)
+                            }
+                        }
+                        result
                     }
-                    if (landedPage.hasPostList &&
-                        landedPage.page == 1 &&
-                        landedPage.meta.session.isLoggedIn &&
-                        landedPage.meta.errorMessage == null
-                    ) {
-                        syncUnreadFromPageMeta(accountUidAtStart, landedPage.meta)
-                        return PollVoteResult.Success(
-                            refreshedPage = landedPage,
-                            poll = landedPage.firstFloorPoll(),
-                            message = outcome.message,
-                        )
-                    }
-                }
-
-                when (
-                    val refreshed = loadPageFresh(
-                        tid = normalizedTid,
-                        page = 1,
-                        filter = ThreadDetailFilter.All,
-                        recordHistory = false,
-                        priority = priority,
-                        bypassCache = true,
-                    )
-                ) {
-                    is ThreadDetailLoadResult.Success -> PollVoteResult.Success(
-                        refreshedPage = refreshed.page,
-                        poll = refreshed.poll,
-                        message = outcome.message,
-                    )
-
-                    is ThreadDetailError -> refreshed
                 }
             }
+        } catch (e: IOException) {
+            if (!session.writeStarted) return mapThreadDetailIoException(e)
+            null
         }
+        if (!session.isCurrent(authRepository)) return PollVoteResult.NeedsRefresh(false)
+        if (outcome is PollVotePostOutcome.Landed) {
+            return PollVoteResult.Success(outcome.page, outcome.page.firstFloorPoll())
+        }
+        if (outcome is PollVotePostOutcome.Failed) {
+            when (val error = outcome.error) {
+                is ThreadDetailError.InvalidPage -> Unit
+                is ThreadDetailError.SiteError -> if (POLL_DEFINITE_ERRORS.any { it in error.message }) return error
+                else -> return error
+            }
+        }
+        invalidatePrefetchCache(normalizedTid)
+        val refreshed = loadPageFresh(
+            tid = normalizedTid, page = 1, filter = ThreadDetailFilter.All, recordHistory = false,
+            priority = AccessPriority.BackgroundSilent, bypassCache = true,
+        )
+        val accepted = outcome as? PollVotePostOutcome.Succeeded
+        if (refreshed is ThreadDetailLoadResult.Success && session.isCurrent(authRepository) &&
+            refreshed.page.tid == normalizedTid && refreshed.page.page == 1 && refreshed.page.meta.session.isLoggedIn &&
+            refreshed.page.meta.session.uid?.let { it == session.uid } != false
+        ) {
+            val poll = refreshed.poll
+            val confirmed = poll != null && poll.formhash.isNullOrBlank() &&
+                listOfNotNull(poll.footer, poll.titleText).any { text -> VOTED_MARKERS.any { it in text } }
+            if (accepted != null || confirmed) return PollVoteResult.Success(refreshed.page, poll, accepted?.message.orEmpty())
+        }
+        return PollVoteResult.NeedsRefresh(accepted != null)
     }
 
     private suspend fun resolveThreadAuthorFromPage1(
@@ -1253,6 +1256,7 @@ class DefaultThreadDetailRepository internal constructor(
     }
 
     private sealed interface PollVotePostOutcome {
+        data class Landed(val page: ThreadDetailPage) : PollVotePostOutcome
         data class Succeeded(
             val message: String,
             val landedPageDoc: Document? = null,
@@ -1292,15 +1296,16 @@ class DefaultThreadDetailRepository internal constructor(
             "投票成功",
         )
 
-        private val POLL_ERROR_MARKERS = listOf(
-            "对不起",
-            "抱歉",
+        private val VOTED_MARKERS = listOf("您已投票", "您已参与投票", "您已经参与过投票", "您已经投过票", "您已投过票")
+        private val POLL_DEFINITE_ERRORS = listOf(
             "失败",
             "错误",
             "无效",
-            "不能",
-            "无法",
-            "无权",
+            "禁止投票",
+            "不能投票",
+            "无权投票",
+            "无权参与",
+            "没有权限投票",
             "已经投过",
             "已投过",
             "已参与过",
@@ -1391,7 +1396,8 @@ class DefaultThreadDetailRepository internal constructor(
         private fun isPollVoteSuccessMessage(message: String): Boolean {
             if (message.isEmpty()) return false
             if (isAuthRequiredMessage(message)) return false
-            if (POLL_ERROR_MARKERS.any { marker -> message.contains(marker) }) return false
+            if (POLL_DEFINITE_ERRORS.any { marker -> message.contains(marker) }) return false
+            if (message.startsWith("对不起") || message.startsWith("抱歉")) return false
             return POLL_SUCCESS_MARKERS.any { marker -> message.contains(marker) }
         }
     }

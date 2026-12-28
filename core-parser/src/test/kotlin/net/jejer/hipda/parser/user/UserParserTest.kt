@@ -88,13 +88,14 @@ class UserParserTest {
     @Test
     fun parseBlacklist_coversPopulatedDeduplicatedEmptyConfirmedAndInvalidPages() {
         val populatedHtml = """
-            <html><body>
+            <html><body><ul class="commonlist"><li><a href="space.php?username=Ignore">其他</a></li></ul>
               <div class="blacklist">
                 <ul class="commonlist">
                   <li><a href="space.php?username=Alice">Alice</a></li>
                   <li><a href="space.php?username=Bob&amp;extra=1">Bob</a></li>
                   <li><a href="space.php?username=Alice">Alice 重复</a></li>
                   <li><a href="space.php?uid=99999">无 username 参数应忽略</a></li>
+                  <li><a href="space.php?uid=88">坛友</a></li>
                   <li><a href="other.php?username=Ignored">Ignored</a></li>
                 </ul>
               </div>
@@ -105,7 +106,7 @@ class UserParserTest {
         val populated = UserParser.parseBlacklist(populatedDoc)
         assertEquals(before, populatedDoc.outerHtml())
         assertEquals(
-            BlacklistParseResult.Success(usernames = listOf("Alice", "Bob"), isEmptyConfirmed = false),
+            BlacklistParseResult.Success(usernames = listOf("Alice", "Bob", "坛友"), isEmptyConfirmed = false),
             populated,
         )
 

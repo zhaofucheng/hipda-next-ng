@@ -1,0 +1,10 @@
+<resources>
+    <string name="poll_failure">投票未成功</string>
+    <string name="poll_refresh_needed">投票已提交，请刷新查看最新结果</string>
+    <string name="poll_unconfirmed">投票结果暂未确认，请刷新查看，避免重复投票</string>
+    <string name="blacklist_info">与当前论坛账号同步，加入和移出都会修改论坛黑名单。</string>
+    <string name="blacklist_sync">立即同步</string>
+    <string name="blacklist_done">已同步，共 %1$d 位屏蔽用户</string>
+    <string name="blacklist_error">同步失败，已保留上次名单。%1$s</string>
+    <string name="blacklist_last">上次同步 %1$s</string>
+</resources>

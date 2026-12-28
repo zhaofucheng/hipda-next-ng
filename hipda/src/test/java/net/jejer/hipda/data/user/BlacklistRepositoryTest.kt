@@ -130,6 +130,7 @@ class BlacklistRepositoryTest {
         )
 
     private fun createRepository(
+        autoSync: Boolean = false,
         store: BlacklistStore = BlacklistStore(createDataStore()),
         solver: ChallengeSolver = ChallengeSolver { SolveResult.Failed(IllegalStateException("Unexpected challenge")) },
     ): Pair<DefaultBlacklistRepository, BlacklistStore> {
@@ -155,6 +156,7 @@ class BlacklistRepositoryTest {
             authRepository = authRepository,
         )
         val repo = DefaultBlacklistRepository(
+            autoSync = autoSync,
             forumHttpClient = forumHttpClient,
             authRepository = authRepository,
             blacklistStore = store,
@@ -162,6 +164,17 @@ class BlacklistRepositoryTest {
             scope = scope,
         )
         return repo to store
+    }
+
+    @Test
+    fun autoSyncReusesFreshAccountSnapshot() = runBlocking {
+        server.enqueue(userTestGbkHtmlResponse(viewBlackHtml(accountA.uid, accountA.username, listOf("Alice"))))
+        val (repo, _) = createRepository(autoSync = true)
+        kotlinx.coroutines.withTimeout(5000) {
+            while (!repo.isBlocked("Alice")) kotlinx.coroutines.delay(10)
+        }
+        assertTrue(repo.syncIfStale() is BlacklistSyncResult.Success)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
