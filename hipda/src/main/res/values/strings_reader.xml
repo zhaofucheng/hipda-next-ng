@@ -26,4 +26,18 @@
     <string name="layout_three">三栏</string>
     <string name="layout_hint">窗口不足 600dp 时使用单栏，三栏需至少 680dp。铰链和矮屏优先适配。</string>
     <string name="reader_reset">重置悬浮按钮</string>
+    <string name="later_title">稍后待读</string>
+    <string name="later_exit">收进待读并退出</string>
+    <string name="later_add">加入稍后待读</string>
+    <string name="later_remove">移出稍后待读</string>
+    <string name="later_saved">已加入稍后待读</string>
+    <string name="later_full">待读已满 20 条，请先移出一条</string>
+    <string name="later_removed">已移出待读</string>
+    <string name="later_cleared">已清空待读</string>
+    <string name="later_clear">清空</string>
+    <string name="later_unread">未读</string>
+    <string name="later_page">读到第 %1$d 页</string>
+    <string name="later_copy_title">复制标题</string>
+    <string name="later_full_title">查看完整标题</string>
+    <string name="later_scroll_top">回到顶部</string>
 </resources>

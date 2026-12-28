@@ -812,6 +812,7 @@ class ThreadDetailRepositoryTest {
         val gateNextGet = java.util.concurrent.atomic.AtomicBoolean(false)
 
         val serializedCheckingDao = object : ReadingPositionDao {
+            override fun observeByTids(tids: List<String>) = readingPositionDao.observeByTids(tids)
             override suspend fun get(tid: String): ReadingPositionEntity? {
                 val active = inFlight.incrementAndGet()
                 maxConcurrent.accumulateAndGet(active, Math::max)

@@ -70,7 +70,7 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
-import net.jejer.hipda.data.pin.PinnedThreadsStore
+import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
@@ -166,7 +166,7 @@ import net.jejer.hipda.ui.designsystem.state.HiStateAction
 import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
-import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
+import net.jejer.hipda.feature.common.SmsConversationArgs
 import net.jejer.hipda.ui.shell.LocalSidebarNetworkOpener
 import net.jejer.hipda.ui.shell.LocalSidebarOrientationControl
 import net.jejer.hipda.ui.shell.LocalSidebarPaletteOpener
@@ -739,13 +739,15 @@ fun NextAppRoot(
         }
         SyncHiEdgeToEdge(darkTheme = useLightSystemBarIcons)
         val appContext = LocalContext.current
-        // Don't expose the previous account's pins or accept edits while reading the new account.
-        val pinOwner = account?.uid
-        var pinsReady by remember(appContext, pinOwner) { mutableStateOf(false) }
-        LaunchedEffect(appContext, pinOwner) {
-            PinnedThreadsStore.ensureInitialized(appContext, pinOwner)
-            pinsReady = true
+        val owner = account?.uid
+        var laterReady by remember(appContext, owner) { mutableStateOf(false) }
+        LaunchedEffect(appContext, owner) {
+            ReadLaterStore.ensureInitialized(appContext, owner)
+            laterReady = true
         }
+        val readLater = if (laterReady) remember(owner, snackbarController, resources) {
+            ReadLaterActions(coroutineScope, snackbarController, resources)
+        } else null
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = settings.autoHideTopBarOnScroll)
         val isDarkThemeNow = HiTheme.state.darkTheme
         val onToggleSidebarTheme = remember(isDarkThemeNow, hostViewModel) {
@@ -783,7 +785,7 @@ fun NextAppRoot(
             LocalSidebarNetworkOpener provides if (settingsProfilePaneRenderer != null) ({ showNetworkSheet = true }) else null,
             LocalSidebarOrientationControl provides sidebarOrientationControl,
             LocalSidebarQuickToggles provides sidebarQuickToggles,
-            LocalPinnedThreadOpener provides (if (pinsReady) hostViewModel::openThread else null),
+            LocalReadLater provides readLater,
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 val feedbackGlass = if (feedbackOpen) rememberHiGlassState() else null
@@ -1014,12 +1016,22 @@ fun NextAppRoot(
                     editorHost.renderInPlacement(editorHost.placement, windowDpSize.width.value)
                 }
 
+                if (readLater != null && !hasShellOtherOverlay && !isModalDrawerVisible &&
+                    appState.selectedDestination == ShellDestination.Forum &&
+                    (appState.detailDrilldownStack.isEmpty() || appState.visibleThread != null) &&
+                    appState.selectedSmsConversation == null && appState.selectedSidebarEntry != ShellSidebarEntry.Settings
+                ) key(owner) {
+                    ReadLaterDock(readLater, hostViewModel, settings.threadPrefetchEnabled)
+                }
+
                 // 速览与看图共用一个窗口。退场过程中始终由原卡片承接，不重建缩略图和滚动区域。
                 threadPeek?.let { target ->
                     val args = target.args
                     ThreadPeekPreviewDialog(
                         navArgs = args,
                         coveredByProfile = !peekVisible,
+                        viewerUid = account?.uid,
+                        onMessage = { uid, author -> hostViewModel.pushSmsConversation(SmsConversationArgs(uid, author)) },
                         listAuthorId = target.authorId,
                         listAvatarUrl = target.avatarUrl,
                         onOpenUserProfile = hostViewModel::pushUserProfile,

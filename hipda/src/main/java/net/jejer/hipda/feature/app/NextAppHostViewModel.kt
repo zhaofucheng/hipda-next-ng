@@ -826,6 +826,9 @@ class NextAppHostViewModel internal constructor(
         }
     }
 
+    internal fun readingPositions(tids: List<String>) = threadDetailRepository?.readingPositions(tids)
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
     /** 轻量后台预取单帖首页纯 HTML（在 IO 线程执行、不记历史、按三态结果区分单帖跳过与整批中止）。 */
     suspend fun prefetchThread(tid: String, forumName: String?, listFingerprint: String? = null): net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome {
         val repo = threadDetailRepository ?: return net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome.SkipSingle

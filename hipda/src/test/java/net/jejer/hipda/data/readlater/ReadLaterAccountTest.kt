@@ -1,4 +1,4 @@
-package net.jejer.hipda.data.pin
+package net.jejer.hipda.data.readlater
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
@@ -14,20 +14,20 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
-class PinnedThreadsAccountTest {
+class ReadLaterAccountTest {
     @Before
     @After
-    fun reset() = PinnedThreadsStore.clearInMemoryForTest()
+    fun reset() = ReadLaterStore.clearInMemoryForTest()
 
     @Test
-    fun switchingAccountsAndGuestRestoresOnlyTheirOwnPins() = runBlocking {
+    fun switchingAccountsAndGuestRestoresOnlyTheirOwnQueues() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
-        with(PinnedThreadsStore) {
+        with(ReadLaterStore) {
             ensureInitialized(context, "1001")
-            assertTrue(toggle(PinnedThreadEntry("11", "first")))
+            assertTrue(add(ReadLaterEntry("11", "first")))
             ensureInitialized(context, "1002")
             assertTrue(entries.value.isEmpty())
-            assertTrue(toggle(PinnedThreadEntry("22", "second")))
+            assertTrue(add(ReadLaterEntry("22", "second")))
             ensureInitialized(context, null)
             assertTrue(entries.value.isEmpty())
             ensureInitialized(context, "1001")

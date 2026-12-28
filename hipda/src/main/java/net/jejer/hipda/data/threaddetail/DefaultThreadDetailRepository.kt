@@ -706,6 +706,8 @@ class DefaultThreadDetailRepository internal constructor(
         }
     }
 
+    override fun readingPositions(tids: List<String>) = readingPositionDao.observeByTids(tids)
+
     override suspend fun getReadingPosition(tid: String): ReadingPositionEntity? {
         val normalizedTid = validatePositiveId(tid) ?: return null
         return readingPositionMutex.withLock {

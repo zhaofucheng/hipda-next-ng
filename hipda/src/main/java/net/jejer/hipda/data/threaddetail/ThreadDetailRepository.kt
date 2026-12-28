@@ -88,6 +88,8 @@ interface ThreadDetailRepository {
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): ThreadDetailLoadResult
 
+    fun readingPositions(tids: List<String>): Flow<List<ReadingPositionEntity>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
     /** Reads the saved reading position for [tid], or `null` if none exists or [tid] is invalid. */
     suspend fun getReadingPosition(tid: String): ReadingPositionEntity?
 

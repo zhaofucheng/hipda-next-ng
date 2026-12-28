@@ -1,5 +1,14 @@
 package net.jejer.hipda.feature.forum
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Email
+import net.jejer.hipda.feature.app.LocalReadLater
+import net.jejer.hipda.data.readlater.ReadLaterEntry
+import net.jejer.hipda.data.readlater.ReadLaterStore
+import net.jejer.hipda.feature.common.HiTopBarIcons
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -105,6 +114,8 @@ internal fun ThreadPeekPreviewDialog(
     listAvatarUrl: String? = null,
     onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
     coveredByProfile: Boolean = false,
+    viewerUid: String? = null,
+    onMessage: ((String, String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -194,8 +205,9 @@ internal fun ThreadPeekPreviewDialog(
                                 onOpenUserProfile(uid, author)
                             }
                         } else Modifier
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = if (shortWindow) 36.dp else 44.dp).then(openProfile),
+                            Modifier.weight(1f).heightIn(min = if (shortWindow) 36.dp else 44.dp).then(openProfile),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -213,6 +225,22 @@ internal fun ThreadPeekPreviewDialog(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        }
+                        if (viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null) {
+                            IconButton(onClick = { onMessage(uid, author) }) {
+                                Icon(Icons.Outlined.Email, stringResource(R.string.profile_action_sms))
+                            }
+                        }
+                        LocalReadLater.current?.let { actions ->
+                            val entries by ReadLaterStore.entries.collectAsStateWithLifecycle()
+                            val saved = entries.any { it.tid == navArgs.tid }
+                            IconButton(onClick = { actions.toggle(ReadLaterEntry(navArgs.tid, navArgs.title, navArgs.fid, navArgs.forumName, author)) }) {
+                                Icon(
+                                    if (saved) HiTopBarIcons.ReadLaterFilled else HiTopBarIcons.ReadLater,
+                                    stringResource(if (saved) R.string.later_remove else R.string.later_add),
+                                )
+                            }
+                        }
                         }
                     }
                 }

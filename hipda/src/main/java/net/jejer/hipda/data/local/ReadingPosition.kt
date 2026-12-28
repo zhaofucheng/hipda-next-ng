@@ -36,6 +36,9 @@ interface ReadingPositionDao {
     @Query("SELECT * FROM reading_positions WHERE tid = :tid")
     suspend fun get(tid: String): ReadingPositionEntity?
 
+    @Query("SELECT * FROM reading_positions WHERE tid IN (:tids)")
+    fun observeByTids(tids: List<String>): kotlinx.coroutines.flow.Flow<List<ReadingPositionEntity>>
+
     @Upsert
     suspend fun upsert(position: ReadingPositionEntity)
 }

@@ -45,8 +45,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import net.jejer.hipda.data.pin.PinnedThreadEntry
-import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.ui.designsystem.feedback.LocalDisabledHaptics
 import androidx.compose.ui.test.performClick
@@ -883,41 +881,6 @@ class HiShellScrollAndPressTest {
             onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew)).performScrollTo().performClick()
             assertEquals(ShellSidebarEntry.TodayNew, selected)
             assertEquals(1, taps)
-        }
-    }
-
-    @Test
-    @Config(qualifiers = "w1100dp-h880dp-land-xhdpi")
-    fun sidebarPinnedThread_tapsOnceAndUnpinDoesNotOpenThread() = withAnimatorDurationScale(0f) {
-        val opened = mutableListOf<String>()
-        val events = mutableListOf<HapticFeedbackType>()
-        val recorder = object : HapticFeedback {
-            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { events += hapticFeedbackType }
-        }
-        PinnedThreadsStore.clearInMemoryForTest()
-        try {
-            PinnedThreadsStore.toggle(PinnedThreadEntry("42", "固定的主题"))
-            setContent {
-                CompositionLocalProvider(
-                    LocalHapticFeedback provides recorder,
-                    LocalPinnedThreadOpener provides { opened += it.tid },
-                ) {
-                    HiTheme {
-                        HiAdaptiveShell(
-                            selected = ShellDestination.Forum,
-                            onSelect = {},
-                            sidebarState = HiSidebarState(followedForumIds = emptyList()),
-                        ) { _, _ -> }
-                    }
-                }
-            }
-            onNodeWithText("固定的主题").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performTouchInput { click() }
-            onNodeWithContentDescription("取消固定").performTouchInput { click() }
-            onNodeWithText("固定的主题").assertDoesNotExist()
-            assertEquals(listOf("42"), opened)
-            assertEquals(listOf(HapticFeedbackType.ContextClick), events)
-        } finally {
-            PinnedThreadsStore.clearInMemoryForTest()
         }
     }
 

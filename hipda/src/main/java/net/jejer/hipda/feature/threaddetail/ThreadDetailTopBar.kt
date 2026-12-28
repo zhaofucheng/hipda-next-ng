@@ -1,5 +1,11 @@
 package net.jejer.hipda.feature.threaddetail
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -65,7 +71,6 @@ import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
-import net.jejer.hipda.ui.designsystem.topbar.hiTopBarTapToScrollTop
 
 /** 帖子详情透明顶栏固定高度（不含状态栏内边距），与 `FORUM_TOP_BAR_TITLE_ROW_HEIGHT` 严格对齐 48dp。 */
 internal val ThreadDetailTopBarHeight: Dp = 48.dp
@@ -77,10 +82,11 @@ internal data class ThreadDetailTopBarMenu(
     val showAuthorOnlyAction: Boolean = true,
     val isFavorited: Boolean,
     val isAttention: Boolean,
-    val isPinned: Boolean,
+    val inReadLater: Boolean,
     val onToggleAuthorOnly: () -> Unit,
     val onToggleFavorite: () -> Unit,
-    val onTogglePin: (() -> Unit)? = null,
+    val onToggleLater: (() -> Unit)? = null,
+    val onSaveAndExit: (() -> Unit)? = null,
     val onExportThread: (() -> Unit)? = null,
     val isRefreshing: Boolean = false,
     val onRefresh: () -> Unit,
@@ -149,7 +155,7 @@ internal fun ThreadDetailTopBar(
         contentAlignment = Alignment.TopStart,
     ) {
         HiCappedFontScale {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .drawBehind {
@@ -162,6 +168,19 @@ internal fun ThreadDetailTopBar(
                     }
                     .windowInsetsPadding(WindowInsets.hiTopSafeBar),
             ) {
+                val compact = maxWidth < (if (chromeSpec.fullScreenState != null) 410.dp else 360.dp)
+                var overflow by remember(title) { mutableStateOf(false) }
+                var fullTitle by remember(title) { mutableStateOf(false) }
+                val canRead = showTitle && overflow
+                val canScroll = onScrollToTop != null && isScrolledState.value
+                val context = LocalContext.current
+                val copy = stringResource(R.string.later_copy_title)
+                if (fullTitle) AlertDialog(
+                    onDismissRequest = { fullTitle = false }, text = { Text(title) },
+                    confirmButton = {
+                        TextButton({ copyPlainTextToClipboard(context, copy, title); fullTitle = false }) { Text(copy) }
+                    },
+                )
                 val isCollapsed by remember(maxCollapsePx) {
                     derivedStateOf { latestCollapseOffsetPx() >= maxCollapsePx - 0.5f }
                 }
@@ -187,13 +206,20 @@ internal fun ThreadDetailTopBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .then(if (onScrollToTop != null) Modifier.hiTopBarTapToScrollTop(onScrollToTop, enabled = !isCollapsed && isScrolledState.value) else Modifier)
+                            .combinedClickable(
+                                enabled = !isCollapsed && (canRead || canScroll),
+                                onClickLabel = if (canRead) stringResource(R.string.later_full_title) else null,
+                                onClick = { if (canRead) fullTitle = true },
+                                onLongClickLabel = stringResource(R.string.later_scroll_top),
+                                onLongClick = if (canScroll) onScrollToTop else null,
+                            )
                             .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (hasTrailingActions) 4.dp else 0.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
                             title,
                             style = MaterialTheme.typography.titleMedium,
+                            onTextLayout = { overflow = it.hasVisualOverflow },
                             color = rememberThreadDetailTitleColor(titleColor, surfaceColor),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -211,6 +237,12 @@ internal fun ThreadDetailTopBar(
                             enabled = !isCollapsed,
                         )
                     }
+                    moreMenu?.onSaveAndExit?.let { save ->
+                        TopBarActionButton(
+                            if (moreMenu.inReadLater) HiTopBarIcons.ReadLaterFilled else HiTopBarIcons.ReadLater,
+                            stringResource(R.string.later_exit), moreMenu.inReadLater, save, enabled = !isCollapsed,
+                        )
+                    }
                     if (showTypographyButton) {
                         TopBarActionButton(
                             icon = HiTopBarIcons.TypographyAa,
@@ -222,7 +254,7 @@ internal fun ThreadDetailTopBar(
                     }
                     if (moreMenu != null) {
                         val refreshSpinAngleState = rememberRefreshSpinAngleState(moreMenu.isRefreshing)
-                        TopBarActionButton(
+                        if (!compact) TopBarActionButton(
                             icon = Icons.Rounded.Refresh,
                             contentDescription = stringResource(R.string.common_action_refresh),
                             active = moreMenu.isRefreshing,
@@ -235,13 +267,14 @@ internal fun ThreadDetailTopBar(
                                 icon = Icons.Rounded.MoreVert,
                                 contentDescription = stringResource(R.string.thread_detail_toolbar_more),
                                 active = false,
-                                showStatusDot = moreMenu.isFavorited || moreMenu.isPinned || moreMenu.isAuthorOnly,
+                                showStatusDot = moreMenu.isFavorited || moreMenu.inReadLater || moreMenu.isAuthorOnly,
                                 onClick = { moreMenuExpanded = true },
                                 enabled = !isCollapsed,
                             )
                             ThreadTopBarMoreDropdownMenu(
                                 expanded = moreMenuExpanded,
                                 menu = moreMenu,
+                                showRefresh = compact,
                                 onDismiss = { moreMenuExpanded = false },
                             )
                         }
@@ -299,6 +332,7 @@ private fun TopBarActionButton(
 
 @Composable
 private fun ThreadTopBarMoreDropdownMenu(
+    showRefresh: Boolean,
     expanded: Boolean,
     menu: ThreadDetailTopBarMenu,
     onDismiss: () -> Unit,
@@ -308,6 +342,7 @@ private fun ThreadTopBarMoreDropdownMenu(
         onDismissRequest = onDismiss,
         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
+        if (showRefresh) ThreadTopBarMoreMenuItem(stringResource(R.string.common_action_refresh)) { onDismiss(); menu.onRefresh() }
         if (menu.showAuthorOnlyAction) {
             ThreadTopBarMoreMenuItem(
                 stringResource(if (menu.isAuthorOnly) R.string.thread_detail_action_view_all else R.string.thread_detail_action_author_only),
@@ -322,12 +357,12 @@ private fun ThreadTopBarMoreDropdownMenu(
             onDismiss()
             menu.onToggleFavorite()
         }
-        if (menu.onTogglePin != null) {
+        if (menu.onToggleLater != null) {
             ThreadTopBarMoreMenuItem(
-                stringResource(if (menu.isPinned) R.string.thread_detail_more_unpin else R.string.thread_detail_more_pin),
+                stringResource(if (menu.inReadLater) R.string.later_remove else R.string.later_add),
             ) {
                 onDismiss()
-                menu.onTogglePin.invoke()
+                menu.onToggleLater.invoke()
             }
         }
         if (menu.onExportThread != null) {

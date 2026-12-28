@@ -56,8 +56,9 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.network.access.ChallengeState
-import net.jejer.hipda.data.pin.PinnedThreadEntry
-import net.jejer.hipda.data.pin.PinnedThreadsStore
+import net.jejer.hipda.data.readlater.ReadLaterEntry
+import net.jejer.hipda.data.readlater.ReadLaterStore
+import net.jejer.hipda.feature.app.LocalReadLater
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.*
@@ -102,7 +103,6 @@ import net.jejer.hipda.ui.designsystem.motion.hiSlideInVertically
 import net.jejer.hipda.ui.designsystem.motion.hiSlideOutVertically
 import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
-import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
 import net.jejer.hipda.ui.shell.rememberScrollHideBarController
 
 private enum class DetailBodySlot { CHALLENGE, PENDING, SKELETON, ERROR, EMPTY, CONTENT }
@@ -1171,11 +1171,10 @@ fun ThreadDetailPane(
                 }
             }
             val currentTid = uiState.tid.ifBlank { args.tid }
-            val canPin = LocalPinnedThreadOpener.current != null
-            val pinnedEntries by PinnedThreadsStore.entries.collectAsStateWithLifecycle()
-            val isThreadPinned = remember(pinnedEntries, currentTid) { pinnedEntries.any { it.tid == currentTid } }
-            val pinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_pinned)
-            val unpinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_unpinned)
+            val later = LocalReadLater.current
+            val savedThreads by ReadLaterStore.entries.collectAsStateWithLifecycle()
+            val saved = savedThreads.any { it.tid == currentTid }
+            val entry = ReadLaterEntry(currentTid, resolvedTitle, uiState.fid.takeIf { it > 0 } ?: args.fid, args.forumName, uiState.threadAuthorName ?: args.author)
 
             val latestVisiblePage by rememberUpdatedState(visiblePage)
             val hasFloors = uiState.floors.isNotEmpty()
@@ -1187,8 +1186,7 @@ fun ThreadDetailPane(
                 uiState.isFavorited,
                 uiState.isAttention,
                 uiState.isLoading,
-                canPin,
-                isThreadPinned,
+                later, entry, saved,
                 readingTypographyController,
                 currentTid,
                 resolvedTitle,
@@ -1207,30 +1205,19 @@ fun ThreadDetailPane(
                     showAuthorOnlyAction = showAuthorOnlyAction,
                     isFavorited = uiState.isFavorited,
                     isAttention = uiState.isAttention,
-                    isPinned = isThreadPinned,
+                    inReadLater = saved,
                     isRefreshing = uiState.isLoading,
                     onToggleAuthorOnly = onToggleAuthorOnly,
                     onToggleFavorite = viewModel::toggleFavorite,
-                    onTogglePin = if (canPin) {
+                    onToggleLater = later?.let { { it.toggle(entry) } },
+                    onSaveAndExit = later?.takeIf { hasFloors }?.let { actions ->
                         {
-                            val snap = latestUiState
-                            val nowPinned = PinnedThreadsStore.toggle(
-                                PinnedThreadEntry(
-                                    tid = currentTid,
-                                    title = latestResolvedTitle,
-                                    fid = snap.fid.takeIf { it > 0 } ?: args.fid,
-                                    forumName = args.forumName,
-                                    author = snap.threadAuthorName ?: args.author,
-                                ),
-                            )
-                            coroutineScope.launch {
-                                snackbarController.show(
-                                    if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
-                                    target = PaneSnackbarTarget.DetailPane,
-                                )
+                            if (actions.save(entry)) {
+                                viewModel.flushReadingPosition()
+                                latestOnBack()
                             }
                         }
-                    } else null,
+                    },
                     onExportThread = if (hasFloors) {
                         {
                             isJumpBarExpanded = false
