@@ -77,6 +77,7 @@ class DefaultSmsRepository internal constructor(
     private val cooldownLock = Any()
     // A response started before a send/clear must not overwrite or resurrect that preview.
     private val previewVersion = AtomicLong()
+    private val readVersion = AtomicLong()
     private class NamedSend(val owner: String, val username: String, val preview: SmsLastMessagePreview)
     private val namedSend = AtomicReference<NamedSend?>()
 
@@ -128,6 +129,9 @@ class DefaultSmsRepository internal constructor(
     ): MessageResult<SmsListPage> {
         val accountUidAtStart = authRepository.currentAccount.value?.uid
         val version = previewVersion.get()
+        val generation = notifyRepository.unreadGeneration?.value
+        val readAtStart = readVersion.get()
+        if (unreadOnly) notifyRepository.getUnreadSmsPage(priority)?.let { return it }
         val path = if (unreadOnly) NEW_PM_PATH else PRIVATE_PM_PATH
         val response = try {
             forumHttpClient.getHtml(
@@ -141,29 +145,33 @@ class DefaultSmsRepository internal constructor(
             return mapExceptionToMessageResult(e)
         }
 
-        val page = SmsParser.parseSmsList(response.parsedDocumentOrParse())
+        val doc = response.parsedDocumentOrParse()
+        val page = SmsParser.parseSmsList(doc)
         val siteError = page.meta.errorMessage
         if (!page.hasContainer && !siteError.isNullOrBlank()) {
             return MessageResult.Error(siteError)
         }
 
-        if (!shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
+        if (generation != notifyRepository.unreadGeneration?.value || !shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
             return MessageResult.AuthRequired()
         }
-        val unreadItems = if (unreadOnly) page.items else page.items.filter { it.isNew }
-        val unreadUids = unreadItems.mapNotNull { it.uid.trim().ifEmpty { null } }.toSet()
-        // A header count above the identified rows can indicate an omitted unread icon.
-        val unreadCount = if (unreadOnly) unreadItems.size else maxOf(unreadItems.size, page.meta.promptCounts.pm)
-        notifyRepository.updateSmsUnreadState(unreadUids, unreadCount)
-        notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
+        if (readVersion.get() != readAtStart) return MessageResult.Error("短消息已更新，请刷新")
+        val merged = if (unreadOnly) {
+            notifyRepository.updateSmsUnreadState(page.items.map { it.uid }.toSet(), page.items.size)
+            page
+        } else notifyRepository.mergeSmsList(page)
+        if (doc.hasNotificationPrompts()) {
+            notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
+        }
         val owner = accountUidAtStart ?: page.meta.session.uid
         if (owner != null && owner == authRepository.currentAccount.value?.uid) {
-            cacheList(owner, page.items, unreadOnly, version)
+            cacheList(owner, merged.items, unreadOnly, version, generation)
         }
-        return MessageResult.Success(page)
+        if (generation != notifyRepository.unreadGeneration?.value) return MessageResult.AuthRequired()
+        return MessageResult.Success(merged)
     }
 
-    private suspend fun cacheList(owner: String, items: List<SmsConversationItem>, unreadOnly: Boolean, version: Long) {
+    private suspend fun cacheList(owner: String, items: List<SmsConversationItem>, unreadOnly: Boolean, version: Long, generation: Long?) {
         val now = nowMs()
         val previews = items.distinctBy { it.uid }.mapNotNull { item ->
             val snippet = SmsParser.plainPreview(item.summary).ifEmpty { return@mapNotNull null }
@@ -179,7 +187,8 @@ class DefaultSmsRepository internal constructor(
             }
         }
         previewStore.put(owner, previews, fromList = true) {
-            owner == authRepository.currentAccount.value?.uid && version == previewVersion.get()
+            owner == authRepository.currentAccount.value?.uid && version == previewVersion.get() &&
+                generation == notifyRepository.unreadGeneration?.value
         }
     }
 
@@ -210,6 +219,7 @@ class DefaultSmsRepository internal constructor(
         }
 
         val accountUidAtStart = authRepository.currentAccount.value?.uid
+        val generation = notifyRepository.unreadGeneration?.value
         val version = previewVersion.get()
         val encodedUid = encodeQueryValue(trimmedUid)
         val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(settingsRepository.settings.first().forumServer)
@@ -227,22 +237,27 @@ class DefaultSmsRepository internal constructor(
             return mapExceptionToMessageResult(e)
         }
 
-        val page = SmsParser.parseSmsDetail(response.parsedDocumentOrParse(), avatarBaseUrl = avatarBaseUrl)
+        val doc = response.parsedDocumentOrParse()
+        val page = SmsParser.parseSmsDetail(doc, avatarBaseUrl = avatarBaseUrl)
         val siteError = page.meta.errorMessage
         if (!page.hasContainer && !siteError.isNullOrBlank()) {
             return MessageResult.Error(siteError)
         }
 
         currentCoroutineContext().ensureActive()
-        if (!shouldSyncForAccount(accountUidAtStart, page.myUid) || !shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
+        if (generation != notifyRepository.unreadGeneration?.value ||
+            !shouldSyncForAccount(accountUidAtStart, page.myUid) || !shouldSyncForAccount(accountUidAtStart, page.meta.session.uid)) {
             return MessageResult.AuthRequired()
         }
-        if (previewOwner == null) {
+        if (previewOwner == null && page.messages.isNotEmpty()) {
+            readVersion.incrementAndGet()
             notifyRepository.markSmsConversationRead(
                 uid = trimmedUid,
                 hadUnreadMessages = page.messages.any { it.isNew },
             )
-            notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
+            if (doc.hasNotificationPrompts()) {
+                notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
+            }
         }
         val owner = accountUidAtStart ?: page.myUid
         val last = page.messages.lastOrNull()
@@ -251,6 +266,7 @@ class DefaultSmsRepository internal constructor(
             val preview = SmsLastMessagePreview(trimmedUid, last.time, snippet, last.isMine, nowMs())
             previewStore.put(owner, listOf(preview)) {
                 owner == authRepository.currentAccount.value?.uid && version == previewVersion.get() &&
+                    generation == notifyRepository.unreadGeneration?.value &&
                     (previewOwner == null || canBackfill(previewOwner, trimmedUid))
             }
         }
@@ -409,6 +425,7 @@ class DefaultSmsRepository internal constructor(
         }
 
         val accountUidAtStart = authRepository.currentAccount.value?.uid
+        val generation = notifyRepository.unreadGeneration?.value
         val encodedUid = encodeQueryValue(trimmedUid)
         val response = try {
             forumHttpClient.getHtml(
@@ -437,7 +454,9 @@ class DefaultSmsRepository internal constructor(
             return SmsClearOutcome.Rejected(errorMessage)
         }
 
+        if (generation != notifyRepository.unreadGeneration?.value) return SmsClearOutcome.AuthRequired()
         if (shouldSyncForAccount(accountUidAtStart, response.meta.session.uid)) {
+            readVersion.incrementAndGet()
             notifyRepository.markSmsConversationRead(uid = trimmedUid, hadUnreadMessages = false)
             previewVersion.incrementAndGet()
             namedSend.set(null)

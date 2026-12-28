@@ -572,6 +572,122 @@ class MessagesScreenBehaviorTest {
     }
 
     @Test
+    fun unreadPill_stopsPulsingAndOnlyRestartsForANewBatch() = withAnimatorDurationScale(1f) {
+        var visible by mutableStateOf(true)
+        var id by mutableLongStateOf(1L)
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                HiUnreadPulsePill(1, 0, visible, {}, {}, batchId = id)
+            }
+        }
+        waitForIdle()
+        fun durationUntilIdle(action: () -> Unit): Long {
+            val start = mainClock.currentTime
+            runOnIdle(action)
+            waitForIdle()
+            return mainClock.currentTime - start
+        }
+        durationUntilIdle { visible = false }
+        onNodeWithText("1 条新短消息").assertDoesNotExist()
+        val resume = durationUntilIdle { visible = true }
+        onNodeWithText("1 条新短消息").assertIsDisplayed()
+        val newBatch = durationUntilIdle { id++ }
+        val period = net.jejer.hipda.ui.designsystem.motion.HiMotion.skeletonPeriodMillis.toLong()
+        assertTrue("同批次只需入场，实际耗时 $resume ms", resume < period)
+        assertTrue("新批次应呼吸两次后停止，实际耗时 $newBatch ms", newBatch in 2 * period until 3 * period)
+    }
+
+    @Test
+    fun quickSheet_slowSmsDoesNotBlockNotifyAndOnlyFailedSectionRetries() = withAnimatorDurationScale(0f) {
+        val gate = CompletableDeferred<MessageResult<SmsListPage>>()
+        val smsLoads = AtomicInteger()
+        val sms = FakeSmsRepository(onLoadConversations = {
+            if (smsLoads.incrementAndGet() == 1) gate.await()
+            else MessageResult.Success(SmsListPage(listOf(SmsConversationItem("23", "Carol", null, "10:00", "重试成功", false)), fakePageMeta(), true))
+        })
+        val entry = NotifyEntry("k1", NotifyItem(NotifyKind.SYSTEM, "先到的提醒", "详情", null, null, null, null, null, "刚刚", true), false)
+        val notifyLoads = AtomicInteger()
+        val entries = MutableStateFlow<List<NotifyEntry>>(emptyList())
+        val base = FakeNotifyRepository(initialSmsUnread = 1)
+        val batch = MutableStateFlow<UnreadPillBatch?>(UnreadPillBatch(7, "10000", 1, 1))
+        val notify = object : NotifyRepository by base {
+            override val unreadPillBatch = batch
+            override val notifyUnreadCount = MutableStateFlow(1)
+            override val notifications = entries
+            override suspend fun getUnreadNotifications(priority: AccessPriority): MessageResult<NotifyFeed> {
+                notifyLoads.incrementAndGet()
+                entries.value = listOf(entry)
+                return MessageResult.Success(NotifyFeed(entries.value, fakePageMeta(), true))
+            }
+            override fun onUnreadBatchOpened(batchId: Long, sms: Boolean, notify: Boolean) {
+                assertEquals(7L, batchId)
+                batch.value = if (sms && notify) null else batch.value?.copy(notifyUnreadCount = 0)
+            }
+        }
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                UnreadQuickSheetOverlay("10000", sms, notify, {}, {}, {}, { _, _, _ -> }, {})
+            }
+        }
+        waitForIdle()
+        onNodeWithText("先到的提醒").assertIsDisplayed()
+        assertEquals(1, batch.value?.smsUnreadCount)
+        assertEquals(0, batch.value?.notifyUnreadCount)
+        gate.complete(MessageResult.Error("offline"))
+        waitForIdle()
+        onNodeWithText("短消息加载失败").assertIsDisplayed()
+        onNodeWithText("暂无未读内容").assertDoesNotExist()
+        onNodeWithText("重试").performClick()
+        waitForIdle()
+        onNodeWithText("重试成功").assertIsDisplayed()
+        onNodeWithText("先到的提醒").assertIsDisplayed()
+        assertEquals(2, smsLoads.get())
+        assertEquals(1, notifyLoads.get())
+        assertEquals(null, batch.value)
+        assertEquals(1, notify.smsUnreadCount.value)
+        assertEquals(1, notify.notifyUnreadCount.value)
+        assertTrue(base.markedSingleKeys.isEmpty())
+        assertEquals(0, base.markAllCalls)
+    }
+
+    @Test
+    fun quickSheet_notificationRetryKeepsSmsAndDoesNotMarkAnythingRead() = withAnimatorDurationScale(0f) {
+        val smsLoads = AtomicInteger()
+        val sms = FakeSmsRepository(onLoadConversations = {
+            smsLoads.incrementAndGet()
+            MessageResult.Success(SmsListPage(listOf(SmsConversationItem("21", "Anna", null, "10:00", "短消息正文", true)), fakePageMeta(), true))
+        })
+        val base = FakeNotifyRepository(initialSmsUnread = 1)
+        val notifyLoads = AtomicInteger()
+        val entries = MutableStateFlow<List<NotifyEntry>>(emptyList())
+        val notify = object : NotifyRepository by base {
+            override val notifyUnreadCount = MutableStateFlow(1)
+            override val notifications = entries
+            override suspend fun getUnreadNotifications(priority: AccessPriority): MessageResult<NotifyFeed> {
+                if (notifyLoads.incrementAndGet() == 1) return MessageResult.ChallengeAbandoned
+                assertEquals(AccessPriority.UserExplicit, priority)
+                entries.value = listOf(NotifyEntry("n", NotifyItem(NotifyKind.SYSTEM, "重试后的提醒", "", null, null, null, null, null, "刚刚", true), false))
+                return MessageResult.Success(NotifyFeed(entries.value, fakePageMeta(), true))
+            }
+        }
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                UnreadQuickSheetOverlay("10000", sms, notify, {}, {}, {}, { _, _, _ -> }, {})
+            }
+        }
+        waitForIdle()
+        onNodeWithText("短消息正文").assertIsDisplayed()
+        onNodeWithText("提醒加载失败").assertIsDisplayed()
+        onNodeWithText("重试").performClick()
+        waitForIdle()
+        onNodeWithText("重试后的提醒").assertIsDisplayed()
+        assertEquals(1, smsLoads.get())
+        assertEquals(2, notifyLoads.get())
+        assertTrue(base.markedSingleKeys.isEmpty())
+        assertEquals(0, base.markAllCalls)
+    }
+
+    @Test
     fun notifyList_doesNotAutoClearOnEntry_marksSingleReadWithTargetPid_andMarkAllReadShowsSnackbar() = withAnimatorDurationScale(0f) {
         val entries = listOf(
             NotifyEntry("k1", NotifyItem(NotifyKind.THREAD, "第一篇提醒帖子", "Alice 回复了您的帖子", "Alice", "20001", null, "1001", "5001", "10 分钟前", true), isRead = false),

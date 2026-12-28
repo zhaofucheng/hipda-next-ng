@@ -22,14 +22,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.onSizeChanged
@@ -89,16 +83,6 @@ internal val BUY_AND_SELL_CATEGORIES: List<BuyAndSellCategoryOption> = listOf(
     BuyAndSellCategoryOption("7", R.string.forum_bs_type_accessories),
     BuyAndSellCategoryOption("8", R.string.forum_bs_type_other),
 )
-
-private val FilterListVectorIcon: ImageVector by lazy {
-    ImageVector.Builder("ForumTopBar.FilterList", 24.dp, 24.dp, 24f, 24f).apply {
-        path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(4f, 6f); horizontalLineTo(20f)
-            moveTo(7f, 12f); horizontalLineTo(17f)
-            moveTo(10f, 18f); horizontalLineTo(14f)
-        }
-    }.build()
-}
 
 /** 论坛顶栏上行折叠与吸顶标签行联动状态（基于标准 `Animatable`，仅影响视觉偏移，不改 `LazyColumn` 固定 `contentPadding(top)`，闭合 B4-E1 ②）。 */
 @Stable
@@ -413,7 +397,7 @@ private fun ForumTopBarUpperRow(
                             interactionSource = filterInteraction,
                             modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(filterInteraction).semantics { stateDescription = activeCategoryLabel },
                         ) {
-                            Icon(FilterListVectorIcon, contentDescription = filterTypeLabel, tint = if (isFiltered) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
+                            Icon(HiTopBarIcons.FilterList, contentDescription = filterTypeLabel, tint = if (isFiltered) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
                         }
                         BuyAndSellCategoryDropdownMenu(categoryMenuExpanded, activeCategory.typeId, { categoryMenuExpanded = false }, onSelectTypeId)
                     }

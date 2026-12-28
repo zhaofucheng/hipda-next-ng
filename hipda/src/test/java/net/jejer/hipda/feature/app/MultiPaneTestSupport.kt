@@ -83,6 +83,7 @@ import net.jejer.hipda.data.threadlist.ThreadListLoadState
 import net.jejer.hipda.data.threadlist.ThreadListQuery
 import net.jejer.hipda.data.threadlist.ThreadListRepository
 import net.jejer.hipda.feature.common.LoginOverlayRenderer
+import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.feature.forum.ForumViewModel
 import net.jejer.hipda.feature.threaddetail.ThreadDetailViewModel
@@ -493,3 +494,9 @@ internal fun offlinePageMeta(): DiscuzPageMeta = DiscuzPageMeta(
     errorMessage = null,
     promptCounts = PromptCounts(),
 )
+
+/** Drive the same two actions as opening Settings and choosing a group. */
+internal fun NextAppHostViewModel.openSettingsGroup(group: SettingsGroup, openDetailInSinglePane: Boolean = false) {
+    selectSidebarEntry(ShellSidebarEntry.Settings)
+    selectSettingsGroup(group, openDetailInSinglePane)
+}

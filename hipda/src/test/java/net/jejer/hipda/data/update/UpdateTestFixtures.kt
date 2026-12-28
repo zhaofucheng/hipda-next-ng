@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import net.jejer.hipda.BuildConfig
@@ -66,7 +67,7 @@ internal fun manifestJsonString(
     append("{")
     append("\"versionCode\":$versionCode,")
     append("\"versionName\":\"$versionName\",")
-    append("\"apkUrl\":\"$apkUrl\",")
+    append("\"apkUrl\":${JsonPrimitive(apkUrl)},")
     append("\"sha256\":\"$sha256\",")
     append("\"size\":$size,")
     if (minSdk != null) append("\"minSdk\":$minSdk,")

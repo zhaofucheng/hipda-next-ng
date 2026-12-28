@@ -25,7 +25,7 @@
     <string name="thread_detail_checking_replies">正在检查新回复…</string>
     <string name="thread_detail_floor_highlighted">已定位到此楼层</string>
 
-    <!-- 楼层长按菜单与复制反馈 -->
+    <!-- 楼层操作菜单与复制反馈 -->
     <string name="thread_detail_floor_title">第 %1$d 楼 · %2$s</string>
     <string name="thread_detail_floor_menu_action">楼层操作</string>
     <string name="thread_detail_open_profile">查看个人资料</string>
@@ -35,6 +35,7 @@
     <string name="thread_detail_menu_quote_reply">引用回复</string>
     <string name="thread_detail_menu_reply">回复</string>
     <string name="thread_detail_menu_user_only">只看此人</string>
+    <string name="thread_detail_menu_view_warning">查看警告记录</string>
     <string name="thread_detail_menu_copy">复制</string>
     <string name="thread_detail_menu_select_text">文字选择</string>
     <string name="thread_detail_menu_share">分享</string>
@@ -44,7 +45,7 @@
     <string name="thread_detail_select_text_empty">暂无可选文字</string>
     <string name="thread_detail_share_topic_prefix">主题</string>
     <string name="thread_detail_share_reply_prefix">回复</string>
-    <string name="thread_detail_warning_badge_description">%1$d楼，查看警告记录</string>
+    <string name="thread_detail_warning_badge_description">%1$d楼，已被警告</string>
     <string name="thread_detail_warning_dialog_title">警告记录</string>
     <string name="thread_detail_warning_empty">暂无警告记录</string>
     <string name="thread_detail_snackbar_copied">内容已复制</string>

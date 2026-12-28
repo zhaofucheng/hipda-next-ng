@@ -46,6 +46,7 @@ data class SmsTabUiState(
     val ownerUid: String? = null,
     val previews: Map<String, SmsLastMessagePreview> = emptyMap(),
     val loadingPreviews: Set<String> = emptySet(),
+    val loadedBatchId: Long? = null,
 )
 
 @Immutable
@@ -53,6 +54,7 @@ data class NotifyTabUiState(
     val entries: List<NotifyEntry> = emptyList(),
     val hasLoadedOnce: Boolean = false, val isLoading: Boolean = false, val isRefreshing: Boolean = false,
     val isMarkingAllRead: Boolean = false, val error: UiError? = null, val challengeFailure: ChallengeFailureKind? = null,
+    val loadedBatchId: Long? = null,
 )
 
 @Immutable
@@ -91,6 +93,8 @@ class MessagesListViewModel internal constructor(
     private var composeSendJob: Job? = null
     private var smsRequestedInGen = false
     private var notifyRequestedInGen = false
+    private var requestedSmsBatch: Long? = null
+    private var requestedNotifyBatch: Long? = null
     private var syncedSmsUnread = 0
     private var syncedNotifyUnread = 0
     private var smsNeedsRefreshOnEntry = false
@@ -257,8 +261,14 @@ class MessagesListViewModel internal constructor(
         val isNotify = activeTab == ShellSidebarEntry.Notify
         if (!(if (isNotify) notifyRequestedInGen else smsRequestedInGen)) { loadTab(activeTab, false, AccessPriority.UserBlocking); return }
         syncUnreadWatermark(isNotify, if (isNotify) notifyRepository.notifyUnreadCount.value else notifyRepository.smsUnreadCount.value)
-        val shouldRefresh = if (isNotify) notifyNeedsRefreshOnEntry && notifyLoadJob?.isActive != true
-        else smsNeedsRefreshOnEntry && smsLoadJob?.isActive != true
+        val batch = notifyRepository.unreadPillBatch?.value
+        val shouldRefresh = if (isNotify) {
+            val newBatch = batch != null && batch.notifyUnreadCount > 0 && batch.id != requestedNotifyBatch
+            (newBatch || notifyNeedsRefreshOnEntry) && notifyLoadJob?.isActive != true
+        } else {
+            val newBatch = batch != null && batch.smsUnreadCount > 0 && batch.id != requestedSmsBatch
+            (newBatch || smsNeedsRefreshOnEntry) && smsLoadJob?.isActive != true
+        }
         if (!shouldRefresh) return
         val hasItems = if (isNotify) uiState.value.notify.entries.isNotEmpty() else smsState.value.items.isNotEmpty()
         loadTab(activeTab, hasItems, AccessPriority.UserBlocking)
@@ -309,8 +319,14 @@ class MessagesListViewModel internal constructor(
         }
     }
 
+    internal fun onTabDisplayed(entry: ShellSidebarEntry, batchId: Long) {
+        notifyRepository.onUnreadBatchOpened(batchId, sms = entry == ShellSidebarEntry.Sms, notify = entry == ShellSidebarEntry.Notify)
+    }
+
     private fun loadTab(entry: ShellSidebarEntry, isRefresh: Boolean, priority: AccessPriority) {
+        val batchId = notifyRepository.unreadPillBatch?.value?.id
         if (entry == ShellSidebarEntry.Sms) {
+            requestedSmsBatch = batchId
             val owner = authRepository.currentAccount.value?.uid
             previewCandidates.value = emptyMap()
             // Consume this batch at dispatch. Failure must not retry until a new rise or an explicit refresh.
@@ -324,7 +340,14 @@ class MessagesListViewModel internal constructor(
                 { page ->
                     if (owner == null || owner != authRepository.currentAccount.value?.uid) return@launchTabFetch
                     smsNeedsRefreshOnEntry = false; syncedSmsUnread = notifyRepository.smsUnreadCount.value
-                    smsState.update { it.copy(ownerUid = owner, items = page.items, hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = null, challengeFailure = null) }
+                    val displayed = batchId ?: notifyRepository.unreadPillBatch?.value?.id
+                    smsState.update {
+                        it.copy(
+                            ownerUid = owner, items = page.items, hasLoadedOnce = true, isLoading = false,
+                            isRefreshing = false, error = null, challengeFailure = null,
+                            loadedBatchId = displayed?.takeIf { page.items.any { row -> row.isNew } },
+                        )
+                    }
                     // Ambiguous duplicate UIDs can include an unread row. Never request them by UID.
                     previewCandidates.value = page.items.groupBy { it.uid }.mapNotNull { (uid, rows) ->
                         val item = rows.singleOrNull() ?: return@mapNotNull null
@@ -340,6 +363,7 @@ class MessagesListViewModel internal constructor(
                 },
             )
         } else {
+            requestedNotifyBatch = batchId
             notifyRequestedInGen = true
             notifyNeedsRefreshOnEntry = false
             syncedNotifyUnread = notifyRepository.notifyUnreadCount.value
@@ -347,9 +371,15 @@ class MessagesListViewModel internal constructor(
             val had = uiState.value.notify.entries.isNotEmpty()
             notifyState.update { it.copy(isLoading = !isRefresh && !had, isRefreshing = isRefresh && had, error = if (had) it.error else null, challengeFailure = if (had) it.challengeFailure else null) }
             notifyLoadJob = launchTabFetch({ notifyRepository.getNotifications(priority) }, { uiState.value.notify.entries.isNotEmpty() },
-                {
+                { feed ->
                     notifyNeedsRefreshOnEntry = false; syncedNotifyUnread = notifyRepository.notifyUnreadCount.value
-                    notifyState.update { it.copy(hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = null, challengeFailure = null) }
+                    val displayed = batchId ?: notifyRepository.unreadPillBatch?.value?.id
+                    notifyState.update {
+                        it.copy(
+                            hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = null, challengeFailure = null,
+                            loadedBatchId = displayed?.takeIf { feed.entries.any { row -> !row.isRead } },
+                        )
+                    }
                 },
                 { err, ch, ex, auth -> notifyState.update { it.copy(hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = if (!ex || auth) err else null, challengeFailure = if (!ex) ch else null) } },
             )

@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -323,8 +324,10 @@ class ForegroundUnreadSyncTest {
         // 在途切号 A -> B
         authRepo.setAccount(accountB)
         releaseList.countDown()
-        val listRes = listJob.await()
-        assertTrue(listRes is ThreadListBatchResult)
+        // A response owned by the previous account must not be returned to the visible list either.
+        val stale = runCatching { listJob.await() }.exceptionOrNull()
+        assertTrue("切号应取消旧列表响应，实际=$stale", stale is kotlinx.coroutines.CancellationException)
+        assertTrue(listJob.isCancelled)
 
         // 验证 B 的未读与持久化抑制计数均未被 A 的旧响应污染或清除
         assertEquals("A 的在途列表响应不得写入 B 的 smsUnreadCount", 0, stack.notifyRepo.smsUnreadCount.value)
@@ -360,6 +363,51 @@ class ForegroundUnreadSyncTest {
     // -------------------------------------------------------------------------
     // 验收 2：前台主动轮询 60 秒节流、并发去重、不弹验证页、冷启动水合与浮层切号
     // -------------------------------------------------------------------------
+
+    @Test
+    fun sameUidNewEpochAndServer_doNotShareThrottleSnapshotsOrLateResponses() = runBlocking {
+        val account = testAccount("10001", "Alice")
+        val auth = SwitchableAuthRepository(account)
+        val repo = createSyncStack(auth).notifyRepo
+        val poller = ForegroundUnreadPoller(repo, auth) { 10L }
+        fun page(count: Int) = gbkResponse(syntheticNewPmPollHtml(account.uid, account.username, count, threads = 0))
+        server.enqueue(page(1))
+        assertTrue(poller.pollIfDue())
+        val first = checkNotNull(repo.unreadPillBatch.value)
+        repo.onUnreadBatchOpened(first.id)
+        assertFalse(poller.pollIfDue())
+        auth.sessionEpoch++
+        server.enqueue(page(2))
+        assertTrue(poller.pollIfDue())
+        assertEquals(2, repo.smsUnreadCount.value)
+        assertTrue(checkNotNull(repo.unreadPillBatch.value).id > first.id)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val n = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (n.incrementAndGet() == 1) {
+                    started.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    return page(5)
+                }
+                return page(3)
+            }
+        }
+        val old = async(Dispatchers.Default) { repo.pollUnreadCounts() }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        try {
+            settingsRepository.state.value = settingsRepository.state.value.copy(forumServer = server.url("").toString().trimEnd('/'))
+            assertTrue(poller.pollIfDue())
+            assertEquals(3, repo.smsUnreadCount.value)
+        } finally {
+            release.countDown()
+        }
+        assertTrue(old.await() is NotificationPollResult.AuthRequired)
+        val cached = repo.getUnreadSmsPage(AccessPriority.UserBlocking) as MessageResult.Success
+        assertEquals(3, cached.data.items.size)
+        assertEquals(4, server.requestCount)
+    }
 
     @Test
     fun foregroundUnreadPoller_throttles60s_dedupsConcurrency_andNeverTriggersChallengeSolver() = runBlocking {
@@ -420,10 +468,14 @@ class ForegroundUnreadSyncTest {
         fakeClockMs.set(60_000L)
         val firstConcurrent = async(Dispatchers.Default) { poller.pollIfDue() }
         assertTrue(inFlightLatch.await(5, TimeUnit.SECONDS))
+        val sheet = async(start = CoroutineStart.UNDISPATCHED) {
+            stack.notifyRepo.getUnreadSmsPage(AccessPriority.UserBlocking)
+        }
         val otherConcurrent = (1..9).map { async(Dispatchers.Default) { poller.pollIfDue() } }.awaitAll()
         assertTrue("并发在途时其余 9 路必须直接跳过", otherConcurrent.none { it })
         releaseLatch.countDown()
         assertTrue(firstConcurrent.await())
+        assertEquals(2, (sheet.await() as MessageResult.Success).data.items.size)
         assertEquals("推进 60s 后 10 路并发严格只发第 2 次请求", 2, server.requestCount)
         assertEquals(2, stack.notifyRepo.smsUnreadCount.value)
         assertEquals(3, stack.notifyRepo.notifyUnreadCount.value)
@@ -908,7 +960,7 @@ class ForegroundUnreadSyncTest {
         override val currentAccount: StateFlow<SavedAccount?> = _current.asStateFlow()
         override val savedAccounts: StateFlow<List<SavedAccount>> = _saved.asStateFlow()
         override val authState: StateFlow<AuthState> = _state.asStateFlow()
-        override val sessionEpoch: Long = 1L
+        override var sessionEpoch: Long = 1L
 
         fun setAccount(account: SavedAccount?) {
             _current.value = account

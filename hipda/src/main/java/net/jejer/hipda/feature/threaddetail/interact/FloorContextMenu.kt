@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,6 +30,7 @@ import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
@@ -72,7 +74,7 @@ fun copyFloorPlainTextToClipboard(context: Context, label: String, floor: PostFl
     copyPlainTextToClipboard(context, label, extractFloorPlainText(floor))
 
 /**
- * 帖子楼层长按菜单浮层：
+ * 楼号点按与正文长按共用的菜单浮层。
  * 按楼层内容和作者身份显示可用操作，未登录时在回复入口就近提示。
  */
 @Composable
@@ -91,6 +93,7 @@ fun FloorContextMenuOverlay(
     onShare: (PostFloor) -> Unit = {},
     onEdit: (PostFloor) -> Unit = {},
     onDelete: (PostFloor) -> Unit = {},
+    onViewWarning: ((PostFloor) -> Unit)? = null,
 ) {
     val visible = floor != null
     val displayedFloor = remember { mutableStateOf<PostFloor?>(null) }.apply { if (floor != null) value = floor }.value
@@ -134,7 +137,8 @@ fun FloorContextMenuOverlay(
                 modifier = Modifier.fillMaxWidth().semantics { paneTitle = title; isTraversalGroup = true },
                 shape = MenuSheetShape,
                 color = cs.surfaceContainerHigh,
-                shadowElevation = 6.dp,
+                border = if (themeState.eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
+                shadowElevation = if (themeState.eInkMode) 0.dp else 6.dp,
             ) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 8.dp)) {
                     Text(
@@ -177,6 +181,12 @@ fun FloorContextMenuOverlay(
                     }
                     if (hasProfile) {
                         FloorMenuActionRow(stringResource(R.string.thread_detail_menu_user_only)) { onDismiss(); onFilterByUser(activeFloor) }
+                        if (activeFloor.isWarned && onViewWarning != null) {
+                            FloorMenuActionRow(stringResource(R.string.thread_detail_menu_view_warning)) {
+                                onDismiss()
+                                onViewWarning(activeFloor)
+                            }
+                        }
                     }
                     if (hasText) {
                         FloorMenuActionRow(stringResource(R.string.thread_detail_menu_copy)) { onDismiss(); onCopy(activeFloor) }

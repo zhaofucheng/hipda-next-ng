@@ -7,6 +7,7 @@ import android.content.Context
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -17,7 +18,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -26,6 +31,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -47,6 +53,7 @@ import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.threaddetail.PollVoteResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
@@ -70,6 +77,7 @@ import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
+import net.jejer.hipda.ui.designsystem.feedback.LocalDisabledHaptics
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -172,6 +180,78 @@ class FloorContextMenuTest {
             ReplyRequest(tid = "77001", quotePid = null, quoteAuthor = "路人坛友", quoteFloor = 2),
             replyRequests.last(),
         )
+
+        // 点按楼号也进入本人菜单，只产生一次阅读触感。
+        val number = composeRule.onNodeWithText("1楼").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        assertEquals("楼层操作", number.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        number.performTouchInput { click() }
+        composeRule.onNode(hasText("编辑") and floor1Menu).assertIsDisplayed()
+        composeRule.onNode(hasText("删除") and floor1Menu).assertIsDisplayed()
+        assertEquals(listOf(HapticFeedbackType.LongPress, HapticFeedbackType.LongPress, HapticFeedbackType.ContextClick), haptics)
+        assertEquals(2, replyRequests.size)
+    }
+
+    @Test
+    fun opBadgeTogglesAuthorOnly_restoresViewportAboveClickedReply_andHonorsReadingHaptics() {
+        val repo = MenuTestRepository()
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        val listState = LazyListState()
+        val taps = mutableListOf<HapticFeedbackType>()
+        val recorder = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { taps += hapticFeedbackType }
+        }
+        val disabled = mutableStateOf(emptySet<HapticAction>())
+        val profiles = mutableListOf<String>()
+        val replies = mutableListOf<ReplyRequest>()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides recorder, LocalDisabledHaptics provides disabled.value) {
+                HiTheme(eInkMode = true, showAvatars = false) {
+                    ThreadDetailPane(
+                        args = ThreadNavArgs(tid = "77001", title = "楼主标记测试"),
+                        chromeSpec = DetailChromeSpec(showBack = true),
+                        onBack = {},
+                        onOpenLogin = {},
+                        onOpenUserProfile = { uid, _ -> profiles += uid },
+                        onOpenReply = { replies += it },
+                        listState = listState,
+                        viewModel = vm,
+                    )
+                }
+            }
+        }
+        composeRule.runOnIdle { vm.loadPage(2) }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { listState.requestScrollToItem(index = 2, scrollOffset = 20) }
+        composeRule.waitForIdle()
+        val anchor = listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }
+        assertEquals("floor:m_p2_3", anchor.key)
+        assertEquals(-20, anchor.offset)
+
+        // 首个可见楼层是 15 楼，楼主自己的回复在 17 楼。
+        val badge = composeRule.onNodeWithText("楼主").assertIsDisplayed().assertIsNotSelected()
+            .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        assertEquals("只看楼主", badge.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        badge.performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(LoadCall(1, ThreadDetailFilter.AuthorOnly("1001")), repo.loadCalls.last())
+        composeRule.onNodeWithText("只看楼主").assertIsDisplayed()
+        val selected = composeRule.onNodeWithText("楼主").assertIsSelected()
+        assertEquals("看全部", selected.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        assertEquals(listOf(HapticFeedbackType.ContextClick), taps)
+        composeRule.runOnIdle { disabled.value = setOf(HapticAction.READING) }
+        selected.performClick()
+        composeRule.waitForIdle()
+        assertEquals(LoadCall(2, ThreadDetailFilter.All), repo.loadCalls.last())
+        val restored = listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }
+        assertEquals(anchor.key, restored.key)
+        assertEquals(anchor.offset, restored.offset)
+        composeRule.onNodeWithText("楼主").assertIsNotSelected()
+        assertTrue(profiles.isEmpty() && replies.isEmpty())
+        composeRule.onNodeWithContentDescription("回复第 17 楼").performTouchInput { click() }
+        assertEquals(17, replies.single().quoteFloor)
+        composeRule.onNodeWithText("17楼").performTouchInput { click() }
+        composeRule.onNodeWithText("第 17 楼 · 本人账号").assertIsDisplayed()
+        assertEquals(listOf(HapticFeedbackType.ContextClick), taps)
     }
 
     @Test
@@ -356,23 +436,38 @@ class FloorContextMenuTest {
         val desc = authorNode.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
         assertTrue("无障碍描述必须包含完整用户名而非首字母，实际：$desc", desc.contains("路人坛友"))
 
-        authorNode.performClick()
+        // The author row also contains a separate time toggle. Exercise each target directly.
+        val expected = "1002" to "路人坛友"
+        authorNode.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
-        assertEquals(listOf("1002" to "路人坛友"), openedProfiles)
+        assertEquals(listOf(expected), openedProfiles)
+        authorNode.performTouchInput { click(percentOffset(0.15f, 0.5f)) }
+        composeRule.waitForIdle()
+        assertEquals(List(2) { expected }, openedProfiles)
+        composeRule.onNodeWithText("路人坛友", useUnmergedTree = true).performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(List(3) { expected }, openedProfiles)
+        composeRule.onNode(SemanticsMatcher("切换第二楼时间") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == "显示完整时间"
+        } and hasAnyAncestor(hasContentDescription("路人坛友", substring = true)), useUnmergedTree = true)
+            .performTouchInput { click() }
+        composeRule.onNodeWithText("2026-11-26 10:05", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(List(3) { expected }, openedProfiles)
     }
 
     @Test
     fun anonymousNonTextFloor_doesNotOfferProfileFilteringOrEmptyClipboardActions() {
-        val anonymous = PostFloor("123", 2, 1, "0", "匿名", null, "", false, null, null, null, emptyList())
+        val anonymous = PostFloor("123", 2, 1, "0", "匿名", null, "", true, null, null, null, emptyList())
         composeRule.setContent {
             HiTheme {
                 FloorContextMenuOverlay(
                     floor = anonymous, isLoggedIn = true, currentUserUid = "0",
                     onQuoteReply = {}, onReply = {}, onFilterByUser = {}, onCopy = {}, onOpenLogin = {}, onDismiss = {},
+                    onViewWarning = {},
                 )
             }
         }
-        for (label in listOf("只看此人", "复制", "文字选择", "编辑", "删除")) {
+        for (label in listOf("只看此人", "查看警告记录", "复制", "文字选择", "编辑", "删除")) {
             composeRule.onNodeWithText(label).assertDoesNotExist()
         }
         composeRule.onNodeWithText("回复").assertIsDisplayed()
@@ -413,9 +508,10 @@ class FloorContextMenuTest {
                 )
             } else {
                 (1..12).map { idx ->
-                    val uid = "${2000 + idx}"
+                    val uid = if (idx == 5) "1001" else "${2000 + idx}"
+                    val author = if (idx == 5) "本人账号" else "坛友$idx"
                     PostFloor(
-                        "m_p2_$idx", 12 + idx, 2, uid, "坛友$idx", null, "2026-11-26 11:${idx.toString().padStart(2, '0')}",
+                        "m_p2_$idx", 12 + idx, 2, uid, author, null, "2026-11-26 11:${idx.toString().padStart(2, '0')}",
                         false, null, null, null,
                         listOf(ContentBlock.Text(listOf(InlineSpan.Plain("第 2 页第 $idx 楼正文内容")))),
                     )

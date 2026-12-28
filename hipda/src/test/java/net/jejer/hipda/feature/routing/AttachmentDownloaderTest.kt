@@ -219,6 +219,33 @@ class AttachmentDownloaderTest {
     }
 
     @Test
+    fun archiveDownload_rejectsLoginAndErrorPagesBeforeSavingAndPreservesBinaryPrefix() = runTest {
+        val dir = createTempDirectory("archive-download").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.start()
+                val url = server.url("/forum/attachment.php?aid=42").toString()
+                val saver = AndroidAttachmentMediaStoreSaver(
+                    context = ApplicationProvider.getApplicationContext(), sdkInt = Build.VERSION_CODES.P,
+                    hasLegacyStoragePermission = { true }, legacyDownloadsDirProvider = { dir },
+                )
+                val downloader = OkHttpAttachmentDownloader(OkHttpClient(), saver, { true }, Build.VERSION_CODES.P)
+                for (name in listOf("forum.apk", "forum.zip")) {
+                    server.enqueue(MockResponse.Builder().body("<html>login</html>").addHeader("Content-Type", "application/octet-stream").build())
+                    assertEquals(AttachmentDownloadResult.Failed, downloader.download(url, name))
+                }
+                assertTrue(dir.listFiles().orEmpty().isEmpty())
+                val payload = byteArrayOf(0x50, 0x4b, 3, 4, 0, 7, 2)
+                server.enqueue(MockResponse.Builder().body(Buffer().write(payload)).build())
+                assertTrue(downloader.download(url, "forum.apk") is AttachmentDownloadResult.Success)
+                assertArrayEquals(payload, dir.listFiles()!!.single().readBytes())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun cancellingDownloadCoroutine_abortsHttpCallAndCleansUpPartialFile() = runBlocking {
         val tempDownloads = createTempDirectory("e16-downloads-cancel").toFile()
         val server = MockWebServer()
@@ -340,6 +367,8 @@ class AttachmentDownloaderTest {
     @Config(sdk = [28], qualifiers = "w411dp-h891dp-xhdpi")
     fun nextAppRootAttachmentClick_api28StoragePermissionDenied_doesNotDownloadAndShowsFailure() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        // Robolectric 28 不会自动授予合并清单中的 AndroidX 自有广播权限。
+        Shadows.shadowOf(app).grantPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         Shadows.shadowOf(app).denyPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         val harness = MultiPaneTestHarness()
         val downloadCalls = AtomicInteger(0)

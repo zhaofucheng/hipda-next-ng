@@ -397,6 +397,14 @@ private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
     }
 }
 
+/** Only the YouTube embed needs an Android client identity. Never send a forum address. */
+internal fun WebView.loadEmbed(video: ParsedVideoLink) {
+    val url = video.embedUrl ?: return
+    if (video.platform == VideoPlatform.YOUTUBE) {
+        loadUrl(url, mapOf("Referer" to "https://${context.packageName}/"))
+    } else loadUrl(url)
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun rememberInlineVideoPlayer(
@@ -437,7 +445,7 @@ private fun rememberInlineVideoPlayer(
             if (direct != null) {
                 loadDataWithBaseURL(DIRECT_VIDEO_BASE, directVideoHtml(direct), "text/html", "UTF-8", null)
             } else {
-                video.embedUrl?.let { loadUrl(it) }
+                loadEmbed(video)
             }
         }
         inlineHost.addView(webView)

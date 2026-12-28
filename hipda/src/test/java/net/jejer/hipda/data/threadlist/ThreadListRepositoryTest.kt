@@ -684,6 +684,86 @@ class ThreadListRepositoryTest {
     }
 
     @Test
+    fun serverSwitch_rebindsExistingObserverAndRestartsPaginationForSameTid() = runBlocking {
+        val repo = createRepository()
+        val query = ThreadListQuery(2)
+        val original = settingsRepository.settings.value.forumServer
+        val row = syntheticRowHtml("viewthread.php?tid=201", "Original")
+        server.enqueue(gbkHtmlResponse(syntheticForumHtml(listOf(row), 1, 3)))
+        repo.refresh(query, minVisibleItems = 1)
+        MockWebServer().use { other ->
+            other.start()
+            val alternate = other.url("").toString().trimEnd('/')
+            repo.observeThreadList(query).test {
+                assertEquals("Original", awaitItem().items.single().summary.title)
+                settingsRepository.setForumServer(alternate)
+                val cleared = awaitItem()
+                assertEquals(alternate, cleared.forumServer)
+                assertTrue(cleared.items.isEmpty())
+                assertFalse(cleared.hasMore)
+                assertNull(cleared.meta)
+                assertEquals(0, cleared.fetchedPage)
+                cancelAndIgnoreRemainingEvents()
+            }
+            val sameTid = syntheticRowHtml("viewthread.php?tid=201", "Alternate")
+            other.enqueue(gbkHtmlResponse(syntheticForumHtml(listOf(sameTid), 1, 1)))
+            repo.loadMore(query)
+            assertTrue(other.takeRequest(5, TimeUnit.SECONDS)!!.target.contains("page=1"))
+            val replacement = repo.observeThreadList(query).first()
+            assertEquals("Alternate", replacement.items.single().summary.title)
+            assertEquals("201", replacement.items.single().tid)
+            assertFalse(replacement.hasMore)
+            settingsRepository.setForumServer(original)
+            assertTrue(repo.observeThreadList(query).first().items.isEmpty())
+        }
+    }
+
+    @Test
+    fun serverSwitch_lateResponseCannotBlockNewServerBackfillOrPublishAcrossRoundTrip() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val original = settingsRepository.settings.value.forumServer
+        val repo = createRepository()
+        val query = ThreadListQuery(2)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+                val old = syntheticRowHtml("viewthread.php?tid=201", "Late")
+                return gbkHtmlResponse(syntheticForumHtml(listOf(old), 1, 3))
+            }
+        }
+        val oldRequest = async(Dispatchers.Default) { repo.refresh(query) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            MockWebServer().use { other ->
+                other.start()
+                settingsRepository.setForumServer(other.url("").toString())
+                val row = syntheticRowHtml("viewthread.php?tid=201", "Fresh")
+                other.enqueue(gbkHtmlResponse(syntheticForumHtml(listOf(row), 1, 1)))
+                val fresh = async(Dispatchers.Default) { repo.refresh(query) }
+                assertNotNull("新服请求不应等待旧服的锁", other.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("Fresh", (fresh.await() as ThreadListBatchResult).items.single().summary.title)
+                settingsRepository.setForumServer(original)
+                assertTrue(repo.observeThreadList(query).first().items.isEmpty())
+            }
+        } finally {
+            release.countDown()
+        }
+        try {
+            oldRequest.await()
+            fail("旧服请求在切回相同服务器后仍须失效")
+        } catch (_: CancellationException) {
+            // 旧批次不能继续请求第 2 页。
+        }
+        assertEquals(1, server.requestCount)
+        val state = repo.observeThreadList(query).first()
+        assertTrue(state.items.isEmpty())
+        assertFalse(state.isLoading || state.hasMore)
+        assertNull(state.error)
+    }
+
+    @Test
     fun refreshAndLoadMore_accumulatesUniqueItemsAndStopsWithZeroRequestsAfterLastPage() = runBlocking {
         val page1Rows = (501..510).map { tid ->
             syntheticRowHtml(rawHref = "viewthread.php?tid=$tid", title = "P1_$tid")

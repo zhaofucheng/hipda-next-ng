@@ -26,6 +26,9 @@ import net.jejer.hipda.ui.shell.ShellSidebarEntry
 /** 零耦合消息面板插槽：由 `AppShellBindingModule` `@BindsOptionalOf` 暴露，供 `E8` 绑定短消息列表、提醒列表与短消息对话。 */
 @Immutable
 interface MessagesPaneRenderer {
+    /** 未实现时宿主可沿用角标计数。生产流中的 null 表示当前没有需要展示的胶囊。 */
+    val unreadPillBatch: StateFlow<net.jejer.hipda.data.message.UnreadPillBatch?>? get() = null
+
     @Composable
     fun ListContent(
         entry: ShellSidebarEntry,
@@ -113,6 +116,9 @@ interface SearchMinePaneRenderer {
 /** 零耦合设置与用户资料面板插槽：由 `AppShellBindingModule` `@BindsOptionalOf` 暴露，供 `E12` 绑定 5 组设置与用户资料页。 */
 @Immutable
 interface SettingsProfilePaneRenderer {
+    @Composable
+    fun ManageForumsContent(onBack: () -> Unit, contentPadding: PaddingValues) {}
+
     @Composable
     fun SettingsGroupsContent(
         selectedGroup: SettingsGroup,

@@ -126,7 +126,7 @@ class ThreadPeekPreviewDialogTest {
             }
         }
         onNodeWithText("tester").assertIsDisplayed().performClick()
-        assertEquals(listOf("close", "42/tester"), events)
+        assertEquals(listOf("42/tester"), events)
     }
 
     @Test
@@ -343,6 +343,7 @@ class ThreadPeekPreviewDialogTest {
         val downloader = FakeOriginalImageDownloader()
         val actions = FakeImageViewerMediaActions()
         val viewer = mutableStateOf<ImageViewerLaunchArgs?>(null)
+        val profile = mutableStateOf(false)
         lateinit var back: OnBackPressedDispatcher
         var loads = 0
         var dismissals = 0
@@ -357,6 +358,7 @@ class ThreadPeekPreviewDialogTest {
                     Box {
                         ThreadPeekPreviewDialog(
                             navArgs = ThreadNavArgs("777001", title = "速览"), initialCached = null,
+                            coveredByProfile = profile.value,
                             loadPreview = { _, _, _ -> loads++; page },
                             onDismiss = { dismissals++ }, onOpenThread = {}, onOpenImageViewer = { viewer.value = it },
                         )
@@ -389,7 +391,14 @@ class ThreadPeekPreviewDialogTest {
         assertEquals(1, loads)
         assertEquals(requests, loader.requestCount)
         assertEquals(before.id, image.fetchSemanticsNode().id)
+        runOnIdle { profile.value = true }
+        onNodeWithText("进入帖子").assertDoesNotExist()
+        runOnIdle { profile.value = false }
         onNodeWithText("进入帖子").assertIsDisplayed()
+        assertEquals(before.id, image.fetchSemanticsNode().id)
+        assertEquals(bounds, image.fetchSemanticsNode().boundsInRoot)
+        assertEquals(1, loads)
+        assertEquals(requests, loader.requestCount)
         runOnIdle { back.onBackPressed() }
         assertEquals(1, dismissals)
     }

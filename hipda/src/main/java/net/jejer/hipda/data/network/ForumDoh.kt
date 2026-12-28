@@ -29,7 +29,15 @@ internal data class DohStatus(
     val paused: DohPause? = null,
     val fallbackHosts: Set<String> = emptySet(),
     val failedHosts: Set<String> = emptySet(),
-)
+    // Selecting an endpoint changes the live route, but completed tests still describe this network.
+    val environmentGeneration: Long = generation,
+) {
+    fun nextRoute(paused: DohPause?, environmentChanged: Boolean) = DohStatus(
+        generation = generation + 1,
+        paused = paused,
+        environmentGeneration = if (environmentChanged || this.paused != paused) generation + 1 else environmentGeneration,
+    )
+}
 
 internal data class ForumNetworkConfig(
     val server: String,
@@ -62,9 +70,11 @@ internal object ForumDoh {
     }
 
     @Synchronized
-    fun reset(config: ForumNetworkConfig, paused: DohPause?) {
+    fun reset(config: ForumNetworkConfig, paused: DohPause?, networkChanged: Boolean = true) {
         val old = route
-        val next = DohStatus(state.value.generation + 1, paused)
+        val environmentChanged = networkChanged || old == null || old.config.server != config.server ||
+            old.config.mode != config.mode
+        val next = state.value.nextRoute(paused, environmentChanged)
         route = ForumDnsRoute(config, next.generation, state)
         state.value = next
         old?.close()
@@ -76,7 +86,8 @@ internal object ForumDoh {
             endpoint != null && endpoint !in DohServer.presets && endpoint !in settings.doh.custom ||
             !runInterruptible(Dispatchers.IO) { current.canTest(host) }
         ) return DohMeasurement(error = DohError.CHANGED)
-        return measureConnection(current.config, endpoint, host)
+        val result = measureConnection(current.config, endpoint, host)
+        return if (current.isActive()) result else DohMeasurement(error = DohError.CHANGED)
     }
 }
 

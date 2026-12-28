@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
@@ -25,10 +27,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -238,15 +242,16 @@ fun ThreadListRow(
     firstPostTime: String? = previewDigest?.firstPostTime,
     timeMode: ThreadListTime = ThreadListTime.LAST_REPLY,
     todayLabel: String? = null,
+    newThreadPulse: FloatState? = null,
 ) {
     val timeText = remember(item.summary, timeMode, firstPostTime, referenceDate, todayLabel) {
         AnnotatedString(item.summary.listTime(timeMode, firstPostTime, referenceDate, todayLabel))
     }
     if (availableWidth != Dp.Unspecified) {
-        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest)
+        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest, newThreadPulse)
     } else {
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest)
+            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest, newThreadPulse)
         }
     }
 }
@@ -265,6 +270,7 @@ private fun ThreadListRowContent(
     isPrefetched: Boolean,
     timeText: AnnotatedString,
     previewDigest: ThreadPreviewDigest?,
+    newThreadPulse: FloatState?,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -322,9 +328,22 @@ private fun ThreadListRowContent(
         }
     }
     val trimmedAuthor = remember(summary.author) { summary.author.trim() }
+    // 只用起始侧留白，不参与标题测量，已读时也不会引起行高或断行变化。
+    val newMarker = if (newThreadPulse != null && !item.isVisited && !summary.isSticky) {
+        val label = stringResource(R.string.forum_badge_new_thread)
+        val color = if (eInkMode) HiEInkTokens.InkBlack else cs.readablePrimaryOn(rowBg)
+        Modifier.semantics { stateDescription = label }.drawBehind {
+            val inset = horizontalPadding.toPx() / 2
+            val x = if (layoutDirection == LayoutDirection.Ltr) inset else size.width - inset
+            // 只在绘制圆点时读取共享进度，动画帧不触发行重组或重新测量。
+            val amount = newThreadPulse.floatValue
+            drawCircle(color, radius = (3f + amount).dp.toPx(), center = Offset(x, size.height / 2), alpha = 1f - 0.4f * amount)
+        }
+    } else Modifier
     val rowModifier = modifier
         .fillMaxWidth()
         .background(rowBg)
+        .then(newMarker)
         .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
         .threadRowClickable(onClick, onLongClickLabel = longClickLabel, onLongClick = onLongClick)
         .padding(horizontal = horizontalPadding, vertical = 12.dp)

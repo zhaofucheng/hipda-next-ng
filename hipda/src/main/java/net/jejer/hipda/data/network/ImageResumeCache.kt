@@ -50,7 +50,7 @@ internal class ImageResumeCache(
                 .header("Accept-Encoding", "identity")
                 .build()
             val result = chain.proceed(ranged)
-            if (result.code == 206 && result.matches(part, offset)) {
+            if (result.matches(part, offset)) {
                 val prefix = synchronized(this) {
                     if (parts[part.url] === part && part.data.size == offset) part.data.clone() else null
                 }
@@ -79,7 +79,7 @@ internal class ImageResumeCache(
         if (size < MIN_IMAGE_BYTES || response.request.url != request.url ||
             response.header("Accept-Ranges").equals("none", true)
         ) return null
-        val tag = response.headers.values("ETag").singleOrNull()?.takeIf { STRONG_TAG.matches(it) } ?: return null
+        val tag = response.strongETag() ?: return null
         val type = response.resumableType() ?: return null
         val part = Part(request.url, request.cookieKey(), tag, size, type)
         synchronized(this) {
@@ -94,13 +94,11 @@ internal class ImageResumeCache(
     }
 
     private fun Response.matches(part: Part, offset: Long): Boolean =
-        request.url == part.url && headers.values("ETag").singleOrNull() == part.tag &&
-            headers.values("Content-Range").singleOrNull().equals("bytes $offset-${part.total - 1}/${part.total}", true) &&
-            body.contentLength() == part.total - offset && resumableType() == part.type
+        request.url == part.url && matchesHttpRange(offset, part.total, part.tag) && resumableType() == part.type
 
     private fun Response.resumableType(): String? {
         if (!allowsImageStorage(header("Set-Cookie"), headers.values("Cache-Control"), headers.values("Vary")) ||
-            headers.values("Content-Encoding").any { !it.equals("identity", true) }
+            !hasIdentityEncoding()
         ) return null
         val type = body.contentType() ?: return null
         return "${type.type}/${type.subtype}".takeIf { type.type == "image" || it == "application/octet-stream" }
@@ -163,6 +161,5 @@ internal class ImageResumeCache(
         const val MIN_IMAGE_BYTES = 64L * 1024
         const val MAX_ENTRIES = 24
         const val MAX_AGE_NANOS = 5L * 60 * 1_000_000_000
-        val STRONG_TAG = Regex("\"[!#-~]*\"")
     }
 }

@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +81,7 @@ import net.jejer.hipda.feature.threaddetail.media.LocalThreadImageGallery
 import net.jejer.hipda.feature.threaddetail.media.LocalThreadImageRequests
 import net.jejer.hipda.feature.threaddetail.media.rememberThreadImageRequests
 import net.jejer.hipda.feature.threaddetail.media.extractThreadGalleryItems
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
@@ -107,6 +109,7 @@ private enum class DetailBodySlot { CHALLENGE, PENDING, SKELETON, ERROR, EMPTY, 
 private const val FLOOR_KEY_PREFIX = "floor:"
 private const val KEY_PREPEND_HEADER = "thread_prepend_header"
 private const val KEY_TITLE_HEADER = "thread_title_header"
+private val TitleBottomPadding = 12.dp
 private const val KEY_APPEND_FOOTER = "thread_append_footer"
 private const val PREFETCH_FLOOR_THRESHOLD = 5
 private const val LANDING_ANCHOR_WINDOW_MS = 5_000L
@@ -608,14 +611,16 @@ fun ThreadDetailPane(
     val isScrolledState = remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
     }
-    val topBarTitleVisibleState = remember(listState) {
+    val titlePaddingPx = with(density) { TitleBottomPadding.roundToPx() }
+    val topBarTitleVisibleState = remember(listState, topBarScrollController, autoHideTopBar, titlePaddingPx) {
         derivedStateOf {
             val s = latestUiState
             if (!hasTitleHeader(s, latestResolvedTitle)) return@derivedStateOf true
             val visible = listState.layoutInfo.visibleItemsInfo
             if (visible.isEmpty()) return@derivedStateOf listState.firstVisibleItemIndex > 0
             val titleItem = visible.firstOrNull { it.key == KEY_TITLE_HEADER }
-            titleItem == null || titleItem.offset + titleItem.size <= 0
+            // 列表偏移以展开时的顶栏下沿为零点，顶栏收起的部分仍能看到正文。
+            titleItem == null || titleItem.offset + titleItem.size - titlePaddingPx <= -topBarCollapseOffsetPx()
         }
     }
     val visiblePage by remember(listState) {
@@ -641,6 +646,14 @@ fun ThreadDetailPane(
     }
     val onOpenFloorMenu = remember(activeMenuFloorState) { { floor: PostFloor -> activeMenuFloorState.value = floor } }
     val onOpenFloorWarning = remember(activeWarningFloorState) { { floor: PostFloor -> activeWarningFloorState.value = floor } }
+    val isAuthorOnly = uiState.filter is ThreadDetailFilterUi.AuthorOnly
+    // 两个入口都以首个可见楼层为锚点，点下方的楼主回帖也能回到原来的阅读位置。
+    val onToggleAuthorOnly = remember(viewModel, listState) {
+        {
+            val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
+            viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
+        }
+    }
     val onTopBarScrollToTop = rememberHiScrollToTopAction(listState) {
         anchorController.clearLandingAnchor()
         toolbarScrollController.show()
@@ -1063,21 +1076,27 @@ fun ThreadDetailPane(
                                     }
                                 } else if (hasTitleHeader(uiState, resolvedTitle)) {
                                     item(key = KEY_TITLE_HEADER) {
+                                        val titleSemantics = if (topBarTitleVisibleState.value) {
+                                            Modifier.clearAndSetSemantics {}
+                                        } else {
+                                            Modifier.semantics { heading() }
+                                        }
                                         Text(
                                             text = resolvedTitle,
                                             style = HiTheme.typography.threadTitle,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = cs.onSurface,
+                                            color = rememberThreadDetailTitleColor(args.titleColor, cs.background),
                                             modifier = Modifier
                                                 .widthIn(max = PostMaxContentWidth)
                                                 .fillMaxWidth()
-                                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
-                                                .semantics { heading() },
+                                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = TitleBottomPadding)
+                                                .then(titleSemantics),
                                         )
                                     }
                                 }
                                 items(items = uiState.floors, key = { "$FLOOR_KEY_PREFIX${it.postId}" }) { item ->
-                                    val isOp = item.floor.floor == 1 || (uiState.threadAuthorId != null && item.floor.uid == uiState.threadAuthorId)
+                                    val isOp = item.floor.floor == 1 ||
+                                        (item.floor.uid == uiState.threadAuthorId && DiscuzUrlHelper.isValidId(item.floor.uid))
                                     val highlightToken = uiState.highlightedFloor?.takeIf { it.postId == item.postId }?.tokenId
                                     val floorPollSlot: (@Composable (net.jejer.hipda.parser.threaddetail.ThreadPoll) -> Unit)? =
                                         if (item.floor.floor == 1 && item.floor.poll != null) {
@@ -1104,8 +1123,9 @@ fun ThreadDetailPane(
                                         modifier = floorPositionedModifier,
                                         onJumpToFloor = openReferencedFloor,
                                         onReplyClick = openReplyForFloor,
-                                        onLongPress = onOpenFloorMenu,
-                                        onWarningClick = onOpenFloorWarning,
+                                        onOpenMenu = onOpenFloorMenu,
+                                        isAuthorOnly = isAuthorOnly,
+                                        onToggleAuthorOnly = onToggleAuthorOnly,
                                         highlightToken = highlightToken,
                                         onHighlightFinished = viewModel::onHighlightFinished,
                                         pollSlot = floorPollSlot,
@@ -1156,7 +1176,6 @@ fun ThreadDetailPane(
             val unpinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_unpinned)
 
             val latestVisiblePage by rememberUpdatedState(visiblePage)
-            val isAuthorOnly = uiState.filter is ThreadDetailFilterUi.AuthorOnly
             val hasFloors = uiState.floors.isNotEmpty()
             val showAuthorOnlyAction = hasFloors || isAuthorOnly
             val topBarMenu = remember(
@@ -1188,10 +1207,7 @@ fun ThreadDetailPane(
                     isAttention = uiState.isAttention,
                     isPinned = isThreadPinned,
                     isRefreshing = uiState.isLoading,
-                    onToggleAuthorOnly = {
-                        val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
-                        viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
-                    },
+                    onToggleAuthorOnly = onToggleAuthorOnly,
                     onToggleFavorite = viewModel::toggleFavorite,
                     onTogglePin = if (canPin) {
                         {
@@ -1248,6 +1264,7 @@ fun ThreadDetailPane(
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 ThreadDetailTopBar(
                     title = resolvedTitle,
+                    titleColor = args.titleColor,
                     chromeSpec = chromeSpec,
                     isScrolledState = isScrolledState,
                     glassState = detailGlassState,
@@ -1326,7 +1343,7 @@ fun ThreadDetailPane(
                 canPageDown = floatingConfig.pagingEnabled && (listState.canScrollForward || uiState.hasNextPage),
             )
 
-            // 严格兄弟节点 4：楼层长按菜单（纯色表面，零玻璃标记开销）
+            // 严格兄弟节点 4：楼号点按与正文长按共用的楼层菜单
             FloorContextMenuOverlay(
                 floor = activeMenuFloor,
                 isLoggedIn = uiState.isLoggedIn,
@@ -1346,6 +1363,7 @@ fun ThreadDetailPane(
                     )
                 },
                 onReply = openReplyForFloor,
+                onViewWarning = onOpenFloorWarning,
                 onFilterByUser = { floor ->
                     val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "$FLOOR_KEY_PREFIX${floor.postId}" }
                     val anchorOffset = itemInfo?.let { (-it.offset).coerceAtLeast(0) } ?: 0

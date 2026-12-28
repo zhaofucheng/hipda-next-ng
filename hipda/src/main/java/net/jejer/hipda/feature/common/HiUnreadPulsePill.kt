@@ -1,8 +1,7 @@
 package net.jejer.hipda.feature.common
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,7 +21,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +52,7 @@ import net.jejer.hipda.ui.designsystem.motion.hiScaleOut
 /**
  * 主界面底部居中高透呼吸提醒胶囊：
  * - 仅在已登录且存在未读短消息或提醒时浮现，未读归零自动淡出；
- * - 图标呈现 1.6s 柔和呼吸脉动（尊重系统「减少动态效果」时保持静止高亮）；
+ * - 每批只呼吸两次，切页或临时遮挡不重播，减弱动态效果及墨水屏保持静止；
  * - 轻点原地展开未读速览面板，长按快捷将提醒标为已读。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -61,9 +64,26 @@ fun HiUnreadPulsePill(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    batchId: Long? = null,
 ) {
-    val totalUnread = smsUnreadCount.coerceAtLeast(0) + notifyUnreadCount.coerceAtLeast(0)
+    val totalUnread = smsUnreadCount.coerceAtLeast(0).toLong() + notifyUnreadCount.coerceAtLeast(0)
     val shouldShow = visible && totalUnread > 0
+    val reducedMotion = HiTheme.isReducedMotion || HiTheme.state.eInkMode
+    val pulse = remember { Animatable(0f) }
+    var lastPulse by rememberSaveable { mutableStateOf<Long?>(null) }
+    val token = batchId ?: 0L
+    LaunchedEffect(shouldShow, token, reducedMotion) {
+        pulse.snapTo(0f)
+        if (!shouldShow || lastPulse == token) return@LaunchedEffect
+        lastPulse = token
+        if (reducedMotion) return@LaunchedEffect
+        repeat(2) {
+            pulse.snapTo(0f)
+            pulse.animateTo(1f, HiMotion.skeletonPeriod())
+        }
+    }
+    // One full motion token per breath. Both endpoints have full opacity and normal scale.
+    fun intensity(): Float = 4f * pulse.value * (1f - pulse.value)
 
     AnimatedVisibility(
         visible = shouldShow,
@@ -73,21 +93,8 @@ fun HiUnreadPulsePill(
     ) {
         val cs = MaterialTheme.colorScheme
         val themeState = HiTheme.state
-        val reducedMotion = HiTheme.isReducedMotion
         val haptics = rememberHiHaptics()
         val interaction = remember { MutableInteractionSource() }
-
-        val pulseAlphaState: State<Float>? = if (!reducedMotion) {
-            val transition = rememberInfiniteTransition(label = "UnreadPillPulse")
-            transition.animateFloat(
-                initialValue = 0.50f,
-                targetValue = 1f,
-                animationSpec = HiMotion.skeletonRepeatable(),
-                label = "UnreadPillPulseAlpha",
-            )
-        } else {
-            null
-        }
 
         val label = when {
             smsUnreadCount > 0 && notifyUnreadCount <= 0 ->
@@ -139,11 +146,10 @@ fun HiUnreadPulsePill(
                         modifier = Modifier
                             .size(18.dp)
                             .graphicsLayer {
-                                val a = pulseAlphaState?.value ?: 1f
-                                val s = if (pulseAlphaState != null) 0.94f + (a - 0.50f) / 0.50f * 0.10f else 1f
-                                alpha = a
-                                scaleX = s
-                                scaleY = s
+                                val amount = intensity()
+                                alpha = 1f - 0.45f * amount
+                                scaleX = 1f - 0.06f * amount
+                                scaleY = scaleX
                             },
                     )
                 }
@@ -157,7 +163,7 @@ fun HiUnreadPulsePill(
                 Box(
                     modifier = Modifier
                         .size(7.dp)
-                        .graphicsLayer { alpha = pulseAlphaState?.value ?: 1f }
+                        .graphicsLayer { alpha = 1f - 0.45f * intensity() }
                         .clip(CircleShape)
                         .background(cs.error),
                 )

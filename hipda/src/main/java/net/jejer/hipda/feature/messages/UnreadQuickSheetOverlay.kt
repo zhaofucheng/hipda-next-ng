@@ -26,7 +26,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,8 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.message.MessageResult
@@ -68,7 +68,7 @@ import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 /**
  * 底部呼吸提醒胶囊点击后原地弹出的未读速览抽屉：
  * - 不跳离当前版块或丢失滚动进度；
- * - 聚合展示未读短消息与未读提醒，点单条立刻标记已读并直达对话/帖子楼层；
+ * - 仅展示成功的分区收起本批胶囊。打开速览不标记已读，点击单条直达对话/帖子楼层；
  * - 加载失败时给出明确重试入口（绝不误报“暂无未读”）；右上角提供「全部已读」与「查看全部」。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,7 +85,7 @@ internal fun UnreadQuickSheetOverlay(
     onAllNotificationsMarkedRead: () -> Unit = {},
     referenceDate: LocalDate = LocalDate.now(),
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     val previews by remember(smsRepository, accountUid) {
         smsRepository.observePreviews(accountUid.orEmpty())
@@ -93,49 +93,27 @@ internal fun UnreadQuickSheetOverlay(
     val smsUnreadCount by notifyRepository.smsUnreadCount.collectAsStateWithLifecycle()
     val notifyUnreadCount by notifyRepository.notifyUnreadCount.collectAsStateWithLifecycle()
     val allNotifications by notifyRepository.notifications.collectAsStateWithLifecycle()
-    val unreadNotifications = remember(allNotifications) { allNotifications.filter { !it.isRead } }
-
+    val unreadNotifications = remember(allNotifications) { allNotifications.filterNot { it.isRead }.distinctBy { it.key } }
+    val batch = remember { notifyRepository.unreadPillBatch?.value?.takeIf { it.accountUid == accountUid } }
+    val sms = remember { QuickSection(accountUid != null && smsUnreadCount > 0) }
+    val notify = remember { QuickSection(accountUid != null && notifyUnreadCount > 0) }
     var unreadSmsItems by remember { mutableStateOf<List<SmsConversationItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var loadFailed by remember { mutableStateOf(false) }
-    var reloadNonce by remember { mutableIntStateOf(0) }
     var isMarkingAll by remember { mutableStateOf(false) }
     var isNavigating by remember { mutableStateOf(false) }
 
-    LaunchedEffect(smsRepository, notifyRepository, reloadNonce) {
-        isLoading = true
-        loadFailed = false
-        var anyFailed = false
-        coroutineScope {
-            val smsDeferred = async {
-                if (accountUid != null && notifyRepository.smsUnreadCount.value > 0) {
-                    smsRepository.getConversations(unreadOnly = true, priority = AccessPriority.UserBlocking)
-                } else {
-                    null
-                }
-            }
-            val notifyDeferred = async {
-                if (notifyRepository.notifyUnreadCount.value > 0 || notifyRepository.notifications.value.isEmpty()) {
-                    notifyRepository.getNotifications(priority = AccessPriority.UserBlocking)
-                } else {
-                    null
-                }
-            }
-            when (val smsResult = smsDeferred.await()) {
-                is MessageResult.Success -> {
-                    // filter=newpm is authoritative even when the template omits the unread icon.
-                    unreadSmsItems = smsResult.data.items.map { if (it.isNew) it else it.copy(isNew = true) }
-                }
-                null -> unreadSmsItems = emptyList()
-                else -> anyFailed = true
-            }
-            val notifyResult = notifyDeferred.await()
-            if (notifyResult != null && notifyResult !is MessageResult.Success) {
-                anyFailed = true
-            }
+    LaunchedEffect(smsRepository, sms.attempt) {
+        sms.load { priority ->
+            val result = smsRepository.getConversations(unreadOnly = true, priority = priority)
+            if (result !is MessageResult.Success) return@load false
+            unreadSmsItems = result.data.items.distinctBy { it.uid }.map { if (it.isNew) it else it.copy(isNew = true) }
+            unreadSmsItems.isNotEmpty() || notifyRepository.smsUnreadCount.value == 0
         }
-        loadFailed = anyFailed
-        isLoading = false
+    }
+    LaunchedEffect(notifyRepository, notify.attempt) {
+        notify.load { priority ->
+            val result = notifyRepository.getUnreadNotifications(priority)
+            result is MessageResult.Success && (result.data.entries.any { !it.isRead } || notifyRepository.notifyUnreadCount.value == 0)
+        }
     }
 
     val cs = MaterialTheme.colorScheme
@@ -202,106 +180,114 @@ internal fun UnreadQuickSheetOverlay(
             }
             HorizontalDivider(color = dividerColor, thickness = dividerThickness)
 
-            when {
-                isLoading && unreadSmsItems.isEmpty() && unreadNotifications.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 36.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        HiLoadingSpinner(Modifier.size(26.dp), strokeWidth = 2.5.dp)
+            // Acknowledge only after the successful section is composed. Closing during a GET does nothing.
+            val shownSms = sms.status == SectionStatus.Loaded && unreadSmsItems.isNotEmpty()
+            val shownNotify = notify.status == SectionStatus.Loaded && unreadNotifications.isNotEmpty()
+            LaunchedEffect(shownSms, shownNotify) {
+                if (batch != null && (shownSms || shownNotify)) {
+                    notifyRepository.onUnreadBatchOpened(batch.id, sms = shownSms, notify = shownNotify)
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                contentPadding = PaddingValues(vertical = 6.dp),
+            ) {
+                if (sms.pending || unreadSmsItems.isNotEmpty()) {
+                    item(key = "section_sms") {
+                        QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_sms))
+                        QuickSectionStatus(sms, stringResource(R.string.messages_unread_sheet_sms_failed))
                     }
                 }
-
-                loadFailed && unreadSmsItems.isEmpty() && unreadNotifications.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp, horizontal = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.common_error_load_failed),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = { reloadNonce++ },
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                        ) {
-                            Text(stringResource(R.string.common_action_retry))
+                itemsIndexed(unreadSmsItems, key = { idx, sms -> "sms:${sms.uid}:${sms.time}:$idx" }) { _, sms ->
+                    QuickSheetSmsRow(sms, previews[sms.uid], referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
+                        if (isNavigating) return@QuickSheetSmsRow
+                        isNavigating = true
+                        onDismiss()
+                        onOpenConversation(SmsConversationArgs(sms.uid, sms.author))
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 60.dp),
+                        color = dividerColor,
+                        thickness = dividerThickness,
+                    )
+                }
+                if (notify.pending || unreadNotifications.isNotEmpty()) {
+                    item(key = "section_notify") {
+                        QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_notify))
+                        QuickSectionStatus(notify, stringResource(R.string.messages_unread_sheet_notify_failed))
+                    }
+                }
+                items(unreadNotifications, key = { "notify:${it.key}" }) { entry ->
+                    QuickSheetNotifyRow(entry, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
+                        if (isNavigating) return@QuickSheetNotifyRow
+                        isNavigating = true
+                        scope.launch {
+                            notifyRepository.markNotificationRead(entry.key)
+                            onDismiss()
+                            dispatchNotificationTarget(entry, onOpenThread, onOpenUserProfile)
                         }
                     }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 60.dp),
+                        color = dividerColor,
+                        thickness = dividerThickness,
+                    )
                 }
-
-                unreadSmsItems.isEmpty() && unreadNotifications.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.messages_unread_sheet_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp),
-                    ) {
-                        if (unreadSmsItems.isNotEmpty()) {
-                            item(key = "section_sms") {
-                                QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_sms))
-                            }
-                            itemsIndexed(unreadSmsItems, key = { idx, sms -> "sms:${sms.uid}:${sms.time}:$idx" }) { _, sms ->
-                                QuickSheetSmsRow(sms, previews[sms.uid], referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
-                                    if (isNavigating) return@QuickSheetSmsRow
-                                    isNavigating = true
-                                    onDismiss()
-                                    onOpenConversation(SmsConversationArgs(sms.uid, sms.author))
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 60.dp),
-                                    color = dividerColor,
-                                    thickness = dividerThickness,
-                                )
-                            }
-                        }
-                        if (unreadNotifications.isNotEmpty()) {
-                            item(key = "section_notify") {
-                                QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_notify))
-                            }
-                            items(unreadNotifications, key = { "notify:${it.key}" }) { entry ->
-                                QuickSheetNotifyRow(entry, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
-                                    if (isNavigating) return@QuickSheetNotifyRow
-                                    isNavigating = true
-                                    scope.launch {
-                                        notifyRepository.markNotificationRead(entry.key)
-                                        onDismiss()
-                                        dispatchNotificationTarget(entry, onOpenThread, onOpenUserProfile)
-                                    }
-                                }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 60.dp),
-                                    color = dividerColor,
-                                    thickness = dividerThickness,
-                                )
-                            }
+                if (!sms.pending && !notify.pending && unreadSmsItems.isEmpty() && unreadNotifications.isEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.messages_unread_sheet_empty), color = cs.onSurfaceVariant)
                         }
                     }
                 }
             }
             Spacer(Modifier.size(8.dp))
         }
+    }
+}
+
+private enum class SectionStatus { Skipped, Loading, Loaded, Failed }
+
+private class QuickSection(required: Boolean) {
+    var status by mutableStateOf(if (required) SectionStatus.Loading else SectionStatus.Skipped)
+        private set
+    var attempt by mutableIntStateOf(0)
+        private set
+    val pending get() = status == SectionStatus.Loading || status == SectionStatus.Failed
+
+    fun retry() {
+        if (status != SectionStatus.Failed) return
+        status = SectionStatus.Loading
+        attempt++
+    }
+
+    suspend fun load(request: suspend (AccessPriority) -> Boolean) {
+        if (status != SectionStatus.Loading) return
+        val success = try {
+            request(if (attempt == 0) AccessPriority.UserBlocking else AccessPriority.UserExplicit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        status = if (success) SectionStatus.Loaded else SectionStatus.Failed
+    }
+}
+
+@Composable
+private fun QuickSectionStatus(section: QuickSection, failure: String) {
+    when (section.status) {
+        SectionStatus.Loading -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+            HiLoadingSpinner(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+        }
+        SectionStatus.Failed -> Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(failure, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = section::retry) { Text(stringResource(R.string.common_action_retry)) }
+        }
+        else -> Unit
     }
 }
 

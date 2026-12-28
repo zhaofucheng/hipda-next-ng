@@ -201,6 +201,37 @@ class ReadingPositionAndBackTest {
     }
 
     @Test
+    fun explicitFirstFloor_ignoresHistoryAndActiveFilterOnlyForThisNavigation() {
+        val repo = PositionTestRepository(4, mutableMapOf(
+            "3482118" to ReadingPositionEntity(
+                tid = "3482118", page = 3, pid = "p3_4", offsetPx = 30,
+                filterMode = ReadingFilterMode.OP, filterUid = "1001", updatedAt = 2000L,
+            ),
+        ))
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        val args = ThreadNavArgs(tid = "3482118", navSeq = 1L, openFirstFloor = true)
+        var target by androidx.compose.runtime.mutableStateOf(args)
+        composeRule.setContent {
+            HiTheme {
+                ThreadDetailPane(
+                    args = target, chromeSpec = DetailChromeSpec(showBack = true), onBack = {},
+                    onOpenLogin = {}, listState = rememberLazyListState(), viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, vm.uiState.value.page)
+        assertEquals(ThreadDetailFilterUi.All, vm.uiState.value.filter)
+        composeRule.runOnIdle { vm.toggleAuthorOnly() }
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.filter is ThreadDetailFilterUi.AuthorOnly)
+        composeRule.runOnIdle { target = args.copy(navSeq = 2L) }
+        composeRule.waitForIdle()
+        assertEquals(1, vm.uiState.value.page)
+        assertEquals(ThreadDetailFilterUi.All, vm.uiState.value.filter)
+    }
+
+    @Test
     fun savedPosition_restoresFilterModePageAndOffsetViaSingleAuthority() {
         val repo = PositionTestRepository(
             totalPages = 4,

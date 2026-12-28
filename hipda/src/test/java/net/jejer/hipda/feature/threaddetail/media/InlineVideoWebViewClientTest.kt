@@ -46,6 +46,28 @@ class InlineVideoWebViewClientTest {
     }
 
     @Test
+    fun youtubeUsesActualPackageForRefererOnlyOnItsEmbedAndKeepsTheTimestamp() {
+        val calls = mutableListOf<Pair<String, Map<String, String>>>()
+        val playerView = object : WebView(context) {
+            override fun loadUrl(url: String) { calls += url to emptyMap() }
+            override fun loadUrl(url: String, additionalHttpHeaders: Map<String, String>) {
+                calls += url to additionalHttpHeaders
+            }
+        }
+        try {
+            playerView.loadEmbed(requireNotNull(VideoLinkParser.parse("https://youtu.be/abcdefghijk?t=42")))
+            playerView.loadEmbed(requireNotNull(VideoLinkParser.parse(bili)))
+            playerView.loadEmbed(requireNotNull(VideoLinkParser.parse(direct)))
+            assertEquals(2, calls.size)
+            assertEquals("https://www.youtube-nocookie.com/embed/abcdefghijk?autoplay=1&playsinline=1&start=42", calls.first().first)
+            assertEquals(mapOf("Referer" to "https://${context.packageName}/"), calls.first().second)
+            assertTrue(calls.last().second.isEmpty())
+        } finally {
+            playerView.destroy()
+        }
+    }
+
+    @Test
     fun failedPanelReleasesVolumeKeysAndLateFailureDoesNotAffectAnotherVideo() {
         val controller = ActiveInlineVideoController()
         controller.play("one")

@@ -136,6 +136,7 @@ import net.jejer.hipda.feature.settings.AboutAssetDocumentDialog
 import net.jejer.hipda.feature.settings.FEEDBACK_THREAD_TID
 import net.jejer.hipda.feature.settings.FeedbackActions
 import net.jejer.hipda.feature.settings.LocalFeedbackActions
+import net.jejer.hipda.feature.settings.NetworkSettingsSheet
 import net.jejer.hipda.feature.threaddetail.ThreadDetailPane
 import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.feature.threaddetail.media.LocalVideoCardEnabled
@@ -164,6 +165,7 @@ import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
 import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
+import net.jejer.hipda.ui.shell.LocalSidebarNetworkOpener
 import net.jejer.hipda.ui.shell.LocalSidebarOrientationControl
 import net.jejer.hipda.ui.shell.LocalSidebarPaletteOpener
 import net.jejer.hipda.ui.shell.LocalSidebarQuickToggles
@@ -174,7 +176,12 @@ import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import net.jejer.hipda.ui.shell.currentShellPaneLayout
 
-private data class ThreadPeekTarget(val args: ThreadNavArgs, val authorId: String?, val avatarUrl: String?)
+private data class ThreadPeekTarget(
+    val args: ThreadNavArgs,
+    val authorId: String?,
+    val avatarUrl: String?,
+    val origin: List<DetailDrilldownEntry>,
+)
 
 /** M5/M6 新版应用根容器：驱动实时主题、单源设置持久化、宿主级槽位缓存、多栏阅读引擎、分区 Snackbar 与 M6 可选功能插槽。 */
 @Composable
@@ -424,6 +431,7 @@ fun NextAppRoot(
     var isModalDrawerVisible by remember { mutableStateOf(false) }
     var showUnreadQuickSheet by remember { mutableStateOf(false) }
     var showThemePaletteDialog by remember { mutableStateOf(false) }
+    var showNetworkSheet by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(account?.uid, smsUnread, notifyUnread, appState.selectedDestination) {
         if (account == null || (smsUnread <= 0 && notifyUnread <= 0) || appState.selectedDestination == ShellDestination.Messages) {
             showUnreadQuickSheet = false
@@ -431,8 +439,14 @@ fun NextAppRoot(
     }
     var activeImageViewerArgs by remember { mutableStateOf<ImageViewerLaunchArgs?>(null) }
     val forumSession by forumViewModel.authGeneration.collectAsStateWithLifecycle()
-    var threadPeek by remember(forumSession, appState.activeForumSource, appState.selectedDestination, appState.visibleThread?.tid) {
+    var threadPeek by remember(forumSession, settings.forumServer, appState.activeForumSource, appState.selectedDestination, appState.selectedThread?.navSeq) {
         mutableStateOf<ThreadPeekTarget?>(null)
+    }
+    val peekVisible = threadPeek?.origin == appState.detailDrilldownStack
+    // 离开速览来源（如宽屏下直接切换右栏）后不能在其他地方复活旧速览。
+    LaunchedEffect(threadPeek, appState.detailDrilldownStack) {
+        val origin = threadPeek?.origin ?: return@LaunchedEffect
+        if (appState.detailDrilldownStack.take(origin.size) != origin) threadPeek = null
     }
     val openImageViewer: ((ImageViewerLaunchArgs) -> Unit)? = if (imageViewerRenderer == null) null else {
         { args -> activeImageViewerArgs = args }
@@ -451,13 +465,6 @@ fun NextAppRoot(
     val onDetailToolbarClearanceProviderChanged: (String, (() -> Dp)?) -> Unit = remember {
         { tid, provider -> if (provider != null) detailToolbarClearanceProviders[tid] = provider else detailToolbarClearanceProviders.remove(tid) }
     }
-    val openManageForums: () -> Unit = {
-        hostViewModel.openSettingsGroup(
-            group = SettingsGroup.ForumAndPost,
-            openDetailInSinglePane = !currentPaneLayout.hasDetailPane,
-        )
-    }
-
     val effectiveMiddleForRef = if (appState.isFullScreenReading) 0.dp else latestMiddleWidthDp
     val constrainQuickReplySheet = currentPaneLayout.hasDetailPane &&
         (appState.isFullScreenReading || (currentPaneLayout.isThreePane && latestMiddleWidthDp <= 0.5.dp))
@@ -479,6 +486,10 @@ fun NextAppRoot(
         (appState.isSettingsDetailOpen || currentPaneLayout.hasDetailPane) &&
         appState.selectedThread == null && appState.selectedSmsConversation == null && appState.detailDrilldownStack.isEmpty()
     var feedbackOpen by rememberSaveable { mutableStateOf(false) }
+    var updateAfterLogin by rememberSaveable(settings.forumServer) { mutableStateOf(false) }
+    val openUpdateThread = remember(hostViewModel) {
+        { hostViewModel.openThreadInDetail(ThreadNavArgs(FEEDBACK_THREAD_TID, openFirstFloor = true)) }
+    }
     val editorHost = rememberFullEditorHostController(
         paneLayout = currentPaneLayout,
         windowHeightDp = windowDpSize.height.value,
@@ -522,8 +533,8 @@ fun NextAppRoot(
         family
     }
     val isInAppWebOpen = activeInAppWebUrl != null
-    val hasShellOtherOverlay = threadPeek != null || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-        showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog ||
+    val hasShellOtherOverlay = peekVisible || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
+        showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet ||
         (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
     val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && !hasShellOtherOverlay && !isModalDrawerVisible
     val floatingRefreshConfig = remember(
@@ -597,25 +608,11 @@ fun NextAppRoot(
         settings.hapticFeedbackLevel, longPressEnabled = HapticAction.LONG_PRESS !in settings.disabledHaptics,
     )
     var quickTipJob by remember { mutableStateOf<Job?>(null) }
-    val showQuickToggleTip: (String) -> Unit = remember(snackbarController, snackbarHostState, coroutineScope) {
+    val showQuickToggleTip: (String) -> Unit = remember(snackbarController, coroutineScope) {
         { msg: String ->
             quickTipJob?.cancel()
             quickTipJob = coroutineScope.launch {
-                val timer = launch {
-                    kotlinx.coroutines.delay(2800L)
-                    if (snackbarHostState.currentSnackbarData?.visuals?.message == msg) {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                    }
-                }
-                try {
-                    snackbarController.show(
-                        message = msg,
-                        target = PaneSnackbarTarget.ContentArea,
-                        duration = SnackbarDuration.Indefinite,
-                    )
-                } finally {
-                    timer.cancel()
-                }
+                snackbarController.showQuickTip(msg)
             }
         }
     }
@@ -775,6 +772,7 @@ fun NextAppRoot(
             LocalOnlineFontManager provides onlineFontManager,
             LocalSidebarThemeToggle provides onToggleSidebarTheme,
             LocalSidebarPaletteOpener provides { showThemePaletteDialog = true },
+            LocalSidebarNetworkOpener provides if (settingsProfilePaneRenderer != null) ({ showNetworkSheet = true }) else null,
             LocalSidebarOrientationControl provides sidebarOrientationControl,
             LocalSidebarQuickToggles provides sidebarQuickToggles,
             LocalPinnedThreadOpener provides (if (pinsReady) hostViewModel::openThread else null),
@@ -787,7 +785,7 @@ fun NextAppRoot(
                     resolveMultiPaneBackAction(appState, currentPaneLayout.layoutMode, isSidebarNav).supportsSinglePanePredictiveBack()
                 HiAdaptiveShell(
                     modifier = when {
-                        threadPeek != null -> Modifier.clearAndSetSemantics { }
+                        peekVisible -> Modifier.clearAndSetSemantics { }
                         feedbackGlass != null -> Modifier.hiGlassSource(feedbackGlass)
                         else -> Modifier
                     },
@@ -810,7 +808,7 @@ fun NextAppRoot(
                     },
                     onToggleSidebarCollapsed = { next -> hostViewModel.persistSidebarCollapsed(isLandscape, next) },
                     onAccountClick = { openLoginOrAccount(if (account != null) LoginOverlayMode.AccountMenu else LoginOverlayMode.Login) },
-                    onManageForumsClick = openManageForums,
+                    onManageForumsClick = hostViewModel::openManageForums,
                     hasDetailContent = appState.hasDetailContent,
                     hideBottomNavigation = appState.isSinglePaneSecondary(isSidebarNav),
                     allowNarrowModalSidebar = settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR,
@@ -845,8 +843,7 @@ fun NextAppRoot(
                         onMiddlePaneWidthChanged = { latestMiddleWidthDp = it },
                         suppressDetailBottomGlass = editorHost.isInRightPane || isModalSidebarOpen,
                         swipeBackEnabled = settings.swipeBackEnabled,
-                        hasSwipeBackOverlay = threadPeek != null || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || isModalSidebarOpen ||
-                            (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true),
+                        hasSwipeBackOverlay = hasShellOtherOverlay || isModalSidebarOpen,
                         rightPaneOverlay = if (editorHost.isInRightPane) {
                             { editorHost.renderInPlacement(FullEditorPlacement.RightPane, windowDpSize.width.value) }
                         } else null,
@@ -854,6 +851,7 @@ fun NextAppRoot(
                             ForumPane(
                                 source = appState.activeForumSource,
                                 chromeSpec = chromeSpec,
+                                allowListPrefetch = chromeSpec.allowListPrefetch && destination == appState.selectedDestination,
                                 selectedTid = appState.selectedThread?.tid,
                                 onSelectSource = selectForum,
                                 onOpenThread = hostViewModel::openThread,
@@ -864,17 +862,12 @@ fun NextAppRoot(
                                 onNewThreadClick = {
                                     editorHost.open(FullEditorRequest.NewThread((appState.activeForumSource as? ForumListSource.Forum)?.fid))
                                 },
-                                onManageForumsClick = {
-                                    hostViewModel.openSettingsGroup(
-                                        group = SettingsGroup.ForumAndPost,
-                                        openDetailInSinglePane = !paneLayout.hasDetailPane,
-                                    )
-                                },
+                                onManageForumsClick = hostViewModel::openManageForums,
                                 onSearchClick = {
                                     hostViewModel.selectDestination(ShellDestination.Search, paneLayout.layoutMode)
                                 },
                                 onPreviewThread = { args, item ->
-                                    threadPeek = ThreadPeekTarget(args, item.summary.authorId, item.summary.avatarUrl)
+                                    threadPeek = ThreadPeekTarget(args, item.summary.authorId, item.summary.avatarUrl, appState.detailDrilldownStack)
                                 },
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,
@@ -947,6 +940,13 @@ fun NextAppRoot(
                                 )
                             }
                         },
+                        manageForumsContent = { back, padding ->
+                            if (settingsProfilePaneRenderer != null) {
+                                settingsProfilePaneRenderer.ManageForumsContent(back, padding)
+                            } else {
+                                UnbuiltEntryPlaceholder(stringResource(R.string.settings_manage_forums_title), true, back, padding)
+                            }
+                        },
                         settingsDetailContent = { padding ->
                             val showBack = !paneLayout.hasDetailPane
                             val onBack = if (showBack) ({ hostViewModel.handleBack(paneLayout.layoutMode); Unit }) else null
@@ -1010,6 +1010,7 @@ fun NextAppRoot(
                     val args = target.args
                     ThreadPeekPreviewDialog(
                         navArgs = args,
+                        coveredByProfile = !peekVisible,
                         listAuthorId = target.authorId,
                         listAvatarUrl = target.avatarUrl,
                         onOpenUserProfile = hostViewModel::pushUserProfile,
@@ -1025,7 +1026,19 @@ fun NextAppRoot(
                 val overlayMode = appState.loginOverlayMode
                 if (overlayMode != null && loginOverlayRenderer != null && !isImageViewerOpen && !isInAppWebOpen) {
                     loginOverlayRenderer.Content(
-                        overlayMode, hostViewModel::dismissLoginOverlay, hostViewModel::dismissLoginOverlay, accountAvatarResolver,
+                        overlayMode,
+                        onDismiss = {
+                            updateAfterLogin = false
+                            hostViewModel.dismissLoginOverlay()
+                        },
+                        onLoginSuccess = {
+                            hostViewModel.dismissLoginOverlay()
+                            if (updateAfterLogin) {
+                                updateAfterLogin = false
+                                openUpdateThread()
+                            }
+                        },
+                        resolveAvatarUrl = accountAvatarResolver,
                     )
                 }
 
@@ -1064,6 +1077,13 @@ fun NextAppRoot(
                         UpdateDialogHost(
                             controller = updateController,
                             externalLinkOpener = resolvedExternalLinkOpener,
+                            onOpenFeedback = {
+                                threadPeek = null
+                                if (account == null && loginOverlayRenderer != null) {
+                                    updateAfterLogin = true
+                                    openLogin()
+                                } else openUpdateThread()
+                            },
                         )
                     }
                 }
@@ -1071,7 +1091,9 @@ fun NextAppRoot(
                 val bottomPillVisible = !currentPaneLayout.isSidebar && !appState.isFullScreenReading &&
                     (!appState.isSinglePaneSecondary(isSidebarNav) || currentPaneLayout.hasDetailPane) &&
                     (settings.forumSwitchStyle != ForumSwitchStyle.SIDEBAR || currentPaneLayout.hasDetailPane)
-                val showBottomUnreadPill = account != null &&
+                val unreadBatches = messagesPaneRenderer?.unreadPillBatch
+                val batch = unreadBatches?.collectAsStateWithLifecycle()?.value?.takeIf { it.accountUid == account?.uid }
+                val showBottomUnreadPill = account != null && (unreadBatches == null || batch != null) &&
                     (smsUnread > 0 || notifyUnread > 0) &&
                     !currentPaneLayout.isSidebar &&
                     appState.selectedDestination != ShellDestination.Messages &&
@@ -1085,8 +1107,9 @@ fun NextAppRoot(
                     navBarsBottomDp + 16.dp
                 }
                 HiUnreadPulsePill(
-                    smsUnreadCount = smsUnread,
-                    notifyUnreadCount = notifyUnread,
+                    smsUnreadCount = batch?.smsUnreadCount ?: smsUnread,
+                    notifyUnreadCount = batch?.notifyUnreadCount ?: notifyUnread,
+                    batchId = batch?.id,
                     visible = showBottomUnreadPill,
                     onClick = {
                         if (messagesPaneRenderer != null) {
@@ -1134,6 +1157,14 @@ fun NextAppRoot(
                         },
                     )
                 }
+                if (showNetworkSheet && settingsProfilePaneRenderer != null) {
+                    NetworkSettingsSheet(onDismiss = { showNetworkSheet = false }) {
+                        settingsProfilePaneRenderer.SettingsDetailContent(
+                            SettingsGroup.NetworkAndDns, true, { showNetworkSheet = false },
+                            resolvedExternalLinkOpener, openLogin, PaddingValues(0.dp),
+                        )
+                    }
+                }
                 if (showThemePaletteDialog) {
                     SidebarThemePaletteDialog(
                         settings = settings,
@@ -1167,7 +1198,7 @@ fun NextAppRoot(
 
                 val snackbarFullScreen = appState.isFullScreenReading || (isImageViewerOpen && currentPaneLayout.layoutMode != ShellPaneLayoutMode.HingeTwoPane)
                 val detailTopHasBottomBar = when (appState.detailDrilldownStack.lastOrNull()) {
-                    is DetailDrilldownEntry.UserProfile -> false
+                    DetailDrilldownEntry.ManageForums, is DetailDrilldownEntry.UserProfile -> false
                     is DetailDrilldownEntry.SmsConversation,
                     is DetailDrilldownEntry.Thread,
                     -> true

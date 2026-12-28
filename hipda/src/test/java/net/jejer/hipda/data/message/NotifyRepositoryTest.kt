@@ -252,6 +252,32 @@ class NotifyRepositoryTest {
     }
 
     @Test
+    fun quickNoticeSnapshot_expiresAndNeverReplaysRowsAfterMarkRead() = runBlocking {
+        val repo = createStack().notifyRepo
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
+        val feed = (repo.getNotifications() as MessageResult.Success).data
+        val batch = checkNotNull(repo.unreadPillBatch.value)
+        virtualClockMs.addAndGet(59_999)
+        assertEquals(feed, (repo.getUnreadNotifications(AccessPriority.UserBlocking) as MessageResult.Success).data)
+        assertEquals(1, server.requestCount)
+        repo.onUnreadBatchOpened(batch.id)
+        assertEquals(5, repo.notifyUnreadCount.value)
+        assertTrue(repo.notifications.value.none { it.isRead })
+        virtualClockMs.incrementAndGet()
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = false)))
+        assertTrue(repo.getUnreadNotifications(AccessPriority.UserBlocking) is MessageResult.Success)
+        assertEquals(2, server.requestCount)
+        assertNull(repo.unreadPillBatch.value)
+        repo.markNotificationRead(feed.entries.first().key)
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
+        val afterRead = (repo.getUnreadNotifications(AccessPriority.UserBlocking) as MessageResult.Success).data
+        assertTrue(afterRead.entries.first().isRead)
+        assertEquals(4, repo.notifyUnreadCount.value)
+        assertEquals(3, server.requestCount)
+        assertNull(repo.unreadPillBatch.value)
+    }
+
+    @Test
     fun markNotificationRead_decrementsByOneOnlyAndPersistsAcrossRepositoryRestart() = runBlocking {
         val sharedFile = File(tempFolder.newFolder(), "notify_read_state.preferences_pb")
         val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -967,6 +993,8 @@ class NotifyRepositoryTest {
     @Test
     fun p1_16_consumeNotificationAlertIfChanged_ignoresVolatileTimeAndTracksNotifyKeys() = runBlocking {
         val stack = createStack()
+        // The worker gates consumption on account hydration. Do the same before checking its watermark.
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
         val snapT1 = UnreadSnapshot(
             smsUnreadCount = 1,
             notifyUnreadCount = 2,

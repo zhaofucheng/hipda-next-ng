@@ -1,5 +1,6 @@
 package net.jejer.hipda.data.network
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -28,7 +29,7 @@ class DohComparisonTest {
         assertTrue(results.getValue(DohServer.ali).passed)
     }
 
-    @Test fun aSingleSuccessCannotEnableTheCandidate() = runTest {
+    @Test fun oneSuccessInEitherRoundIsEnoughAndOnlySuccessfulTimesCount() = runTest {
         var failed = false
         val results = mutableMapOf<DohServer?, DohMeasurement>()
         compareDohRoutes(listOf(null, DohServer.ali), { true }, { route ->
@@ -40,7 +41,54 @@ class DohComparisonTest {
         assertTrue(results.getValue(null).passed)
         assertEquals(listOf(30L), results.getValue(DohServer.ali).millis)
         assertEquals(DohError.TIMEOUT, results.getValue(DohServer.ali).error)
-        assertFalse(results.getValue(DohServer.ali).passed)
+        assertTrue(results.getValue(DohServer.ali).passed)
+        assertEquals(30.0, requireNotNull(results.getValue(DohServer.ali).averageMs), 0.0)
+        compareDohRoutes(listOf(DohServer.ali), { true }, {
+            if (failed) {
+                failed = false
+                DohMeasurement(listOf(17L))
+            } else DohMeasurement(error = DohError.DNS)
+        }, results::put)
+        assertTrue(results.getValue(DohServer.ali).passed)
+        assertEquals(17.0, requireNotNull(results.getValue(DohServer.ali).averageMs), 0.0)
+    }
+
+    @Test fun interruptionsInvalidateEvenASuccessfulFirstRound() = runTest {
+        for (error in listOf(DohError.CHANGED, DohError.CANCELLED)) {
+            var attempts = 0
+            val results = mutableMapOf<DohServer?, DohMeasurement>()
+            compareDohRoutes(listOf(null), { true }, {
+                if (++attempts == 1) DohMeasurement(listOf(7L)) else DohMeasurement(error = error)
+            }, results::put)
+            val result = results.getValue(null)
+            assertFalse(result.passed)
+            assertNull(result.averageMs)
+            assertEquals(error, result.error)
+            assertTrue(result.millis.isEmpty())
+        }
+    }
+
+    @Test fun aCancelledProbeDoesNotLeaveAMissingResultForTheImagePhase() = runTest {
+        val results = mutableMapOf<DohServer?, DohMeasurement>()
+        compareDohRoutes(listOf(DohServer.ali), { true }, { throw CancellationException() }, results::put)
+        assertEquals(DohError.CANCELLED, results.getValue(DohServer.ali).error)
+    }
+
+    @Test fun onlyEnvironmentChangesInvalidateCompletedTestsWhileAllRouteChangesAdvanceGeneration() {
+        val initial = DohStatus(generation = 10, fallbackHosts = setOf("a"), failedHosts = setOf("b"))
+        val switched = initial.nextRoute(null, environmentChanged = false)
+        assertEquals(11L, switched.generation)
+        assertEquals(initial.environmentGeneration, switched.environmentGeneration)
+        assertTrue(switched.fallbackHosts.isEmpty())
+        assertTrue(switched.failedHosts.isEmpty())
+        val reset = switched.nextRoute(null, environmentChanged = false)
+        assertEquals(12L, reset.generation)
+        assertEquals(initial.environmentGeneration, reset.environmentGeneration)
+        val network = reset.nextRoute(null, environmentChanged = true)
+        assertEquals(13L, network.generation)
+        assertNotEquals(reset.environmentGeneration, network.environmentGeneration)
+        val paused = network.nextRoute(DohPause.PROXY, environmentChanged = false)
+        assertNotEquals(network.environmentGeneration, paused.environmentGeneration)
     }
 
     @Test fun allRoutesShareOneBaselineAndHaveBoundedParallelismAndIsolatedErrors() = runTest {

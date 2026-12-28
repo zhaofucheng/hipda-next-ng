@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.ChallengeSignal
+import net.jejer.hipda.data.network.ForumResponseVisit
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -78,6 +79,8 @@ class SiteAccessGateway private constructor(
     val challengeState: StateFlow<ChallengeState>
         get() = coordinator.challengeState
 
+    private val pageClient by lazy { ForumResponseVisit.observing(client) }
+
     suspend fun execute(
         request: Request,
         priority: AccessPriority = AccessPriority.UserBlocking,
@@ -95,15 +98,26 @@ class SiteAccessGateway private constructor(
         var alreadySolved = pendingSolve != null
         if (pendingSolve != null) epochAtSend = coordinator.awaitOutcome(pendingSolve)
 
+        val visit = taggedRequest.tag(ForumResponseVisit::class.java)
+        val transport = if (visit == null) client else pageClient
         while (true) {
-            val response = retryGet(taggedRequest, timeout) { remaining -> executeCall(taggedRequest, remaining) }
+            val response = try {
+                retryGet(taggedRequest, timeout) { remaining -> executeCall(transport, taggedRequest, remaining) }
+            } catch (e: IOException) {
+                visit?.finish(e)
+                throw e
+            }
             val signal = try {
                 coordinator.inspectResponse(response)
             } catch (t: Throwable) {
                 response.close()
                 throw t
             }
-            if (signal is ChallengeSignal.None) return response
+            if (signal is ChallengeSignal.None) {
+                // Success still needs the forum client's authentication check.
+                if (!response.isSuccessful) visit?.finish()
+                return response
+            }
             response.close()
 
             if (alreadySolved) throw ChallengeRejectedException(coordinator.enterRejectedCooldown(epochAtSend))
@@ -352,7 +366,7 @@ class SiteAccessGateway private constructor(
         }
     }
 
-    private suspend fun executeCall(request: Request, timeout: Duration): Response {
+    private suspend fun executeCall(client: OkHttpClient, request: Request, timeout: Duration): Response {
         val call = client.newCall(request)
         if (timeout.isFinite()) {
             call.timeout().timeout(timeout.inWholeMilliseconds.coerceAtLeast(1L), TimeUnit.MILLISECONDS)

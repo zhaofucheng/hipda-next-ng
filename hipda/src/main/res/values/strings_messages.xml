@@ -11,6 +11,8 @@
     <string name="messages_unread_sheet_view_all">查看全部</string>
     <string name="messages_unread_sheet_section_sms">未读短消息</string>
     <string name="messages_unread_sheet_section_notify">未读提醒</string>
+    <string name="messages_unread_sheet_sms_failed">短消息加载失败</string>
+    <string name="messages_unread_sheet_notify_failed">提醒加载失败</string>
     <string name="messages_unread_sheet_empty">暂无未读内容</string>
     <string name="messages_unread_long_press_hint">已将全部提醒标为已读</string>
     <string name="messages_action_more">更多</string>

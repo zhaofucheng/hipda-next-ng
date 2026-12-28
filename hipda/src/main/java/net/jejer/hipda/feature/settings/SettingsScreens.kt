@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.feedback.ForumResponseIndicator
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.settings.*
 import net.jejer.hipda.data.update.UpdateFailure
@@ -406,12 +407,17 @@ fun SettingsDetailPane(
                     SettingsGroup.NetworkAndDns -> item("network") {
                         val settings = uiState.settings
                         Column {
-                            ConnectionSettings(settings, viewModel) { activeDialog = SettingsDialogKind.ForumServer }
+                            ForumResponseIndicator()
+                            ConnectionSettings(settings, viewModel)
                             SettingsSectionHeader(stringResource(R.string.settings_doh_title), showTopDivider = true)
                             val saveError = stringResource(R.string.settings_doh_write_failed)
                             DohSettingsBlock(settings, onChange = { value ->
                                 viewModel.setDoh(value, settings.forumServer) { showContentSnackbar(saveError) }
                             })
+                            ClickableSettingRow(
+                                stringResource(R.string.settings_forum_server_title), settings.forumServer,
+                                summaryMaxLines = 2, showChevron = true,
+                            ) { activeDialog = SettingsDialogKind.ForumServer }
                         }
                     }
                     SettingsGroup.NetworkAndCache -> imageAndStorageItems(
@@ -902,8 +908,20 @@ private fun LazyListScope.imageAndStorageItems(
 }
 
 @Composable
-private fun ConnectionSettings(settings: AppSettings, vm: SettingsViewModel, onEditForumServer: () -> Unit) {
-    SettingsSectionHeader(stringResource(R.string.settings_section_connection), showTopDivider = false)
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun NetworkSettingsSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        containerColor = MaterialTheme.colorScheme.surface,
+        sheetMaxWidth = 600.dp,
+    ) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) { content() }
+    }
+}
+
+@Composable
+private fun ConnectionSettings(settings: AppSettings, vm: SettingsViewModel) {
     SegmentedSettingBlock(
         stringResource(R.string.settings_auto_direct_connect_title),
         listOf(
@@ -921,7 +939,6 @@ private fun ConnectionSettings(settings: AppSettings, vm: SettingsViewModel, onE
             },
         ),
     )
-    ClickableSettingRow(stringResource(R.string.settings_forum_server_title), settings.forumServer, summaryMaxLines = 2, showChevron = true, onClick = onEditForumServer)
 }
 
 private fun LazyListScope.cacheClearRow(key: String, titleRes: Int, clearing: Boolean, idleSummary: @Composable () -> String?, onClick: () -> Unit) {
@@ -960,6 +977,7 @@ private fun LazyListScope.aboutItems(
         }
         val summary = when {
             checking -> stringResource(R.string.update_settings_checking)
+            updateState is UpdateState.Incompatible -> stringResource(R.string.update_settings_incompatible)
             updateState is UpdateState.UpToDate -> stringResource(R.string.update_settings_up_to_date)
             availableVersion != null -> stringResource(R.string.update_settings_available, availableVersion)
             updateState is UpdateState.Failed && updateState.failure == UpdateFailure.Check ->

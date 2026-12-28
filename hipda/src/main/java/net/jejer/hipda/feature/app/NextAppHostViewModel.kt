@@ -246,12 +246,18 @@ class NextAppHostViewModel internal constructor(
         commitNavigationState { restored }
     }
 
+    private var previousFollowedForums: List<Int>? = null
+
     fun syncDefaultForum(followedForums: List<Int>) {
+        val previous = previousFollowedForums
+        previousFollowedForums = followedForums
         val defaultFid = followedForums.firstOrNull() ?: NextAppState.DEFAULT_FORUM_FID
         commitNavigationState { cur ->
             val withDefault = if (cur.defaultForumFid == defaultFid) cur else cur.copy(defaultForumFid = defaultFid)
             val preferred = ForumListSource.Forum(defaultFid)
-            if (hasUserSelectedForum || withDefault.activeForumSource == preferred) {
+            val fid = (cur.activeForumSource as? ForumListSource.Forum)?.fid
+            val removed = fid != null && previous?.contains(fid) == true && fid !in followedForums
+            if (withDefault.activeForumSource == preferred || (!removed && (hasUserSelectedForum || previous != null))) {
                 withDefault
             } else {
                 withDefault.copy(
@@ -374,24 +380,12 @@ class NextAppHostViewModel internal constructor(
         }
     }
 
-    /** 导航至「设置」并直达指定分组（例如论坛/侧栏「管理版块」直达 [SettingsGroup.ForumAndPost]，单栏自动进入分组详情）。 */
-    fun openSettingsGroup(group: SettingsGroup, openDetailInSinglePane: Boolean = false) {
+    fun openManageForums() {
+        if (state.value.detailDrilldownStack.lastOrNull() == DetailDrilldownEntry.ManageForums) return
         cancelDeepLinkResolve()
         hasMutatedState = true
         updateReleasingStaleThreads { cur ->
-            cur.copy(
-                selectedDestination = ShellDestination.Mine,
-                selectedSidebarEntry = ShellSidebarEntry.Settings,
-                lastVisitedMineEntry = ShellSidebarEntry.Settings,
-                activeMineSubPage = ShellSidebarEntry.Settings,
-                hingeShowingMineMenu = false,
-                selectedSettingsGroup = group,
-                isSettingsDetailOpen = openDetailInSinglePane,
-                selectedThread = null,
-                selectedSmsConversation = null,
-                detailDrilldownStack = emptyList(),
-                isFullScreenReading = false,
-            )
+            cur.copy(detailDrilldownStack = cur.detailDrilldownStack.pushDrilldownCapped(DetailDrilldownEntry.ManageForums))
         }
     }
 
@@ -452,14 +446,12 @@ class NextAppHostViewModel internal constructor(
             )
             val ok = res as? ThreadDetailLoadResult.Success ?: return@resolveThreadTargetAsync null
             val resolvedTid = ok.tid?.takeIf { it.isNotBlank() } ?: return@resolveThreadTargetAsync null
-            ThreadNavArgs(
+            args.copy(
                 tid = resolvedTid,
                 title = ok.title.ifBlank { args.title },
                 fid = if (ok.fid > 0) ok.fid else args.fid,
                 forumName = ok.forumName ?: args.forumName,
-                author = args.author,
                 targetPid = ok.targetPostId?.takeIf { it.isNotBlank() } ?: pid,
-                highlightQuery = args.highlightQuery,
             )
         }
     }
@@ -494,14 +486,11 @@ class NextAppHostViewModel internal constructor(
         resolveThreadTargetAsync(fallbackArgs = fallback, inDetail = inDetail, clearOverlay = clearOverlay) {
             val res = repo.resolveLastPost(args.tid)
             (res as? ThreadDetailLoadResult.Success)?.let { ok ->
-                ThreadNavArgs(
-                    tid = args.tid,
+                fallback.copy(
                     title = ok.title.ifBlank { args.title },
                     fid = if (ok.fid > 0) ok.fid else args.fid,
                     forumName = ok.forumName ?: args.forumName,
-                    author = args.author,
                     targetPid = ok.page.floors.lastOrNull()?.postId,
-                    highlightQuery = args.highlightQuery,
                 )
             }
         }

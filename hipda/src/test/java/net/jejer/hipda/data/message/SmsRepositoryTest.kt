@@ -201,6 +201,54 @@ class SmsRepositoryTest {
     }
 
     @Test
+    fun pollThenSheet_reusesAllPeersProtectsMissingIconsAndKeepsSystemAlertsIndependent() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val notify = stack.notifyRepo
+        val rows = """<ul class="pm_list">
+            <li><p class="cite"><cite><a href="space.php?uid=21">Ann</a></cite>刚刚</p><div class="summary">one</div></li>
+            <li><p class="cite"><cite><a href="space.php?uid=22">Bob</a></cite>刚刚</p><div class="summary"></div></li>
+        </ul>"""
+        fun page(body: String) = gbkHtmlResponse(MessageTestFixtures.loggedInHtml("10000", "HiUser", body))
+        server.enqueue(page(rows))
+        val snapshot = (notify.pollUnreadCounts(AccessPriority.BackgroundSilent) as NotificationPollResult.Success).snapshot
+        val batch = checkNotNull(notify.unreadPillBatch.value)
+        virtualClockMs.addAndGet(59_999L)
+        val sheet = (stack.smsRepo.getConversations(true) as MessageResult.Success).data
+        assertEquals(listOf("21", "22"), sheet.items.map { it.uid })
+        assertTrue(sheet.items.all { it.isNew })
+        assertEquals(1, server.requestCount)
+        notify.onUnreadBatchOpened(batch.id)
+        assertEquals(2, notify.smsUnreadCount.value)
+        assertTrue(notify.consumeNotificationAlertIfChanged(snapshot))
+        assertFalse(notify.consumeNotificationAlertIfChanged(snapshot))
+        server.enqueue(page(rows))
+        val regular = (stack.smsRepo.getConversations(false) as MessageResult.Success).data
+        assertTrue(regular.items.all { it.isNew })
+        assertFalse(notify.canBackfillSmsPreview("10000", "22"))
+        assertEquals(null, notify.unreadPillBatch.value)
+        virtualClockMs.incrementAndGet()
+        server.enqueue(page(rows.replace("刚刚", "5 分钟前")))
+        assertTrue(stack.smsRepo.getConversations(true) is MessageResult.Success)
+        assertEquals(3, server.requestCount)
+        assertEquals(null, notify.unreadPillBatch.value)
+        server.enqueue(page(rows.replace("one", "two")))
+        assertTrue(notify.pollUnreadCounts() is NotificationPollResult.Success)
+        assertTrue(checkNotNull(notify.unreadPillBatch.value).id > batch.id)
+        notify.markSmsConversationRead("22")
+        assertEquals(1, notify.smsUnreadCount.value)
+        server.enqueue(page("<div>unexpected template</div>"))
+        assertTrue(stack.smsRepo.getConversations(true) is MessageResult.Error)
+        assertEquals(1, notify.smsUnreadCount.value)
+        assertEquals(5, server.requestCount)
+        server.enqueue(page("<p class=nodata>暂无数据</p>"))
+        assertTrue(stack.smsRepo.getConversations(true) is MessageResult.Error)
+        server.enqueue(page("<div>unexpected template</div>"))
+        stack.smsRepo.getConversationDetail("21")
+        assertEquals(1, notify.smsUnreadCount.value)
+    }
+
+    @Test
     fun backfillPreview_rechecksUnreadOwnerAndTime_neverMarksReadOrLoadsTwice() = runBlocking {
         val stack = createStack()
         withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }

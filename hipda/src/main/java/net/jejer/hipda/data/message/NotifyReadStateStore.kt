@@ -125,6 +125,11 @@ class NotifyReadStateStore @Inject constructor(
             } else {
                 deduplicateTail(current.readKeys + newlyArchivedRead, MAX_READ_KEYS)
             }
+            // A partial feed is not a read receipt for older entries outside this page.
+            for (key in current.unreadKeys) {
+                if (unread.size >= MAX_UNREAD_KEYS) break
+                if (key !in existingReadSet) unread.add(key)
+            }
             val updatedUnread = unread.toList()
             result = current.copy(
                 readKeys = updatedRead,

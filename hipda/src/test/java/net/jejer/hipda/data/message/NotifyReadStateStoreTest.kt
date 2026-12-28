@@ -120,6 +120,17 @@ class NotifyReadStateStoreTest {
     }
 
     @Test
+    fun partialFeedDoesNotMarkMissingRowsReadOrResetSystemFingerprint() = runTest {
+        val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
+        store.syncLoadedFeed("10001", listOf("a", "b"))
+        store.updateLastNotifiedFingerprint("10001", "already-posted")
+        val partial = store.syncLoadedFeedWithNewFlags("10001", listOf("a" to false))
+        assertEquals(listOf("a", "b"), partial.unreadKeys)
+        assertEquals("already-posted", partial.lastNotifiedFingerprint)
+        assertEquals(listOf("b"), store.markRead("10001", "a").unreadKeys)
+    }
+
+    @Test
     fun syncLoadedFeed_computesUnreadAgainstReadKeysAndClearsSuppressedServerCount() = runTest {
         val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
         store.markAllRead(

@@ -4,15 +4,24 @@
     <string name="update_settings_check_title">检查更新</string>
     <string name="update_settings_checking">正在检查…</string>
     <string name="update_settings_up_to_date">已是最新版本</string>
+    <string name="update_settings_incompatible">新版本不支持当前系统</string>
     <string name="update_settings_available">发现新版本 %1$s</string>
     <string name="update_settings_check_failed">检查失败，请稍后再试</string>
 
     <string name="update_dialog_available_title">发现新版本 %1$s</string>
     <string name="update_dialog_downloading_title">正在下载…</string>
     <string name="update_dialog_downloading_progress">%1$s / %2$s</string>
+    <string name="update_dialog_download_percent">%1$d%%</string>
+    <string name="update_dialog_resuming">正在继续下载…</string>
+    <string name="update_dialog_retrying">正在自动重试（%1$d/%2$d）…</string>
     <string name="update_dialog_permission_title">允许安装应用</string>
     <string name="update_dialog_permission_message">在系统设置中允许 HiPDA 安装应用，返回后继续更新。</string>
+    <string name="update_dialog_check_failed_title">检查更新失败</string>
+    <string name="update_dialog_check_failed_message">暂时无法获取更新信息，请稍后重试。</string>
     <string name="update_dialog_download_failed_title">下载失败</string>
+    <string name="update_dialog_download_failed_message">无法完成下载，请检查网络后重试。</string>
+    <string name="update_dialog_storage_failed_title">无法保存安装包</string>
+    <string name="update_dialog_storage_failed_message">请检查可用存储空间，清理后重试。</string>
     <string name="update_dialog_verification_failed_title">安装包校验失败</string>
     <string name="update_dialog_verification_failed_message">下载的文件不完整或来源不符，已删除。</string>
     <string name="update_dialog_install_failed_title">安装失败</string>
@@ -24,5 +33,6 @@
     <string name="update_action_open_settings">打开系统设置</string>
     <string name="update_action_retry">重试</string>
     <string name="update_action_open_github">前往 GitHub 下载</string>
+    <string name="update_action_open_feedback">前往反馈帖</string>
     <string name="update_action_close">关闭</string>
 </resources>

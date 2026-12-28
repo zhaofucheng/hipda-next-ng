@@ -622,6 +622,31 @@ class HiFeedbackBehaviorTest {
         }
 
     @Test
+    fun quickTip_waitsForActionThenExpiresFromItsOwnAppearance() = withAnimatorDurationScale(0f) {
+        val host = SnackbarHostState()
+        val controller = net.jejer.hipda.feature.app.MultiPaneSnackbarController(host)
+        lateinit var scope: CoroutineScope
+        setContent {
+            HiTheme {
+                scope = rememberCoroutineScope()
+                val visuals = host.currentSnackbarData?.visuals as? net.jejer.hipda.feature.app.PaneSnackbarVisuals
+                HiSnackbarHost(host, 0.dp, timeoutMillis = visuals?.timeoutMillis)
+            }
+        }
+        mainClock.autoAdvance = false
+        scope.launch { host.showSnackbar("先显示", actionLabel = "撤销", duration = SnackbarDuration.Long) }
+        scope.launch { controller.showQuickTip("已切换") }
+        mainClock.advanceTimeBy(3_500)
+        assertEquals("先显示", host.currentSnackbarData?.visuals?.message)
+        runOnIdle { host.currentSnackbarData?.dismiss() }
+        mainClock.advanceTimeBy(2_500)
+        assertEquals("已切换", host.currentSnackbarData?.visuals?.message)
+        mainClock.advanceTimeBy(500)
+        assertTrue(host.currentSnackbarData == null)
+        mainClock.autoAdvance = true
+    }
+
+    @Test
     fun snackbarHost_respectsBottomClearance_risesFromBelow_capsMaxWidth_a11yTimeout_andActionPerforms() {
         // 1) 正常动效：逐帧从下方升起，底边距离容器底部 == bottomClearance，同层内容不动，动作回调 ActionPerformed
         withAnimatorDurationScale(1f) {

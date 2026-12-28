@@ -11,6 +11,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -44,6 +45,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import net.jejer.hipda.R
+import net.jejer.hipda.data.update.ApkDownloads
 import net.jejer.hipda.data.update.UpdateController
 import net.jejer.hipda.data.update.UpdateFailure
 import net.jejer.hipda.data.update.UpdateState
@@ -58,6 +60,7 @@ const val GITHUB_RELEASES_LATEST_URL: String = "https://github.com/zhaofucheng/h
 fun UpdateDialogHost(
     controller: UpdateController,
     externalLinkOpener: ExternalLinkOpener,
+    onOpenFeedback: (() -> Unit)? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -98,21 +101,32 @@ fun UpdateDialogHost(
                 0f
             }
             UpdateAlertDialog(
-                title = stringResource(R.string.update_dialog_downloading_title),
+                title = when {
+                    current.retry > 0 -> stringResource(R.string.update_dialog_retrying, current.retry, ApkDownloads.MAX_RETRIES)
+                    current.resumed -> stringResource(R.string.update_dialog_resuming)
+                    else -> stringResource(R.string.update_dialog_downloading_title)
+                },
                 onDismissRequest = controller::cancel,
                 dismissOnClickOutside = false,
                 text = {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                        Text(
-                            text = stringResource(
-                                R.string.update_dialog_downloading_progress,
-                                formatCacheSizeBytes(current.downloadedBytes),
-                                formatCacheSizeBytes(current.totalBytes),
-                            ),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            val style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                            Text(
+                                text = stringResource(R.string.update_dialog_download_percent, (progress * 100).toInt()),
+                                style = style,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.update_dialog_downloading_progress,
+                                    formatCacheSizeBytes(current.downloadedBytes),
+                                    formatCacheSizeBytes(current.totalBytes),
+                                ),
+                                style = style,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 },
                 confirmButton = { UpdateDialogAction(R.string.update_action_cancel, controller::cancel) },
@@ -123,35 +137,41 @@ fun UpdateDialogHost(
             onInstallPermissionResult = controller::onInstallPermissionResult,
         )
         is UpdateState.Failed -> {
-            val titleRes = when (current.failure) {
-                UpdateFailure.Download -> R.string.update_dialog_download_failed_title
-                UpdateFailure.Verification -> R.string.update_dialog_verification_failed_title
-                UpdateFailure.Install -> R.string.update_dialog_install_failed_title
-                UpdateFailure.Check -> null
+            val (titleRes, messageRes) = when (current.failure) {
+                UpdateFailure.Check -> R.string.update_dialog_check_failed_title to R.string.update_dialog_check_failed_message
+                UpdateFailure.Download -> R.string.update_dialog_download_failed_title to R.string.update_dialog_download_failed_message
+                UpdateFailure.Storage -> R.string.update_dialog_storage_failed_title to R.string.update_dialog_storage_failed_message
+                UpdateFailure.Verification -> R.string.update_dialog_verification_failed_title to R.string.update_dialog_verification_failed_message
+                UpdateFailure.Install -> R.string.update_dialog_install_failed_title to null
             }
-            if (titleRes != null) {
-                UpdateAlertDialog(
-                    title = stringResource(titleRes),
-                    onDismissRequest = controller::dismiss,
-                    text = if (current.failure == UpdateFailure.Verification) {
-                        { UpdateBodyText(stringResource(R.string.update_dialog_verification_failed_message)) }
-                    } else {
-                        null
-                    },
-                    dismissButton = {
-                        UpdateDialogAction(R.string.update_action_close, controller::dismiss)
-                        UpdateDialogAction(R.string.update_action_open_github) {
-                            externalLinkOpener.open(GITHUB_RELEASES_LATEST_URL)
+            UpdateAlertDialog(
+                title = stringResource(titleRes),
+                onDismissRequest = controller::dismiss,
+                text = messageRes?.let { message -> { UpdateBodyText(stringResource(message)) } },
+                dismissButton = {
+                    UpdateDialogAction(R.string.update_action_close, controller::dismiss)
+                    if (onOpenFeedback != null && (current.failure == UpdateFailure.Check || current.failure == UpdateFailure.Download)) {
+                        UpdateDialogAction(R.string.update_action_open_feedback) {
                             controller.dismiss()
+                            onOpenFeedback()
                         }
-                    },
-                    confirmButton = { UpdateDialogAction(R.string.update_action_retry, controller::startUpdate) },
-                )
-            }
+                    }
+                    UpdateDialogAction(R.string.update_action_open_github) {
+                        controller.dismiss()
+                        externalLinkOpener.open(GITHUB_RELEASES_LATEST_URL)
+                    }
+                },
+                confirmButton = {
+                    UpdateDialogAction(R.string.update_action_retry) {
+                        if (current.failure == UpdateFailure.Check) controller.checkNow() else controller.startUpdate()
+                    }
+                },
+            )
         }
         UpdateState.Idle,
         UpdateState.Checking,
         UpdateState.UpToDate,
+        is UpdateState.Incompatible,
         is UpdateState.ConfirmInstall,
         is UpdateState.Installing -> Unit
     }

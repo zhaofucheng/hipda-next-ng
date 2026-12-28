@@ -115,6 +115,7 @@ private sealed interface RightPaneSlot {
     data class MineSubList(val entry: ShellSidebarEntry) : RightPaneSlot { override val depth = 0; override val slotKey = "mine:${sidebarSaveableKey(entry)}" }
     data class Drilldown(val entry: DetailDrilldownEntry, override val depth: Int) : RightPaneSlot {
         override val slotKey: Any = when (entry) {
+            DetailDrilldownEntry.ManageForums -> "drill:$depth:forums"
             is DetailDrilldownEntry.UserProfile -> "drill:$depth:u:${entry.uid}:${entry.navId}"
             is DetailDrilldownEntry.SmsConversation -> "drill:$depth:s:${entry.args.uid}"
             is DetailDrilldownEntry.Thread -> "drill:$depth:t:${entry.args.tid}"
@@ -134,6 +135,7 @@ private fun singlePaneSlotKey(
     isSidebar: Boolean,
 ): String = when {
     state.detailDrilldownStack.isNotEmpty() -> when (val e = state.detailDrilldownStack.last()) {
+        DetailDrilldownEntry.ManageForums -> "single:drill:${state.detailDrilldownStack.size}:forums"
         is DetailDrilldownEntry.UserProfile -> "single:drill:${state.detailDrilldownStack.size}:u:${e.uid}:${e.navId}"
         is DetailDrilldownEntry.SmsConversation -> "single:drill:${state.detailDrilldownStack.size}:s:${e.args.uid}"
         is DetailDrilldownEntry.Thread -> "single:drill:${state.detailDrilldownStack.size}:t:${e.args.tid}"
@@ -293,6 +295,7 @@ fun MultiPaneReadingContainer(
     secondaryListContent: @Composable (ShellSidebarEntry, Boolean, (() -> Unit)?, PaddingValues, LazyListState) -> Unit = { _, _, _, _, _ -> },
     mineMenuContent: @Composable (PaddingValues) -> Unit = {},
     settingsDetailContent: @Composable (PaddingValues) -> Unit = {},
+    manageForumsContent: @Composable (() -> Unit, PaddingValues) -> Unit = { _, _ -> },
     userProfileContent: @Composable (DetailDrilldownEntry.UserProfile, Boolean, () -> Unit, PaddingValues) -> Unit = { _, _, _, _ -> },
     smsConversationContent: @Composable (SmsConversationArgs, Boolean, () -> Unit, PaddingValues) -> Unit = { _, _, _, _ -> },
 ) {
@@ -520,6 +523,7 @@ fun MultiPaneReadingContainer(
                     }
                 }
                 is RightPaneSlot.Drilldown -> when (val e = target.entry) {
+                    DetailDrilldownEntry.ManageForums -> manageForumsContent(hostViewModel::popDetailDrilldown, padding)
                     is DetailDrilldownEntry.UserProfile -> currentUserProfile(e, true, hostViewModel::popDetailDrilldown, padding)
                     is DetailDrilldownEntry.SmsConversation -> currentSmsConversation(e.args, true, hostViewModel::popDetailDrilldown, padding)
                     is DetailDrilldownEntry.Thread -> if (yieldThreadMovable) {
@@ -816,6 +820,7 @@ fun MultiPaneReadingContainer(
             Box(Modifier.fillMaxSize().then(rootGlass).then(hitTestBlocker)) {
                 when {
                     slotState.detailDrilldownStack.isNotEmpty() -> when (val e = slotState.detailDrilldownStack.last()) {
+                        DetailDrilldownEntry.ManageForums -> manageForumsContent(onDrilldownBack, detailPanePadding)
                         is DetailDrilldownEntry.UserProfile -> currentUserProfile(e, true, onDrilldownBack, detailPanePadding)
                         is DetailDrilldownEntry.SmsConversation -> currentSmsConversation(e.args, true, onDrilldownBack, detailPanePadding)
                         is DetailDrilldownEntry.Thread -> detailMovableFor(e.args.tid)(e.args, drilldownDetailChrome, detailPanePadding, onDrilldownBack)
@@ -823,7 +828,11 @@ fun MultiPaneReadingContainer(
                     slotState.selectedThread != null -> detailMovableFor(slotState.selectedThread.tid)(slotState.selectedThread, rootDetailChrome, detailPanePadding, onBackAction)
                     slotState.selectedSmsConversation != null -> currentSmsConversation(slotState.selectedSmsConversation, true, onBackAction, detailPanePadding)
                     slotSidebar == ShellSidebarEntry.Settings && slotState.isSettingsDetailOpen -> currentSettingsDetail(detailPanePadding)
-                    destination == ShellDestination.Forum -> forumMovable(slotState.activeForumSource, forumChromeSpec, contentPadding)
+                    destination == ShellDestination.Forum -> forumMovable(
+                        slotState.activeForumSource,
+                        if (isTransitioning || !isActiveDestination) forumChromeSpec.copy(allowListPrefetch = false) else forumChromeSpec,
+                        contentPadding,
+                    )
                     destination == ShellDestination.Messages -> secondaryMovableFor(slotState.activeMessageEntry)(slotState.activeMessageEntry, false, null, contentPadding)
                     destination == ShellDestination.Search -> secondaryMovableFor(ShellSidebarEntry.Search)(ShellSidebarEntry.Search, false, null, contentPadding)
                     isSidebarNav -> secondaryMovableFor(slotSidebar)(slotSidebar, false, null, contentPadding)
@@ -845,6 +854,12 @@ fun MultiPaneReadingContainer(
         )
         else -> listOf(SinglePaneLayer(currentSlotKey, branchAppState, isInteractive = true, isTopCard = false))
     }
+
+    // In drawer mode the list has one glass bar and the thread has two. Keep both
+    // pages live during back so the outgoing toolbar does not flash solid on release.
+    val keepReadingGlass = isTransitioning && effectivePhase != SinglePaneBackPhase.Entering &&
+        isSidebarNav && !paneLayout.isSidebar && destination == ShellDestination.Forum &&
+        !activeLayers.first().state.hasDetailContent && activeLayers.last().state.visibleThread != null
 
     Box(
         modifier = modifier
@@ -885,8 +900,7 @@ fun MultiPaneReadingContainer(
                     ),
                 ) {
                     CompositionLocalProvider(
-                        // U35：过渡期间只挂起不可交互层（退场顶页、跟手底层预览），可交互层保持与该页静止时一致的实时玻璃
-                        LocalHiGlassSuspended provides (LocalHiGlassSuspended.current || (isTransitioning && !layer.isInteractive)),
+                        LocalHiGlassSuspended provides (LocalHiGlassSuspended.current || (isTransitioning && !layer.isInteractive && !keepReadingGlass)),
                         LocalOnBackPressedDispatcherOwner provides (if (layer.isInteractive && realBackOwner != null) realBackOwner else inertBackOwner),
                         LocalNavigationEventDispatcherOwner provides (if (layer.isInteractive && realNavOwner != null) realNavOwner else inertBackOwner),
                     ) { RenderSingleSlotContent(layer.state, layer.isInteractive, handleSingleBack, handleDrilldownBack, handleMineSubBack) }

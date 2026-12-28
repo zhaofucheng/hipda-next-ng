@@ -29,7 +29,11 @@ import net.jejer.hipda.ui.designsystem.HiShapeTokens
 private data class ImportPreview(val merged: DohSettings, val count: Int)
 
 @Composable
-internal fun DohProfileActions(doh: DohSettings, onChange: (DohSettings) -> Unit, onAdd: () -> Unit) {
+internal fun DohProfileActions(
+    doh: DohSettings,
+    onChange: (DohSettings) -> Unit,
+    enabled: Boolean = true,
+) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     // Discard a preview if the user changes the active settings while the document is being read.
@@ -85,10 +89,9 @@ internal fun DohProfileActions(doh: DohSettings, onChange: (DohSettings) -> Unit
         }
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        TextButton(onClick = onAdd, enabled = !busy) { Text(stringResource(R.string.settings_doh_add)) }
         TextButton({ pick { open?.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) } },
-            enabled = !busy && open != null) { Text(stringResource(R.string.settings_doh_import)) }
-        TextButton({ confirmExport = true }, enabled = !busy && save != null && doh.custom.isNotEmpty()) {
+            enabled = enabled && !busy && open != null) { Text(stringResource(R.string.settings_doh_import)) }
+        TextButton({ confirmExport = true }, enabled = enabled && !busy && save != null && doh.custom.isNotEmpty()) {
             Text(stringResource(R.string.settings_doh_export))
         }
     }

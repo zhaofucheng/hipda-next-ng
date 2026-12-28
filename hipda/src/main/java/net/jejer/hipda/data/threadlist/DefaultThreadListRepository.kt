@@ -5,16 +5,20 @@ import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +31,7 @@ import net.jejer.hipda.data.auth.isGuestAuthRequiredMessage
 import net.jejer.hipda.data.local.BrowseHistoryDao
 import net.jejer.hipda.data.message.NotifyRepository
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.user.BlacklistRepository
@@ -48,7 +53,36 @@ class DefaultThreadListRepository @Inject constructor(
     private val notifyRepository: NotifyRepository,
 ) : ThreadListRepository {
 
-    private val cacheEntries = ConcurrentHashMap<ThreadListQuery, QueryCacheEntry>()
+    // 切服、切号时整组更换缓存及互斥锁。旧请求即使迟到，也只能访问已脱离的旧实例。
+    private class ListCache(val server: String, val uid: String?) {
+        private val entries = ConcurrentHashMap<ThreadListQuery, QueryCacheEntry>()
+        fun entryFor(query: ThreadListQuery) = entries.computeIfAbsent(query) { QueryCacheEntry(server) }
+    }
+
+    private val liveSettings = settingsRepository.settings as? StateFlow<AppSettings>
+    private var activeCache: ListCache? = null
+
+    @Synchronized
+    private fun cacheFor(observedServer: String): ListCache {
+        // 热流的收集通知可能晚于新请求，始终以当前值为准。
+        val server = liveSettings?.value?.threadListServer ?: observedServer
+        val uid = authRepository.currentAccount.value?.uid
+        return activeCache?.takeIf { it.server == server && it.uid == uid }
+            ?: ListCache(server, uid).also { activeCache = it }
+    }
+
+    private suspend fun currentCache(): ListCache =
+        cacheFor((liveSettings?.value ?: settingsRepository.settings.first()).threadListServer)
+
+    private suspend fun ListCache.ensureCurrent() {
+        currentCoroutineContext().ensureActive()
+        if (this !== currentCache()) throw CancellationException("Forum or account changed")
+    }
+
+    private val caches = combine(
+        settingsRepository.settings.map { it.threadListServer }.distinctUntilChanged(),
+        authRepository.currentAccount.map { it?.uid }.distinctUntilChanged(),
+    ) { server, _ -> cacheFor(server) }.distinctUntilChanged()
 
     private val showStickyFlow: Flow<Boolean> = settingsRepository.settings
         .map { it.showStickyThreads }
@@ -78,6 +112,7 @@ class DefaultThreadListRepository @Inject constructor(
         ) ?: return invalidInputError(query, startPage, minVisibleItems, maxAutoBackfillPages)
 
         return loadPageInternal(
+            cache = currentCache(),
             query = validated.canonicalQuery,
             normalizedTypeId = validated.normalizedTypeId,
             startPage = startPage,
@@ -93,61 +128,21 @@ class DefaultThreadListRepository @Inject constructor(
         minVisibleItems: Int,
         maxAutoBackfillPages: Int,
         priority: AccessPriority,
-    ): ThreadListLoadResult {
-        val validated = validateInputs(
-            query = query,
-            startPage = 1,
-            minVisibleItems = minVisibleItems,
-            maxAutoBackfillPages = maxAutoBackfillPages,
-        ) ?: return invalidInputError(query, 1, minVisibleItems, maxAutoBackfillPages)
-
-        val entry = entryFor(validated.canonicalQuery)
-        return entry.mutex.withLock {
-            entry.state.update { it.copy(isLoading = true, isLoadingMore = false, error = null) }
-            try {
-                val result = loadPageInternal(
-                    query = validated.canonicalQuery,
-                    normalizedTypeId = validated.normalizedTypeId,
-                    startPage = 1,
-                    existingTids = emptySet(),
-                    minVisibleItems = minVisibleItems,
-                    maxAutoBackfillPages = maxAutoBackfillPages,
-                    priority = priority,
-                )
-                currentCoroutineContext().ensureActive()
-                when (result) {
-                    is ThreadListBatchResult -> {
-                        entry.state.value = RawThreadListCache(
-                            query = validated.canonicalQuery,
-                            rawThreads = result.rawThreads,
-                            fetchedPage = result.fetchedPage,
-                            lastPage = result.lastPage,
-                            hasMore = result.hasMore,
-                            pagesFetchedInBatch = result.pagesFetchedInBatch,
-                            meta = result.meta,
-                            isLoading = false,
-                            isLoadingMore = false,
-                            error = result.partialError,
-                            stopReason = result.stopReason,
-                        )
-                    }
-
-                    is ThreadListError -> {
-                        entry.state.update { it.copy(isLoading = false, error = result) }
-                    }
-                }
-                result
-            } finally {
-                entry.state.update { if (it.isLoading) it.copy(isLoading = false) else it }
-            }
-        }
-    }
+    ) = loadCached(query, minVisibleItems, maxAutoBackfillPages, priority, append = false)
 
     override suspend fun loadMore(
         query: ThreadListQuery,
         minVisibleItems: Int,
         maxAutoBackfillPages: Int,
         priority: AccessPriority,
+    ) = loadCached(query, minVisibleItems, maxAutoBackfillPages, priority, append = true)
+
+    private suspend fun loadCached(
+        query: ThreadListQuery,
+        minVisibleItems: Int,
+        maxAutoBackfillPages: Int,
+        priority: AccessPriority,
+        append: Boolean,
     ): ThreadListLoadResult {
         val validated = validateInputs(
             query = query,
@@ -156,10 +151,12 @@ class DefaultThreadListRepository @Inject constructor(
             maxAutoBackfillPages = maxAutoBackfillPages,
         ) ?: return invalidInputError(query, 1, minVisibleItems, maxAutoBackfillPages)
 
-        val entry = entryFor(validated.canonicalQuery)
+        val cache = currentCache()
+        val entry = cache.entryFor(validated.canonicalQuery)
         return entry.mutex.withLock {
+            cache.ensureCurrent()
             val current = entry.state.value
-            if (current.fetchedPage > 0 && !current.hasMore) {
+            if (append && current.fetchedPage > 0 && !current.hasMore) {
                 val settings = settingsRepository.settings.first()
                 val resolvedSort = validated.canonicalQuery.sortByPostTime
                     ?: settings.isSortByPostTime(validated.canonicalQuery.fid)
@@ -177,7 +174,7 @@ class DefaultThreadListRepository @Inject constructor(
                 )
             }
 
-            val startPage = if (current.fetchedPage <= 0) 1 else current.fetchedPage + 1
+            val startPage = if (append) current.fetchedPage + 1 else 1
             val existingTids = if (startPage == 1) {
                 emptySet()
             } else {
@@ -193,6 +190,7 @@ class DefaultThreadListRepository @Inject constructor(
             }
             try {
                 val result = loadPageInternal(
+                    cache = cache,
                     query = validated.canonicalQuery,
                     normalizedTypeId = validated.normalizedTypeId,
                     startPage = startPage,
@@ -201,7 +199,7 @@ class DefaultThreadListRepository @Inject constructor(
                     maxAutoBackfillPages = maxAutoBackfillPages,
                     priority = priority,
                 )
-                currentCoroutineContext().ensureActive()
+                cache.ensureCurrent()
                 when (result) {
                     is ThreadListBatchResult -> {
                         val mergedRaw = if (startPage == 1) {
@@ -210,7 +208,7 @@ class DefaultThreadListRepository @Inject constructor(
                             current.rawThreads + result.rawThreads
                         }
                         entry.state.value = RawThreadListCache(
-                            query = validated.canonicalQuery,
+                            forumServer = cache.server,
                             rawThreads = mergedRaw,
                             fetchedPage = result.fetchedPage,
                             lastPage = result.lastPage,
@@ -243,10 +241,11 @@ class DefaultThreadListRepository @Inject constructor(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeThreadList(query: ThreadListQuery): Flow<ThreadListLoadState> {
         val canonical = canonicalizeQuery(query)
         return combine(
-            entryFor(canonical).state,
+            caches.flatMapLatest { cache -> cache.entryFor(canonical).state },
             showStickyFlow,
             hideBlockedFlow,
             blacklistRepository.blockedUsernames,
@@ -254,6 +253,7 @@ class DefaultThreadListRepository @Inject constructor(
         ) { cached, showSticky, hideBlocked, blocked, visited ->
             ThreadListLoadState(
                 query = canonical,
+                forumServer = cached.forumServer,
                 items = filterAndMapThreads(
                     rawThreads = cached.rawThreads,
                     showStickyThreads = showSticky,
@@ -292,6 +292,7 @@ class DefaultThreadListRepository @Inject constructor(
         }.distinctUntilChanged()
 
     private suspend fun loadPageInternal(
+        cache: ListCache,
         query: ThreadListQuery,
         normalizedTypeId: String?,
         startPage: Int,
@@ -300,11 +301,11 @@ class DefaultThreadListRepository @Inject constructor(
         maxAutoBackfillPages: Int,
         priority: AccessPriority,
     ): ThreadListLoadResult = coroutineScope {
-        val initialSettings = settingsRepository.settings.first()
+        val initialSettings = liveSettings?.value ?: settingsRepository.settings.first()
         val resolvedSortByPostTime = query.sortByPostTime ?: initialSettings.isSortByPostTime(query.fid)
         val showStickyThreads = initialSettings.showStickyThreads
         val hideBlocked = initialSettings.blacklistDisplayMode == BlacklistDisplayMode.HIDE
-        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(initialSettings.forumServer)
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(cache.server)
         val blockedUsernames = blacklistRepository.blockedUsernames.value
         // 阅读记录只参与行数据组装，与首个 HTTP 请求并行，补页时继续复用同一份结果。
         val readStates = async(Dispatchers.Default) { readRepliesFlow.first() }
@@ -328,15 +329,15 @@ class DefaultThreadListRepository @Inject constructor(
                 typeId = normalizedTypeId,
                 sortByPostTime = resolvedSortByPostTime,
             )
-            val accountUidAtStart = authRepository.currentAccount.value?.uid
-            val requireAuth = accountUidAtStart != null
+            cache.ensureCurrent()
             val response = try {
                 forumHttpClient.getHtml(
                     relativePath = relativePath,
                     priority = priority,
-                    requireAuth = requireAuth,
+                    requireAuth = cache.uid != null,
                 )
             } catch (e: IOException) {
+                cache.ensureCurrent()
                 val error = mapThreadListIoException(e)
                 if (pagesFetchedInBatch > 0 && collectedVisibleItems.isNotEmpty()) {
                     partialError = error
@@ -348,6 +349,7 @@ class DefaultThreadListRepository @Inject constructor(
             }
 
             val parsed = response.parseDocument { doc, meta -> ThreadListParser.parse(doc, avatarBaseUrl, meta) }
+            cache.ensureCurrent()
             val pageError = classifyPageError(response, parsed)
             if (pageError != null) {
                 if (pagesFetchedInBatch > 0 && collectedVisibleItems.isNotEmpty()) {
@@ -358,7 +360,7 @@ class DefaultThreadListRepository @Inject constructor(
                 readStates.cancel()
                 return@coroutineScope pageError
             }
-            syncUnreadFromPageMeta(accountUidAtStart, parsed.meta)
+            syncUnreadFromPageMeta(cache.uid, parsed.meta)
 
             pagesFetchedInBatch++
             fetchedPage = currentPage
@@ -408,6 +410,7 @@ class DefaultThreadListRepository @Inject constructor(
             -> fetchedPage < lastPage
         }
 
+        cache.ensureCurrent()
         ThreadListBatchResult(
             query = query,
             resolvedSortByPostTime = resolvedSortByPostTime,
@@ -428,9 +431,6 @@ class DefaultThreadListRepository @Inject constructor(
             meta.session.isLoggedIn && (meta.session.uid == null || meta.session.uid == accountUidAtStart)
         ) notifyRepository.updateFromPageMeta(meta.promptCounts)
     }
-
-    private fun entryFor(canonicalQuery: ThreadListQuery): QueryCacheEntry =
-        cacheEntries.computeIfAbsent(canonicalQuery) { QueryCacheEntry(canonicalQuery) }
 
     private fun classifyPageError(
         response: ForumHtmlResponse,
@@ -464,13 +464,13 @@ class DefaultThreadListRepository @Inject constructor(
         val normalizedTypeId: String?,
     )
 
-    private class QueryCacheEntry(query: ThreadListQuery) {
+    private class QueryCacheEntry(server: String) {
         val mutex = Mutex()
-        val state = MutableStateFlow(RawThreadListCache(query = query))
+        val state = MutableStateFlow(RawThreadListCache(forumServer = server))
     }
 
     private data class RawThreadListCache(
-        val query: ThreadListQuery,
+        val forumServer: String,
         val rawThreads: List<ThreadSummary> = emptyList(),
         val fetchedPage: Int = 0,
         val lastPage: Int = 0,

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.dismiss
@@ -102,6 +103,7 @@ internal fun ThreadPeekPreviewDialog(
     listAuthorId: String? = null,
     listAvatarUrl: String? = null,
     onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
+    coveredByProfile: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -126,12 +128,16 @@ internal fun ThreadPeekPreviewDialog(
     val viewingImage = LocalImageViewerVisible.current
     val haptics = rememberHiHaptics(HapticAction.OPEN_THREAD)
     val shortWindow = LocalWindowInfo.current.containerSize.height < with(LocalDensity.current) { 400.dp.roundToPx() }
-    BackHandler(enabled = !viewingImage, onBack = onDismiss)
-    val semantics = if (viewingImage) Modifier.clearAndSetSemantics { } else Modifier.semantics {
+    BackHandler(enabled = !viewingImage && !coveredByProfile, onBack = onDismiss)
+    val semantics = if (viewingImage || coveredByProfile) Modifier.clearAndSetSemantics { } else Modifier.semantics {
         dialog()
         dismiss { onDismiss(); true }
     }
-    Box(Modifier.fillMaxSize().then(semantics), contentAlignment = Alignment.Center) {
+    // 保持同一张卡片及其加载任务。资料页显示期间不放置卡片，不参与绘制和触摸。
+    Box(Modifier.fillMaxSize().then(semantics).layout { measurable, constraints ->
+        val card = measurable.measure(constraints)
+        layout(card.width, card.height) { if (!coveredByProfile) card.place(0, 0) }
+    }, contentAlignment = Alignment.Center) {
         // 遮罩与卡片为兄弟节点，点击卡片留白和滚动正文都不会关闭速览。
         Box(
             Modifier.fillMaxSize().background(cs.scrim.copy(alpha = 0.36f))
@@ -184,7 +190,6 @@ internal fun ThreadPeekPreviewDialog(
                             Modifier.clip(HiShapeTokens.Small).clickable(
                                 role = Role.Button, onClickLabel = stringResource(R.string.forum_peek_author_profile),
                             ) {
-                                onDismiss()
                                 onOpenUserProfile(uid, author)
                             }
                         } else Modifier
