@@ -35,7 +35,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.text.BreakIterator
 import kotlinx.coroutines.*
 import net.jejer.hipda.R
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.emoji.*
 import net.jejer.hipda.ui.designsystem.*
@@ -744,7 +744,7 @@ internal fun ComposeSendCapsuleButton(
     val targetContent = when {
         !enabled -> cs.onSurface.copy(alpha = 0.38f)
         filled -> cs.onPrimary
-        else -> cs.readablePrimaryOn(cs.surface)
+        else -> cs.contentAccentOn(cs.surface)
     }
     val containerColor by animateColorAsState(targetContainer, HiMotion.effectsFast(), label = "ComposeSendBg")
     val contentColor by animateColorAsState(targetContent, HiMotion.effectsFast(), label = "ComposeSendFg")

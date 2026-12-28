@@ -52,7 +52,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
+import net.jejer.hipda.feature.common.rememberThreadDetailTitleColor
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
@@ -168,7 +169,7 @@ internal fun ThreadPeekPreviewDialog(
                     Text(
                         text = navArgs.title,
                         style = HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.SemiBold),
-                        color = cs.onSurface,
+                        color = rememberThreadDetailTitleColor(navArgs.titleColor, cs.surfaceContainerHigh),
                         maxLines = if (shortWindow) 1 else 3,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -203,7 +204,8 @@ internal fun ThreadPeekPreviewDialog(
                             }
                             Column(Modifier.weight(1f)) {
                                 if (author.isNotBlank()) Text(
-                                    author, style = MaterialTheme.typography.labelLarge, color = cs.onSurface,
+                                    author, style = MaterialTheme.typography.labelLarge,
+                                    color = if (themeState.isNgClassic) cs.contentAccentOn(cs.surfaceContainerHigh) else cs.onSurface,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                                 if (meta.isNotBlank()) Text(
@@ -417,7 +419,7 @@ private fun PeekFloorBodySummary(
             Text(
                 text = stringResource(R.string.forum_peek_images_click_to_view, allThumbImages.size),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (eInkMode) HiEInkTokens.InkBlack else cs.readablePrimaryOn(cs.surfaceContainer),
+                color = if (eInkMode) HiEInkTokens.InkBlack else cs.contentAccentOn(cs.surfaceContainer),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             )
         }

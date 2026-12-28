@@ -53,7 +53,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
-import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
+import net.jejer.hipda.feature.common.rememberThreadDetailTitleColor
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -69,18 +69,6 @@ import net.jejer.hipda.ui.designsystem.topbar.hiTopBarTapToScrollTop
 
 /** 帖子详情透明顶栏固定高度（不含状态栏内边距），与 `FORUM_TOP_BAR_TITLE_ROW_HEIGHT` 严格对齐 48dp。 */
 internal val ThreadDetailTopBarHeight: Dp = 48.dp
-
-/** 详情不淡化已读标题。正文与顶栏分别按各自底色校准，墨水屏始终使用黑字。 */
-@Composable
-internal fun rememberThreadDetailTitleColor(rawColor: String?, background: Color): Color {
-    val cs = MaterialTheme.colorScheme
-    val theme = HiTheme.state
-    if (theme.eInkMode) return cs.onSurface
-    return remember(rawColor, cs.primary, background) {
-        val accent = TextColorContrastAdjuster.parseCssColor(rawColor) ?: cs.primary
-        TextColorContrastAdjuster.adjustForBackground(accent, background)
-    }
-}
 
 /** 帖子详情顶栏右上角「更多」菜单动作集合。 */
 @Immutable

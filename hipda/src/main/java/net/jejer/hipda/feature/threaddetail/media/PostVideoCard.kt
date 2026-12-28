@@ -78,7 +78,7 @@ import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -281,7 +281,7 @@ fun PostVideoCard(
                             else R.string.thread_video_open_external,
                         ),
                         style = MaterialTheme.typography.labelMedium,
-                        color = cs.readablePrimaryOn(actionBackground, cs.surfaceContainerLow),
+                        color = cs.contentAccentOn(actionBackground, cs.surfaceContainerLow),
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
@@ -329,7 +329,7 @@ fun PostVideoCard(
                     Text(
                         text = stringResource(R.string.thread_video_open_external),
                         style = MaterialTheme.typography.labelSmall,
-                        color = cs.readablePrimaryOn(cs.surfaceContainerHigh),
+                        color = cs.contentAccentOn(cs.surfaceContainerHigh),
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .clickable(role = Role.Button, onClick = openNativeOrWeb)

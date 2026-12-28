@@ -44,6 +44,7 @@ import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
 import net.jejer.hipda.service.hasNotificationPermission
 import net.jejer.hipda.ui.designsystem.applyHiEdgeToEdge
+import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.isSystemNightModeActive
 
 /**
@@ -160,21 +161,24 @@ class MainActivity : ComponentActivity() {
         bindSystemNotificationLifecycle()
         val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(HiWindowMotionScale(), lifecycle)
         setContent(parent = recomposer) {
-            NextAppRoot(
-                settingsFlow = settingsRepository.settings,
-                currentAccountFlow = authRepository.currentAccount,
-                smsUnreadCountFlow = notifyRepository.smsUnreadCount,
-                notifyUnreadCountFlow = notifyRepository.notifyUnreadCount,
-                imageLoader = imageLoader,
-                loginOverlayRenderer = remember { loginOverlayRenderer.get().orElse(null) },
-                messagesPaneRenderer = remember { messagesPaneRenderer.get().orElse(null) },
-                searchMinePaneRenderer = remember { searchMinePaneRenderer.get().orElse(null) },
-                settingsProfilePaneRenderer = remember { settingsProfilePaneRenderer.get().orElse(null) },
-                imageViewerRenderer = remember { imageViewerRenderer.get().orElse(null) },
-                attachmentDownloader = remember { attachmentDownloader.get() },
-                hostViewModel = hostViewModel,
-                forumViewModel = hiltViewModel<ForumViewModel>(),
-            )
+            // Share the existing system contrast and transparency observer across the whole window.
+            ProvideGlassEnvironment {
+                NextAppRoot(
+                    settingsFlow = settingsRepository.settings,
+                    currentAccountFlow = authRepository.currentAccount,
+                    smsUnreadCountFlow = notifyRepository.smsUnreadCount,
+                    notifyUnreadCountFlow = notifyRepository.notifyUnreadCount,
+                    imageLoader = imageLoader,
+                    loginOverlayRenderer = remember { loginOverlayRenderer.get().orElse(null) },
+                    messagesPaneRenderer = remember { messagesPaneRenderer.get().orElse(null) },
+                    searchMinePaneRenderer = remember { searchMinePaneRenderer.get().orElse(null) },
+                    settingsProfilePaneRenderer = remember { settingsProfilePaneRenderer.get().orElse(null) },
+                    imageViewerRenderer = remember { imageViewerRenderer.get().orElse(null) },
+                    attachmentDownloader = remember { attachmentDownloader.get() },
+                    hostViewModel = hostViewModel,
+                    forumViewModel = hiltViewModel<ForumViewModel>(),
+                )
+            }
         }
     }
 

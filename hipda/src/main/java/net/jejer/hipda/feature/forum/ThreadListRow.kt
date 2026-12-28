@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.data.threadlist.ThreadListItem
@@ -440,7 +440,7 @@ private fun ThreadRowMetadata(
         }
     }
     val accentAuthor = isAuthorTop || theme.isNgClassic
-    val accentColor = if (eInkMode) HiEInkTokens.InkBlack else cs.readablePrimaryOn(rowBg)
+    val accentColor = if (eInkMode) HiEInkTokens.InkBlack else cs.contentAccentOn(rowBg)
     val authorColor = when {
         eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
         item.isVisited || !accentAuthor -> cs.onSurfaceVariant

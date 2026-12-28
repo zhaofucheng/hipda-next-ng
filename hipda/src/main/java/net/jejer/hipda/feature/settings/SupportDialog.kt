@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.data.security.installedSignerDigests
 import net.jejer.hipda.feature.common.currentHiImageLoader
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.imageviewer.requiresLegacyStoragePermission
 import net.jejer.hipda.feature.imageviewer.savePictureToGallery
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -87,7 +87,7 @@ internal fun SupportDialog(onDismiss: () -> Unit) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    val accent = colors.readablePrimaryOn(colors.surfaceContainerHigh)
+    val accent = colors.contentAccentOn(colors.surfaceContainerHigh)
     var saving by remember { mutableStateOf(false) }
     var verifiedCode by remember(context, resources) { mutableStateOf<ByteArray?>(null) }
     var hint by remember(context, resources) { mutableIntStateOf(R.string.image_loading) }

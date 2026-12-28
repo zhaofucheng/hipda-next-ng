@@ -110,6 +110,31 @@ class ThreadPeekPreviewDialogTest {
     }
 
     @Test
+    fun ngClassic_previewTitleAndAuthorUseSameAccentAsThread() = withAnimatorDurationScale(0f) {
+        val cached = sampleCachedSuccess()
+        val special = mutableStateOf<String?>(null)
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, showAvatars = false) {
+                ThreadPeekPreviewDialog(
+                    navArgs = ThreadNavArgs("777001", title = "速览标题", titleColor = special.value),
+                    initialCached = cached, loadPreview = { _, _, _ -> error("无需重新请求") },
+                    onDismiss = {}, onOpenThread = {},
+                )
+            }
+        }
+        for (raw in listOf(null, "#8b0000", "invalid")) {
+            runOnIdle { special.value = raw }
+            for (text in listOf("速览标题", "tester")) {
+                val node = onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+                val results = mutableListOf<TextLayoutResult>()
+                node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+                val expected = if (text == "速览标题" && raw == "#8b0000") androidx.compose.ui.graphics.Color(0xFF8B0000) else HiColorPresets.Brand.color
+                assertEquals(expected, results.single().layoutInput.style.color)
+            }
+        }
+    }
+
+    @Test
     fun previewAuthor_hidingAvatarsKeepsNameClickableAndUsesRealFirstFloor() = withAnimatorDurationScale(0f) {
         val cached = sampleCachedSuccess()
         val events = mutableListOf<String>()

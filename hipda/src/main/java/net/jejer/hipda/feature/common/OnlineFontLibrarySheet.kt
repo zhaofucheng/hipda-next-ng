@@ -93,7 +93,7 @@ fun OnlineFontLibrarySheet(
     onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val accent = cs.readablePrimaryOn(cs.surfaceContainerHigh)
+    val accent = cs.contentAccentOn(cs.surfaceContainerHigh)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalPaneSnackbarController.current

@@ -47,7 +47,7 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.DohServer
 import net.jejer.hipda.data.settings.DohSettings
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.ui.designsystem.HiFilledFieldError
 import net.jejer.hipda.ui.designsystem.HiFilledTextField
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -257,7 +257,7 @@ private fun DohNodeRow(
     val colors = MaterialTheme.colorScheme
     val ink = HiTheme.state.eInkMode
     val background = if (selected && !ink) colors.primary.copy(alpha = 0.08f).compositeOver(colors.surface) else colors.surface
-    val accent = colors.readablePrimaryOn(background)
+    val accent = colors.contentAccentOn(background)
     val type = MaterialTheme.typography
     val highlight = when {
         !selected -> Modifier

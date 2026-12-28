@@ -157,7 +157,7 @@ class PostBodyRendererTest {
     }
 
     @Test
-    fun ngClassic_webAndEmailLinksStayReadableOnWhite() {
+    fun ngClassic_webAndEmailLinksKeepResolvedColorAndUnderline() {
         val spans = listOf(InlineSpan.Link("站外链接", "https://example.com/", isSmallFont = true), InlineSpan.Email("qa@example.com"))
         for (preset in HiColorPresets.ALL) {
             val scheme = hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = HiLightBackground.NG_CLASSIC)
@@ -169,8 +169,7 @@ class PostBodyRendererTest {
             for (link in links) {
                 val style = requireNotNull(link.item.styles?.style)
                 assertEquals(TextDecoration.Underline, style.textDecoration)
-                assertTrue(preset.id, wcagContrastRatio(style.color, scheme.background) >= 4.5f)
-                if (wcagContrastRatio(scheme.primary, scheme.background) >= 4.5f) assertEquals(scheme.primary, style.color)
+                assertEquals(preset.id, scheme.primary, style.color)
             }
         }
     }

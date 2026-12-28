@@ -14,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -23,6 +25,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -45,6 +48,7 @@ import net.jejer.hipda.feature.app.OfflineTestImageLoader
 import net.jejer.hipda.feature.common.LocalHiImageLoader
 import net.jejer.hipda.feature.mine.MineThreadRow
 import net.jejer.hipda.parser.threadlist.ThreadSummary
+import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiHighlighterTab
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -52,6 +56,9 @@ import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.HiThreadListLayout
 import net.jejer.hipda.ui.designsystem.HiThreadListOrder
 import net.jejer.hipda.ui.designsystem.feedback.rememberConfiguredHapticFeedback
+import net.jejer.hipda.ui.designsystem.glass.GlassDegradationReason
+import net.jejer.hipda.ui.designsystem.glass.GlassEnvironmentState
+import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -250,21 +257,38 @@ class ThreadRowMetadataTest {
     }
 
     @Test
-    fun ngClassic_keepsBrightPresetAndMakesUnreadAuthorReadableInBothOrders() {
+    fun ngClassic_authorUsesPresetPixelsInBothOrders_andRespectsHighContrast() {
         var order by mutableStateOf(HiThreadListOrder.AUTHOR_TOP)
+        var preset by mutableStateOf(HiColorPresets.Brand)
+        var highContrast by mutableStateOf(false)
         lateinit var scheme: ColorScheme
         compose.setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, showAvatars = false, threadListOrder = order) {
-                scheme = MaterialTheme.colorScheme
-                ThreadListRow(item.copy(isVisited = false), rowIndex = 0, selected = false, compactLayout = false, onClick = {})
+            val reasons = if (highContrast) setOf(GlassDegradationReason.HIGH_CONTRAST_TEXT) else emptySet()
+            ProvideGlassEnvironment(GlassEnvironmentState(reasons)) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = preset.toSeed(), showAvatars = false, threadListOrder = order) {
+                    scheme = MaterialTheme.colorScheme
+                    ThreadListRow(item.copy(isVisited = false), rowIndex = 0, selected = false, compactLayout = false, onClick = {})
+                }
             }
         }
+        fun authorColor() = node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item.color
         for (position in HiThreadListOrder.entries) {
             order = position
-            val author = node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item
-            assertEquals(position.name, Color(0xFF33B6EA), scheme.primary)
-            assertWcagContrastAtLeast(4.5f, scheme.surface, author.color, "$position 未读作者")
-            assertTrue(author.color != scheme.onSurfaceVariant)
+            highContrast = false
+            for (choice in listOf(HiColorPresets.Brand, HiColorPresets.Red, HiColorPresets.Brand)) {
+                preset = choice
+                compose.waitForIdle()
+                assertEquals(position.name, choice.color, authorColor())
+                val bitmap = compose.onNodeWithText(item.summary.author, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                assertTrue("$position ${choice.id} 作者名实色像素", choice.color.toArgb() in pixels)
+            }
+            assertEquals(Color(0xFF33B6EA), authorColor())
+            highContrast = true
+            compose.waitForIdle()
+            assertWcagContrastAtLeast(4.5f, scheme.surface, authorColor(), "$position 高对比度未读作者")
+            assertTrue(authorColor() != scheme.onSurfaceVariant)
         }
     }
 
@@ -293,7 +317,8 @@ class ThreadRowMetadataTest {
                     val author = node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item
                     val delta = node("123 +12/4567").config[SemanticsProperties.Text].single().spanStyles.single().item
                     assertEquals(scheme.onSurfaceVariant, author.color)
-                    assertWcagContrastAtLeast(4.5f, bg, delta.color, "$position $themeMode selected=$active +12")
+                    if (themeMode == HiThemeMode.LIGHT) assertEquals(HiColorPresets.Brand.color, delta.color)
+                    else assertWcagContrastAtLeast(4.5f, bg, delta.color, "$position $themeMode selected=$active +12")
                 }
             }
             ink = true

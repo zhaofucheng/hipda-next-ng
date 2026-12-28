@@ -1,14 +1,14 @@
 package net.jejer.hipda.feature.common
 
 import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 
 private const val MAX_HIGHLIGHT_KEYWORDS = 8
 private val KEYWORD_SPLIT_REGEX = Regex("""[\s+]+""")
@@ -41,21 +41,16 @@ fun parseSearchHighlightKeywords(rawQuery: String?): List<String> {
         .take(MAX_HIGHLIGHT_KEYWORDS)
 }
 
-/** 根据当前主题（含墨水屏模式）生成关键词高亮样式。 */
-fun resolveSearchHighlightStyle(cs: ColorScheme, eInkMode: Boolean, background: Color = cs.surface): SpanStyle =
-    if (eInkMode) {
-        SpanStyle(
-            fontWeight = FontWeight.Bold,
-            textDecoration = TextDecoration.Underline,
-        )
-    } else {
-        val highlight = cs.primaryContainer.copy(alpha = 0.55f)
-        SpanStyle(
-            color = TextColorContrastAdjuster.adjustForBackground(cs.primary, highlight.compositeOver(background)),
-            background = highlight,
-            fontWeight = FontWeight.SemiBold,
-        )
+/** 搜索结果、帖内命中词和引用共用同一强调色策略。 */
+@Composable
+internal fun rememberSearchHighlightStyle(cs: ColorScheme, eInkMode: Boolean, background: Color = cs.surface): SpanStyle {
+    if (eInkMode) return remember { SpanStyle(fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline) }
+    val highlight = cs.primaryContainer.copy(alpha = 0.55f)
+    val foreground = cs.contentAccentOn(highlight, background)
+    return remember(foreground, highlight) {
+        SpanStyle(color = foreground, background = highlight, fontWeight = FontWeight.SemiBold)
     }
+}
 
 /**
  * 在既有 [AnnotatedString] 上大小写不敏感地叠加关键词高亮，

@@ -180,7 +180,7 @@ internal fun SearchScreenContent(
     val openLastPageLabel = stringResource(R.string.common_action_open_last_page)
     val resultQuery = uiState.submittedQuery ?: uiState.query
     val highlightKeywords = remember(resultQuery) { parseSearchHighlightKeywords(resultQuery) }
-    val highlightStyle = remember(cs.primary, cs.primaryContainer, cs.surface, eInkMode) { resolveSearchHighlightStyle(cs, eInkMode) }
+    val highlightStyle = rememberSearchHighlightStyle(cs, eInkMode)
     val trimmedHighlightQuery = remember(resultQuery) { resultQuery.trim().ifEmpty { null } }
     val isSearchFocusEligible: () -> Boolean = {
         val latest = vm?.uiState?.value ?: uiState
@@ -284,7 +284,7 @@ internal fun SearchScreenContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = cs.primary, modifier = Modifier.size(18.dp))
-                        Text(directLabel, style = MaterialTheme.typography.titleSmall, color = cs.readablePrimaryOn(linkBackground), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(directLabel, style = MaterialTheme.typography.titleSmall, color = cs.contentAccentOn(linkBackground), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     HorizontalDivider(
                         color = if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.5f),
@@ -522,7 +522,7 @@ private fun FullTextSearchRow(
                 Text(
                     text = stringResource(R.string.state_loading),
                     style = MaterialTheme.typography.bodySmall,
-                    color = cs.readablePrimaryOn(rowBackground),
+                    color = cs.contentAccentOn(rowBackground),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             } else if (!replyLabel.isNullOrEmpty()) {
@@ -581,7 +581,7 @@ private fun SearchCompactInput(
                             Text(
                                 text = pasteLabel,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = cs.readablePrimaryOn(cs.surfaceContainerHigh),
+                                color = cs.contentAccentOn(cs.surfaceContainerHigh),
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier

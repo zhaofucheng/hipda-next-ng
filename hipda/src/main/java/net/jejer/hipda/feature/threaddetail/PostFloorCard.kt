@@ -56,7 +56,7 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.AccountAvatarImage
 import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.forum.formatRelativePostTime
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.interact.floorHighlight
@@ -185,7 +185,7 @@ internal fun PostFloorCard(
                         Text(
                             text = floor.author,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (themeState.isNgClassic) cs.readablePrimaryOn(cs.background) else cs.onSurface,
+                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -373,7 +373,7 @@ private fun FloorOpBadge(isAuthorOnly: Boolean, onToggle: (() -> Unit)?) {
             color = background,
             border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
         ) {
-            val tint = if (isAuthorOnly) cs.onPrimary else cs.readablePrimaryOn(background, cs.background)
+            val tint = if (isAuthorOnly) cs.onPrimary else cs.contentAccentOn(background, cs.background)
             Row(
                 Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,

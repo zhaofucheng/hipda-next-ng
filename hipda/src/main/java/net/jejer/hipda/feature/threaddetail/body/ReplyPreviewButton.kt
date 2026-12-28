@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import net.jejer.hipda.R
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.threaddetail.interact.extractFloorPlainText
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -40,7 +40,7 @@ internal fun ReplyPreviewButton(
                 imageVector = Icons.Outlined.Info,
                 contentDescription = stringResource(R.string.thread_detail_reply_preview),
                 modifier = Modifier.size(18.dp),
-                tint = cs.readablePrimaryOn(cs.background),
+                tint = cs.contentAccentOn(cs.background),
             )
         }
         if (!expanded) return@Box
@@ -87,7 +87,7 @@ internal fun ReplyPreviewButton(
                         expanded = false
                         jump()
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = cs.readablePrimaryOn(cs.surfaceContainerHigh)),
+                    colors = ButtonDefaults.textButtonColors(contentColor = cs.contentAccentOn(cs.surfaceContainerHigh)),
                     modifier = Modifier.align(Alignment.End),
                 ) { Text(stringResource(R.string.thread_detail_reply_preview_jump)) }
             }

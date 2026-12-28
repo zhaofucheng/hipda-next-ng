@@ -38,8 +38,8 @@ import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
 import net.jejer.hipda.feature.common.LocalSearchHighlightKeywords
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.applySearchHighlight
-import net.jejer.hipda.feature.common.readablePrimaryOn
-import net.jejer.hipda.feature.common.resolveSearchHighlightStyle
+import net.jejer.hipda.feature.common.contentAccentOn
+import net.jejer.hipda.feature.common.rememberSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.interact.QuoteBlock
 import net.jejer.hipda.feature.threaddetail.media.ExternalShareParser
 import net.jejer.hipda.feature.threaddetail.media.LocalFloorImageIndex
@@ -71,7 +71,7 @@ internal data class BuiltPostTextBlock(
     val inlineSpecs: Map<String, InlineDrawableSpec>,
 )
 
-/** 将 `B8` `InlineSpan` 列表转为标准 `AnnotatedString`（`LinkAnnotation` + `InlineTextContent` + `T6` 渲染期调色）。 */
+/** [linkColor] 已按当前主题解析。正文 CSS 色仍需按背景独立校准。 */
 internal fun buildPostTextBlock(
     spans: List<InlineSpan>,
     baseFontSize: TextUnit,
@@ -86,7 +86,7 @@ internal fun buildPostTextBlock(
     val smallFontSize = (baseFontSize.value * SMALL_FONT_SCALE).sp
 
     val linkStyle by lazy(LazyThreadSafetyMode.NONE) {
-        SpanStyle(color = TextColorContrastAdjuster.adjustForBackground(linkColor, backgroundColor), textDecoration = TextDecoration.Underline)
+        SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
     }
     val annotated = buildAnnotatedString {
         for (span in spans) {
@@ -292,13 +292,14 @@ private fun PostTextBlockView(spans: List<InlineSpan>, onLinkClick: (String) -> 
     val darkTheme = HiTheme.state.darkTheme
     val bodyStyle = HiTheme.typography.postBody
     val highlightKeywords = LocalSearchHighlightKeywords.current
-    val built = remember(spans, bodyStyle.fontSize, cs.background, cs.onSurface, cs.primary, cs.onSurfaceVariant, darkTheme, onLinkClick) {
-        buildPostTextBlock(spans, bodyStyle.fontSize, cs.background, cs.onSurface, cs.primary, cs.onSurfaceVariant, darkTheme, onLinkClick)
+    val linkColor = cs.contentAccentOn(cs.background)
+    val built = remember(spans, bodyStyle.fontSize, cs.background, cs.onSurface, linkColor, cs.onSurfaceVariant, darkTheme, onLinkClick) {
+        buildPostTextBlock(spans, bodyStyle.fontSize, cs.background, cs.onSurface, linkColor, cs.onSurfaceVariant, darkTheme, onLinkClick)
     }
     if (built.annotatedString.isEmpty()) return
-    val displayAnnotated = remember(built.annotatedString, highlightKeywords, cs.primary, cs.primaryContainer, cs.surface, eInkMode) {
-        if (highlightKeywords.isEmpty()) built.annotatedString
-        else applySearchHighlight(built.annotatedString, highlightKeywords, resolveSearchHighlightStyle(cs, eInkMode))
+    val displayAnnotated = if (highlightKeywords.isEmpty()) built.annotatedString else {
+        val highlight = rememberSearchHighlightStyle(cs, eInkMode, cs.surface)
+        remember(built.annotatedString, highlightKeywords, highlight) { applySearchHighlight(built.annotatedString, highlightKeywords, highlight) }
     }
     val inlineContent = remember(built.inlineSpecs, bodyStyle.fontSize) { buildInlineTextContentMap(built.inlineSpecs, bodyStyle.fontSize) }
     Text(text = displayAnnotated, inlineContent = inlineContent, style = bodyStyle, color = cs.onSurface, modifier = Modifier.fillMaxWidth())
@@ -325,7 +326,7 @@ private fun PostGoToFloorBlockView(
         else -> cs.primary.copy(alpha = 0.10f)
     }
     val pillBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
-    val fgColor = if (canJump) cs.readablePrimaryOn(pillColor) else cs.onSurfaceVariant
+    val fgColor = if (canJump) cs.contentAccentOn(pillColor) else cs.onSurfaceVariant
     val pillContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -386,7 +387,7 @@ private val ReplyTargetFloorVectorIcon: ImageVector by lazy {
 private fun PostAttachmentBlockView(attachment: ContentBlock.Attachment, onClickAttachment: (ContentBlock.Attachment) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val safeUrl = remember(attachment.url) { SafeLinkPolicy.sanitizeHttpUrl(attachment.url) }
-    val titleColor = if (safeUrl == null) cs.onSurface else cs.readablePrimaryOn(cs.surfaceContainerLow)
+    val titleColor = if (safeUrl == null) cs.onSurface else cs.contentAccentOn(cs.surfaceContainerLow)
     val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(attachment.title, style = MaterialTheme.typography.labelLarge, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)

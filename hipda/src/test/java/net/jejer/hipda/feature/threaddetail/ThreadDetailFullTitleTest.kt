@@ -318,6 +318,32 @@ class ThreadDetailFullTitleTest {
     }
 
     @Test
+    @Config(qualifiers = FeatureScreenshotQualifiers.PHONE_411_891)
+    fun ngClassic_titleUsesPresetThroughScrollAndSwitchingColors() {
+        val title = "主题色交接验证"
+        val vm = ThreadDetailViewModel(FullTitleTestRepository(title, totalPages = 1), createIdleGateway())
+        val state = LazyListState()
+        val preset = mutableStateOf(HiColorPresets.Brand)
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = preset.value.toSeed()) {
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "3811", title = title),
+                    chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = state, viewModel = vm,
+                )
+            }
+        }
+        for (choice in listOf(HiColorPresets.Brand, HiColorPresets.Red, HiColorPresets.Brand)) {
+            composeRule.runOnIdle { preset.value = choice }
+            for (index in listOf(0, 1)) {
+                composeRule.runOnIdle { state.requestScrollToItem(index) }
+                composeRule.waitForIdle()
+                assertEquals("$index ${choice.id}", choice.color, visibleTitleColor(title))
+            }
+        }
+    }
+
+    @Test
     fun eInkTopBar_titleStaysVisibleAcrossHeaderBoundary_andRestoresOnModeChange() {
         val eInk = mutableStateOf(false)
         val listState = showTopBarThread(eInk, autoHide = mutableStateOf(false))

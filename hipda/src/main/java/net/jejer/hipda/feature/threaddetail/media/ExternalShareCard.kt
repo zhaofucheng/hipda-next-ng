@@ -43,7 +43,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
-import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.ThreadDetailParser
 import net.jejer.hipda.parser.threaddetail.ThreadDetailParser.PlainTextLink
@@ -582,7 +582,7 @@ fun PostExternalShareCard(
                         Text(
                             text = actionLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = cs.readablePrimaryOn(actionBackground, cs.surfaceContainerLow),
+                            color = cs.contentAccentOn(actionBackground, cs.surfaceContainerLow),
                             maxLines = 1,
                         )
                         Icon(

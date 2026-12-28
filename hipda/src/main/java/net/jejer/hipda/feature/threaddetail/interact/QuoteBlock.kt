@@ -32,8 +32,8 @@ import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalSearchHighlightKeywords
 import net.jejer.hipda.feature.common.applySearchHighlight
-import net.jejer.hipda.feature.common.readablePrimaryOn
-import net.jejer.hipda.feature.common.resolveSearchHighlightStyle
+import net.jejer.hipda.feature.common.contentAccentOn
+import net.jejer.hipda.feature.common.rememberSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.body.sanitizePostUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
@@ -109,12 +109,12 @@ fun QuoteBlock(
         themeState.isNgClassic -> HiNgClassicTokens.QuoteBackground
         else -> cs.surfaceContainerLow
     }
-    val linkColor = cs.readablePrimaryOn(quoteBg)
+    val linkColor = cs.contentAccentOn(quoteBg)
     val annotatedContent = remember(content, linkColor, resolvedLinkHandler) { buildQuoteContentAnnotatedString(content, linkColor, resolvedLinkHandler) }
     val highlightKeywords = LocalSearchHighlightKeywords.current
-    val highlightedContent = remember(annotatedContent, highlightKeywords, cs.primary, cs.primaryContainer, quoteBg, eInkMode) {
-        if (highlightKeywords.isEmpty()) annotatedContent
-        else applySearchHighlight(annotatedContent, highlightKeywords, resolveSearchHighlightStyle(cs, eInkMode, quoteBg))
+    val highlightedContent = if (highlightKeywords.isEmpty()) annotatedContent else {
+        val highlight = rememberSearchHighlightStyle(cs, eInkMode, quoteBg)
+        remember(annotatedContent, highlightKeywords, highlight) { applySearchHighlight(annotatedContent, highlightKeywords, highlight) }
     }
     val quoteBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
     val accentBarColor = if (eInkMode) HiEInkTokens.InkBlack else cs.primary.copy(alpha = 0.55f)
