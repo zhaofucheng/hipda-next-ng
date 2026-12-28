@@ -123,7 +123,7 @@ internal fun RemarkDialog(controller: Remarks) {
         },
         confirmButton = {
             TextButton(
-                { controller.save(UserRemark(id, name.trim(), value.trim(), System.currentTimeMillis())) },
+                { controller.save(UserRemark(id, name.trim().take(128), value.trim(), System.currentTimeMillis())) },
                 enabled = validId && !duplicate && RemarkJson.validRemark(value.trim()),
             ) { Text(stringResource(android.R.string.ok)) }
         },

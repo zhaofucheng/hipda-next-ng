@@ -65,11 +65,9 @@ enum class LineSpacing(val multiplier: Float) {
     LOOSE(1.8f),
 }
 
-/**
- * Narrow-screen forum switching style preference.
- */
 enum class ShellLayoutMode { AUTO, SINGLE, SIDEBAR_SINGLE, THREE_PANE }
 
+/** 窄屏版块切换方式，独立于页面布局偏好。 */
 enum class ForumSwitchStyle {
     TABS,
     SIDEBAR,

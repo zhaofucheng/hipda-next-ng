@@ -172,7 +172,7 @@ internal fun ThreadDetailTopBar(
                 val compact = maxWidth < (if (chromeSpec.fullScreenState != null) 410.dp else 360.dp)
                 var overflow by remember(title) { mutableStateOf(false) }
                 var fullTitle by remember(title) { mutableStateOf(false) }
-                val canRead = showTitle && overflow
+                val canRead = (showTitle || themeState.eInkMode) && overflow
                 val canScroll = onScrollToTop != null && isScrolledState.value
                 val context = LocalContext.current
                 val copy = stringResource(R.string.later_copy_title)

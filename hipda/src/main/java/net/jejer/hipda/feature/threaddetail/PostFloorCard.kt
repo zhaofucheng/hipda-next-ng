@@ -216,7 +216,6 @@ internal fun PostFloorCard(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = timeToggle.widthIn(max = 72.dp),
                                     )
-
                                 }
                             }
                         }

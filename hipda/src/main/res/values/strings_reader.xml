@@ -14,7 +14,7 @@
     <string name="reader_alpha">背景透明度</string>
     <string name="reader_clear">清晰</string>
     <string name="reader_transparent">通透</string>
-    <string name="reader_example">调节按钮的大小和透明度，看看它们在正文上的显示效果。</string>
+    <string name="reader_example">拖动下方滑块，预览阅读时按钮遮挡文字的程度。</string>
     <string name="reader_button_hint">用于帖内翻屏、翻页与回复。按下时自动增强显示效果。</string>
     <string name="reader_ink_hint">墨水屏使用实色背景，退出后恢复透明度设置。</string>
     <string name="reader_less">减小%1$s</string>

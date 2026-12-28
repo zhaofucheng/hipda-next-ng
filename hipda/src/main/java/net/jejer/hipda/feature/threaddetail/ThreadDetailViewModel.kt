@@ -1913,10 +1913,12 @@ class ThreadDetailViewModel(
     internal suspend fun scanThread(search: ThreadSearch) {
         val snap = metaState.value
         val generation = sessionGeneration
+        val keyword = search.query
         val all = snap.filter == ThreadDetailFilterUi.All
         val cached = if (all) snap.rawFloors.groupBy { it.page } else emptyMap()
         if (search.total == 0) search.total = if (all) snap.lastPage.coerceAtLeast(1) else 1
         suspend fun scan(page: Int): Boolean {
+            if (!search.running || keyword != search.query) return false
             if (page in search.done) return true
             val result = readExtraPage(snap, page, ThreadDetailFilter.All, cached[page], AccessPriority.BackgroundSilent)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -1925,10 +1927,10 @@ class ThreadDetailViewModel(
                 return false
             }
             if (!all && page == 1) search.total = result.second.coerceAtLeast(1)
-            val keyword = search.query
             val matches = withContext(Dispatchers.Default) {
                 threadDetailRepository.filterBlockedFloors(result.first).mapNotNull { findThreadHit(it, keyword) }
             }
+            if (!search.running || keyword != search.query || generation != sessionGeneration) return false
             search.append(page, matches)
             return true
         }

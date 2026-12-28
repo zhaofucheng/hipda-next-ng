@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
+import androidx.compose.ui.test.longClick
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -189,8 +190,8 @@ class ThreadDetailFullTitleTest {
         val repo = FullTitleTestRepository(title = LONG_TITLE_88_CHARS, totalPages = 3)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
         lateinit var listState: LazyListState
-        val hasScrollToTopLabel = SemanticsMatcher("hasScrollToTopOnClickLabel") { node ->
-            node.config.getOrNull(SemanticsActions.OnClick)?.label == "回到顶部"
+        val hasScrollToTopLabel = SemanticsMatcher("hasScrollToTopOnLongClickLabel") { node ->
+            node.config.getOrNull(SemanticsActions.OnLongClick)?.label == "回到顶部"
         }
 
         composeRule.setContent {
@@ -219,7 +220,7 @@ class ThreadDetailFullTitleTest {
         assertEquals("正文仅剩留白时顶栏必须接过标题", 1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
         assertEquals(1, composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes().size)
 
-        // ① 滚到标题半露（isScrolledState == true 且 offset + size > 0）：顶栏标题仍透明，点按顶栏标题区回 (0, 0)
+        // ① 滚到标题半露（isScrolledState == true 且 offset + size > 0）：顶栏标题仍透明，长按顶栏标题区回 (0, 0)
         val halfOffset = initialTitleItem.size / 2
         composeRule.runOnIdle { listState.requestScrollToItem(index = 0, scrollOffset = halfOffset) }
         composeRule.waitForIdle()
@@ -230,10 +231,10 @@ class ThreadDetailFullTitleTest {
         assertEquals("标题半露时顶栏标题透明度仍必须为 0", 0f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
         assertEquals("标题半露时语义树仍只能有 1 个标题节点", 1, composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes().size)
 
-        composeRule.onNode(hasScrollToTopLabel).performClick()
+        composeRule.onNode(hasScrollToTopLabel).performTouchInput { longClick() }
         composeRule.waitForIdle()
-        assertEquals("半露态点按顶栏标题区应滚回 index=0", 0, listState.firstVisibleItemIndex)
-        assertEquals("半露态点按顶栏标题区应滚回 offset=0", 0, listState.firstVisibleItemScrollOffset)
+        assertEquals("半露态长按顶栏标题区应滚回 index=0", 0, listState.firstVisibleItemIndex)
+        assertEquals("半露态长按顶栏标题区应滚回 offset=0", 0, listState.firstVisibleItemScrollOffset)
 
         // ② 滚到 index = 1, scrollOffset = 0（标题项仍在 visibleItemsInfo 但 offset + size <= 0）：顶栏标题透明度为 1
         composeRule.runOnIdle { listState.requestScrollToItem(index = 1, scrollOffset = 0) }
@@ -364,6 +365,10 @@ class ThreadDetailFullTitleTest {
         assertEquals(5, listState.firstVisibleItemIndex)
         assertEquals(Color.Black, visibleTitleColor(LONG_TITLE_88_CHARS))
         composeRule.onNodeWithText(LONG_TITLE_88_CHARS).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("复制标题").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(5, listState.firstVisibleItemIndex)
+        composeRule.onNodeWithText(LONG_TITLE_88_CHARS).performTouchInput { longClick() }
         composeRule.waitForIdle()
         assertEquals(0, listState.firstVisibleItemIndex)
         assertEquals(0, listState.firstVisibleItemScrollOffset)

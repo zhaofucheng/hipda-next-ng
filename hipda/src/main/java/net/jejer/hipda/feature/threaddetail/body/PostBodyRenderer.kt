@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.body
 
+import androidx.compose.ui.unit.em
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
@@ -145,7 +146,7 @@ private fun TextFormat.toSpanStyle(smallFontSize: TextUnit, backgroundColor: Col
         strikethrough -> TextDecoration.LineThrough
         else -> null
     },
-    fontSize = if (smallFont) smallFontSize else TextUnit.Unspecified,
+    fontSize = when { smallFont -> smallFontSize; relativeSize != 1f -> relativeSize.em; else -> TextUnit.Unspecified },
 )
 
 /** 帖子楼层正文 Compose 原生渲染器（tech-plan §5 `T6`；`Image` 路由至 `media/PostImageBlock`，`Quote`/`GoToFloor` 路由至 `interact/QuoteBlock` 与跳楼回调）。 */

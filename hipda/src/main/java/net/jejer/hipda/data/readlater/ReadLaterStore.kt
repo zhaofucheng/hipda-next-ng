@@ -25,8 +25,8 @@ data class ReadLaterEntry(
 /** 每个账号独立保存，满额时只能更新已有条目，绝不静默移除。 */
 object ReadLaterStore {
     internal const val MAX_ITEMS: Int = 20
-    private const val PREFS_NAME: String = "hipda_pinned_threads"
-    private const val KEY_PREFIX: String = "pinned_"
+    private const val PREFS_NAME: String = "hipda_read_later"
+    private const val KEY_PREFIX: String = "later_"
     private const val GUEST_ACCOUNT_KEY: String = "guest"
 
     private val json = Json { ignoreUnknownKeys = true }

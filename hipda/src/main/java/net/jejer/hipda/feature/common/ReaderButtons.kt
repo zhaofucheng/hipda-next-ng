@@ -58,19 +58,38 @@ internal fun ReaderButtonPanel(
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)) {
         if (!compact) Text(stringResource(R.string.reader_buttons), style = MaterialTheme.typography.titleMedium)
         val glass = rememberHiGlassState()
-        Box(Modifier.fillMaxWidth().height(if (short) 124.dp else 164.dp).clip(HiShapeTokens.Medium)) {
-            Box(Modifier.fillMaxSize().hiGlassSource(glass).background(MaterialTheme.colorScheme.surface).padding(10.dp)) {
-                Text(stringResource(R.string.reader_example), style = MaterialTheme.typography.bodyMedium)
-            }
-            ThreadBottomToolbar(3, 12, glass, false, false, {}, {}, {}, buttons = style, preview = true)
-            CompositionLocalProvider(LocalFloatingRefreshConfig provides FloatingRefreshConfig(pagingEnabled = true, yRatio = 0.05f)) {
-                HiFloatingRefreshButton(false, {}, onPageUp = {}, onPageDown = {}, buttons = style, preview = true)
+        BoxWithConstraints(Modifier.fillMaxWidth().clip(HiShapeTokens.Medium)) {
+            val previewHeight = if (short && maxWidth >= 350.dp) 108.dp else 174.dp
+            Box(Modifier.fillMaxWidth().height(previewHeight)) {
+                Column(
+                    Modifier.fillMaxSize().hiGlassSource(glass).background(MaterialTheme.colorScheme.surface).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.reader_example), Modifier.padding(end = 46.dp),
+                        style = MaterialTheme.typography.bodyMedium, maxLines = if (short) 1 else 3,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    // 模拟文字行穿过按钮底部，让透明度变化在浅色和纯黑背景上都清晰可见。
+                    repeat(8) { line ->
+                        Box(Modifier.fillMaxWidth(if (line % 3 == 1) 0.68f else 0.96f).height(5.dp)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), HiShapeTokens.Full))
+                    }
+                }
+                ThreadBottomToolbar(3, 12, glass, false, false, {}, {}, {}, buttons = style, preview = true)
+                CompositionLocalProvider(LocalFloatingRefreshConfig provides FloatingRefreshConfig(pagingEnabled = true, yRatio = 0.05f)) {
+                    HiFloatingRefreshButton(false, {}, onPageUp = {}, onPageDown = {}, buttons = style, preview = true)
+                }
             }
         }
         PercentControl(stringResource(R.string.reader_size), style.scalePercent, 80..120,
             change = { style = style.copy(scalePercent = it) }, commit = ::commit)
         PercentControl(stringResource(R.string.reader_alpha), style.transparency, 0..80, !ink,
             change = { style = style.copy(transparency = it) }, commit = ::commit)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(stringResource(R.string.reader_clear), style = MaterialTheme.typography.labelSmall)
+            Text(stringResource(R.string.reader_transparent), style = MaterialTheme.typography.labelSmall)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 stringResource(if (ink) R.string.reader_ink_hint else R.string.reader_button_hint),

@@ -1157,6 +1157,25 @@ class ThreadDetailRepositoryTest {
     }
 
     @Test
+    fun submitPollVote_ambiguousPermissionOnlyConfirmsWhenVoterIsIdentified() = runBlocking {
+        val repo = createRepository()
+        for (accepted in listOf(true, false)) {
+            server.enqueue(gbkXmlResponse("""<?xml version="1.0"?><root><![CDATA[当前用户无权查看投票结果]]></root>"""))
+            server.enqueue(gbkHtmlResponse(syntheticPollThreadHtml(
+                tid = "50001", fid = 2, page = 1, title = "调查", maxChoices = 1,
+                options = listOf(SyntheticPollOpt(id = null, text = "手机", rates = "100.00% (1)")),
+                footer = if (accepted) "您已参与投票" else "投票已经关闭",
+            )))
+            val result = repo.submitPollVote(2, "50001", "token", listOf("501"), maxChoices = 1)
+            if (accepted) assertTrue(result is PollVoteResult.Success)
+            else assertEquals(PollVoteResult.NeedsRefresh(false), result)
+            assertEquals("POST", server.takeRequest().method)
+            assertEquals("GET", server.takeRequest().method)
+        }
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
     fun submitPollVote_serverErrorResponses_returnErrorsWithoutRefreshingPage1() = runBlocking {
         val repo = createRepository()
 

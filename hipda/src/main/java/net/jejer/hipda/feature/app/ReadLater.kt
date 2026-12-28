@@ -46,10 +46,10 @@ internal class ReadLaterActions(
         if (ReadLaterStore.contains(entry.tid)) remove(entry.tid) else save(entry)
     }
 
-    fun remove(tid: String? = null) {
+    fun remove(tid: String? = null, target: PaneSnackbarController = snackbar) {
         val undo = ReadLaterStore.remove(tid)
         scope.launch {
-            snackbar.show(
+            target.show(
                 resources.getString(if (tid == null) R.string.later_cleared else R.string.later_removed),
                 actionLabel = resources.getString(R.string.settings_action_undo), onAction = undo,
             )
@@ -102,11 +102,14 @@ internal fun ReadLaterDock(actions: ReadLaterActions, host: NextAppHostViewModel
             if (ReadLaterStore.contains(entry.tid) && host.prefetchThread(entry.tid, entry.forumName) == ThreadPrefetchOutcome.AbortBatch) break
         }
     }
+    val sheetSnackbar = remember { SnackbarHostState() }
+    val sheetFeedback = remember(sheetSnackbar) { SingleHostPaneSnackbarController(sheetSnackbar) }
     ModalBottomSheet(onDismissRequest = { open = false }) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.later_title) + " (${entries.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton({ actions.remove() }) { Text(stringResource(R.string.later_clear)) }
         }
+        SnackbarHost(sheetSnackbar)
         LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding()) {
             items(entries, key = { it.tid }) { item ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -119,7 +122,7 @@ internal fun ReadLaterDock(actions: ReadLaterActions, host: NextAppHostViewModel
                         Text(listOfNotNull(item.author, item.forumName, progress).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton({ actions.remove(item.tid) }) { Icon(Icons.Rounded.Close, stringResource(R.string.later_remove)) }
+                    IconButton({ if (entries.size == 1) actions.remove(item.tid) else actions.remove(item.tid, sheetFeedback) }) { Icon(Icons.Rounded.Close, stringResource(R.string.later_remove)) }
                 }
             }
         }

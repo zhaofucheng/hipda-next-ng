@@ -55,8 +55,8 @@ internal class ThreadSearch {
     fun append(page: Int, matches: List<ThreadHit>) {
         val fresh = matches.filter { ids.add(it.pid) }
         if (fresh.isNotEmpty()) {
-            val index = hits.indexOfFirst { it.page > page }
-            hits.addAll(if (index < 0) hits.size else index, fresh)
+            val index = if (hits.isEmpty() || hits.last().page <= page) hits.size else hits.indexOfFirst { it.page > page }
+            hits.addAll(index, fresh)
         }
         done[page] = Unit
     }
@@ -87,7 +87,7 @@ internal class ThreadSearch {
 internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel, bottom: Dp, obscured: Boolean) {
     val keyboard = LocalSoftwareKeyboardController.current
     val results = search.hits
-    val selected = results.indexOfFirst { it.pid == search.selected }
+    val selected = search.selected?.let { pid -> results.indexOfFirst { it.pid == pid } } ?: -1
     fun locate(hit: ThreadHit) {
         search.selected = hit.pid
         search.open = false
@@ -95,8 +95,9 @@ internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel
     }
     LaunchedEffect(search, search.running, search.query) {
         if (search.running) {
+            val query = search.query
             vm.scanThread(search)
-            search.running = false
+            if (query == search.query) search.running = false
         }
     }
     if (!search.open) {
@@ -104,16 +105,16 @@ internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel
         Box(Modifier.fillMaxSize().padding(bottom = bottom + 76.dp), contentAlignment = Alignment.BottomCenter) {
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp, shadowElevation = 3.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ locate(results[selected - 1]) }, enabled = selected > 0) { Text(stringResource(R.string.thread_find_previous)) }
+                    TextButton({ results.getOrNull(selected - 1)?.let(::locate) }, enabled = selected > 0) { Text(stringResource(R.string.thread_find_previous)) }
                     TextButton({ search.open = true }) { Text("${selected + 1}/${results.size}") }
-                    TextButton({ locate(results[selected + 1]) }, enabled = selected < results.lastIndex) { Text(stringResource(R.string.thread_find_next)) }
+                    TextButton({ results.getOrNull(selected + 1)?.let(::locate) }, enabled = selected < results.lastIndex) { Text(stringResource(R.string.thread_find_next)) }
                     IconButton({ search.reset() }) { Icon(Icons.Rounded.Close, stringResource(R.string.thread_find_clear)) }
                 }
             }
         }
         return
     }
-    ModalBottomSheet(onDismissRequest = { search.open = false; search.reset() }) {
+    ModalBottomSheet(onDismissRequest = { search.open = false; search.reset() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(

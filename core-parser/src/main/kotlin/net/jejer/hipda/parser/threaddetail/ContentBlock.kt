@@ -13,9 +13,10 @@ data class TextFormat(
     val strikethrough: Boolean = false,
     val smallFont: Boolean = false,
     val rawColor: String? = null,
+    val relativeSize: Float = 1f,
 ) {
     val isPlain: Boolean
-        get() = !bold && !italic && !underline && !strikethrough && !smallFont && rawColor == null
+        get() = !bold && !italic && !underline && !strikethrough && !smallFont && rawColor == null && relativeSize == 1f
 
     companion object {
         val PLAIN = TextFormat()

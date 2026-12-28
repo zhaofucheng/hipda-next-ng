@@ -851,7 +851,7 @@ class DefaultThreadDetailRepository internal constructor(
                                 landed, normalizedTid, DiscuzUrlHelper.avatarBaseUrl(forumServer),
                                 DiscuzUrlHelper.forumBaseUrl(forumServer), response.meta,
                             )
-                            if (page.tid == normalizedTid && page.page == 1 && page.hasPostList && page.meta.errorMessage == null &&
+                            if (page.tid == normalizedTid && page.page == 1 && page.hasPostList && page.firstFloorPoll()?.confirmedVote() == true && page.meta.errorMessage == null &&
                                 page.meta.session.isLoggedIn && session.isCurrent(authRepository) &&
                                 page.meta.session.uid?.let { it == session.uid } != false
                             ) {
@@ -860,7 +860,7 @@ class DefaultThreadDetailRepository internal constructor(
                                 return@withContext PollVotePostOutcome.Landed(page)
                             }
                         }
-                        result
+                        result.takeUnless { landed != null }
                     }
                 }
             }
@@ -890,12 +890,14 @@ class DefaultThreadDetailRepository internal constructor(
             refreshed.page.meta.session.uid?.let { it == session.uid } != false
         ) {
             val poll = refreshed.poll
-            val confirmed = poll != null && poll.formhash.isNullOrBlank() &&
-                listOfNotNull(poll.footer, poll.titleText).any { text -> VOTED_MARKERS.any { it in text } }
+            val confirmed = poll?.confirmedVote() == true
             if (accepted != null || confirmed) return PollVoteResult.Success(refreshed.page, poll, accepted?.message.orEmpty())
         }
         return PollVoteResult.NeedsRefresh(accepted != null)
     }
+
+    private fun net.jejer.hipda.parser.threaddetail.ThreadPoll.confirmedVote(): Boolean =
+        formhash.isNullOrBlank() && listOfNotNull(footer, titleText).any { text -> VOTED_MARKERS.any { it in text } }
 
     private suspend fun resolveThreadAuthorFromPage1(
         tid: String,

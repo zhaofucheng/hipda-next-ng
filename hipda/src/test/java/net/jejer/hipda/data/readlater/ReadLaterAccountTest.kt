@@ -20,6 +20,26 @@ class ReadLaterAccountTest {
     fun reset() = ReadLaterStore.clearInMemoryForTest()
 
     @Test
+    fun upgradeClearsOnlyLegacyPinsAndNewQueueSurvivesRestart() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val old = context.getSharedPreferences("hipda_pinned_threads", 0)
+        old.edit().putString("pinned_1", "old").putString("pinned_guest", "old").commit()
+        with(ReadLaterStore) {
+            clearInMemoryForTest()
+            ensureInitialized(context, "1")
+            assertTrue(context.getSharedPreferences("hipda_pinned_threads", 0).all.isEmpty())
+            assertTrue(add(ReadLaterEntry("18", "待读")))
+            clearInMemoryForTest()
+            ensureInitialized(context, "1")
+            assertEquals("18", entries.value.single().tid)
+            val restore = remove()
+            ensureInitialized(context, "2")
+            restore()
+            assertTrue(entries.value.isEmpty())
+        }
+    }
+
+    @Test
     fun switchingAccountsAndGuestRestoresOnlyTheirOwnQueues() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         with(ReadLaterStore) {

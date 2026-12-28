@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.material3.*
@@ -89,6 +90,7 @@ fun ReadingTypographySheet(
                         .widthIn(max = 460.dp)
                         .fillMaxWidth()
                         .heightIn(max = maxCardHeight)
+                        .testTag("reader_controls_card")
                         // 拦截卡片内部点击，避免透传给外层遮罩误关闭
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -103,7 +105,7 @@ fun ReadingTypographySheet(
                                     selected = buttons == (index == 1),
                                     onClick = { buttons = index == 1 },
                                     shape = SegmentedButtonDefaults.itemShape(index, 2),
-                                    icon = {},
+                                    icon = { if (eInkMode && buttons == (index == 1)) Text("✓") },
                                 ) { Text(stringResource(label), maxLines = 1) }
                             }
                         }

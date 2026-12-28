@@ -1023,7 +1023,7 @@ fun NextAppRoot(
 
                 if (readLater != null && !hasShellOtherOverlay && !isModalDrawerVisible &&
                     appState.selectedDestination == ShellDestination.Forum &&
-                    (appState.detailDrilldownStack.isEmpty() || appState.visibleThread != null) &&
+                    (appState.detailDrilldownStack.isEmpty() || appState.detailDrilldownStack.lastOrNull() is DetailDrilldownEntry.Thread) &&
                     appState.selectedSmsConversation == null && appState.selectedSidebarEntry != ShellSidebarEntry.Settings
                 ) key(owner) {
                     ReadLaterDock(readLater, hostViewModel, settings.threadPrefetchEnabled)

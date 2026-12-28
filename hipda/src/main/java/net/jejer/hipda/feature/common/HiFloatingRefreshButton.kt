@@ -192,7 +192,7 @@ fun HiFloatingRefreshButton(
 
     val scale = buttons?.scale ?: 1f
     val capsuleWidth = FLOATING_CAPSULE_WIDTH * scale
-    val slotHeight = FLOATING_CAPSULE_SLOT_HEIGHT * scale
+    val slotHeight = FLOATING_CAPSULE_SLOT_HEIGHT * maxOf(1f, scale)
     val refreshSize = FLOATING_REFRESH_SIZE * scale
     var pressed by remember { mutableStateOf(false) }
     val slotCount = (if (showPaging) 2 else 0) + (if (showRefresh) 1 else 0)

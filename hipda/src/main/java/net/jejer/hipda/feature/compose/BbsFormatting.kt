@@ -93,7 +93,10 @@ internal fun previewBlocks(text: String): List<ContentBlock> {
                         "u" -> style.copy(underline = true)
                         "s" -> style.copy(strikethrough = true)
                         "color" -> style.copy(rawColor = pair.parameter)
-                        "size" -> style.copy(smallFont = (pair.parameter?.toIntOrNull() ?: 3) < 3)
+                        "size" -> style.copy(
+                            smallFont = pair.parameter == "1" || pair.parameter == "2",
+                            relativeSize = when (pair.parameter) { "4" -> 1.15f; "5" -> 1.35f; else -> 1f },
+                        )
                         else -> style
                     }
                     visit(pair.contentStart, pair.contentEnd, nested, depth + 1)
