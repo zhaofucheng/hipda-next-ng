@@ -1,9 +1,15 @@
 package net.jejer.hipda.data.threadlist
 
 import java.io.IOException
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -108,6 +114,7 @@ class DefaultThreadListRepository @Inject constructor(
                     maxAutoBackfillPages = maxAutoBackfillPages,
                     priority = priority,
                 )
+                currentCoroutineContext().ensureActive()
                 when (result) {
                     is ThreadListBatchResult -> {
                         entry.state.value = RawThreadListCache(
@@ -194,6 +201,7 @@ class DefaultThreadListRepository @Inject constructor(
                     maxAutoBackfillPages = maxAutoBackfillPages,
                     priority = priority,
                 )
+                currentCoroutineContext().ensureActive()
                 when (result) {
                     is ThreadListBatchResult -> {
                         val mergedRaw = if (startPage == 1) {
@@ -291,14 +299,15 @@ class DefaultThreadListRepository @Inject constructor(
         minVisibleItems: Int,
         maxAutoBackfillPages: Int,
         priority: AccessPriority,
-    ): ThreadListLoadResult {
+    ): ThreadListLoadResult = coroutineScope {
         val initialSettings = settingsRepository.settings.first()
         val resolvedSortByPostTime = query.sortByPostTime ?: initialSettings.isSortByPostTime(query.fid)
         val showStickyThreads = initialSettings.showStickyThreads
         val hideBlocked = initialSettings.blacklistDisplayMode == BlacklistDisplayMode.HIDE
         val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(initialSettings.forumServer)
         val blockedUsernames = blacklistRepository.blockedUsernames.value
-        val readReplies = readRepliesFlow.first()
+        // 阅读记录只参与行数据组装，与首个 HTTP 请求并行，补页时继续复用同一份结果。
+        val readStates = async(Dispatchers.Default) { readRepliesFlow.first() }
 
         val seenTids = existingTids.mapNotNullTo(LinkedHashSet()) { it.trim().takeIf(String::isNotEmpty) }
         val collectedRawThreads = mutableListOf<ThreadSummary>()
@@ -334,7 +343,8 @@ class DefaultThreadListRepository @Inject constructor(
                     stopReason = ThreadListBackfillStopReason.PARTIAL_ERROR
                     break
                 }
-                return error
+                readStates.cancel()
+                return@coroutineScope error
             }
 
             val parsed = response.parseDocument { doc, meta -> ThreadListParser.parse(doc, avatarBaseUrl, meta) }
@@ -345,7 +355,8 @@ class DefaultThreadListRepository @Inject constructor(
                     stopReason = ThreadListBackfillStopReason.PARTIAL_ERROR
                     break
                 }
-                return pageError
+                readStates.cancel()
+                return@coroutineScope pageError
             }
             syncUnreadFromPageMeta(accountUidAtStart, parsed.meta)
 
@@ -355,27 +366,17 @@ class DefaultThreadListRepository @Inject constructor(
             lastMeta = parsed.meta
 
             if (!parsed.hasThreadRows || parsed.threads.isEmpty()) {
+                readStates.cancel()
                 stopReason = ThreadListBackfillStopReason.EMPTY_PAGE
                 break
             }
 
+            val readReplies = readStates.await()
+            val receivedOn = LocalDate.now()
             for (raw in parsed.threads) {
-                if (!isValidThreadId(raw.tid)) continue
-                val canonicalTid = raw.tid.trim()
-                if (!seenTids.add(canonicalTid)) continue
-                val summary = if (canonicalTid == raw.tid) raw else raw.copy(tid = canonicalTid)
+                val summary = raw.uniqueThread(seenTids)?.withAbsoluteDates(receivedOn) ?: continue
                 collectedRawThreads.add(summary)
-                val authorBlocked = isAuthorInBlacklist(summary, blockedUsernames)
-                if (shouldDisplayThread(summary, showStickyThreads, blockedUsernames, hideBlocked)) {
-                    collectedVisibleItems.add(
-                        ThreadListItem(
-                            summary = summary,
-                            isVisited = canonicalTid in readReplies,
-                            lastReadReplies = readReplies[canonicalTid],
-                            isAuthorBlocked = authorBlocked,
-                        ),
-                    )
-                }
+                summary.visibleItem(showStickyThreads, blockedUsernames, readReplies, hideBlocked)?.let(collectedVisibleItems::add)
             }
 
             if (collectedVisibleItems.size >= minVisibleItems) {
@@ -407,7 +408,7 @@ class DefaultThreadListRepository @Inject constructor(
             -> fetchedPage < lastPage
         }
 
-        return ThreadListBatchResult(
+        ThreadListBatchResult(
             query = query,
             resolvedSortByPostTime = resolvedSortByPostTime,
             rawThreads = collectedRawThreads,
@@ -532,24 +533,27 @@ class DefaultThreadListRepository @Inject constructor(
             return DiscuzUrlHelper.isValidId(trimmed) && trimmed.all { it in '0'..'9' }
         }
 
-        internal fun isAuthorInBlacklist(
-            summary: ThreadSummary,
-            blockedUsernames: Set<String>,
-        ): Boolean {
-            if (blockedUsernames.isEmpty()) return false
-            val normalizedAuthor = summary.author.trim()
-            return normalizedAuthor.isNotEmpty() && normalizedAuthor in blockedUsernames
+        private fun ThreadSummary.uniqueThread(seenTids: MutableSet<String>): ThreadSummary? {
+            val id = tid.trim()
+            if (!isValidThreadId(id) || !seenTids.add(id)) return null
+            return if (id == tid) this else copy(tid = id)
         }
 
-        internal fun shouldDisplayThread(
-            summary: ThreadSummary,
+        private fun ThreadSummary.visibleItem(
             showStickyThreads: Boolean,
             blockedUsernames: Set<String>,
-            hideBlocked: Boolean = true,
-        ): Boolean {
-            if (!showStickyThreads && summary.isSticky) return false
-            if (hideBlocked && isAuthorInBlacklist(summary, blockedUsernames)) return false
-            return true
+            readReplies: Map<String, Int?>,
+            hideBlocked: Boolean,
+        ): ThreadListItem? {
+            if (!showStickyThreads && isSticky) return null
+            val blocked = blockedUsernames.isNotEmpty() && author.trim().let { it.isNotEmpty() && it in blockedUsernames }
+            if (blocked && hideBlocked) return null
+            return ThreadListItem(
+                summary = this,
+                isVisited = tid in readReplies,
+                lastReadReplies = readReplies[tid],
+                isAuthorBlocked = blocked,
+            )
         }
 
         internal fun filterAndMapThreads(
@@ -563,20 +567,8 @@ class DefaultThreadListRepository @Inject constructor(
             val seenTids = HashSet<String>(rawThreads.size)
             return buildList(rawThreads.size) {
                 for (raw in rawThreads) {
-                    if (!isValidThreadId(raw.tid)) continue
-                    val canonicalTid = raw.tid.trim()
-                    if (!seenTids.add(canonicalTid)) continue
-                    val summary = if (canonicalTid == raw.tid) raw else raw.copy(tid = canonicalTid)
-                    val authorBlocked = isAuthorInBlacklist(summary, blockedUsernames)
-                    if (!shouldDisplayThread(summary, showStickyThreads, blockedUsernames, hideBlocked)) continue
-                    add(
-                        ThreadListItem(
-                            summary = summary,
-                            isVisited = canonicalTid in readReplies,
-                            lastReadReplies = readReplies[canonicalTid],
-                            isAuthorBlocked = authorBlocked,
-                        ),
-                    )
+                    val summary = raw.uniqueThread(seenTids) ?: continue
+                    summary.visibleItem(showStickyThreads, blockedUsernames, readReplies, hideBlocked)?.let(::add)
                 }
             }
         }

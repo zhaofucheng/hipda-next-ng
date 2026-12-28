@@ -121,9 +121,9 @@ class SettingsScreenshotTest {
             }
         }
         waitForIdle()
-        onNodeWithText("护眼背景").assertIsDisplayed()
+        onNodeWithText("浅色风格 / 护眼背景").assertIsDisplayed()
         val rootBounds = onRoot().fetchSemanticsNode().boundsInRoot
-        val labels = listOf("标准", "纯白", "暖纸", "淡绿")
+        val labels = listOf("经典", "标准", "纯白", "暖纸", "淡绿")
         val segmentBounds = labels.map { label ->
             val interaction = if (label == "标准") onAllNodesWithText(label).onFirst() else onNodeWithText(label)
             interaction.assertIsDisplayed()
@@ -208,7 +208,7 @@ class SettingsScreenshotTest {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 val vm = remember { previewVm(AppSettings()) }
                 SettingsDetailPane(
-                    group = SettingsGroup.NetworkAndCache, viewModel = vm,
+                    group = SettingsGroup.NetworkAndDns, viewModel = vm,
                     onOpenSystemNotificationSettings = { false }, showBack = true, onBack = {},
                     blacklistContent = { _, _ -> }, contentPadding = PaddingValues(0.dp),
                     externalLinkOpener = { false },

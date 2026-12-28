@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,6 +96,7 @@ fun InAppWebOverlay(
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalPaneSnackbarController.current
     val copiedMsg = stringResource(R.string.thread_detail_snackbar_link_copied)
@@ -226,7 +228,7 @@ fun InAppWebOverlay(
                             onClick = {
                                 menuExpanded = false
                                 val copied = copyPlainTextToClipboard(context, "url", currentUrl)
-                                val message = if (copied) copiedMsg else context.getString(R.string.thread_detail_copy_failed)
+                                val message = if (copied) copiedMsg else resources.getString(R.string.thread_detail_copy_failed)
                                 scope.launch { snackbar.show(message, PaneSnackbarTarget.ContentArea) }
                             },
                         )

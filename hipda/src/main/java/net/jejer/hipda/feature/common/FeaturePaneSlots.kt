@@ -18,7 +18,6 @@ import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.ThreadLongPressAction
-import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome
 import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
@@ -272,8 +271,6 @@ data class ThreadPrefetchConfig(
     val onTogglePreviewExpanded: (() -> Unit)? = null,
     val onPrefetchThread: suspend (tid: String, forumName: String?, listFingerprint: String?) -> ThreadPrefetchOutcome = { _, _, _ -> ThreadPrefetchOutcome.SkipSingle },
     val onSyncPrefetchTargets: (Set<String>) -> Unit = {},
-    val onPeekCachedPage1: ((tid: String, expectedFingerprint: String?) -> ThreadDetailLoadResult.Success?)? = null,
-    val onLoadPreview: (suspend (tid: String, forumName: String?, listFingerprint: String?) -> ThreadDetailLoadResult?)? = null,
 )
 
 val LocalThreadPrefetchConfig = compositionLocalOf { ThreadPrefetchConfig() }

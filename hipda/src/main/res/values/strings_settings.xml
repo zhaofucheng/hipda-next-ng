@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 设置 7 组与子页文案 -->
+    <!-- 设置分组与子页文案 -->
     <string name="settings_title">设置</string>
     <string name="settings_help_action">帮助</string>
     <string name="settings_help_title">使用帮助</string>
@@ -9,7 +9,8 @@
     <string name="settings_group_reading_interaction">阅读与交互</string>
     <string name="settings_group_forum_post">论坛与发帖</string>
     <string name="settings_group_notification">通知与免打扰</string>
-    <string name="settings_group_network_cache">网络与存储</string>
+    <string name="settings_group_network_dns">网络与 DNS（DoH）</string>
+    <string name="settings_group_network_cache">图片与存储</string>
     <string name="settings_group_about">关于</string>
 
     <!-- 外观与阅读 -->
@@ -24,7 +25,7 @@
     <string name="settings_nav_bar_tinted_title">导航栏着色</string>
     <string name="settings_nav_bar_tinted_summary">让状态栏和底部导航栏跟随主题色。墨水屏模式下不着色</string>
     <string name="settings_eink_mode_title">墨水屏模式</string>
-    <string name="settings_eink_mode_summary">使用白底高对比度界面，关闭毛玻璃效果并减少动画。关闭后恢复原主题</string>
+    <string name="settings_eink_mode_summary">白底高对比度，关闭毛玻璃和动画。阅读时固定顶栏、底部导航和帖内工具栏</string>
     <string name="settings_show_avatars_title">显示用户头像</string>
     <string name="settings_show_avatars_summary">关闭后，论坛列表、帖子和消息中不再显示用户头像</string>
     <string name="settings_screen_orientation_title">屏幕方向</string>
@@ -35,6 +36,20 @@
     <string name="settings_volume_key_paging_title">音量键翻页</string>
     <string name="settings_volume_key_paging_summary">在论坛列表和帖子中，按音量加键向上翻一屏，按音量减键向下翻一屏</string>
     <string name="settings_thread_long_press_title">论坛列表长按操作</string>
+    <string name="settings_section_feedback">触感与动画</string>
+    <string name="settings_haptics_scenarios">触感场景</string>
+    <string name="settings_haptics_count">已开启 %1$d 项，共 %2$d 项</string>
+    <string name="settings_haptics_paused">触感已关闭，仍可调整并保留各项选择</string>
+    <string name="settings_haptics_expand">展开触感场景</string>
+    <string name="settings_haptics_collapse">收起触感场景</string>
+    <string name="settings_haptics_open_thread">点按打开帖子</string>
+    <string name="settings_haptics_switch_forum">切换版块</string>
+    <string name="settings_haptics_switch_tab">点按切换其他标签</string>
+    <string name="settings_haptics_reading">翻页与帖内操作</string>
+    <string name="settings_haptics_long_press">长按操作</string>
+    <string name="settings_haptics_controls">设置、刷新与其他控件</string>
+    <string name="settings_animations_title">界面动画</string>
+    <string name="settings_animations_summary">控制页面切换、看图过渡和控件动效。墨水屏模式或系统关闭动画时优先减少动效</string>
     <string name="settings_haptics_title">触感反馈</string>
     <string name="settings_haptics_off">关闭</string>
     <string name="settings_haptics_light">轻柔</string>
@@ -62,6 +77,8 @@
     <string name="settings_thread_list_time_title">列表时间</string>
     <string name="settings_thread_list_time_last_reply">最后回复时间</string>
     <string name="settings_thread_list_time_created">发帖时间</string>
+    <string name="settings_show_today_title">当天日期显示为「今天」</string>
+    <string name="settings_show_today_summary">保留时分，跨天后显示完整日期。关闭后始终显示日期。</string>
     <string name="settings_thread_list_time_summary">切换显示时间不影响排序。若列表只提供发帖日期，预加载或打开帖子首页后才能从首楼补全时分。</string>
     <string name="settings_light_background_title">浅色风格 / 护眼背景</string>
     <string name="settings_light_background_ng_classic">NG 经典</string>
@@ -126,8 +143,9 @@
     <string name="settings_forum_switch_summary">使用标签行时，左右滑动列表也能切换版块。宽屏有常驻侧栏时，此设置不生效</string>
     <string name="settings_show_sticky_title">显示置顶帖</string>
     <string name="settings_refresh_on_forum_switch_title">切换版块自动回顶刷新</string>
+    <string name="settings_refresh_on_forum_switch_summary">有缓存时先显示帖子，再更新列表。关闭后切回已浏览的版块会保留阅读位置。</string>
     <string name="settings_floating_refresh_title">悬浮刷新按钮</string>
-    <string name="settings_floating_refresh_summary">长按可拖到屏幕两侧。单独开启时，往下读会自动隐藏</string>
+    <string name="settings_floating_refresh_summary">长按拖到屏幕两侧。单独开启时，向下阅读会自动隐藏，墨水屏模式下保持显示</string>
     <string name="settings_tail_title">小尾巴</string>
     <string name="settings_tail_summary">发新帖或回复时自动附上尾巴文字，链接可留空。编辑旧帖时不追加</string>
     <string name="settings_tail_text_required">请填写尾巴文字，只填链接不会显示小尾巴</string>
@@ -162,7 +180,7 @@
     <string name="settings_quiet_hours_begin">开始时间</string>
     <string name="settings_quiet_hours_end">结束时间</string>
 
-    <!-- 网络与缓存 -->
+    <!-- 网络与 DNS、图片与存储 -->
     <string name="settings_auto_direct_connect_title">连接方式</string>
     <string name="settings_connection_smart">智能</string>
     <string name="settings_connection_ipv4">仅 IPv4</string>
@@ -170,6 +188,82 @@
     <string name="settings_connection_smart_summary">根据连接情况调整 IPv4 和 IPv6 地址的顺序。使用 VPN 或代理时跟随系统</string>
     <string name="settings_connection_ipv4_summary">有 IPv4 地址时只用 IPv4，否则仍可用 IPv6。使用 VPN 或代理时跟随系统</string>
     <string name="settings_connection_system_summary">直接使用系统的域名解析结果，保留原有的地址顺序</string>
+    <string name="settings_doh_title">加密 DNS（DoH）</string>
+    <string name="settings_doh_default">默认策略</string>
+    <string name="settings_doh_default_hint">当前使用默认策略。选择提供商并测速后可手动启用。</string>
+    <string name="settings_doh_selected">已启用 %1$s</string>
+    <string name="settings_doh_inactive">已暂停 %1$s</string>
+    <string name="settings_doh_failed_hosts">%1$s 解析失败，请重新测速或恢复默认。</string>
+    <string name="settings_doh_fallback">暂用系统解析：%1$s</string>
+    <string name="settings_doh_reset">恢复默认</string>
+    <string name="settings_doh_provider">提供商</string>
+    <string name="settings_doh_all">全部测速</string>
+    <string name="settings_doh_show_results">查看全部测速结果</string>
+    <string name="settings_doh_progress">已测 %1$d / %2$d</string>
+    <string name="settings_doh_cancel_progress">取消测速 · %1$s</string>
+    <string name="settings_doh_all_scope">使用默认策略和全部 %1$d 个提供商（含自定义）连接 %2$s，各测 %3$d 次。提供商会看到你的 IP 地址和查询的域名。不会下载帖子或自动切换。</string>
+    <string name="settings_doh_fastest">主站本次最快</string>
+    <string name="settings_doh_retest_failed">主站复测未全部通过，仍保留当前配置。可重试或恢复默认。</string>
+    <string name="settings_doh_current">当前配置</string>
+    <string name="settings_doh_image_warning">图片连接异常</string>
+    <string name="settings_doh_import">导入</string>
+    <string name="settings_doh_export">导出</string>
+    <string name="settings_doh_import_title">导入自定义 DoH</string>
+    <string name="settings_doh_export_title">导出自定义 DoH</string>
+    <string name="settings_doh_import_notice">新增 %1$d 个，跳过 %2$d 个。重复、无效或超出上限的地址会跳过。仅导入你信任的服务，当前连接不会改变。</string>
+    <string name="settings_doh_export_notice">将 %1$d 个自定义服务保存为 JSON 文件。文件含完整地址和引导 IP，可能含个人标识，请妥善保管。</string>
+    <string name="settings_doh_import_error">无法读取，请选择不超过 128 KB 的 DoH 配置 JSON 文件。</string>
+    <string name="settings_doh_export_error">未能保存配置，请换个位置重试。</string>
+    <string name="settings_doh_export_done">自定义 DoH 已导出</string>
+    <string name="settings_doh_no_import">没有可新增的地址。请检查文件、重复地址或 16 个自定义服务的上限。</string>
+    <string name="settings_doh_picker_error">无法打开系统文件选择器</string>
+    <string name="settings_doh_add">添加地址</string>
+    <string name="settings_doh_edit">编辑地址</string>
+    <string name="settings_doh_delete">删除地址</string>
+    <string name="settings_doh_delete_action">确认删除</string>
+    <string name="settings_doh_delete_confirm">删除「%1$s」？</string>
+    <string name="settings_doh_delete_selected">删除后将恢复默认解析。</string>
+    <string name="settings_doh_edit_selected">修改地址、IP 或请求方式后，需重新测速并启用。</string>
+    <string name="settings_doh_advanced">高级选项</string>
+    <string name="settings_doh_name">名称（可选）</string>
+    <string name="settings_doh_url">DoH 地址（HTTPS）</string>
+    <string name="settings_doh_ips">引导 IP（可选，用逗号分隔）</string>
+    <string name="settings_doh_post">使用 POST 请求</string>
+    <string name="settings_doh_save">保存</string>
+    <string name="settings_doh_invalid">请检查名称、HTTPS 地址和引导 IP。地址不能包含账号、查询参数或片段。</string>
+    <string name="settings_doh_conflict">地址已存在，或自定义服务已达 16 个。</string>
+    <string name="settings_doh_write_failed">DoH 设置保存失败，请重试</string>
+    <string name="settings_doh_unavailable">%1$s，暂不能测试或启用 DoH。</string>
+    <string name="settings_doh_paused">%1$s，已暂停自选 DoH。条件恢复后会自动继续使用。</string>
+    <string name="settings_doh_unsupported">论坛地址不支持 DoH</string>
+    <string name="settings_doh_system">连接方式为「跟随系统」</string>
+    <string name="settings_doh_offline">网络未连接</string>
+    <string name="settings_doh_proxy">正在使用 VPN 或代理</string>
+    <string name="settings_doh_private_dns">已开启私人 DNS</string>
+    <string name="settings_doh_ipv6_only">当前网络仅支持 IPv6</string>
+    <string name="settings_doh_unknown">无法确认网络状态</string>
+    <string name="settings_doh_fake_ip">检测到虚拟 IP</string>
+    <string name="settings_doh_test">论坛连接测速</string>
+    <string name="settings_doh_retest">重新测速</string>
+    <string name="settings_doh_compare">对比 %1$s 和 %2$s 的连接耗时</string>
+    <string name="settings_doh_images_failed">图片连接未全部成功。启用后站内图片也会使用此服务。</string>
+    <string name="settings_doh_running">正在测试 %1$s</string>
+    <string name="settings_doh_cancel_test">取消测速</string>
+    <string name="settings_doh_start">开始测速</string>
+    <string name="settings_doh_scope">同时用 %1$s 和 %2$s 连接 %3$s，各测 %4$d 次。服务商会看到你的 IP 地址和查询的域名。不会下载帖子或自动切换。</string>
+    <string name="settings_doh_images">同时测试站内图片</string>
+    <string name="settings_doh_enable_scope">仅用于 %1$s。外链图片和字体下载不受影响。</string>
+    <string name="settings_doh_enable">启用 %1$s</string>
+    <string name="settings_doh_count">%1$d/%2$d 成功</string>
+    <string name="settings_doh_times">%1$d 毫秒</string>
+    <string name="settings_doh_times_hint">显示 %1$d 次解析和建立连接的平均耗时，不代表读帖速度。</string>
+    <string name="settings_doh_not_passed">主站需连续 %1$d 次成功才能启用，请重试或更换提供商。</string>
+    <string name="settings_doh_error_dns">解析失败</string>
+    <string name="settings_doh_error_tls">TLS 连接失败</string>
+    <string name="settings_doh_error_timeout">连接超时</string>
+    <string name="settings_doh_error_connection">连接失败</string>
+    <string name="settings_doh_error_changed">网络或配置已变化，请重新测试</string>
+    <string name="settings_doh_error_cancelled">测试已取消</string>
     <string name="settings_post_image_quality_title">帖内图片加载</string>
     <string name="settings_post_image_quality_high">自动高清</string>
     <string name="settings_post_image_quality_thumb">仅缩略图</string>
@@ -192,7 +286,7 @@
     <string name="settings_section_connection">连接与服务器</string>
     <string name="settings_section_cache_storage">缓存与存储</string>
     <string name="settings_forum_server_title">论坛服务器</string>
-    <string name="settings_forum_server_hint">填写以 http:// 或 https:// 开头的站点地址，末尾可省略 /forum。请去掉账号、密码以及 ? 或 # 开头的部分</string>
+    <string name="settings_forum_server_hint">填写以 http:// 或 https:// 开头的站点地址，末尾可省略 /forum。请去掉账号、密码以及 ? 或 # 开头的部分。更换站点后会恢复默认解析，保留自定义服务。</string>
     <string name="settings_image_cache_limit_title">图片缓存上限</string>
     <string name="settings_image_cache_limit_summary">限制图片缓存占用的磁盘空间，重启应用后生效</string>
     <string name="settings_clear_image_cache_title">清除图片缓存</string>
@@ -203,11 +297,14 @@
 
     <!-- 关于 -->
     <string name="settings_version_title">版本</string>
+    <string name="settings_about_feedback">问题反馈</string>
+    <string name="settings_about_feedback_summary">回复将公开显示，请勿填写个人隐私</string>
+    <string name="settings_about_view_feedback">查看原帖</string>
     <string name="settings_about_release_page">发布页</string>
     <string name="settings_about_release_notes">更新记录</string>
     <string name="settings_about_license">开源许可</string>
     <string name="settings_support">支持开发</string>
-    <string name="settings_support_message">赞赏会用来补充开发所需的 Token，帮我继续打磨 HiPDA NG+。谢谢你！</string>
+    <string name="settings_support_message">赞赏会用来补充开发所需的 Token，帮我继续打磨 HiPDA NG+。谢谢你。</string>
     <string name="settings_support_code">微信赞赏码</string>
     <string name="settings_support_unavailable">赞赏码暂时无法显示</string>
     <string name="settings_support_save">保存赞赏码</string>

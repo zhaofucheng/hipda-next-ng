@@ -67,6 +67,7 @@ import net.jejer.hipda.feature.threaddetail.interact.FloorDeleteConfirmDialog
 import net.jejer.hipda.feature.threaddetail.interact.FloorTextSelectionDialog
 import net.jejer.hipda.feature.threaddetail.interact.FloorWarningDialog
 import net.jejer.hipda.feature.threaddetail.interact.ThreadPollCard
+import net.jejer.hipda.feature.threaddetail.interact.buildSafePostUrl
 import net.jejer.hipda.feature.threaddetail.interact.copyFloorPlainTextToClipboard
 import net.jejer.hipda.feature.threaddetail.interact.shareFloorPlainText
 import net.jejer.hipda.feature.threaddetail.export.ThreadExportSheet
@@ -540,6 +541,7 @@ fun ThreadDetailPane(
     val resources = LocalResources.current
     val density = LocalDensity.current
     val reducedMotion = HiTheme.isReducedMotion
+    val eInkMode = HiTheme.state.eInkMode
     val snackbarController = LocalPaneSnackbarController.current
     val coroutineScope = rememberCoroutineScope()
     val detailGlassState = rememberHiGlassState()
@@ -578,7 +580,6 @@ fun ThreadDetailPane(
     // 切到固定顶栏的当帧就忽略旧偏移，随后由 syncMaxOffset(0f) 取消吸附并清零。
     val topBarCollapseOffsetPx = { if (autoHideTopBar) topBarScrollController.hiddenOffsetPx else 0f }
     var activeReplyTarget by rememberSaveable(args.tid, stateSaver = QuickReplyTargetSaver) { mutableStateOf<QuickReplyTarget?>(null) }
-    var boundQuickReplyVm by remember(args.tid, quickReplyViewModel) { mutableStateOf(quickReplyViewModel) }
     var quickReplyOccupiedBottomDp by remember(args.tid) { mutableStateOf(0.dp) }
     var shouldLiftListForQuickReply by remember(args.tid) { mutableStateOf(false) }
     var showTypographySheet by remember(args.tid) { mutableStateOf(false) }
@@ -817,12 +818,26 @@ fun ThreadDetailPane(
     val copyLinkLabel = stringResource(R.string.thread_detail_more_copy_link)
     val linkCopiedSnackbarMessage = stringResource(R.string.thread_detail_snackbar_link_copied)
     val noBrowserSnackbarMessage = stringResource(R.string.routing_error_no_browser)
-    val externalLinkOpener = (LocalPostLinkDispatcher.current as? DefaultPostLinkDispatcher)?.externalLinkOpener
+    val linkDispatcher = LocalPostLinkDispatcher.current
+    val externalLinkOpener = (linkDispatcher as? DefaultPostLinkDispatcher)?.externalLinkOpener
+    val openReferencedFloor: (String, String?) -> Unit = { pid, tid ->
+        val current = latestUiState
+        val targetTid = tid?.trim()
+        if (targetTid.isNullOrEmpty() || targetTid == current.tid) {
+            viewModel.jumpToFloor(pid, targetTid)
+        } else {
+            // 跨帖引用沿用站内链接导航，不能让本帖的分页和已读位置被目标帖子覆盖。
+            val url = buildSafePostUrl(current.forumServer, targetTid, pid)
+            if (url == null || linkDispatcher?.dispatch(url) != true) {
+                coroutineScope.launch {
+                    snackbarController.show(resources.getString(R.string.thread_detail_floor_unavailable), PaneSnackbarTarget.DetailPane)
+                }
+            }
+        }
+    }
     val shareChooserTitle = stringResource(R.string.thread_detail_more_share)
     val shareTopicPrefix = stringResource(R.string.thread_detail_share_topic_prefix)
     val shareReplyPrefix = stringResource(R.string.thread_detail_share_reply_prefix)
-    val draftSavedMsg = stringResource(R.string.compose_snackbar_draft_saved)
-    val discardDraftLabel = stringResource(R.string.compose_action_discard_draft)
     val bottomInset = contentPadding.calculateBottomPadding()
     val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance
     val effectiveListBottomClearance = if (isQuickReplyOpen && shouldLiftListForQuickReply) {
@@ -835,10 +850,11 @@ fun ThreadDetailPane(
     val floatingShadowElevation = HiTheme.glass.floatingShadowElevation
     SideEffect {
         toolbarScrollController.syncMaxOffset(
-            if (toolbarMounted) with(density) { (ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
+            if (toolbarMounted && !eInkMode) with(density) { (ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
         )
     }
-    LaunchedEffect(toolbarScrollController, toolbarForceVisibleState) {
+    LaunchedEffect(toolbarScrollController, toolbarForceVisibleState, eInkMode) {
+        if (eInkMode) return@LaunchedEffect
         snapshotFlow { toolbarForceVisibleState.value }.distinctUntilChanged().collect { if (it) toolbarScrollController.show() }
     }
     LaunchedEffect(toolbarScrollController, args.tid, args.navSeq, uiState.filter, uiState.resetEpoch, toolbarMounted) {
@@ -873,8 +889,7 @@ fun ThreadDetailPane(
     }
 
     val floatingConfig = LocalFloatingRefreshConfig.current
-    val instantPaging = HiTheme.state.eInkMode || reducedMotion
-    val latestInstantPaging by rememberUpdatedState(instantPaging)
+    val latestInstantPaging by rememberUpdatedState(reducedMotion)
     fun pageByScreen(down: Boolean) {
         anchorController.clearLandingAnchor()
         val state = latestUiState
@@ -914,25 +929,6 @@ fun ThreadDetailPane(
         }
     }
 
-    LaunchedEffect(boundQuickReplyVm) {
-        val qrVm = boundQuickReplyVm ?: return@LaunchedEffect
-        qrVm.events.collect { event ->
-            when (event) {
-                is QuickReplyEvent.DraftSaved -> {
-                    coroutineScope.launch {
-                        snackbarController.show(
-                            message = draftSavedMsg,
-                            target = PaneSnackbarTarget.DetailPane,
-                            actionLabel = discardDraftLabel,
-                            onAction = { qrVm.discardSavedDraft(event.draftKey) },
-                        )
-                    }
-                }
-                QuickReplyEvent.Queued -> activeReplyTarget = null
-            }
-        }
-    }
-
     val fullEditorReplyResults = LocalFullEditorReplyResults.current
     val resolvedComposeSlots = rememberResolvedComposeSlots(onExpandToFullEditor, emojiPanelSlot)
     val latestOnBack by rememberUpdatedState(onBack)
@@ -945,11 +941,12 @@ fun ThreadDetailPane(
                     viewModel.onPostEdited(submitted.editedPid, submitted.editedPage, submitted.redirectedPage)
                 } else {
                     val snap = latestUiState
-                    if (isNearLastPageTail(snap, latestResolvedTitle, listState)) {
-                        viewModel.onReplySuccessAtTail(submitted.redirectedPage, submitted.targetPid)
-                    } else {
-                        viewModel.jumpToNewReply(submitted.targetPid, submitted.redirectedPage)
-                    }
+                    viewModel.jumpToNewReply(
+                        targetPid = submitted.targetPid,
+                        targetPage = submitted.targetPage,
+                        authorUid = submitted.replyAuthorUid,
+                        atTail = isNearLastPageTail(snap, latestResolvedTitle, listState),
+                    )
                 }
             }
         }
@@ -1105,7 +1102,7 @@ fun ThreadDetailPane(
                                         onOpenImageViewer = onOpenImageViewer,
                                         onAuthorClick = onOpenUserProfile,
                                         modifier = floorPositionedModifier,
-                                        onJumpToFloor = viewModel::jumpToFloor,
+                                        onJumpToFloor = openReferencedFloor,
                                         onReplyClick = openReplyForFloor,
                                         onLongPress = onOpenFloorMenu,
                                         onWarningClick = onOpenFloorWarning,
@@ -1310,19 +1307,23 @@ fun ThreadDetailPane(
                     isAtBottom = isAtBottom,
                     onJumpToFirstFloor = viewModel::jumpToFirstFloor,
                     onJumpToLatestReply = viewModel::jumpToLastPage,
-                    scrollController = toolbarScrollController,
+                    scrollController = if (eInkMode) null else toolbarScrollController,
                 )
             }
 
+            val autoHideRefresh = floatingConfig.enabled && !floatingConfig.pagingEnabled && !eInkMode
+            val refreshVisible by remember(toolbarScrollController) {
+                derivedStateOf { toolbarScrollController.hiddenFraction < 0.5f }
+            }
             HiFloatingRefreshButton(
                 isRefreshing = uiState.isLoading,
                 onRefresh = refreshCurrentPageAnchored,
-                visible = toolbarScrollController.hiddenFraction < 0.5f,
+                visible = !autoHideRefresh || refreshVisible,
                 suppressForOverlay = bodySlot != DetailBodySlot.CONTENT || hasInlineOverlay,
                 onPageUp = { pageByScreen(down = false) },
                 onPageDown = { pageByScreen(down = true) },
-                canPageUp = listState.canScrollBackward || uiState.hasPreviousPage,
-                canPageDown = listState.canScrollForward || uiState.hasNextPage,
+                canPageUp = floatingConfig.pagingEnabled && (listState.canScrollBackward || uiState.hasPreviousPage),
+                canPageDown = floatingConfig.pagingEnabled && (listState.canScrollForward || uiState.hasNextPage),
             )
 
             // 严格兄弟节点 4：楼层长按菜单（纯色表面，零玻璃标记开销）
@@ -1398,15 +1399,14 @@ fun ThreadDetailPane(
             )
 
             // 严格兄弟节点 5（详情容器最顶层）：毛玻璃快速回复面板（复用 detailGlassState，与底部工具条互斥守 ≤ 3 玻璃预算）
-            if (isQuickReplyOpen) {
-                val resolvedQuickReplyVm = quickReplyViewModel ?: viewModel<QuickReplyViewModel>(key = "quick_reply:${args.tid}")
-                SideEffect { if (boundQuickReplyVm !== resolvedQuickReplyVm) boundQuickReplyVm = resolvedQuickReplyVm }
-                LaunchedEffect(activeReplyTarget, resolvedQuickReplyVm) {
-                    val target = activeReplyTarget ?: return@LaunchedEffect
-                    resolvedQuickReplyVm.open(target) { pid ->
-                        latestUiState.floors.firstOrNull { it.postId == pid }?.let { it.floor.floor to it.floor.author }
-                    }
-                }
+            QuickReplyHost(
+                target = activeReplyTarget,
+                onClose = { activeReplyTarget = null },
+                injectedViewModel = quickReplyViewModel,
+                resolveFloorInfo = { pid ->
+                    latestUiState.floors.firstOrNull { it.postId == pid }?.let { it.floor.floor to it.floor.author }
+                },
+            ) { resolvedQuickReplyVm ->
                 QuickReplySheet(
                     viewModel = resolvedQuickReplyVm,
                     glassState = detailGlassState,

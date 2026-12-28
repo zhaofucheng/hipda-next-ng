@@ -12,11 +12,13 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.job
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthRequiredReason
@@ -308,7 +310,8 @@ class DefaultImageUploadRepository internal constructor(
             completionHandle.dispose()
             prepared.cleanup()
         }
-    }.buffer(Channel.UNLIMITED)
+    // 编辑器在主线程收集进度。回执读取、解析及临时文件清理均留在后台。
+    }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
     private class CountingFileRequestBody(
         private val file: File,

@@ -110,6 +110,7 @@ data class FullEditorSavedState(
     val editOriginalSerializedBody: String = "",
     val editOriginalImageIds: List<String> = emptyList(),
     val ownerUid: String? = null,
+    val isFeedback: Boolean = false,
 )
 
 val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
@@ -123,7 +124,7 @@ val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
         } + listOf(
             s.selectedFid ?: -1, s.selectedTypeId, s.subject, s.serializedBody, s.selectionStart, s.selectionEnd,
             s.uploadedImageIds, s.hadPersistedDraft, s.showDraftRestoredBanner, s.activeTextBlockOrdinal,
-            s.editOriginalSubject.orEmpty(), s.editOriginalSubject != null, s.editOriginalTypeId, s.editOriginalSerializedBody, s.editOriginalImageIds, s.ownerUid.orEmpty(),
+            s.editOriginalSubject.orEmpty(), s.editOriginalSubject != null, s.editOriginalTypeId, s.editOriginalSerializedBody, s.editOriginalImageIds, s.ownerUid.orEmpty(), s.isFeedback,
         )
     },
     restore = { r ->
@@ -148,6 +149,7 @@ val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
                 (r[13] as? List<String>).orEmpty(), r[14] as Boolean, r[15] as Boolean, (r.getOrNull(16) as? Int)?.coerceAtLeast(0) ?: 0,
                 if (hasOrig) (r.getOrNull(17) as? String).orEmpty() else null, (r.getOrNull(19) as? String) ?: "0",
                 (r.getOrNull(20) as? String).orEmpty(), (r.getOrNull(21) as? List<String>).orEmpty(), (r.getOrNull(22) as? String)?.ifBlank { null },
+                isFeedback = r.getOrNull(23) == true,
             )
         }
     },
@@ -173,10 +175,11 @@ fun rememberFullEditorHostController(
     emojiPanelSlot: (@Composable (QuickReplyEmojiPanelHost) -> Unit)? = null,
     persistedSplit: PaneSplit = PaneSplit.DEFAULT,
     persistedMiddleWidthDp: Int?,
+    isAboutVisible: Boolean = false,
 ): FullEditorHostController {
     val resources = LocalResources.current
     var savedState by rememberSaveable(stateSaver = FullEditorSavedStateSaver) { mutableStateOf(FullEditorSavedState()) }
-    var reqSeq by remember { mutableStateOf(0L) }
+    var reqSeq by remember { mutableLongStateOf(0L) }
     var pendingReq by remember { mutableStateOf<PendingFullEditorRequest?>(null) }
     var mountedVm by remember(injectedViewModel) { mutableStateOf(injectedViewModel) }
     var backAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -190,7 +193,7 @@ fun rememberFullEditorHostController(
     val open: (FullEditorRequest) -> Unit = { req -> reqSeq += 1L; pendingReq = PendingFullEditorRequest(reqSeq, req) }
     val sendQueue = injectedViewModel?.sendQueue ?: rememberComposeSlotsEntryPoint()?.postSendQueue()
     if (sendQueue != null) {
-        PostSendFeedback(sendQueue, snackbarController, selectedThreadTid, onRefreshForum, onOpenThread, replyResults::emit, open)
+        PostSendFeedback(sendQueue, snackbarController, selectedThreadTid, onRefreshForum, onOpenThread, replyResults::emit, open, isAboutVisible)
     }
     val resolvedBus = injectedRequestBus ?: rememberHiltFullEditorRequestBus()
     val busPending = resolvedBus?.pendingRequest?.collectAsStateWithLifecycle()?.value
@@ -219,7 +222,7 @@ fun rememberFullEditorHostController(
         }
         targetVm.events.collect { ev ->
             when (ev) {
-                is FullEditorEvent.DraftSaved -> showBar(R.string.compose_snackbar_draft_saved, if (ev.isReply) PaneSnackbarTarget.DetailPane else PaneSnackbarTarget.ContentArea, R.string.compose_action_discard_draft) { targetVm.discardSavedDraft(ev.draftKey) }
+                is FullEditorEvent.DraftSaved -> showBar(R.string.compose_snackbar_draft_saved, if (ev.isReply) PaneSnackbarTarget.DetailPane else PaneSnackbarTarget.ContentArea, R.string.compose_action_discard_draft) { targetVm.discardSavedDraft(ev) }
                 is FullEditorEvent.PostEdited -> {
                     savedState = FullEditorSavedState()
                     if (ev.isFirstFloor) latestRefreshForum()

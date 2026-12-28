@@ -904,12 +904,17 @@ class FullEditorIntegrationTest {
         assertEquals(0, composeRule.onAllNodesWithText("引用回复").fetchSemanticsNodes().size)
         composeRule.onNodeWithContentDescription("引用第 3 楼 · alice").assertIsDisplayed()
 
-        // QuotePost 缺楼层回退「回复 alice」，缺楼层且缺作者回退「引用回复」
+        composeRule.runOnIdle {
+            vm.open(FullEditorRequest.fromHandoff(FullEditorHandoff("2609101", 2, "", 0, 0, replyPid = "301", quoteAuthor = "alice", quoteFloor = 3)))
+        }
+        composeRule.onNodeWithText("回复第 3 楼 · alice").assertIsDisplayed()
+
+        // QuotePost 缺楼层回退「引用回复 · alice」，缺楼层且缺作者回退「引用回复」
         composeRule.runOnIdle {
             vm.open(FullEditorRequest.fromHandoff(FullEditorHandoff("2609102", 2, "", 0, 0, quotePid = "302", quoteAuthor = "alice", quoteFloor = null)))
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复 alice").assertIsDisplayed()
+        composeRule.onNodeWithText("引用回复 · alice").assertIsDisplayed()
         composeRule.runOnIdle {
             vm.open(FullEditorRequest.fromHandoff(FullEditorHandoff("2609103", 2, "", 0, 0, quotePid = "303", quoteAuthor = null, quoteFloor = null)))
         }

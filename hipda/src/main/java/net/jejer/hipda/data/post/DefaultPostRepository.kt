@@ -26,6 +26,7 @@ import net.jejer.hipda.data.auth.AuthRequiredReason
 import net.jejer.hipda.data.auth.ForumHtmlResponse
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.auth.ForumHttpException
+import net.jejer.hipda.data.auth.readForumHtml
 import net.jejer.hipda.data.local.DraftDao
 import net.jejer.hipda.data.local.DraftEntity
 import net.jejer.hipda.data.local.DraftKey
@@ -37,15 +38,12 @@ import net.jejer.hipda.data.network.gbkFormBody
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.di.ApplicationScope
-import net.jejer.hipda.parser.common.DiscuzCommonParser
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
-import net.jejer.hipda.parser.common.firstMatch
 import net.jejer.hipda.parser.post.PrePostInfo
 import net.jejer.hipda.parser.post.PrePostParseResult
 import net.jejer.hipda.parser.post.PrePostParser
 import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 import net.jejer.hipda.parser.threaddetail.ThreadDetailParser
-import org.jsoup.Jsoup
 
 @Singleton
 class DefaultPostRepository internal constructor(
@@ -130,7 +128,7 @@ class DefaultPostRepository internal constructor(
             return PrePostResult.RealNameBindRequired
         }
 
-        return when (val parsed = PrePostParser.parse(response.html, request.mode)) {
+        return when (val parsed = response.parseDocument { doc, meta -> PrePostParser.parse(doc, request.mode, meta) }) {
             is PrePostParseResult.Success -> {
                 val decoded = decodePrePostInfoForEditor(parsed.info)
                 if (decoded.formhash.isNotBlank()) {
@@ -150,7 +148,7 @@ class DefaultPostRepository internal constructor(
     override suspend fun submitPost(
         request: PostSubmitRequest,
         priority: AccessPriority,
-    ): PostSubmitResult = submit(request, priority, session = null)
+    ): PostSubmitResult = submit(request, priority, queuedSession = null)
 
     override suspend fun submitQueuedPost(request: PostSubmitRequest, session: PostSendSession): PostSubmitResult {
         require(request.draftKey == null) // Acknowledged separately against the staged version.
@@ -160,7 +158,7 @@ class DefaultPostRepository internal constructor(
     private suspend fun submit(
         request: PostSubmitRequest,
         priority: AccessPriority,
-        session: PostSendSession?,
+        queuedSession: PostSendSession?,
     ): PostSubmitResult {
         val cleanedNewAttachments = sanitizeIds(request.newAttachments)
         val cleanedDeletedAttachments = sanitizeIds(request.deletedAttachments)
@@ -169,6 +167,12 @@ class DefaultPostRepository internal constructor(
             return PostSubmitResult.InvalidInput(errorMessage)
         }
 
+        // Creating a thread or a reply is never replayable, even outside the UI queue.
+        val session = when (request) {
+            is PostSubmitRequest.EditPost, is PostSubmitRequest.DeletePost -> null
+            else -> queuedSession ?: PostSendSession.capture(authRepository)
+                ?: return PostSubmitResult.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
+        }
         return submitMutex.withLock {
             if (session != null && !session.isCurrent(authRepository)) return@withLock sessionChanged()
             val activeUidAtStart = authRepository.currentAccount.value?.uid
@@ -198,29 +202,37 @@ class DefaultPostRepository internal constructor(
             val message = buildFinalMessage(request, prePostInfo, cleanedNewAttachments, settings)
             val postPath = buildSubmitPath(request, prePostInfo)
             val fields = buildSubmitFields(request, prePostInfo, message, cleanedNewAttachments, cleanedDeletedAttachments, nowMs())
-            val response = try {
+            val submitResult = try {
                 if (session != null) {
                     if (!session.isCurrent(authRepository)) return@withLock sessionChanged()
                     val formOwner = prePostInfo.meta.session.uid
                     if (!formOwner.isNullOrBlank() && formOwner != session.uid) return@withLock sessionChanged()
-                    val body = SingleUsePostBody(gbkFormBody(fields)) { session.isCurrent(authRepository) }
-                    forumHttpClient.postFormOnce(postPath, body, priority, PostSendSession.TIMEOUT)
+                    val body = session.bodyFor(authRepository, gbkFormBody(fields))
+                    forumHttpClient.postFormOnce(postPath, body, priority, PostSendSession.TIMEOUT).use { response ->
+                        if (response.isRedirect) {
+                            evaluatePostRedirect(response.request.url, response.code, response.header("Location"))
+                        } else {
+                            evaluatePostHtml(response.request.url, response.readForumHtml())
+                        }
+                    }
                 } else {
-                    forumHttpClient.postGbkForm(
+                    val response = forumHttpClient.postGbkForm(
                         relativePath = postPath,
                         fields = fields,
                         priority = priority,
                         requireAuth = true,
                         isUnauthenticated = ::isPostResponseUnauthenticated,
                     )
+                    evaluateEditResponse(request, response, settings.forumServer)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                return@withLock mapExceptionToSubmitResult(e)
+                val failure = mapExceptionToSubmitResult(e)
+                if (session?.writeStarted == true && failure is PostSubmitResult.NetworkError &&
+                    !(e is ForumHttpException && e.statusCode in 400..499 && e.statusCode != 408)
+                ) PostSubmitResult.Unconfirmed else failure
             }
-            if (session != null && isPostResponseUnauthenticated(response)) return@withLock sessionChanged()
-            val submitResult = evaluateSubmitResponse(request, response, settings.forumServer)
 
             if (submitResult is PostSubmitResult.Success) {
                 if (enforcesCooldown) {
@@ -321,7 +333,7 @@ class DefaultPostRepository internal constructor(
                 return PrePostResolution.Ready(provided)
             }
         }
-        return when (val fetched = fetchPrePost(toPrePostRequest(request), priority)) {
+        return when (val fetched = fetchPrePost(request.toPrePostRequest(), priority)) {
             is PrePostResult.Success -> {
                 if (fetched.info.formhash.isBlank()) {
                     PrePostResolution.Failed(PostSubmitResult.SiteError("发表失败，无法获取必要信息"))
@@ -359,7 +371,7 @@ class DefaultPostRepository internal constructor(
         }
     }
 
-    private fun evaluateSubmitResponse(
+    private suspend fun evaluateEditResponse(
         request: PostSubmitRequest,
         response: ForumHtmlResponse,
         forumServer: String,
@@ -386,7 +398,7 @@ class DefaultPostRepository internal constructor(
         if (isThreadRedirect && resolvedTid != null && DiscuzUrlHelper.isValidId(resolvedTid)) {
             val tid = resolvedTid.trim()
             val parsedPage = parseRedirectedThreadPage(
-                html = response.html,
+                response = response,
                 tid = tid,
                 forumServer = forumServer,
             )
@@ -397,28 +409,25 @@ class DefaultPostRepository internal constructor(
             )
         }
 
-        val siteMessage = extractSiteAlertMessage(
-            html = response.html,
-            isDelete = request is PostSubmitRequest.DeletePost,
-        )
-        return PostSubmitResult.SiteError(siteMessage)
+        val message = response.siteAlertMessage() ?: if (request is PostSubmitRequest.DeletePost) "删除失败" else "编辑失败"
+        return PostSubmitResult.SiteError(message)
     }
 
-    private fun parseRedirectedThreadPage(
-        html: String,
+    private suspend fun parseRedirectedThreadPage(
+        response: ForumHtmlResponse,
         tid: String,
         forumServer: String,
-    ): ThreadDetailPage? = runCatching {
-        val forumBaseUrl = DiscuzUrlHelper.forumBaseUrl(forumServer)
-        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
-        val page = ThreadDetailParser.parse(
-            html = html,
-            tid = tid,
-            avatarBaseUrl = avatarBaseUrl,
-            forumBaseUrl = forumBaseUrl,
-        )
-        page.takeIf { it.hasPostList && it.floors.isNotEmpty() }
-    }.getOrNull()
+    ): ThreadDetailPage? = response.parseDocument { doc, meta ->
+        runCatching {
+            ThreadDetailParser.parse(
+                doc = doc,
+                tid = tid,
+                avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer),
+                forumBaseUrl = DiscuzUrlHelper.forumBaseUrl(forumServer),
+                meta = meta,
+            ).takeIf { it.hasPostList && it.floors.isNotEmpty() }
+        }.getOrNull()
+    }
 
     private fun resetCooldownIfAccountChanged(currentUid: String?) {
         synchronized(cooldownLock) {
@@ -711,38 +720,6 @@ class DefaultPostRepository internal constructor(
             }
         }
 
-        private fun toPrePostRequest(request: PostSubmitRequest): PrePostRequest = when (request) {
-            is PostSubmitRequest.NewThread -> PrePostRequest.NewThread(fid = request.fid)
-            is PostSubmitRequest.ReplyThread -> PrePostRequest.ReplyThread(
-                tid = request.tid,
-                quickReply = request.quickReply,
-            )
-
-            is PostSubmitRequest.ReplyPost -> PrePostRequest.ReplyPost(
-                tid = request.tid,
-                pid = request.pid,
-            )
-
-            is PostSubmitRequest.QuotePost -> PrePostRequest.QuotePost(
-                tid = request.tid,
-                pid = request.pid,
-            )
-
-            is PostSubmitRequest.EditPost -> PrePostRequest.EditPost(
-                fid = request.fid,
-                tid = request.tid,
-                pid = request.pid,
-                page = request.page,
-            )
-
-            is PostSubmitRequest.DeletePost -> PrePostRequest.EditPost(
-                fid = request.fid,
-                tid = request.tid,
-                pid = request.pid,
-                page = request.page,
-            )
-        }
-
         private fun validateSubmitRequest(
             request: PostSubmitRequest,
             cleanedNewAttachments: List<String>,
@@ -871,7 +848,7 @@ class DefaultPostRepository internal constructor(
             postTimeMs: Long,
         ): List<Pair<String, String>> = buildList {
             add("formhash" to prePostInfo.formhash)
-            add("posttime" to postTimeMs.toString())
+            add("posttime" to (prePostInfo.postTimeSeconds ?: (postTimeMs / 1_000L)).toString())
             add("wysiwyg" to "0")
             add("usesig" to "1")
             add("message" to finalMessage)
@@ -928,24 +905,6 @@ class DefaultPostRepository internal constructor(
 
                 is PostSubmitRequest.ReplyThread -> Unit
             }
-        }
-
-        private fun extractSiteAlertMessage(html: String, isDelete: Boolean): String {
-            val doc = Jsoup.parse(html)
-            val alertError = DiscuzCommonParser.parseErrorMessage(doc)?.trim()?.ifEmpty { null }
-            if (alertError != null) {
-                return decodeNumericEntitiesForEditor(alertError)
-            }
-            val alertInfoEl = doc.firstMatch("div.alert_info")
-            if (alertInfoEl != null) {
-                val cloned = alertInfoEl.clone()
-                cloned.select("a").remove()
-                val cleaned = cloned.text().trim().ifEmpty { alertInfoEl.text().trim() }
-                if (cleaned.isNotEmpty()) {
-                    return decodeNumericEntitiesForEditor(cleaned)
-                }
-            }
-            return if (isDelete) "删除失败" else "发表失败"
         }
 
         private fun sanitizeIds(rawIds: List<String>): List<String> {

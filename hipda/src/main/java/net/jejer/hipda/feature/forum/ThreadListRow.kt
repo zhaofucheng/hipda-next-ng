@@ -2,7 +2,6 @@ package net.jejer.hipda.feature.forum
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -24,6 +23,8 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,7 +32,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.data.threadlist.ThreadListItem
@@ -44,6 +47,7 @@ import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThreadListLayout
 import net.jejer.hipda.ui.designsystem.HiThreadListOrder
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.shell.ForumVectorIcons
 
 /** 窄中栏紧凑副行排版阈值（< 300dp 仅显示回复数，消息列表同步沿用）。 */
@@ -193,6 +197,29 @@ fun resolveThreadRowDividerStartIndent(
 internal fun resolveLargeAvatarTopOffset(titleFirstLineHeight: Dp): Dp =
     ((titleFirstLineHeight - THREAD_ROW_LARGE_AVATAR_SIZE) * 0.5f).coerceIn(2.dp, 8.dp)
 
+/** 进帖只在确认点击时轻触一次。长按由 combinedClickable 处理，滚动取消和自动跳转都不触发点按。 */
+@Composable
+internal fun Modifier.threadRowClickable(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    onLongClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+): Modifier {
+    val haptics = rememberHiHaptics(HapticAction.OPEN_THREAD)
+    return combinedClickable(
+        interactionSource = null,
+        indication = hiListItemPressIndication(),
+        enabled = enabled,
+        onClickLabel = stringResource(R.string.forum_action_open_thread),
+        onClick = {
+            haptics.tap()
+            onClick()
+        },
+        onLongClickLabel = if (onLongClick != null) onLongClickLabel else null,
+        onLongClick = onLongClick,
+    )
+}
+
 /** 论坛帖子列表项：支持标准/头像布局、斑马格开关、窄宽度退让与通栏方角选中底色。 */
 @Composable
 fun ThreadListRow(
@@ -210,9 +237,10 @@ fun ThreadListRow(
     previewDigest: ThreadPreviewDigest? = null,
     firstPostTime: String? = previewDigest?.firstPostTime,
     timeMode: ThreadListTime = ThreadListTime.LAST_REPLY,
+    todayLabel: String? = null,
 ) {
-    val timeText = remember(item.summary, timeMode, firstPostTime, referenceDate) {
-        AnnotatedString(item.summary.listTime(timeMode, firstPostTime, referenceDate))
+    val timeText = remember(item.summary, timeMode, firstPostTime, referenceDate, todayLabel) {
+        AnnotatedString(item.summary.listTime(timeMode, firstPostTime, referenceDate, todayLabel))
     }
     if (availableWidth != Dp.Unspecified) {
         ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest)
@@ -254,7 +282,6 @@ private fun ThreadListRowContent(
         else -> 20.dp
     }
     val horizontalPadding = if (isUltraNarrow) 12.dp else 16.dp
-    val interaction = remember { MutableInteractionSource() }
     val longClickLabel = if (onLongClick != null) stringResource(onLongClickLabelRes) else null
     val stickyLabel = stringResource(R.string.forum_badge_sticky)
     val summary = item.summary
@@ -298,13 +325,8 @@ private fun ThreadListRowContent(
     val rowModifier = modifier
         .fillMaxWidth()
         .background(rowBg)
-        .combinedClickable(
-            interactionSource = interaction,
-            indication = hiListItemPressIndication(),
-            onClick = onClick,
-            onLongClickLabel = longClickLabel,
-            onLongClick = onLongClick,
-        )
+        .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
+        .threadRowClickable(onClick, onLongClickLabel = longClickLabel, onLongClick = onLongClick)
         .padding(horizontal = horizontalPadding, vertical = 12.dp)
 
     val avatarColumnGap = 12.dp
@@ -399,10 +421,11 @@ private fun ThreadRowMetadata(
         }
     }
     val accentAuthor = isAuthorTop || theme.isNgClassic
+    val accentColor = if (eInkMode) HiEInkTokens.InkBlack else cs.readablePrimaryOn(rowBg)
     val authorColor = when {
         eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
         item.isVisited || !accentAuthor -> cs.onSurfaceVariant
-        else -> cs.primary
+        else -> accentColor
     }
     val authorText = remember(authorMetaText, author, authorColor, accentAuthor) {
         buildAnnotatedString {
@@ -414,12 +437,12 @@ private fun ThreadRowMetadata(
         }
     }
     val delta = item.newReplies
-    val replies = remember(summary.replyCountText, delta, cs.primary, rowBg, eInkMode) {
+    val replies = remember(summary.replyCountText, delta, accentColor, eInkMode) {
         buildAnnotatedString {
             append(summary.replyCountText.trim())
             if (delta > 0) {
                 withStyle(SpanStyle(
-                    color = if (eInkMode) HiEInkTokens.InkBlack else TextColorContrastAdjuster.adjustForBackground(cs.primary, rowBg),
+                    color = accentColor,
                     fontWeight = if (eInkMode) FontWeight.Bold else FontWeight.SemiBold,
                 )) { append(" +$delta") }
             }
@@ -572,6 +595,7 @@ private fun ThreadListDigestPreview(digest: ThreadPreviewDigest) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
     val previewImages = rememberPreviewImages(digest.thumbImages)
+    if (digest.snippet.isBlank() && previewImages.isEmpty()) return
 
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -587,15 +611,18 @@ private fun ThreadListDigestPreview(digest: ThreadPreviewDigest) {
             )
         }
         if (previewImages.isNotEmpty()) {
+            val gap = 6.dp
+            val stripWidth = 56.dp * previewImages.size + gap * (previewImages.size - 1)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.widthIn(max = stripWidth).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 previewImages.forEach { img ->
                     key(img.thumbUrl) {
                         ThreadPreviewThumb(
                             image = img,
-                            modifier = Modifier.size(56.dp),
+                            modifier = Modifier.weight(1f).aspectRatio(1f),
                         )
                     }
                 }

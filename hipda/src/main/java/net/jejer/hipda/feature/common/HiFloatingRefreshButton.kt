@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.feature.app.MainActivity
@@ -179,7 +180,8 @@ fun HiFloatingRefreshButton(
     val darkTheme = themeState.darkTheme
     val pureBlack = themeState.pureBlack
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
+    val haptic by rememberUpdatedState(LocalHapticFeedback.current)
+    val pagingHaptics = rememberHiHaptics(HapticAction.READING)
     val haptics = rememberHiHaptics()
     val latestOnRefresh by rememberUpdatedState(onRefresh)
     val latestRefreshing by rememberUpdatedState(isRefreshing)
@@ -361,7 +363,7 @@ fun HiFloatingRefreshButton(
                             enabled = effectiveVisible && !isDragging && canPageUp,
                             role = Role.Button,
                             onClick = {
-                                haptics.tap()
+                                pagingHaptics.tap()
                                 latestOnPageUp?.invoke()
                             },
                         )
@@ -387,7 +389,7 @@ fun HiFloatingRefreshButton(
                             enabled = effectiveVisible && !isDragging && canPageDown,
                             role = Role.Button,
                             onClick = {
-                                haptics.tap()
+                                pagingHaptics.tap()
                                 latestOnPageDown?.invoke()
                             },
                         )

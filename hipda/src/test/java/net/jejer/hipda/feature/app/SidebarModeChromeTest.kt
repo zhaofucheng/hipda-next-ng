@@ -28,6 +28,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpSize
@@ -41,7 +42,6 @@ import androidx.test.core.app.ApplicationProvider
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import net.jejer.hipda.data.favorite.FavoriteKind
@@ -532,6 +532,85 @@ class SidebarModeChromeTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun eInkNavigation_switchToTabs_keepsBarsPinnedUntilNormalModeResumes() = withAnimatorDurationScale(0f) {
+        val harness = MultiPaneTestHarness(AppSettings(eInkModeEnabled = true))
+        setContent { harness.RenderRoot() }
+        assertNoBottomPill()
+        runOnIdle { harness.settingsRepo.updateSettings { it.copy(forumSwitchStyle = ForumSwitchStyle.TABS) } }
+        val pill = onNodeWithTag(HiShellTestTags.BottomPill)
+        val tab = onNodeWithText("今日新帖")
+        val pillY = pill.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        val tabY = tab.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        fun assertPinned() {
+            assertEquals(pillY, pill.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+            assertEquals(tabY, tab.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+        }
+        dragContent(-430f)
+        assertTrue(readVerticalScrollValue() > 0f)
+        assertPinned()
+        dragContent(180f)
+        assertPinned()
+        val row = onNodeWithText("测试帖子标题 1005")
+        val rowY = row.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        row.performClick()
+        onNodeWithContentDescription("返回").performClick()
+        assertPinned()
+        assertEquals(rowY, row.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
+        runOnIdle { harness.settingsRepo.updateSettings { it.copy(eInkModeEnabled = false) } }
+        dragContent(-430f)
+        assertTrue(pill.fetchSemanticsNode().positionInRoot.y > pillY + 50f)
+        runOnIdle { harness.settingsRepo.updateSettings { it.copy(eInkModeEnabled = true) } }
+        assertPinned()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun eInkReading_dragAndReverse_keepsReplyAndBackInPlace() = withAnimatorDurationScale(0f) {
+        val harness = MultiPaneTestHarness(AppSettings(eInkModeEnabled = true, forumSwitchStyle = ForumSwitchStyle.TABS))
+        setContent { harness.RenderRoot() }
+        onNodeWithText("测试帖子标题 1001").performClick()
+        val reply = onNodeWithContentDescription("回复主题")
+        val back = onNodeWithContentDescription("返回")
+        val replyY = reply.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        val backY = back.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        for (distance in listOf(-440f, 160f, -240f)) {
+            dragContent(distance)
+            assertTrue(readVerticalScrollValue() > 0f)
+            assertEquals(replyY, reply.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+            assertEquals(backY, back.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun eInkTabs_dragDoesNotMoveWholePage_releaseStillSwitchesForum() = withAnimatorDurationScale(0f) {
+        val harness = MultiPaneTestHarness(AppSettings(eInkModeEnabled = true, forumSwitchStyle = ForumSwitchStyle.TABS))
+        setContent { harness.RenderRoot() }
+        val row = onNodeWithText("测试帖子标题 1001")
+        val x = row.assertIsDisplayed().fetchSemanticsNode().positionInRoot.x
+        onRoot().performTouchInput {
+            down(Offset(width * 0.8f, height * 0.6f))
+            repeat(5) { moveBy(Offset(-width * 0.10f, 0f), delayMillis = 40L) }
+        }
+        assertEquals(x, row.fetchSemanticsNode().positionInRoot.x, 0.5f)
+        onRoot().performTouchInput { up() }
+        onNodeWithText("测试帖子标题 6001").assertIsDisplayed()
+        onNodeWithTag(HiShellTestTags.BottomPill).assertIsDisplayed()
+    }
+
+    private fun ComposeUiTest.dragContent(distance: Float) {
+        onRoot().performTouchInput {
+            down(center)
+            repeat(2) { moveBy(Offset(0f, distance / 2), delayMillis = 80L) }
+            advanceEventTime(220L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        waitForIdle()
+    }
+
     // ---- 辅助验证与测试桩 ----
 
     private fun verifySinglePanePillBehavior(
@@ -720,8 +799,8 @@ class SidebarModeChromeTest {
                     NextAppRoot(
                         settingsFlow = base.settingsRepo.settings,
                         currentAccountFlow = base.authRepo.currentAccount,
-                        smsUnreadCountFlow = smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = smsUnread,
+                        notifyUnreadCountFlow = notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         messagesPaneRenderer = messagesRenderer,
                         searchMinePaneRenderer = searchMineRenderer,

@@ -77,6 +77,7 @@ internal fun HiSegmentedControl(
                 val textColor = when {
                     eInkMode && selected -> HiEInkTokens.PaperWhite
                     eInkMode -> HiEInkTokens.InkBlack
+                    selected && HiTheme.state.isNgClassic -> colors.onPrimaryContainer
                     selected -> colors.primary
                     else -> colors.onSurfaceVariant
                 }

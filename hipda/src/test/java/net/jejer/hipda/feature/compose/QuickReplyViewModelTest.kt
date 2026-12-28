@@ -44,6 +44,8 @@ import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.post.DefaultPostRepository
 import net.jejer.hipda.data.post.PostSubmitRequest
 import net.jejer.hipda.data.post.PostSubmitResult
+import net.jejer.hipda.data.post.PrePostRequest
+import net.jejer.hipda.data.post.PrePostResult
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.feature.common.UiErrorAction
 import okhttp3.OkHttp
@@ -233,6 +235,32 @@ class QuickReplyViewModelTest {
         assertEquals("2605101", (req as PostSubmitRequest.ReplyThread).tid)
     }
 
+    @Test
+    fun typingStartsOneFormForTheCurrentTarget_earlySendStagesBeforeItCompletes() = runTest(testDispatcher) {
+        val repo = FakePostRepository()
+        val gate = CompletableDeferred<PrePostResult>()
+        repo.prePostHandler = { gate.await() }
+        val vm = QuickReplyViewModel(repo, FakeQuickReplyAuthRepository(), clockMs = { 10_000L })
+        vm.open(QuickReplyTarget("45", mode = QuickReplyMode.QuotePost, targetPid = "12"))
+        runCurrent()
+        vm.onTextChanged(" ")
+        runCurrent()
+        assertTrue(repo.prePostRequests.isEmpty())
+        vm.onTextChanged("内容")
+        vm.onTextChanged("内容已写好")
+        runCurrent()
+        assertEquals(listOf(PrePostRequest.QuotePost("45", "12")), repo.prePostRequests.toList())
+        vm.submit()
+        runCurrent()
+        assertEquals("内容已写好", repo.draftFor(DraftKey.reply("45"))?.content)
+        assertTrue(repo.submitRequests.isEmpty())
+        val form = defaultSamplePrePostInfo().copy(quoteText = "引用原文")
+        gate.complete(PrePostResult.Success(form))
+        runCurrent()
+        assertEquals(form, repo.submitRequests.single().prePostInfo)
+        assertEquals(1, repo.prePostRequests.size)
+    }
+
     /** U32 修改轮 B3（ViewModel 侧）：同会话重入 `open(ReplyThread)` 保持已恢复的 `QuotePost` 与编辑文本；进程重建新建 VM 同样恢复 `QuotePost`。 */
     @Test
     fun u32_b3_reopenAfterRotationKeepsRestoredQuote_andRecreatedVmRestoresQuote() = runTest(testDispatcher) {
@@ -272,6 +300,40 @@ class QuickReplyViewModelTest {
     }
 
     @Test
+    fun feedback_guestLoginRestoresImagesAndOldDiscardDoesNotEraseNewText() = runTest(testDispatcher) {
+        val repo = FakePostRepository()
+        val auth = FakeQuickReplyAuthRepository(initialAccount = null)
+        val key = DraftKey.reply("3482118")
+        repo.saveDraft(key, content = "原本草稿", attachments = listOf("42"))
+        val vm = QuickReplyViewModel(repo, auth)
+        val target = QuickReplyTarget("3482118", isFeedback = true)
+        val events = mutableListOf<QuickReplyEvent>()
+        val collectJob = launch { vm.events.collect { events += it } }
+        vm.open(target)
+        runCurrent()
+        assertTrue(vm.uiState.value.text.isEmpty())
+        auth.setSignedIn()
+        runCurrent()
+        assertEquals("原本草稿", vm.uiState.value.text)
+        assertEquals(1, vm.uiState.value.restoredImageCount)
+        vm.onDismissSession()
+        runCurrent()
+        val first = events.single() as QuickReplyEvent.DraftSaved
+        vm.open(target)
+        runCurrent()
+        vm.onTextChanged("新的草稿")
+        vm.discardSavedDraft(first)
+        runCurrent()
+        assertEquals("新的草稿", vm.uiState.value.text)
+        vm.onDismissSession()
+        runCurrent()
+        vm.discardSavedDraft(first)
+        runCurrent()
+        assertEquals("新的草稿", repo.draftFor(key)?.content)
+        collectJob.cancel()
+    }
+
+    @Test
     fun draftAutoSave_blankNoOp_nonEmptySavesAndDiscardDeletes_sameTextNewSessionSurvives() = runTest(testDispatcher) {
         val draftKey = DraftKey.reply("2605003")
         val repo = FakePostRepository()
@@ -297,9 +359,9 @@ class QuickReplyViewModelTest {
         assertEquals(1, repo.saveDraftCalls.size)
         assertEquals("半截回复内容", repo.draftFor(draftKey)?.content)
         assertEquals("505", repo.draftFor(draftKey)?.quotePid)
-        assertEquals(listOf(QuickReplyEvent.DraftSaved(draftKey)), events)
+        assertEquals(draftKey, (events.single() as QuickReplyEvent.DraftSaved).draftKey)
 
-        vm.discardSavedDraft(draftKey)
+        vm.discardSavedDraft(events.single() as QuickReplyEvent.DraftSaved)
         advanceUntilIdle()
         assertNull(repo.draftFor(draftKey))
 
@@ -320,7 +382,7 @@ class QuickReplyViewModelTest {
         vm.onDismissSession()
         advanceUntilIdle()
         assertEquals("刚刚发过的内容", repo.draftFor(draftKey)?.content)
-        assertEquals(listOf(QuickReplyEvent.DraftSaved(draftKey)), events)
+        assertEquals(draftKey, (events.single() as QuickReplyEvent.DraftSaved).draftKey)
         collectJob.cancel()
     }
 
@@ -393,10 +455,10 @@ class QuickReplyViewModelTest {
         advanceUntilIdle()
 
         // AuthRequired / ChallengeRequired 错误映射校验
-        val authErr = QuickReplyViewModel.mapSubmitFailure(PostSubmitResult.AuthRequired(AuthRequiredReason.RELOGIN_FAILED))
+        val authErr = mapPostSubmitFailureUiError(PostSubmitResult.AuthRequired(AuthRequiredReason.RELOGIN_FAILED))
         assertEquals(R.string.common_error_session_expired, authErr.messageRes)
         assertEquals(UiErrorAction.Login, authErr.action)
-        val chErr = QuickReplyViewModel.mapSubmitFailure(PostSubmitResult.ChallengeRequired(rejected = true))
+        val chErr = mapPostSubmitFailureUiError(PostSubmitResult.ChallengeRequired(rejected = true))
         assertEquals(R.string.challenge_status_rejected, chErr.messageRes)
         assertEquals(UiErrorAction.Reverify, chErr.action)
 
@@ -434,6 +496,31 @@ class QuickReplyViewModelTest {
         )
         assertTrue(replyPostReq is PostSubmitRequest.ReplyPost && replyPostReq.pid == "809")
         collectJob.cancel()
+    }
+
+    @Test
+    fun feedback_fastReopenBeforeDraftRead_neitherDeletesDraftNorSendsOldImages() = runTest(testDispatcher) {
+        val repo = FakePostRepository()
+        val target = QuickReplyTarget("3482118", isFeedback = true)
+        val key = DraftKey.reply(target.tid)
+        repo.saveDraft(key, content = "旧反馈", attachments = listOf("42"))
+        val vm = QuickReplyViewModel(repo, FakeQuickReplyAuthRepository())
+        vm.open(target)
+        runCurrent()
+        assertEquals(1, vm.uiState.value.restoredImageCount)
+        vm.onDismissSession()
+        runCurrent()
+        vm.open(target)
+        vm.onDismissSession()
+        runCurrent()
+        assertEquals(listOf("42"), repo.draftFor(key)?.attachments)
+        vm.open(target)
+        vm.onTextChanged("这条反馈没有图片")
+        runCurrent()
+        assertEquals(0, vm.uiState.value.restoredImageCount)
+        vm.submit()
+        runCurrent()
+        assertTrue(repo.submitRequests.single().newAttachments.isEmpty())
     }
 
     @Test
@@ -529,25 +616,21 @@ class QuickReplyViewModelTest {
                     <textarea name="message"></textarea>
                 </form></body></html>
             """.trimIndent()
-            val redirectedHtml = """
-                <html><head><title>测试主题 - Discovery</title></head><body>
-                <div id="umenu"><cite><a href="space.php?uid=1001">linus_hi</a></cite></div>
-                <div id="postlist">
-                    <div id="post_9001"><div class="postinfo"><a href="space.php?uid=1001">linus_hi</a><strong><a id="postnum9001"><em>2</em></a></strong></div>
-                    <div class="authorinfo"><em>发表于 2026-11-26 12:30</em></div>
-                    <td class="t_msgfont" id="postmessage_9001">真实 MockWebServer 回复</td></div>
-                </div></body></html>
-            """.trimIndent()
             server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "text/html; charset=gbk").body(Buffer().write(prePostHtml.toByteArray(gbk))).build())
             server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "viewthread.php?tid=2605010&page=1#pid9001").build())
-            server.enqueue(MockResponse.Builder().code(200).addHeader("Content-Type", "text/html; charset=gbk").body(Buffer().write(redirectedHtml.toByteArray(gbk))).build())
+            server.enqueue(MockResponse.Builder().code(504).build())
 
             vm.onTextChanged("真实 MockWebServer 回复")
             vm.submit()
             val submitted = withTimeout(5_000L) {
                 vm.sendQueue.attempts.first { it.singleOrNull()?.result != null }.single().result
             }
-            assertEquals("2605010", (submitted as PostSubmitResult.Success).tid)
+            assertEquals(PostSubmitResult.Success("2605010", submittedPid = "9001", submittedPage = 1), submitted)
+            assertEquals(2, server.requestCount)
+            assertEquals("GET", server.takeRequest().method)
+            val posted = server.takeRequest()
+            assertEquals("POST", posted.method)
+            assertTrue(posted.body!!.utf8().contains("posttime=1700000000"))
             assertNull(realPostRepo.observeDraft(key).first())
             assertEquals("提交成功后仓库应进入 30 秒冷却", 30, realPostRepo.getRemainingCooldownSeconds())
             assertEquals("提交成功后 UI 应进入 30 秒冷却", 30, vm.uiState.value.cooldownSeconds)

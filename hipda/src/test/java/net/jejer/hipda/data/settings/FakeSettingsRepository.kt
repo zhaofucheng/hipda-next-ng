@@ -64,6 +64,9 @@ open class FakeSettingsRepository(
     override suspend fun setThreadListTime(time: ThreadListTime) =
         state.update { it.copy(threadListTime = time) }
 
+    override suspend fun setShowTodayInThreadList(show: Boolean) =
+        state.update { it.copy(showTodayInThreadList = show) }
+
     override suspend fun setThreadListZebra(enabled: Boolean) =
         state.update { it.copy(threadListZebra = enabled) }
 
@@ -137,6 +140,12 @@ open class FakeSettingsRepository(
     override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) =
         state.update { it.copy(hapticFeedbackLevel = level) }
 
+    override suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) = state.update {
+        it.copy(disabledHaptics = if (enabled) it.disabledHaptics - action else it.disabledHaptics + action)
+    }
+
+    override suspend fun setAnimationsEnabled(enabled: Boolean) = state.update { it.copy(animationsEnabled = enabled) }
+
     override suspend fun setSwipeBackEnabled(enabled: Boolean) =
         state.update { it.copy(swipeBackEnabled = enabled) }
 
@@ -198,8 +207,17 @@ open class FakeSettingsRepository(
     override suspend fun setSilentEndMinutes(minutes: Int) =
         state.update { it.copy(silentEndMinutes = minutes) }
 
-    override suspend fun setForumServer(server: String) =
-        state.update { it.copy(forumServer = server) }
+    override suspend fun setForumServer(server: String) {
+        val next = normalizeForumServer(server) ?: AppSettings.DEFAULT_FORUM_SERVER
+        state.update {
+            if (it.forumServer == next) it else it.copy(forumServer = next, doh = it.doh.select(null))
+        }
+    }
+
+    override suspend fun setDoh(value: DohSettings, forumServer: String) {
+        val expected = normalizeForumServer(forumServer) ?: return
+        state.update { if (it.forumServer == expected) it.copy(doh = value.normalized()) else it }
+    }
 
     override suspend fun setDirectConnectMode(mode: DirectConnectMode) =
         state.update { it.copy(directConnectMode = mode) }

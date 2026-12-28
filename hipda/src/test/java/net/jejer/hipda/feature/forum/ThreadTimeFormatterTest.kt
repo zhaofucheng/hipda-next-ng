@@ -2,6 +2,7 @@ package net.jejer.hipda.feature.forum
 
 import java.time.LocalDate
 import net.jejer.hipda.data.settings.ThreadListTime
+import net.jejer.hipda.data.threadlist.withAbsoluteDates
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -44,6 +45,26 @@ class ThreadTimeFormatterTest {
         for (missing in listOf(null, " ")) {
             assertEquals("2026-03-05", thread.copy(timeUpdate = missing).listTime(ThreadListTime.LAST_REPLY, null, refDate))
         }
+    }
+
+    @Test
+    fun todayLabel_respectsTimeModePrecisionAndCalendarBoundaries() {
+        val date = LocalDate.of(2026, 12, 31)
+        val thread = ThreadSummary("1", "帖子", null, null, false, false, false, "作者", "7", null,
+            "今天", "今天 9:06:57", "其他人", "2", "8", false, 1).withAbsoluteDates(date)
+        fun display(mode: ThreadListTime, first: String? = null, day: LocalDate = date) =
+            thread.listTime(mode, first, day, "今天")
+        assertEquals("今天 09:06", display(ThreadListTime.LAST_REPLY))
+        assertEquals("今天", display(ThreadListTime.CREATED))
+        assertEquals("今天 00:00", display(ThreadListTime.CREATED, "2026-12-31 00:00"))
+        assertEquals("今天", display(ThreadListTime.CREATED, "2026-12-30 23:59"))
+        assertEquals("2026-12-31 09:06", thread.listTime(ThreadListTime.LAST_REPLY, null, date))
+        assertEquals("2026-12-31 09:06", display(ThreadListTime.LAST_REPLY, day = date.plusDays(1)))
+        assertEquals("2026-12-31", display(ThreadListTime.CREATED, day = date.plusDays(1)))
+        assertEquals("2026-12-31 9:06:57", thread.timeUpdate)
+        assertEquals("今天 25:05", thread.copy(timeUpdate = "今天 25:05").withAbsoluteDates(date).timeUpdate)
+        assertEquals("2026-12-31 23:59", thread.copy(timeUpdate = "昨天 23:59").withAbsoluteDates(date.plusDays(1)).timeUpdate)
+        assertEquals("2026-12-30", thread.copy(timeUpdate = "前天").withAbsoluteDates(date.plusDays(1)).timeUpdate)
     }
 
     private val refDate = LocalDate.of(2026, 11, 28)

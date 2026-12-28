@@ -1,6 +1,8 @@
 package net.jejer.hipda.data.threaddetail
 
 import androidx.compose.runtime.Immutable
+import java.time.LocalDate
+import net.jejer.hipda.data.threadlist.withAbsoluteDate
 import net.jejer.hipda.feature.threaddetail.media.sanitizeImageUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
@@ -104,6 +106,6 @@ fun extractThreadPreviewDigest(page: ThreadDetailPage): ThreadPreviewDigest? {
         tid = tid,
         snippet = finalSnippet,
         thumbImages = thumbImages,
-        firstPostTime = firstFloor.timePost.takeIf(String::isNotBlank),
+        firstPostTime = firstFloor.timePost.takeIf(String::isNotBlank)?.withAbsoluteDate(LocalDate.now()),
     ).takeIf { it.hasPreview || it.firstPostTime != null }
 }

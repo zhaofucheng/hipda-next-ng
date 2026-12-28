@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import java.io.ByteArrayInputStream
 import net.jejer.hipda.data.network.HttpClientModule
-import net.jejer.hipda.data.network.TransportInterceptor
+import okhttp3.Dns
 import okhttp3.CookieJar
 import okhttp3.Request
 import mockwebserver3.MockResponse
@@ -94,8 +94,8 @@ class OnlineFontCatalogAndStoreTest {
 
     @Test
     fun onlineFontHttpClient_usesNoCookiesAndStripsCookieHeader() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val client = HttpClientModule.provideOnlineFontOkHttpClient(TransportInterceptor.create(context))
+        val client = HttpClientModule.provideOnlineFontOkHttpClient()
+        assertEquals(Dns.SYSTEM, client.dns)
         assertEquals(CookieJar.NO_COOKIES, client.cookieJar)
 
         MockWebServer().use { server ->

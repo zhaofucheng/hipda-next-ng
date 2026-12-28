@@ -1,6 +1,7 @@
 package net.jejer.hipda.data.settings
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -8,11 +9,13 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +28,14 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import net.jejer.hipda.data.network.DirectConnectConfig
 import net.jejer.hipda.ui.shell.SHELL_MIDDLE_PANE_DRAG_MIN_WIDTH_DP
+
+internal val settingsJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+internal fun normalizeForumServer(raw: String?): String? =
+    raw?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
 
 internal object SettingsPreferenceKeys {
     // 外观与阅读
@@ -40,6 +51,7 @@ internal object SettingsPreferenceKeys {
     val THREAD_LIST_LAYOUT = stringPreferencesKey("thread_list_layout")
     val THREAD_LIST_ORDER = stringPreferencesKey("thread_list_order")
     val THREAD_LIST_TIME = stringPreferencesKey("thread_list_time")
+    val SHOW_TODAY_IN_THREAD_LIST = booleanPreferencesKey("show_today_in_thread_list")
     val THREAD_LIST_ZEBRA = booleanPreferencesKey("thread_list_zebra")
     val SHOW_AVATARS = booleanPreferencesKey("show_avatars")
     val BLACKLIST_DISPLAY_MODE = stringPreferencesKey("blacklist_display_mode")
@@ -56,6 +68,8 @@ internal object SettingsPreferenceKeys {
     val VOLUME_KEY_PAGING_ENABLED = booleanPreferencesKey("volume_key_paging_enabled")
     val THREAD_LONG_PRESS_ACTION = stringPreferencesKey("thread_long_press_action")
     val HAPTIC_FEEDBACK_LEVEL = stringPreferencesKey("haptic_feedback_level")
+    val DISABLED_HAPTICS = stringSetPreferencesKey("disabled_haptics")
+    val ANIMATIONS_ENABLED = booleanPreferencesKey("animations_enabled")
     val SWIPE_BACK_ENABLED = booleanPreferencesKey("swipe_back_enabled")
 
     // 论坛与发帖
@@ -83,6 +97,8 @@ internal object SettingsPreferenceKeys {
     val FORUM_SERVER = stringPreferencesKey("forum_server")
     val DIRECT_CONNECT_MODE = stringPreferencesKey("direct_connect_mode")
     val AUTO_DIRECT_CONNECT_ENABLED = booleanPreferencesKey("auto_direct_connect_enabled")
+    val DOH = stringPreferencesKey("doh")
+    val DOH_FORUM_SERVER = stringPreferencesKey("doh_forum_server")
     val POST_IMAGE_QUALITY = stringPreferencesKey("post_image_quality")
     val THREAD_PREFETCH_ENABLED = booleanPreferencesKey("thread_prefetch_enabled")
     val OPEN_LINKS_IN_APP = booleanPreferencesKey("open_links_in_app")
@@ -153,6 +169,9 @@ class DataStoreSettingsRepository(
 
     override suspend fun setThreadListTime(time: ThreadListTime) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_TIME, time.name)
+
+    override suspend fun setShowTodayInThreadList(show: Boolean) =
+        setPreference(SettingsPreferenceKeys.SHOW_TODAY_IN_THREAD_LIST, show)
 
     override suspend fun setThreadListZebra(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.THREAD_LIST_ZEBRA, enabled)
@@ -235,6 +254,17 @@ class DataStoreSettingsRepository(
     override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) =
         setPreference(SettingsPreferenceKeys.HAPTIC_FEEDBACK_LEVEL, level.name)
 
+    override suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) {
+        dataStore.edit { prefs ->
+            val key = SettingsPreferenceKeys.DISABLED_HAPTICS
+            val disabled = prefs[key].orEmpty()
+            prefs[key] = if (enabled) disabled - action.name else disabled + action.name
+        }
+    }
+
+    override suspend fun setAnimationsEnabled(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.ANIMATIONS_ENABLED, enabled)
+
     override suspend fun setSwipeBackEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.SWIPE_BACK_ENABLED, enabled)
 
@@ -302,12 +332,28 @@ class DataStoreSettingsRepository(
     override suspend fun setSilentEndMinutes(minutes: Int) =
         setPreference(SettingsPreferenceKeys.SILENT_END_MINUTES, clampMinutesOfDay(minutes))
 
-    override suspend fun setForumServer(server: String) =
-        setPreference(SettingsPreferenceKeys.FORUM_SERVER, sanitizeForumServer(server))
+    override suspend fun setForumServer(server: String) {
+        val next = normalizeForumServer(server) ?: AppSettings.DEFAULT_FORUM_SERVER
+        dataStore.edit { prefs ->
+            if (prefs.forumServer() != next) {
+                prefs.writeDoh(prefs.readDoh().select(null), next)
+            }
+            prefs[SettingsPreferenceKeys.FORUM_SERVER] = next
+        }
+    }
 
     override suspend fun setDirectConnectMode(mode: DirectConnectMode) {
         setPreference(SettingsPreferenceKeys.DIRECT_CONNECT_MODE, mode.name)
         DirectConnectConfig.mode = mode
+    }
+
+    override suspend fun setDoh(value: DohSettings, forumServer: String) {
+        val expected = normalizeForumServer(forumServer) ?: return
+        dataStore.edit { prefs ->
+            if (prefs.forumServer() == expected) {
+                prefs.writeDoh(value.normalized(), expected)
+            }
+        }
     }
 
     override suspend fun setPostImageQuality(quality: PostImageQuality) =
@@ -430,6 +476,7 @@ class DataStoreSettingsRepository(
                 entries = ThreadListTime.entries,
                 default = ThreadListTime.LAST_REPLY,
             ),
+            showTodayInThreadList = prefs.safeBoolean(SettingsPreferenceKeys.SHOW_TODAY_IN_THREAD_LIST) ?: true,
             threadListZebra = prefs.safeBoolean(SettingsPreferenceKeys.THREAD_LIST_ZEBRA) ?: false,
             showAvatars = prefs.safeBoolean(SettingsPreferenceKeys.SHOW_AVATARS) ?: true,
             blacklistDisplayMode = parseEnumOrDefault(
@@ -458,6 +505,8 @@ class DataStoreSettingsRepository(
             entries = HapticFeedbackLevel.entries,
             default = HapticFeedbackLevel.STANDARD,
         ),
+        disabledHaptics = HapticAction.fromNames((prefs.asMap()[SettingsPreferenceKeys.DISABLED_HAPTICS] as? Set<*>).orEmpty()),
+        animationsEnabled = prefs.safeBoolean(SettingsPreferenceKeys.ANIMATIONS_ENABLED) ?: true,
         swipeBackEnabled = prefs.safeBoolean(SettingsPreferenceKeys.SWIPE_BACK_ENABLED) ?: true,
         followedForums = decodeFollowedForums(
             prefs.safeString(SettingsPreferenceKeys.FOLLOWED_FORUMS),
@@ -497,12 +546,13 @@ class DataStoreSettingsRepository(
             value = prefs.safeInt(SettingsPreferenceKeys.SILENT_END_MINUTES),
             default = AppSettings.DEFAULT_SILENT_END_MINUTES,
         ),
-        forumServer = sanitizeForumServer(prefs.safeString(SettingsPreferenceKeys.FORUM_SERVER)),
+        forumServer = prefs.forumServer(),
         directConnectMode = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.DIRECT_CONNECT_MODE),
             entries = DirectConnectMode.entries,
             default = DirectConnectMode.fromLegacy(prefs.safeBoolean(SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED)),
         ).also { DirectConnectConfig.mode = it },
+        doh = prefs.readDoh(),
         postImageQuality = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.POST_IMAGE_QUALITY),
             entries = PostImageQuality.entries,
@@ -575,8 +625,29 @@ class DataStoreSettingsRepository(
         minutes?.takeIf { it in AppSettings.ALLOWED_NOTIFICATION_POLL_INTERVALS }
             ?: AppSettings.DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES
 
-    private fun sanitizeForumServer(raw: String?): String =
-        raw?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: AppSettings.DEFAULT_FORUM_SERVER
+    private fun Preferences.forumServer(): String =
+        normalizeForumServer(safeString(SettingsPreferenceKeys.FORUM_SERVER)) ?: AppSettings.DEFAULT_FORUM_SERVER
+
+    private fun Preferences.readDoh(): DohSettings {
+        val raw = safeString(SettingsPreferenceKeys.DOH) ?: return DohSettings()
+        val value = runCatching { settingsJson.decodeFromString<DohSettings>(raw).normalized() }
+            .getOrNull() ?: return DohSettings()
+        // 旧版本可能只改了论坛地址，不能沿用其他论坛的选择。
+        return if (safeString(SettingsPreferenceKeys.DOH_FORUM_SERVER) == forumServer()) value else value.select(null)
+    }
+
+    private fun MutablePreferences.writeDoh(value: DohSettings, forumServer: String) {
+        if (value == DohSettings()) {
+            remove(SettingsPreferenceKeys.DOH)
+        } else {
+            this[SettingsPreferenceKeys.DOH] = settingsJson.encodeToString(value)
+        }
+        if (value.selectedUrl == null) {
+            remove(SettingsPreferenceKeys.DOH_FORUM_SERVER)
+        } else {
+            this[SettingsPreferenceKeys.DOH_FORUM_SERVER] = forumServer
+        }
+    }
 
     private fun sanitizeImageCacheLimitMb(limitMb: Int?): Int =
         if (limitMb != null && limitMb > 0) limitMb else AppSettings.DEFAULT_IMAGE_CACHE_LIMIT_MB

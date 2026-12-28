@@ -422,6 +422,30 @@ class ThreadDetailRepositoryTest {
     }
 
     @Test
+    fun resolveLastPost_handsPageToDetailOnce_andInvalidationDropsStaleHandoff() = runBlocking {
+        val repo = createRepository()
+        val html = SampleTestLoader.loadSample("thread_detail/thread_p2.html")
+        repeat(2) { index ->
+            server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "viewthread.php?tid=2602293&page=2#lastpost").build())
+            server.enqueue(gbkHtmlResponse(html))
+            server.enqueue(gbkHtmlResponse(html))
+            val resolved = repo.resolveLastPost("2602293") as ThreadDetailLoadResult.Success
+            val pid = resolved.page.floors.last().postId
+            assertEquals(pid, resolved.targetPostId)
+            val before = server.requestCount
+            if (index == 1) repo.invalidatePrefetchCache("2602293")
+            val opened = repo.loadByPostId(pid, "2602293", recordHistory = false)
+            assertEquals(resolved, opened)
+            assertEquals(before + index, server.requestCount)
+            if (index == 0) {
+                repo.loadByPostId(pid, "2602293", recordHistory = false)
+                assertEquals(before + 1, server.requestCount)
+            }
+        }
+        assertNull(browseHistoryDao.get("2602293"))
+    }
+
+    @Test
     fun loadByPostId_handsRedirectedPageToDetailOnceWithoutSecondFindPost() = runBlocking {
         val repo = createRepository()
         val html = SampleTestLoader.loadSample("thread_detail/thread_p2.html")

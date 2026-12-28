@@ -405,8 +405,8 @@ class ForumCategoryFilterRequestCountRegressionTest {
                                 NextAppRoot(
                                     settingsFlow = settingsRepo.settings,
                                     currentAccountFlow = authRepo.currentAccount,
-                                    smsUnreadCountFlow = smsUnread.asStateFlow(),
-                                    notifyUnreadCountFlow = notifyUnread.asStateFlow(),
+                                    smsUnreadCountFlow = smsUnread,
+                                    notifyUnreadCountFlow = notifyUnread,
                                     imageLoader = OfflineTestImageLoader,
                                     hostViewModel = hostVm,
                                     forumViewModel = forumVm,

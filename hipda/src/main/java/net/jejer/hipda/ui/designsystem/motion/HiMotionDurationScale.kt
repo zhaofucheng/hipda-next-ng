@@ -21,6 +21,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import kotlinx.coroutines.CoroutineScope
 
+/** Shared by the activity's Compose animations and the app's motion tokens. */
+internal class HiWindowMotionScale : MotionDurationScale {
+    override var scaleFactor by mutableFloatStateOf(1f)
+}
+
 private val DefaultMotionDurationScale: MotionDurationScale = object : MotionDurationScale {
     override val scaleFactor: Float = 1f
 }
@@ -28,7 +33,7 @@ private val DefaultMotionDurationScale: MotionDurationScale = object : MotionDur
 /**
  * 当前生效的 [MotionDurationScale]，由 [net.jejer.hipda.ui.designsystem.HiTheme] 根部注入。
  *
- * - 真实窗口中，Compose `WindowRecomposer` 已将系统 `ANIMATOR_DURATION_SCALE` 注入 Recomposer 协程上下文；
+ * - 主窗口将应用与系统的合并值同步给 [HiWindowMotionScale]，同时控制 Compose 内置动画。
  * - 本 CompositionLocal 同步读取并监听系统 `ANIMATOR_DURATION_SCALE`，供需要根据“减少动态效果”调整行为
  *   （例如数字直接跳变、禁用视差、引用高亮改为静态停留 `HiMotion.highlightHold`）的组件与自定义动画协程读取。
  */

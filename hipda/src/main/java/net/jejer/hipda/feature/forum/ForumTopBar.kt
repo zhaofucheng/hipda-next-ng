@@ -36,7 +36,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -47,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ForumListSource
@@ -208,7 +210,6 @@ fun ForumTopBar(
                     Column(Modifier.fillMaxWidth()) {
                         ForumTopBarUpperRow(
                             title = title,
-                            showForumTabs = showForumTabs,
                             showCategoryFilter = showCategoryFilter,
                             selectedTypeId = if (showCategoryFilter) selectedTypeId else null,
                             showSortMenu = source is ForumListSource.Forum,
@@ -282,10 +283,23 @@ private fun ForumTopBarBackground(glassState: HiGlassState?, isScrolled: () -> B
     }
 }
 
+/** 只让无障碍节点观察折叠边界，避免整排按钮随滚动重组。 */
+private data class UpperRowSemantics(val collapsed: State<Boolean>) : ModifierNodeElement<UpperRowSemantics.Node>() {
+    override fun create() = Node(collapsed)
+    override fun update(node: Node) { node.collapsed = collapsed }
+    override fun InspectorInfo.inspectableProperties() { name = "upperRowSemantics" }
+
+    class Node(var collapsed: State<Boolean>) : Modifier.Node(), SemanticsModifierNode {
+        override val shouldClearDescendantSemantics: Boolean get() = collapsed.value
+        override fun SemanticsPropertyReceiver.applySemantics() {
+            if (collapsed.value) hideFromAccessibility()
+        }
+    }
+}
+
 @Composable
 private fun ForumTopBarUpperRow(
     title: String,
-    showForumTabs: Boolean,
     showCategoryFilter: Boolean,
     selectedTypeId: String?,
     showSortMenu: Boolean,
@@ -321,11 +335,11 @@ private fun ForumTopBarUpperRow(
     val haptics = rememberHiHaptics()
     val searchLabel = stringResource(R.string.shell_sidebar_search)
     val digestLabel = stringResource(if (previewExpanded) R.string.forum_digest_collapse_cd else R.string.forum_digest_expand_cd)
-    val hideUpperRowSemantics by remember(showForumTabs, scrollState) { derivedStateOf { !showForumTabs && scrollState.collapseFraction >= 0.99f } }
+    val collapsed = remember(scrollState) { derivedStateOf { scrollState.collapseFraction >= 0.99f } }
     SideEffect { scrollState.isCollapsePaused = menuExpanded || categoryMenuExpanded }
     LaunchedEffect(showCategoryFilter) { if (!showCategoryFilter) categoryMenuExpanded = false }
     LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.collapseFraction >= 0.99f }.distinctUntilChanged().collect { if (it && upperRowHasFocus) focusManager.clearFocus() }
+        snapshotFlow { collapsed.value }.collect { if (it && upperRowHasFocus) focusManager.clearFocus() }
     }
     val refreshSpinAngleState = rememberRefreshSpinAngleState(isRefreshing && onRefresh != null)
 
@@ -343,7 +357,7 @@ private fun ForumTopBarUpperRow(
             val widthForButtons: (Int) -> Dp = { count ->
                 FORUM_TOP_BAR_ACTION_SIZE * count + startPadding + 4.dp + FORUM_TOP_BAR_MIN_TITLE_WIDTH
             }
-            // 折叠优先级（低→高）：板块分类 → 刷新 → 搜索；始终直接暴露 [摘要]、[Aa]、[⋮]
+            // 空间不足时依次将分类、刷新、搜索移入更多菜单。
             val maxOptionalSlots = ((maxWidth - widthForButtons(fixedButtons)) / FORUM_TOP_BAR_ACTION_SIZE).toInt().coerceAtLeast(0)
             val canOverflow = showSortMenu
             val collapseCategoryIntoMore = canOverflow && showCategoryFilter &&
@@ -354,9 +368,9 @@ private fun ForumTopBarUpperRow(
             Row(
                 modifier = Modifier.fillMaxWidth().height(FORUM_TOP_BAR_TITLE_ROW_HEIGHT)
                     .onFocusChanged { upperRowHasFocus = it.hasFocus }
-                    .focusProperties { val hidden = scrollState.collapseFraction >= 0.99f; canFocus = !hidden; onEnter = { if (hidden) cancelFocusChange() } }
+                    .focusProperties { val hidden = collapsed.value; canFocus = !hidden; onEnter = { if (hidden) cancelFocusChange() } }
                     .focusGroup()
-                    .then(if (hideUpperRowSemantics) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+                    .then(UpperRowSemantics(collapsed))
                     .graphicsLayer { alpha = (1f - scrollState.collapseFraction).coerceIn(0f, 1f) }
                     .padding(start = startPadding, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -422,12 +436,8 @@ private fun ForumTopBarUpperRow(
                 if (hasRefreshAction && !collapseRefreshIntoMore) {
                     val refreshInteraction = remember { MutableInteractionSource() }
                     IconButton(
-                        onClick = {
-                            if (!isRefreshing) {
-                                haptics.tap()
-                                onRefresh.invoke()
-                            }
-                        },
+                        onClick = { haptics.tap(); onRefresh.invoke() },
+                        enabled = !isRefreshing,
                         interactionSource = refreshInteraction,
                         modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(refreshInteraction),
                     ) {
@@ -472,7 +482,8 @@ private fun ForumTopBarUpperRow(
                             if (collapseRefreshIntoMore) {
                                 DropdownMenuItem(
                                     text = { Text(refreshLabel) },
-                                    onClick = { menuExpanded = false; if (!isRefreshing) onRefresh.invoke() },
+                                    enabled = !isRefreshing,
+                                    onClick = { menuExpanded = false; onRefresh.invoke() },
                                 )
                             }
                             DropdownMenuItem(

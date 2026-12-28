@@ -59,6 +59,9 @@ data class ThreadNavArgs(
     val navSeq: Long = 0L,
     val highlightQuery: String? = null,
     val replyCountAtOpen: Int? = null,
+    /** 发送成功后的定位优先于旧进度。仅用于当次导航，不持久化正文或账号信息。 */
+    val replyAuthorUid: String? = null,
+    val targetPage: Int? = null,
 )
 
 @Immutable
@@ -67,13 +70,14 @@ data class SmsConversationArgs(
     val username: String,
 )
 
-/** 设置 7 个顶层分组。 */
+/** 设置顶层分组，名称用于恢复导航状态。 */
 enum class SettingsGroup {
     Appearance,
     Typography,
     ReadingAndInteraction,
     ForumAndPost,
     Notification,
+    NetworkAndDns,
     NetworkAndCache,
     About,
 }

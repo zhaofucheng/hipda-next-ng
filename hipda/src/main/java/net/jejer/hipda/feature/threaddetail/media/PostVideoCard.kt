@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -369,6 +370,7 @@ fun PostVideoCard(
 @Composable
 private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
     val copyLabel = stringResource(R.string.thread_detail_more_copy_link)
@@ -389,7 +391,7 @@ private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
             TextButton(onClick = {
                 val copied = copyPlainTextToClipboard(context, copyLabel, video.originalUrl)
                 val message = if (copied) R.string.thread_detail_snackbar_link_copied else R.string.thread_detail_copy_failed
-                scope.launch { snackbar.show(context.getString(message), PaneSnackbarTarget.DetailPane) }
+                scope.launch { snackbar.show(resources.getString(message), PaneSnackbarTarget.DetailPane) }
             }) { Text(copyLabel) }
         }
     }

@@ -76,6 +76,9 @@ object HiMotion {
     internal val spatialDefaultCache = SpringTokenCache(dampingRatio = 0.9f, stiffness = 700f)
 
     @PublishedApi
+    internal val spatialPageEnterCache = SpringTokenCache(dampingRatio = 0.95f, stiffness = 400f)
+
+    @PublishedApi
     internal val spatialSlowCache = SpringTokenCache(dampingRatio = 0.9f, stiffness = 300f)
 
     @PublishedApi
@@ -106,9 +109,13 @@ object HiMotion {
     inline fun <reified T> spatialFast(visibilityThreshold: T? = null): SpringSpec<T> =
         spatialFastCache.specFor(T::class, visibilityThreshold)
 
-    /** 标准位移：页面推入推出、面板升降、右栏下钻、展开收起（阻尼比 0.9，刚度 700）；常用几何类型自动填充默认 `VisibilityThreshold`。 */
+    /** 标准位移：页面退出、面板升降、展开收起（阻尼比 0.9，刚度 700）；常用几何类型自动填充默认 `VisibilityThreshold`。 */
     inline fun <reified T> spatialDefault(visibilityThreshold: T? = null): SpringSpec<T> =
         spatialDefaultCache.specFor(T::class, visibilityThreshold)
+
+    /** 整页推入与右栏切帖，返回和手势收尾仍使用原来的弹簧。 */
+    inline fun <reified T> spatialPageEnter(visibilityThreshold: T? = null): SpringSpec<T> =
+        spatialPageEnterCache.specFor(T::class, visibilityThreshold)
 
     /** 大面积布局变化：双栏出现或消失、看图放大和缩回（阻尼比 0.9，刚度 300）；常用几何类型自动填充默认 `VisibilityThreshold`。 */
     inline fun <reified T> spatialSlow(visibilityThreshold: T? = null): SpringSpec<T> =

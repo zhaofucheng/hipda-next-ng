@@ -448,7 +448,7 @@ class EditPostMockWebServerAndDraftTest {
         vm.requestClose()
         advanceUntilIdle()
         assertNotNull(postRepo.draftFor(editKey))
-        vm.discardSavedDraft(editKey)
+        vm.discardSavedDraft(events.filterIsInstance<FullEditorEvent.DraftSaved>().last())
         advanceUntilIdle()
         assertNull(postRepo.draftFor(editKey))
 

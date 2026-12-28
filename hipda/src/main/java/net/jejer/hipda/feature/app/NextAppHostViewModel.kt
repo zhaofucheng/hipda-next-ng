@@ -492,7 +492,7 @@ class NextAppHostViewModel internal constructor(
             return
         }
         resolveThreadTargetAsync(fallbackArgs = fallback, inDetail = inDetail, clearOverlay = clearOverlay) {
-            val res = repo.loadLastPage(args.tid, recordHistory = false, priority = AccessPriority.UserBlocking)
+            val res = repo.resolveLastPost(args.tid)
             (res as? ThreadDetailLoadResult.Success)?.let { ok ->
                 ThreadNavArgs(
                     tid = args.tid,
@@ -708,7 +708,12 @@ class NextAppHostViewModel internal constructor(
 
     fun selectSettingsGroup(group: SettingsGroup, openDetailInSinglePane: Boolean = false) {
         hasMutatedState = true
-        commitNavigationState { it.copy(selectedSettingsGroup = group, isSettingsDetailOpen = openDetailInSinglePane) }
+        cancelDeepLinkResolve()
+        updateReleasingStaleThreads { cur ->
+            // 分栏中从反馈帖切换设置分组时，右栏应回到所选设置。
+            cur.clearDetailIf(cur.selectedSidebarEntry == ShellSidebarEntry.Settings)
+                .copy(selectedSettingsGroup = group, isSettingsDetailOpen = openDetailInSinglePane)
+        }
     }
 
     fun closeThread() {
@@ -1021,7 +1026,7 @@ private fun ForumListSource.toSidebarEntry(): ShellSidebarEntry = when (this) {
     is ForumListSource.Forum -> ShellSidebarEntry.Forum(fid)
 }
 
-private fun ShellSidebarEntry.toForumListSourceOrNull(): ForumListSource? = when (this) {
+internal fun ShellSidebarEntry.toForumListSourceOrNull(): ForumListSource? = when (this) {
     ShellSidebarEntry.TodayNew -> ForumListSource.TodayNew
     is ShellSidebarEntry.Forum -> ForumListSource.Forum(fid)
     else -> null

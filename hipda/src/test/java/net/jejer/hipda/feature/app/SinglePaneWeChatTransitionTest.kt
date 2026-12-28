@@ -25,19 +25,33 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import kotlinx.coroutines.flow.asStateFlow
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import net.jejer.hipda.data.post.PostSubmitRequest
+import net.jejer.hipda.data.post.PostSubmitResult
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.feature.compose.FakeImageUploadRepository
+import net.jejer.hipda.feature.compose.FakePostRepository
+import net.jejer.hipda.feature.compose.FakeQuickReplyAuthRepository
+import net.jejer.hipda.feature.compose.FullEditorViewModel
+import net.jejer.hipda.feature.compose.QuickReplyViewModel
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.feature.common.SettingsProfilePaneRenderer
 import net.jejer.hipda.feature.common.SmsConversationArgs
@@ -69,7 +83,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * U34 验收测试：微信式单栏整页平移动画（跟手 1:1 + 底层 -1/3 视差、非手势返回、进入二级页、连点/打断、减少动效与三栏反例）。
+ * U34 验收测试：微信式单栏整页平移动画（跟手 1:1 + 底层 -1/3 视差、非手势返回、进入二级页、连点/打断、减少动效与三栏切帖）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
@@ -134,6 +148,34 @@ class SinglePaneWeChatTransitionTest {
         assertEquals(0f, zeroW.topTranslationX, 0.0001f)
         assertEquals(0f, zeroW.underlayTranslationX, 0.0001f)
         assertEquals(0.125f, zeroW.underlayScrimAlpha, 0.0001f)
+    }
+
+    @Test
+    fun freshEntry_waitsOneMoreFrameThanInterruptedEntry() {
+        lateinit var fresh: SinglePanePredictiveBackController
+        lateinit var resumed: SinglePanePredictiveBackController
+        composeRule.setContent {
+            val scope = net.jejer.hipda.ui.designsystem.motion.rememberHiMotionCoroutineScope()
+            fresh = androidx.compose.runtime.remember(scope) { SinglePanePredictiveBackController(scope) }
+            resumed = androidx.compose.runtime.remember(scope) { SinglePanePredictiveBackController(scope) }
+        }
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle {
+                fresh.startEnter("new", "list", NextAppState(), ShellPaneLayoutMode.SinglePane, 1f)
+                resumed.startEnter("old", "list", NextAppState(), ShellPaneLayoutMode.SinglePane, 0.6f)
+            }
+            repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+            assertEquals(1f, fresh.progress, 0.0001f)
+            assertTrue(resumed.progress < 0.6f)
+            composeRule.mainClock.advanceTimeByFrame()
+            assertTrue(fresh.progress in 0.01f..0.9999f)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        assertEquals(SinglePaneBackPhase.Idle, fresh.phase)
+        assertEquals(SinglePaneBackPhase.Idle, resumed.phase)
     }
 
     @Test
@@ -274,6 +316,168 @@ class SinglePaneWeChatTransitionTest {
     // ============================================================================================
     // 验收 3：非手势返回（系统返回键与顶栏返回按钮走 0 -> 1 退场动画，不再硬切）
     // ============================================================================================
+
+    private fun openThreadForBack(harness: MultiPaneTestHarness): OnBackPressedDispatcher {
+        lateinit var dispatcher: OnBackPressedDispatcher
+        composeRule.setContent {
+            dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            harness.RenderRoot()
+        }
+        composeRule.onNodeWithText("测试帖子标题 1001").performClick()
+        composeRule.waitForIdle()
+        return dispatcher
+    }
+
+    private fun OnBackPressedDispatcher.holdBackAtHalf() {
+        composeRule.runOnIdle {
+            dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatchOnBackProgressed(BackEventCompat(400f, 300f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun backContinuity_tabListAtEnd_doesNotShiftBetweenPreviewAndCommit() {
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
+        lateinit var dispatcher: OnBackPressedDispatcher
+        composeRule.setContent {
+            dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            harness.RenderRoot()
+        }
+        scrollFirstListBy(20_000f)
+        val last = composeRule.onNodeWithText("测试帖子标题 1030")
+        val y = last.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        composeRule.onNodeWithText("测试帖子标题 1028").performClick()
+        composeRule.waitForIdle()
+        dispatcher.holdBackAtHalf()
+        assertEquals(y, last.fetchSemanticsNode().positionInRoot.y, 1f)
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle { dispatcher.onBackPressed() }
+            repeat(12) {
+                composeRule.mainClock.advanceTimeByFrame()
+                assertEquals(y, last.fetchSemanticsNode().positionInRoot.y, 1f)
+            }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        assertEquals(y, last.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun backContinuity_restartDuringCancel_keepsCurrentTranslation() {
+        val dispatcher = openThreadForBack(MultiPaneTestHarness())
+        fun x() = composeRule.onNodeWithContentDescription("返回").fetchSemanticsNode().positionInRoot.x
+        val rest = x()
+        dispatcher.holdBackAtHalf()
+        composeRule.mainClock.autoAdvance = false
+        try {
+            val held = x()
+            composeRule.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+            repeat(2) { composeRule.mainClock.advanceTimeByFrame() }
+            val returning = x()
+            assertTrue("rest=$rest held=$held returning=$returning", returning > rest + 10f && returning < held)
+            composeRule.runOnIdle { dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT)) }
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("回弹途中重新起手不应跳回原点", returning, x(), 1f)
+            composeRule.runOnIdle { dispatcher.onBackPressed() }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.onNodeWithText("测试帖子标题 1001").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun backContinuity_sidebarPreview_keepsMenuAndBadgeInPlace() {
+        val harness = MultiPaneTestHarness()
+        val dispatcher = openThreadForBack(harness)
+        val menu = composeRule.onNodeWithContentDescription("展开侧栏", substring = true)
+        menu.assertDoesNotExist()
+        fun menuOffset() = menu.fetchSemanticsNode().positionInRoot.x -
+            composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
+        dispatcher.holdBackAtHalf()
+        composeRule.mainClock.autoAdvance = false
+        try {
+            val offset = menuOffset()
+            val label = menu.fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+            assertEquals(listOf("展开侧栏，7 条未读"), label)
+            val selected = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
+            composeRule.onNode(hasText("测试帖子标题 1001") and selected).assertDoesNotExist()
+            composeRule.runOnIdle { dispatcher.onBackPressed() }
+            repeat(12) {
+                composeRule.mainClock.advanceTimeByFrame()
+                assertEquals(offset, menuOffset(), 1f)
+                assertEquals(label, menu.fetchSemanticsNode().config[SemanticsProperties.ContentDescription])
+            }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        menu.assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun backContinuity_tabs_exitDoesNotLiftReplyToolbar() {
+        val dispatcher = openThreadForBack(MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS)))
+        val toolbar = composeRule.onNodeWithContentDescription("回复主题")
+        val y = toolbar.fetchSemanticsNode().positionInRoot.y
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle { dispatcher.onBackPressed() }
+            repeat(6) {
+                composeRule.mainClock.advanceTimeByFrame()
+                assertEquals("返回时底部导航不应挤动退场中的回复栏", y, toolbar.fetchSemanticsNode().positionInRoot.y, 1f)
+            }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun backContinuity_scrolledForum_keepsCollapsedBarAndReadingPosition() {
+        val harness = MultiPaneTestHarness()
+        lateinit var dispatcher: OnBackPressedDispatcher
+        composeRule.setContent {
+            dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            harness.RenderRoot()
+        }
+        val menu = composeRule.onNodeWithContentDescription("展开侧栏", substring = true)
+        menu.assertIsDisplayed()
+        composeRule.onRoot().performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -300f))
+            moveBy(Offset(0f, -150f))
+            advanceEventTime(250L)
+            moveBy(Offset.Zero)
+            up()
+        }
+        composeRule.waitForIdle()
+        menu.assertDoesNotExist()
+        val row = composeRule.onNodeWithText("测试帖子标题 1005")
+        val before = row.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        composeRule.onNodeWithText("测试帖子标题 1006").performClick()
+        composeRule.waitForIdle()
+        dispatcher.holdBackAtHalf()
+        composeRule.mainClock.autoAdvance = false
+        try {
+            repeat(8) {
+                composeRule.mainClock.advanceTimeByFrame()
+                assertEquals(before, row.fetchSemanticsNode().positionInRoot.y, 1f)
+                menu.assertDoesNotExist()
+            }
+            composeRule.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(before, row.fetchSemanticsNode().positionInRoot.y, 1f)
+        menu.assertDoesNotExist()
+    }
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
@@ -442,10 +646,7 @@ class SinglePaneWeChatTransitionTest {
         composeRule.onNodeWithText("测试帖子标题 1002").assertDoesNotExist()
     }
 
-    @Test
-    @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun enterSecondaryPage_drilldownSmsSettingsAndMineSubPage_allSlideFromRight() {
-        val harness = MultiPaneTestHarness()
+    private fun settingsRenderer(harness: MultiPaneTestHarness): SettingsProfilePaneRenderer {
         val settingsVm = SettingsViewModel(
             settingsRepository = harness.settingsRepo,
             notificationScheduler = object : NotificationScheduler {
@@ -461,7 +662,7 @@ class SinglePaneWeChatTransitionTest {
             },
             errorLogStore = SettingsErrorLogStore { "" },
         )
-        val settingsRenderer = object : SettingsProfilePaneRenderer {
+        return object : SettingsProfilePaneRenderer {
             @Composable
             override fun SettingsGroupsContent(
                 selectedGroup: SettingsGroup, isSidebar: Boolean, showBack: Boolean, onBack: (() -> Unit)?,
@@ -491,15 +692,107 @@ class SinglePaneWeChatTransitionTest {
                 }
             }
         }
+    }
 
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun feedback_aboutOpensQuickReplyWithoutLoadingThread_thenNavigatesToReceiptAndBack() {
+        val harness = MultiPaneTestHarness()
+        val auth = FakeQuickReplyAuthRepository(requireNotNull(harness.authRepo.currentAccount.value).copy(uid = "19"))
+        val posts = FakePostRepository()
+        posts.submitHandler = { PostSubmitResult.Success("3482118", submittedPid = "3482118_19", submittedPage = 3) }
+        val editor = FullEditorViewModel(posts, FakeImageUploadRepository(), auth, harness.settingsRepo)
+        val quick = QuickReplyViewModel(posts, auth, editor.sendQueue)
+        ViewModelProvider(harness.parentOwner, viewModelFactory { initializer { quick } })["quick_reply:3482118", QuickReplyViewModel::class.java]
+        val renderer = settingsRenderer(harness)
+        harness.hostViewModel.openSettingsGroup(SettingsGroup.About, openDetailInSinglePane = true)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalViewModelStoreOwner provides harness.parentOwner) {
+                NextAppRoot(
+                    settingsFlow = harness.settingsRepo.settings,
+                    currentAccountFlow = auth.currentAccount,
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
+                    imageLoader = OfflineTestImageLoader,
+                    settingsProfilePaneRenderer = renderer,
+                    hostViewModel = harness.hostViewModel,
+                    forumViewModel = harness.forumViewModel,
+                    fullEditorViewModel = editor,
+                )
+            }
+        }
+        composeRule.onNodeWithText("问题反馈").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("公开回复到反馈帖").assertIsDisplayed()
+        assertTrue(harness.createdDetailVms.isEmpty())
+        assertTrue(posts.prePostRequests.isEmpty())
+        composeRule.onNodeWithContentDescription("请描述遇到的问题和复现步骤").performTextInput("进入帖子时遇到的问题")
+        composeRule.onNodeWithContentDescription("发送").performClick()
+        composeRule.waitForIdle()
+        assertEquals("3482118", (posts.submitRequests.single() as PostSubmitRequest.ReplyThread).tid)
+        assertEquals(1, posts.prePostRequests.size)
+        assertEquals("3482118_19", harness.hostViewModel.state.value.visibleThread?.targetPid)
+        composeRule.onNodeWithText("帖子 3482118 第 19 楼正文内容", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("问题反馈").assertIsDisplayed()
+        composeRule.onNodeWithText("公开回复到反馈帖").assertDoesNotExist()
+
+        // 同一行的查看操作独立打开主题，不重用上一条反馈的楼层定位，也不会再次提交。
+        composeRule.onNodeWithText("查看原帖").assertIsDisplayed().performTouchInput { click() }
+        composeRule.waitForIdle()
+        val thread = requireNotNull(harness.hostViewModel.state.value.visibleThread)
+        assertEquals("3482118", thread.tid)
+        assertNull(thread.targetPid)
+        assertEquals(1, posts.submitRequests.size)
+        composeRule.onNodeWithText("公开回复到反馈帖").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("查看原帖").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun previewAuthor_avatarOpensProfileWithoutEnteringThread_backRestoresList() {
+        val harness = MultiPaneTestHarness()
+        lateinit var dispatcher: OnBackPressedDispatcher
+        composeRule.setContent {
+            dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            harness.RenderRoot()
+        }
+        scrollFirstListBy(400f)
+        val scrollBefore = readFirstListScroll()
+        composeRule.onNodeWithText("测试帖子标题 1006").performTouchInput { longClick() }
+        composeRule.onNodeWithText("只看楼主").assertIsDisplayed()
+        val author = SemanticsMatcher("楼主资料入口") {
+            SemanticsActions.OnClick in it.config && it.config[SemanticsActions.OnClick].label == "查看楼主资料"
+        }
+        composeRule.onNode(author).performTouchInput { click(Offset(17.dp.toPx(), centerY)) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("只看楼主").assertDoesNotExist()
+        val state = harness.hostViewModel.state.value
+        assertNull(state.selectedThread)
+        val profile = state.detailDrilldownStack.single() as DetailDrilldownEntry.UserProfile
+        assertEquals("6", profile.uid)
+        assertEquals("作者6", profile.username)
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertTrue(harness.hostViewModel.state.value.detailDrilldownStack.isEmpty())
+        assertEquals(scrollBefore, readFirstListScroll(), 1f)
+        composeRule.onNodeWithText("只看楼主").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun enterSecondaryPage_drilldownSmsSettingsAndMineSubPage_allSlideFromRight() {
+        // Only tab navigation has the Mine menu above Settings. Sidebar entries are peers.
+        val harness = MultiPaneTestHarness(initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
+        val settingsRenderer = settingsRenderer(harness)
         composeRule.setContent {
             ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
                 CompositionLocalProvider(LocalViewModelStoreOwner provides harness.parentOwner) {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         settingsProfilePaneRenderer = settingsRenderer,
                         hostViewModel = harness.hostViewModel,
@@ -799,8 +1092,8 @@ class SinglePaneWeChatTransitionTest {
                         NextAppRoot(
                             settingsFlow = harness.settingsRepo.settings,
                             currentAccountFlow = harness.authRepo.currentAccount,
-                            smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                            notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                            smsUnreadCountFlow = harness.smsUnread,
+                            notifyUnreadCountFlow = harness.notifyUnread,
                             imageLoader = OfflineTestImageLoader,
                             searchMinePaneRenderer = mineRenderer,
                             hostViewModel = harness.hostViewModel,
@@ -1038,12 +1331,12 @@ class SinglePaneWeChatTransitionTest {
         }
 
     // ============================================================================================
-    // 验收 7：三栏反例（右栏切帖保持原地交叉淡入淡出，不做水平位移）
+    // 验收 7：三栏右栏切帖仅做短距离推入，落位位置保持一致
     // ============================================================================================
 
     @Test
     @Config(qualifiers = "w749dp-h559dp-xhdpi")
-    fun threePaneCounterExample_switchingThreadsInRightPane_crossfadesInPlaceWithoutHorizontalSlide() {
+    fun threePane_switchingThreadsInRightPane_pushesInWithin36dpAndSettles() {
         val harness = MultiPaneTestHarness()
         composeRule.setContent { harness.RenderRoot() }
         composeRule.waitForIdle()
@@ -1052,28 +1345,26 @@ class SinglePaneWeChatTransitionTest {
         composeRule.waitForIdle()
         val body1001RestLeft = composeRule.onNode(
             hasText("帖子 1001 第 1 楼正文内容，用于验证多栏阅读与状态迁移。") and hasAnyAncestor(paneMatcher("正文")),
-        ).fetchSemanticsNode().boundsInRoot.left
-
+        ).fetchSemanticsNode().positionInRoot.x
+        val body1002 = hasText("帖子 1002 第 1 楼正文内容，用于验证多栏阅读与状态迁移。") and hasAnyAncestor(paneMatcher("正文"))
+        val maxOffset = with(composeRule.density) { 36.dp.toPx() }
+        val offsets = mutableListOf<Float>()
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.onNodeWithText("测试帖子标题 1002").performClick()
-            repeat(12) { frame ->
+            repeat(12) {
                 composeRule.mainClock.advanceTimeByFrame()
-                composeRule.onAllNodes(
-                    hasText("帖子 1002 第 1 楼正文内容，用于验证多栏阅读与状态迁移。") and hasAnyAncestor(paneMatcher("正文")),
-                ).fetchSemanticsNodes().firstOrNull()?.let { node ->
-                    assertEquals(
-                        "三栏右栏切帖第 $frame 帧必须原地交叉淡入淡出，不得水平位移",
-                        body1001RestLeft,
-                        node.boundsInRoot.left,
-                        1.0f,
-                    )
+                composeRule.onAllNodes(body1002).fetchSemanticsNodes().firstOrNull()?.let { node ->
+                    offsets += node.positionInRoot.x - body1001RestLeft
                 }
             }
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
         composeRule.waitForIdle()
+        assertTrue("右栏应有短距离推入 $offsets", offsets.zipWithNext().any { (a, b) -> a > b + 1f })
+        assertTrue("位移应在 36dp 以内 $offsets", offsets.all { it in -1f..(maxOffset + 1f) })
+        assertEquals(body1001RestLeft, composeRule.onNode(body1002).fetchSemanticsNode().positionInRoot.x, 1f)
         assertEquals("1002", harness.hostViewModel.state.value.selectedThread?.tid)
     }
 }

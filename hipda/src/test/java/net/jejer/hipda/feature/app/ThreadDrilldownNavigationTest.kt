@@ -62,7 +62,6 @@ import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -249,8 +248,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = env.hostVm,
                         forumViewModel = env.harness.forumViewModel,
@@ -379,8 +378,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         settingsProfilePaneRenderer = createProfileRenderer(),
                         hostViewModel = env.hostVm,
@@ -439,8 +438,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         settingsProfilePaneRenderer = createProfileRenderer(),
                         hostViewModel = env.hostVm,
@@ -500,8 +499,8 @@ class ThreadDrilldownNavigationTest {
                         NextAppRoot(
                             settingsFlow = env.harness.settingsRepo.settings,
                             currentAccountFlow = env.harness.authRepo.currentAccount,
-                            smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                            notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                            smsUnreadCountFlow = env.harness.smsUnread,
+                            notifyUnreadCountFlow = env.harness.notifyUnread,
                             imageLoader = OfflineTestImageLoader,
                             settingsProfilePaneRenderer = createProfileRenderer(),
                             hostViewModel = env.hostVm,
@@ -613,8 +612,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = env.hostVm,
                         forumViewModel = env.harness.forumViewModel,
@@ -690,8 +689,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         settingsProfilePaneRenderer = createProfileRenderer(),
                         hostViewModel = env.hostVm,
@@ -764,8 +763,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = env.hostVm,
                         forumViewModel = env.harness.forumViewModel,
@@ -909,9 +908,10 @@ class ThreadDrilldownNavigationTest {
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance8_drilldownThreadB_quickReplySuppressesSwipe_toolbarClearanceTracksScroll_fullEditorDeliversToB() =
         withAnimatorDurationScale(1f) {
+            val detailRepo = DrilldownThreadDetailRepository(singlePageTids = setOf("1002"))
             val fakePostRepo = FakePostRepository().apply {
-                submitHandler = { req ->
-                    val newFloor = PostFloor(
+                submitHandler = {
+                    detailRepo.newReply = PostFloor(
                         postId = "1002_reply_99",
                         floor = 26,
                         page = 1,
@@ -925,24 +925,12 @@ class ThreadDrilldownNavigationTest {
                         poll = null,
                         blocks = listOf(ContentBlock.Text(listOf(InlineSpan.Plain("B的新回复内容_U37")))),
                     )
-                    val baseFloors = (1..25).map { i ->
-                        PostFloor(
-                            postId = "1002_$i", floor = i, page = 1, uid = "$i", author = "楼层作者$i", avatarUrl = null,
-                            timePost = "2026-11-25 10:${i.toString().padStart(2, '0')}", isWarned = false,
-                            postStatus = null, signature = null, poll = null,
-                            blocks = listOf(ContentBlock.Text(listOf(InlineSpan.Plain("帖子 1002 第 $i 楼 [pid=1002_$i]")))),
-                        )
-                    }
-                    PostSubmitResult.Success(
-                        tid = "1002",
-                        redirectedPage = ThreadDetailPage("1002", 2, "测试帖子标题 1002", 1, 1, baseFloors + newFloor, 50, offlinePageMeta(), true),
-                    )
+                    PostSubmitResult.Success(tid = "1002", submittedPid = "1002_reply_99", submittedPage = 1)
                 }
             }
             val fakeUploadRepo = FakeImageUploadRepository()
             val baseHarness = MultiPaneTestHarness()
             val editorVm = FullEditorViewModel(fakePostRepo, fakeUploadRepo, baseHarness.authRepo, baseHarness.settingsRepo) { 10_000L }
-            val detailRepo = DrilldownThreadDetailRepository(singlePageTids = setOf("1002"))
             val hostVm = NextAppHostViewModel(baseHarness.settingsRepo, detailRepo)
             val createdVms = mutableListOf<ThreadDetailViewModel>()
             val vmFactory = object : ViewModelProvider.Factory {
@@ -979,8 +967,8 @@ class ThreadDrilldownNavigationTest {
                         NextAppRoot(
                             settingsFlow = baseHarness.settingsRepo.settings,
                             currentAccountFlow = baseHarness.authRepo.currentAccount,
-                            smsUnreadCountFlow = baseHarness.smsUnread.asStateFlow(),
-                            notifyUnreadCountFlow = baseHarness.notifyUnread.asStateFlow(),
+                            smsUnreadCountFlow = baseHarness.smsUnread,
+                            notifyUnreadCountFlow = baseHarness.notifyUnread,
                             imageLoader = OfflineTestImageLoader,
                             settingsProfilePaneRenderer = createProfileRenderer(onSnackbarControllerCaptured = { capturedSnackbar = it }),
                             hostViewModel = hostVm,
@@ -1010,10 +998,10 @@ class ThreadDrilldownNavigationTest {
             val vmB = ViewModelProvider(hostVm.viewModelStoreOwnerForThread("1002", vmFactory))["thread:1002", ThreadDetailViewModel::class.java]
 
             // 1. 下钻帖子 B 上打开快速回复浮层 -> 右滑返回被抑制（:421/:470）
-            onNodeWithText("回复").performClick()
+            onNodeWithContentDescription("回复主题").performClick()
             waitForIdle()
             onNodeWithContentDescription("收起回复面板").assertIsDisplayed()
-            val sendBounds = onNodeWithText("发送").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val sendBounds = onNodeWithContentDescription("发送").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             spyActive = true
             waitForIdle()
             onRoot().performTouchInput {
@@ -1127,8 +1115,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = env.hostVm,
                         forumViewModel = env.harness.forumViewModel,
@@ -1247,8 +1235,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         messagesPaneRenderer = createMessagesRenderer(),
                         settingsProfilePaneRenderer = createProfileRenderer(),
@@ -1443,8 +1431,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         messagesPaneRenderer = createMessagesRenderer(),
                         settingsProfilePaneRenderer = createProfileRenderer(),
@@ -1615,8 +1603,8 @@ class ThreadDrilldownNavigationTest {
                     NextAppRoot(
                         settingsFlow = env.harness.settingsRepo.settings,
                         currentAccountFlow = env.harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = env.harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = env.harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = env.harness.smsUnread,
+                        notifyUnreadCountFlow = env.harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         messagesPaneRenderer = createMessagesRenderer(),
                         settingsProfilePaneRenderer = createProfileRenderer(),
@@ -1804,6 +1792,7 @@ class ThreadDrilldownNavigationTest {
     private class DrilldownThreadDetailRepository(
         private val singlePageTids: Set<String> = emptySet(),
     ) : ThreadDetailRepository {
+        var newReply: PostFloor? = null
         override suspend fun loadPage(
             tid: String, page: Int, filter: ThreadDetailFilter, recordHistory: Boolean, forumName: String?, priority: AccessPriority,
         ): ThreadDetailLoadResult {
@@ -1837,7 +1826,8 @@ class ThreadDrilldownNavigationTest {
                 )
             }
             return ThreadDetailLoadResult.Success(
-                page = ThreadDetailPage(tid, 2, "测试帖子标题 $tid", page, lastPage, floors, 25, offlinePageMeta(), true),
+                page = ThreadDetailPage(tid, 2, "测试帖子标题 $tid", page, lastPage,
+                    floors + listOfNotNull(newReply?.takeIf { tid == "1002" && it.page == page }), 25, offlinePageMeta(), true),
                 filter = filter,
                 forumName = forumName ?: "Discovery",
                 threadAuthorId = "1",

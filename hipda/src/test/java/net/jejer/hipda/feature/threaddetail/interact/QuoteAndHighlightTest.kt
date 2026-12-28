@@ -47,6 +47,10 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.feature.common.DetailChromeSpec
+import net.jejer.hipda.data.search.ForumLinkResolver
+import net.jejer.hipda.data.search.ResolvedForumLink
+import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
+import net.jejer.hipda.feature.common.PostLinkDispatcher
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.feature.threaddetail.ThreadDetailPane
 import net.jejer.hipda.feature.threaddetail.ThreadDetailViewModel
@@ -114,7 +118,7 @@ class QuoteAndHighlightTest {
         // 点击第 1 页第 2 楼的引用块，指向第 2 页第 18 项（前置存在大量删楼缺号，实际楼层号为 52 而非 18）
         composeRule.mainClock.autoAdvance = false
         try {
-            composeRule.onNodeWithText("跳楼").performClick()
+            composeRule.onNodeWithText("查看原楼").performClick()
             // 同步驱动 Main Looper（viewModelScope combine）与 Compose 帧时钟，让 loadByPostId 与单一滚动权威落位并进入高亮
             repeat(8) {
                 ShadowLooper.idleMainLooper()
@@ -167,6 +171,28 @@ class QuoteAndHighlightTest {
     }
 
     @Test
+    fun crossThreadQuote_opensOriginalPostViaForumRouterWithoutReplacingReadingState() {
+        val repo = JumpTestRepository(targetPid = "99996", quoteTid = "99116")
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        val urls = mutableListOf<String>()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalPostLinkDispatcher provides PostLinkDispatcher { urls.add(it) }) {
+                HiTheme {
+                    ThreadDetailPane(
+                        args = ThreadNavArgs(tid = "88001"), chromeSpec = DetailChromeSpec(showBack = true),
+                        onBack = {}, onOpenLogin = {}, viewModel = vm,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("查看原楼").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ResolvedForumLink.Post("99116", "99996"), ForumLinkResolver.resolve(urls.single(), vm.uiState.value.forumServer))
+        assertTrue(repo.loadByPidCalls.isEmpty())
+        assertEquals("88001", vm.uiState.value.tid)
+    }
+
+    @Test
     fun replyPreview_usesLoadedFloorAndOnlyJumpsOnExplicitAction() {
         val repo = JumpTestRepository(targetPid = "pid_p2_gap_18")
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
@@ -187,11 +213,11 @@ class QuoteAndHighlightTest {
         assertFalse("预览时正文应留在原处", listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:pid_p1_gap_17" })
         assertNull("预览不应高亮正文楼层", vm.uiState.value.highlightedFloor)
         assertTrue(repo.loadByPidCalls.isEmpty())
-        composeRule.onNodeWithText("跳到该楼").performClick()
+        composeRule.onNodeWithText("前往该楼").performClick()
         composeRule.waitForIdle()
         assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:pid_p1_gap_17" })
         assertTrue(repo.loadByPidCalls.isEmpty())
-        composeRule.onNodeWithText("跳到该楼").assertDoesNotExist()
+        composeRule.onNodeWithText("前往该楼").assertDoesNotExist()
     }
 
     @Test
@@ -206,7 +232,7 @@ class QuoteAndHighlightTest {
         composeRule.onNodeWithText("展开").performClick()
         composeRule.onNodeWithText(text).performTouchInput { click() }
         assertEquals(0, jumps)
-        composeRule.onNodeWithText("跳楼").performClick()
+        composeRule.onNodeWithText("查看原楼").performClick()
         assertEquals(1, jumps)
         composeRule.onNodeWithText("收起").performClick()
         composeRule.onNodeWithText("展开").assertIsDisplayed()
@@ -285,7 +311,7 @@ class QuoteAndHighlightTest {
 
         mainClock.autoAdvance = false
         try {
-            onNodeWithText("跳楼").performClick()
+            onNodeWithText("查看原楼").performClick()
             repeat(6) {
                 ShadowLooper.idleMainLooper()
                 Snapshot.sendApplyNotifications()
@@ -339,7 +365,7 @@ class QuoteAndHighlightTest {
 
         composeRule.mainClock.autoAdvance = false
         try {
-            composeRule.onNodeWithText("跳楼").performClick()
+            composeRule.onNodeWithText("查看原楼").performClick()
             repeat(6) {
                 ShadowLooper.idleMainLooper()
                 Snapshot.sendApplyNotifications()
@@ -563,6 +589,7 @@ class QuoteAndHighlightTest {
     private class JumpTestRepository(
         private val targetPid: String,
         private val samePageTargetPid: String = "pid_p1_gap_17",
+        private val quoteTid: String? = null,
     ) : ThreadDetailRepository {
         val loadByPidCalls = CopyOnWriteArrayList<String>()
 
@@ -601,7 +628,7 @@ class QuoteAndHighlightTest {
                                 authorAndTime = "目标作者 发表于 2026-11-26 09:00",
                                 contentHtml = "跨页引用目标内容",
                                 contentText = "跨页引用目标内容",
-                                targetTid = tid,
+                                targetTid = quoteTid ?: tid,
                                 targetPid = targetPid,
                             ),
                             ContentBlock.GoToFloor(

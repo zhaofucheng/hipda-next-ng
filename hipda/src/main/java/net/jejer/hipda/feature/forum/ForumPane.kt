@@ -1,10 +1,17 @@
 package net.jejer.hipda.feature.forum
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -23,9 +30,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
@@ -46,12 +58,14 @@ import kotlinx.coroutines.sync.withPermit
 import net.jejer.hipda.R
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeState
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.settings.ThreadLongPressAction
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome
+import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.threaddetail.media.ImageLoadMode
 import net.jejer.hipda.feature.threaddetail.media.ImageLoadingPolicy
 import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
@@ -60,6 +74,8 @@ import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
 import net.jejer.hipda.ui.designsystem.hiListDividerThickness
+import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
@@ -75,7 +91,7 @@ private const val THREAD_PREFETCH_INTERVAL_MS: Long = 80L
 private const val THREAD_PREFETCH_MAX_ITEMS: Int = 8
 private const val THREAD_PREFETCH_CONCURRENCY: Int = 2
 
-internal fun threadListFingerprint(item: net.jejer.hipda.data.threadlist.ThreadListItem): String =
+internal fun threadListFingerprint(item: ThreadListItem): String =
     "${item.summary.title}|${item.summary.replyCountText.trim()}|${item.summary.timeUpdate?.trim().orEmpty()}"
 
 internal data class PrefetchCandidateLayout(
@@ -98,10 +114,27 @@ internal fun selectCenterRadiatingPrefetchTids(
     .take(maxItems)
     .map { it.tid }
 
+/** 列表、预取与翻页共用同一份可见顺序。顶部的折叠入口单独占一行。 */
+private class ForumRows(items: List<ThreadListItem>, collapsed: Boolean) {
+    val stickyCount = items.count { it.summary.isSticky }
+    val firstThreadIndex = if (stickyCount > 0) 1 else 0
+    val threads = if (collapsed && stickyCount > 0) items.filterNot { it.summary.isSticky } else items
+    val footerIndex = firstThreadIndex + threads.size
+    val onlyHeader get() = stickyCount > 0 && threads.isEmpty()
+
+    // 摘要到达时只取一次滚动位置，避免已移出顶部的行突然增高，也不让每行订阅滚动。
+    fun canRevealDigest(index: Int, state: LazyListState): Boolean =
+        index + firstThreadIndex >= Snapshot.withoutReadObservation { state.firstVisibleItemIndex }
+
+    // 切换折叠状态时，新数据可能先于下一次布局到达。校验 key，避免按上一帧的行号预取。
+    fun threadAt(info: LazyListItemInfo): ThreadListItem? =
+        threads.getOrNull(info.index - firstThreadIndex)?.takeIf { it.tid == info.key }
+}
+
 private data class ForumPrefetchTick(
     val state: ForumUiState,
     val pos: Pair<Int, Int>,
-    val lastVisible: Int?,
+    val nearBottom: Boolean,
     val canScrollForward: Boolean,
 )
 
@@ -125,7 +158,7 @@ fun ForumPane(
     onNewThreadClick: () -> Unit = {},
     onManageForumsClick: () -> Unit = {},
     onSearchClick: (() -> Unit)? = null,
-    onOpenImageViewer: ((ImageViewerLaunchArgs) -> Unit)? = null,
+    onPreviewThread: ((ThreadNavArgs, ThreadListItem) -> Unit)? = null,
     viewModel: ForumViewModel = viewModel(),
     topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(collapsible = LocalAutoHideTopBarOnScroll.current),
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
@@ -133,21 +166,25 @@ fun ForumPane(
     // 横滑手势和滚动监听的生命周期可能跨越模式切换。
     val barState by rememberUpdatedState(topBarScrollState.forCurrentMode())
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
-    LaunchedEffect(source) {
+    LaunchedEffect(source, listState) {
         viewModel.bindSource(source)
-        if (!chromeSpec.showForumTabs) barState.expand()
+        // 返回预览也会重新挂载列表，只有恢复到顶部时才需要展开侧栏模式的标题行。
+        if (!chromeSpec.showForumTabs && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+            barState.expand()
+        }
     }
     var handledScrollResetToken by rememberSaveable { mutableLongStateOf(0L) }
-    LaunchedEffect(uiState.scrollResetToken) {
-        if (uiState.scrollResetToken == 0L) {
-            handledScrollResetToken = 0L
+    val sourceMatched = uiState.source == source
+    LaunchedEffect(sourceMatched, uiState.scrollResetToken, uiState.refreshOnForumSwitch) {
+        if (!sourceMatched) return@LaunchedEffect
+        if (!uiState.refreshOnForumSwitch || uiState.scrollResetToken == 0L) {
+            handledScrollResetToken = uiState.scrollResetToken
         } else if (uiState.scrollResetToken != handledScrollResetToken) {
             handledScrollResetToken = uiState.scrollResetToken
             barState.expand()
-            listState.scrollToItem(0)
+            listState.requestScrollToItem(0)
         }
     }
-    val sourceMatched = uiState.source == source
     val resolvedForumMeta = when (source) {
         ForumListSource.TodayNew -> null
         is ForumListSource.Forum -> ForumMetadataRegistry.resolve(source.fid)
@@ -158,10 +195,24 @@ fun ForumPane(
     val snackbarController = LocalPaneSnackbarController.current
     val resources = LocalResources.current
     val context = LocalContext.current
+    LifecycleStartEffect(viewModel, context) {
+        // 只在列表可见时监听日期变化，恢复前台时一并校准，不为每行运行计时器。
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = viewModel.syncReferenceDate()
+        }
+        val filter = IntentFilter(Intent.ACTION_DATE_CHANGED).apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        viewModel.syncReferenceDate()
+        onStopOrDispose { context.unregisterReceiver(receiver) }
+    }
     val threadPrefetchConfig = LocalThreadPrefetchConfig.current
     val previewDigests by threadPrefetchConfig.previewDigestsFlow.collectAsStateWithLifecycle()
     val previewExpanded = threadPrefetchConfig.previewExpanded
-    val revealedDigestTids = remember(source, previewExpanded) { HashSet<String>() }
+    val authGen = viewModel.authGeneration.collectAsStateWithLifecycle().value
+    val revealedDigestTids = remember(source, previewExpanded, authGen) { HashSet<String>() }
     var digestTipJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val digestTipExpandedMsg = stringResource(R.string.forum_digest_tip_expanded)
     val digestTipNoPrefetchMsg = stringResource(R.string.forum_digest_tip_expanded_no_prefetch)
@@ -171,9 +222,12 @@ fun ForumPane(
     val canPrefetch = threadPrefetchConfig.enabled && imageQuality != PostImageQuality.CLICK_TO_LOAD &&
         lifecycle.isAtLeast(Lifecycle.State.STARTED) && !LocalImageViewerVisible.current
     val thumbLoader = if (canPrefetch && !previewExpanded) currentHiImageLoader() else null
-    var peekTargetArgs by remember { mutableStateOf<ThreadNavArgs?>(null) }
     var lastInteractedTid by remember(source) { mutableStateOf<String?>(null) }
-    val latestUiStateForPrefetch by rememberUpdatedState(uiState)
+    val rows = remember(uiState.items, uiState.stickyCollapsed) { ForumRows(uiState.items, uiState.stickyCollapsed) }
+    val latestRows by rememberUpdatedState(rows)
+    val latestUiState by rememberUpdatedState(uiState)
+    // 单栏返回预览不显示分栏选中底色，仍保留当前帖的预加载保护。
+    val highlightedTid = selectedTid.takeUnless { shellContentScope?.paneLayout?.hasDetailPane == false }
     val latestSelectedTid by rememberUpdatedState(selectedTid)
     val latestInteractedTid by rememberUpdatedState(lastInteractedTid)
     val latestHeaderTitle by rememberUpdatedState(headerTitle)
@@ -183,43 +237,43 @@ fun ForumPane(
             return@LaunchedEffect
         }
         snapshotFlow {
-            val s = latestUiStateForPrefetch
+            val s = latestUiState
             val ready = s.source == source && !s.isLoading && !s.isRefreshing && s.error == null && s.items.isNotEmpty()
             val layout = listState.layoutInfo
-            val midY = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+            val scrolling = listState.isScrollInProgress
             val currentSelected = latestSelectedTid
-            val candidateIds = if (ready) {
-                selectCenterRadiatingPrefetchTids(
+            val candidateIds = when {
+                !ready -> emptyList()
+                // 滑动期间仅保留仍可见的在途请求，停稳后再按中心距离排序。
+                scrolling -> layout.visibleItemsInfo.mapNotNull { latestRows.threadAt(it)?.tid }
+                else -> selectCenterRadiatingPrefetchTids(
                     visibleCandidates = layout.visibleItemsInfo.mapNotNull { info ->
-                        val item = s.items.getOrNull(info.index) ?: return@mapNotNull null
+                        val item = latestRows.threadAt(info) ?: return@mapNotNull null
                         if (item.summary.isSticky || item.isAuthorBlocked || item.tid == currentSelected) return@mapNotNull null
                         PrefetchCandidateLayout(item.tid, info.offset + info.size / 2, item.isVisited)
                     },
-                    viewportMidY = midY,
-                    maxItems = THREAD_PREFETCH_MAX_ITEMS,
+                    viewportMidY = (layout.viewportStartOffset + layout.viewportEndOffset) / 2,
                 )
-            } else {
-                emptyList()
             }
-            Triple(listState.isScrollInProgress, ready, candidateIds)
-        }.distinctUntilChanged().collectLatest { (scrolling, ready, candidateIds) ->
+            scrolling to candidateIds
+        }.collectLatest { (scrolling, candidateIds) ->
             val currentSelected = latestSelectedTid
             val currentInteracted = latestInteractedTid
             val targetSet = candidateIds.toSet()
-            // 取消滑出目标集合且未认领的在途预加载；始终保留 currentSelected 与刚点击/长按的 currentInteracted 防止自杀式取消
+            // 取消滑出视口的预取，保留当前选中和刚点按或长按的帖子。
             val protectedTargets = buildSet(targetSet.size + 2) {
                 addAll(targetSet)
                 currentSelected?.let(::add)
                 currentInteracted?.let(::add)
             }
             threadPrefetchConfig.onSyncPrefetchTargets(protectedTargets)
-            if (scrolling || !ready || candidateIds.isEmpty()) return@collectLatest
+            if (scrolling || candidateIds.isEmpty()) return@collectLatest
             delay(THREAD_PREFETCH_IDLE_DELAY_MS)
             val metered = ImageLoadingPolicy.isMeteredNetwork(context)
             if (ImageLoadingPolicy.resolveForNetwork(context, metered) == ImageLoadMode.ClickToLoad) return@collectLatest
-            val s = latestUiStateForPrefetch
+            val s = latestUiState
             if (s.source != source || s.isLoading || s.isRefreshing || s.error != null || s.items.isEmpty()) return@collectLatest
-            val itemByTid = s.items.associateBy { it.tid }
+            val itemByTid = listState.layoutInfo.visibleItemsInfo.mapNotNull(latestRows::threadAt).associateBy { it.tid }
             val candidates = candidateIds.mapNotNull { itemByTid[it] }
             if (candidates.isEmpty()) return@collectLatest
             val semaphore = Semaphore(THREAD_PREFETCH_CONCURRENCY)
@@ -308,8 +362,7 @@ fun ForumPane(
         reselectCommands.collect { command ->
             latestScrollToTop()
             if (command == ForumReselectCommand.ScrollToTopAndRefresh) {
-                val live = viewModel.uiState.value
-                if (!live.isRefreshing && !live.isLoading) viewModel.refresh()
+                viewModel.refreshIfIdle()
             }
         }
     }
@@ -333,10 +386,10 @@ fun ForumPane(
         val topBarHeightRef = remember { floatArrayOf(0f) }
         val motionScope = rememberHiMotionCoroutineScope()
         val latestReducedMotion by rememberUpdatedState(HiTheme.isReducedMotion)
+        val forumHaptics by rememberUpdatedState(rememberHiHaptics(HapticAction.SWITCH_FORUM))
         val latestOnSelectSource by rememberUpdatedState(onSelectSource)
         val latestWidthPx by rememberUpdatedState(widthPx)
         val latestFollowed by rememberUpdatedState(uiState.followedForums)
-        val authGen = viewModel.authGeneration.collectAsStateWithLifecycle().value
         val swipeState = remember(source, viewModel, motionScope, authGen) {
             val enterSign = viewModel.consumeSwipeHandoff(source).takeIf { chromeSpec.showForumTabs }
             val initPx = if (enterSign != null && widthPx > 0f && !latestReducedMotion) enterSign * widthPx else 0f
@@ -348,6 +401,7 @@ fun ForumPane(
         val onTopBarSelectSource = remember(viewModel, swipeState) {
             { target: ForumListSource -> viewModel.clearSwipeHandoff(); swipeState.resetImmediate(); latestOnSelectSource(target) }
         }
+        val eInkMode = HiTheme.state.eInkMode
         val swipeContainerModifier = if (chromeSpec.showForumTabs) {
             Modifier.fillMaxSize().clipToBounds().forumHorizontalSwipe(
                 swipeState = swipeState,
@@ -356,17 +410,18 @@ fun ForumPane(
                 getNeighbor = { step -> adjacentForumSource(source, latestFollowed, step) },
                 onCommitSwitch = { neighbor, enterSign ->
                     if (enterSign != 0f) viewModel.armSwipeHandoff(neighbor, enterSign) else viewModel.clearSwipeHandoff()
-                    viewModel.bindSource(neighbor)
+                    forumHaptics.tap()
                     latestOnSelectSource(neighbor)
                 },
-            ).graphicsLayer { translationX = swipeState.offsetPx }
+            // 墨水屏仍按位移和速度识别横滑，松手后只更新目标版块一次。
+            ).then(if (eInkMode) Modifier else Modifier.graphicsLayer { translationX = swipeState.offsetPx })
         } else Modifier.fillMaxSize()
 
         val showChallenge = sourceMatched && uiState.items.isEmpty() && (uiState.challengeState !is ChallengeState.Idle || uiState.challengeFailure != null)
 
         Box(modifier = swipeContainerModifier) {
             when {
-                !sourceMatched -> if (uiState.refreshOnForumSwitch) ForumListSkeleton(listContentPadding) else Box(Modifier.fillMaxSize())
+                !sourceMatched -> Box(Modifier.fillMaxSize())
                 showChallenge -> Box(Modifier.fillMaxSize().padding(listContentPadding), Alignment.Center) {
                     ChallengeStatusView(uiState.challengeState, viewModel::retry, failure = uiState.challengeFailure, errorDetails = uiState.error?.details)
                 }
@@ -377,29 +432,32 @@ fun ForumPane(
                 !uiState.isLoading && uiState.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(listContentPadding), Alignment.Center) {
                     HiEmptyState(
                         message = stringResource(R.string.common_empty_threads),
-                        action = HiStateAction(stringResource(R.string.common_action_refresh)) { viewModel.refresh() },
+                        action = HiStateAction(stringResource(R.string.common_action_refresh)) { viewModel.refreshIfIdle() },
                         icon = Icons.AutoMirrored.Outlined.List,
                     )
                 }
-                else -> {
+                else -> key(source) {
                     val pullState = rememberPullToRefreshState()
+                    // 自动刷新用顶栏已有的进度提示，避免下拉指示器遮住刚切入的首行。
+                    val pullRefreshing = uiState.isRefreshing && !uiState.isSwitchRefresh
                     val glassSourceModifier = if (shellContentScope?.shellGlassState != null) {
                         with(shellContentScope) { Modifier.shellGlassSource() }
                     } else {
                         (chromeSpec.externalGlassState ?: topBarGlassState)?.let(Modifier::hiGlassSource) ?: Modifier
                     }
-                    val latestUiState by rememberUpdatedState(uiState)
-                    LaunchedEffect(listState, uiState.source) {
+                    LaunchedEffect(listState) {
                         var pausedAnchor: Pair<Int, Int>? = null
                         var lastTriggeredCount: Int? = null
                         snapshotFlow {
                             ForumPrefetchTick(
                                 state = latestUiState,
                                 pos = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset,
-                                lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                                nearBottom = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.let {
+                                    it.index >= latestRows.footerIndex - FORUM_PREFETCH_THRESHOLD + 1
+                                } == true,
                                 canScrollForward = listState.canScrollForward,
                             )
-                        }.collect { (s, pos, lastVisible, canScrollForward) ->
+                        }.collect { (s, pos, nearBottom, canScrollForward) ->
                             if (!s.autoLoadMorePaused) {
                                 pausedAnchor = null
                             } else {
@@ -410,7 +468,7 @@ fun ForumPane(
                                 lastTriggeredCount = null
                                 return@collect
                             }
-                            if (s.isLoadingMore) return@collect
+                            if (s.isLoadingMore || latestRows.onlyHeader) return@collect
                             val atInitialTop = pos.first == 0 && pos.second <= barState.maxCollapseOffsetPx.roundToInt()
                             if (s.autoLoadMorePaused) {
                                 val anchor = pausedAnchor ?: return@collect
@@ -418,7 +476,6 @@ fun ForumPane(
                             } else if (canScrollForward && atInitialTop) {
                                 return@collect
                             }
-                            val nearBottom = lastVisible != null && lastVisible >= s.items.size - FORUM_PREFETCH_THRESHOLD + 1
                             if (!nearBottom) {
                                 lastTriggeredCount = null
                                 return@collect
@@ -432,25 +489,35 @@ fun ForumPane(
                     }
 
                     PullToRefreshBox(
-                        isRefreshing = uiState.isRefreshing,
-                        onRefresh = { viewModel.refresh() },
+                        isRefreshing = pullRefreshing,
+                        onRefresh = { viewModel.refreshIfIdle() },
                         state = pullState,
                         modifier = Modifier.fillMaxSize(),
-                        indicator = { PullToRefreshDefaults.Indicator(pullState, uiState.isRefreshing, Modifier.align(Alignment.TopCenter).padding(top = topBarExpandedHeight)) },
+                        indicator = { PullToRefreshDefaults.Indicator(pullState, pullRefreshing, Modifier.align(Alignment.TopCenter).padding(top = topBarExpandedHeight)) },
                     ) {
                         val themeState = HiTheme.state
                         val showDividers = !themeState.threadListZebra
+                        val todayLabel = if (uiState.showTodayInThreadList) stringResource(R.string.forum_today) else null
                         val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowAvailableWidth, allowAvatarLayout = themeState.showAvatars, order = themeState.threadListOrder)
-                        val usePeekPreview = threadPrefetchConfig.longPressAction == ThreadLongPressAction.PREVIEW &&
-                            threadPrefetchConfig.onLoadPreview != null
-                        val longPressLabelRes = if (usePeekPreview) R.string.forum_peek_preview_action else R.string.common_action_open_last_page
+                        val preview = onPreviewThread.takeIf { threadPrefetchConfig.longPressAction == ThreadLongPressAction.PREVIEW }
+                        val longPressLabelRes = if (preview != null) R.string.forum_peek_preview_action else R.string.common_action_open_last_page
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
                             contentPadding = listContentPadding,
                         ) {
-                            itemsIndexed(items = uiState.items, key = { _, item -> item.tid }) { index, item ->
-                                Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
+                            if (rows.stickyCount > 0 && source is ForumListSource.Forum) {
+                                item(key = "forum_sticky_header", contentType = "sticky_header") {
+                                    StickyThreadHeader(rows.stickyCount, uiState.stickyCollapsed) {
+                                        viewModel.toggleStickyThreads(source)
+                                    }
+                                }
+                            }
+                            itemsIndexed(items = rows.threads, key = { _, item -> item.tid }) { index, item ->
+                                val rowModifier = if (latestReducedMotion) Modifier else Modifier.animateItem(
+                                    HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()),
+                                )
+                                Column(rowModifier) {
                                     val fid = (uiState.source as? ForumListSource.Forum)?.fid ?: 0
                                     val navArgs = ThreadNavArgs(
                                         tid = item.tid,
@@ -461,22 +528,19 @@ fun ForumPane(
                                         listFingerprint = threadListFingerprint(item),
                                         replyCountAtOpen = item.replyCount,
                                     )
-                                    val isSelected = item.tid == selectedTid
+                                    val isSelected = item.tid == highlightedTid
                                     val isPrefetched = threadPrefetchConfig.enabled && item.tid in threadPrefetchConfig.prefetchedTids
                                     val digest = if (previewExpanded || uiState.threadListTime == ThreadListTime.CREATED) {
                                         previewDigests[item.tid]
                                     } else null
-                                    val cachedDigest = digest?.takeIf { previewExpanded && it.hasPreview }
-                                    val allowReveal = if (cachedDigest == null) {
-                                        false
-                                    } else if (item.tid in revealedDigestTids) {
-                                        true
-                                    } else if (index >= Snapshot.withoutReadObservation { listState.firstVisibleItemIndex }) {
-                                        // 仅在当前视口及下方首次显现摘要，防止已滚出顶部的条目突然撑高引起跳动
-                                        revealedDigestTids.add(item.tid)
-                                        true
-                                    } else {
-                                        false
+                                    val visibleDigest = when {
+                                        !previewExpanded || digest?.hasPreview != true -> null
+                                        item.tid in revealedDigestTids -> digest
+                                        rows.canRevealDigest(index, listState) -> {
+                                            SideEffect { revealedDigestTids.add(item.tid) }
+                                            digest
+                                        }
+                                        else -> null
                                     }
                                     ThreadListRow(
                                         item = item,
@@ -486,6 +550,7 @@ fun ForumPane(
                                         selected = isSelected,
                                         compactLayout = compactRow,
                                         referenceDate = uiState.referenceDate,
+                                        todayLabel = todayLabel,
                                         availableWidth = rowAvailableWidth,
                                         onClick = {
                                             lastInteractedTid = item.tid
@@ -493,11 +558,11 @@ fun ForumPane(
                                         },
                                         onLongClickLabelRes = longPressLabelRes,
                                         isPrefetched = isPrefetched,
-                                        previewDigest = if (allowReveal) cachedDigest else null,
+                                        previewDigest = visibleDigest,
                                         onLongClick = {
                                             lastInteractedTid = item.tid
-                                            if (usePeekPreview) {
-                                                peekTargetArgs = navArgs
+                                            if (preview != null) {
+                                                preview(navArgs, item)
                                             } else {
                                                 onOpenThread(navArgs.copy(openLastPage = true))
                                             }
@@ -506,7 +571,7 @@ fun ForumPane(
                                     if (showDividers) {
                                         val isNgClassic = themeState.isNgClassic
                                         val dividerThickness = hiListDividerThickness(themeState)
-                                        val nextIsSelected = selectedTid != null && uiState.items.getOrNull(index + 1)?.tid == selectedTid
+                                        val nextIsSelected = highlightedTid != null && rows.threads.getOrNull(index + 1)?.tid == highlightedTid
                                         if (!isSelected && !nextIsSelected) {
                                             HorizontalDivider(
                                                 Modifier.padding(start = if (isNgClassic) 0.dp else dividerStartIndent),
@@ -523,7 +588,7 @@ fun ForumPane(
                                 when {
                                     uiState.isLoadingMore -> HiListFooter(HiFooterState.Loading)
                                     uiState.error != null -> HiListFooter(HiFooterState.Failed { viewModel.loadMore() })
-                                    uiState.autoLoadMorePaused && uiState.hasMore -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
+                                    (uiState.autoLoadMorePaused || rows.onlyHeader) && uiState.hasMore -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
                                         TextButton(
                                             onClick = { viewModel.loadMore() },
                                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
@@ -563,15 +628,15 @@ fun ForumPane(
         val onRefreshForum = remember(viewModel, scrollToTop) {
             {
                 scrollToTop()
-                viewModel.refresh()
+                viewModel.refreshIfIdle()
             }
         }
 
         ForumFloatingActions(
             source = source,
             listState = listState,
-            available = sourceMatched && uiState.items.isNotEmpty() && peekTargetArgs == null,
-            isRefreshing = uiState.isRefreshing,
+            available = sourceMatched && uiState.items.isNotEmpty(),
+            isRefreshing = sourceMatched && uiState.isRefreshing,
             onRefresh = onRefreshForum,
             topInset = topBarExpandedHeight + 12.dp,
             bottomInset = contentPadding.calculateBottomPadding() + 16.dp,
@@ -596,7 +661,7 @@ fun ForumPane(
             onSelectTypeId = onSelectTypeId,
             onScrollToTop = scrollToTop,
             sidebarUnreadCount = chromeSpec.sidebarUnreadCount,
-            isRefreshing = uiState.isRefreshing,
+            isRefreshing = sourceMatched && uiState.isRefreshing,
             onRefresh = onRefreshForum,
             onSearchClick = onSearchClick,
             previewExpanded = previewExpanded,
@@ -616,21 +681,6 @@ fun ForumPane(
                 }
             },
         )
-        val activePeek = peekTargetArgs
-        val previewLoader = threadPrefetchConfig.onLoadPreview
-        if (activePeek != null && previewLoader != null) {
-            val initialCached = remember(activePeek.tid, activePeek.listFingerprint) {
-                threadPrefetchConfig.onPeekCachedPage1?.invoke(activePeek.tid, activePeek.listFingerprint)
-            }
-            ThreadPeekPreviewDialog(
-                navArgs = activePeek,
-                initialCached = initialCached,
-                loadPreview = previewLoader,
-                onDismiss = { peekTargetArgs = null },
-                onOpenThread = onOpenThread,
-                onOpenImageViewer = onOpenImageViewer,
-            )
-        }
     }
 }
 
@@ -657,19 +707,22 @@ private fun ForumFloatingActions(
     }
     if (!config.enabled && !config.pagingEnabled) return
 
-    var hidden by remember(source, listState) { mutableStateOf(false) }
-    LaunchedEffect(listState, source) {
-        var prevIndex = listState.firstVisibleItemIndex
-        var prevOffset = listState.firstVisibleItemScrollOffset
+    val eInkMode = HiTheme.state.eInkMode
+    val autoHide = !eInkMode && !config.pagingEnabled
+    val threshold = with(LocalDensity.current) { 6.dp.roundToPx() }
+    var hidden by remember(source, listState, autoHide) { mutableStateOf(false) }
+    LaunchedEffect(listState, source, autoHide, threshold) {
+        if (!autoHide) return@LaunchedEffect
+        var anchorIndex = listState.firstVisibleItemIndex
+        var anchorOffset = listState.firstVisibleItemScrollOffset
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .collect { (index, offset) ->
-                when {
-                    index == 0 && offset == 0 -> hidden = false
-                    index > prevIndex || (index == prevIndex && offset > prevOffset + 12) -> hidden = true
-                    index < prevIndex || (index == prevIndex && offset < prevOffset - 12) -> hidden = false
-                }
-                prevIndex = index
-                prevOffset = offset
+                // 按累计距离判断方向，避免慢滑或高刷新率下单帧位移始终小于阈值。
+                if (index == 0 && offset == 0) hidden = false
+                else if (index == anchorIndex && abs(offset - anchorOffset) < threshold) return@collect
+                else hidden = index > anchorIndex || (index == anchorIndex && offset > anchorOffset)
+                anchorIndex = index
+                anchorOffset = offset
             }
     }
     HiFloatingRefreshButton(
@@ -684,6 +737,32 @@ private fun ForumFloatingActions(
         canPageUp = config.pagingEnabled && listState.canScrollBackward,
         canPageDown = config.pagingEnabled && listState.canScrollForward,
     )
+}
+
+@Composable
+private fun StickyThreadHeader(count: Int, collapsed: Boolean, onToggle: () -> Unit) {
+    val haptics = rememberHiHaptics()
+    val state = stringResource(if (collapsed) R.string.forum_sticky_collapsed else R.string.forum_sticky_expanded)
+    val action = stringResource(if (collapsed) R.string.forum_expand_sticky else R.string.forum_collapse_sticky)
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(interactionSource = null, indication = hiListItemPressIndication(), role = Role.Button, onClickLabel = action) {
+                haptics.tap()
+                onToggle()
+            }
+            .semantics { stateDescription = state }
+            .heightIn(min = if (collapsed) 26.dp else 36.dp)
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            if (collapsed) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+            contentDescription = null, modifier = Modifier.size(16.dp), tint = color,
+        )
+        Text(stringResource(R.string.forum_sticky_count, count), style = MaterialTheme.typography.labelMedium, color = color)
+    }
 }
 
 @Composable

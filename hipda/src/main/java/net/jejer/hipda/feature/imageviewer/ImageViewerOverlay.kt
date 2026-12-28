@@ -32,6 +32,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
 import kotlinx.coroutines.*
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.ImageViewerRenderer
@@ -39,6 +40,7 @@ import net.jejer.hipda.feature.common.LocalImageViewerBoundsRegistry
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.LocalGifAutoplay
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.motion.*
@@ -102,7 +104,7 @@ fun ImageViewerOverlay(
     val pagerState = key(args) { rememberPagerState(initialPage = initialPage, pageCount = { totalPages }) }
     val motionScope = rememberHiMotionCoroutineScope()
     val snackbar = LocalPaneSnackbarController.current
-    val haptics = rememberHiHaptics()
+    val haptics = rememberHiHaptics(HapticAction.LONG_PRESS)
     val reducedMotion = HiTheme.isReducedMotion
     val density = LocalDensity.current
     val context = LocalContext.current
@@ -388,7 +390,8 @@ fun ImageViewerOverlay(
         val currentPage = pagerState.currentPage
         val currentSafeUrl = remember(args.urls, currentPage) { sanitizeViewerImageUrl(args.urls.getOrNull(currentPage)) }
         val currentState = stateOf(currentPage)
-        val currentGifPlaying = currentState.isGifPlaying ?: !reducedMotion
+        val autoplay = LocalGifAutoplay.current
+        val currentGifPlaying = currentState.isGifPlaying ?: autoplay
         val currentFloorNumber = args.floorNumberForPage(currentPage)?.takeIf { it > 0 }
         val currentAuthor = args.authorForPage(currentPage)
         val topTitle = when {
@@ -451,7 +454,7 @@ fun ImageViewerOverlay(
                 pendingOriginal = pState.pendingOriginal,
                 explicitDownload = pState.downloadState is OriginalDownloadState.Downloading,
                 isCurrentPage = page == currentPage,
-                isGifPlaying = pState.isGifPlaying ?: !reducedMotion,
+                isGifPlaying = pState.isGifPlaying ?: autoplay,
                 viewportSize = viewportSize,
                 fallbackBounds = fb,
                 transitionFrame = transitionFrame,

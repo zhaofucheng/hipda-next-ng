@@ -14,9 +14,9 @@
     <string name="thread_detail_quote_expand">展开</string>
     <string name="thread_detail_quote_collapse">收起</string>
     <string name="thread_detail_quote_jump">跳转到引用楼层</string>
-    <string name="thread_detail_quote_jump_label">跳楼</string>
+    <string name="thread_detail_quote_jump_label">查看原楼</string>
     <string name="thread_detail_reply_preview">预览被回复楼层</string>
-    <string name="thread_detail_reply_preview_jump">跳到该楼</string>
+    <string name="thread_detail_reply_preview_jump">前往该楼</string>
     <string name="thread_detail_reply_preview_failed">暂时无法预览该楼层</string>
     <string name="thread_detail_reply_preview_no_text">该楼层没有文字内容</string>
     <string name="thread_detail_code">代码</string>
@@ -28,6 +28,10 @@
     <!-- 楼层长按菜单与复制反馈 -->
     <string name="thread_detail_floor_title">第 %1$d 楼 · %2$s</string>
     <string name="thread_detail_floor_menu_action">楼层操作</string>
+    <string name="thread_detail_open_profile">查看个人资料</string>
+    <string name="thread_detail_time_exact">显示完整时间</string>
+    <string name="thread_detail_time_short">显示简短时间</string>
+    <string name="thread_detail_floor_unavailable">暂时无法打开原楼层</string>
     <string name="thread_detail_menu_quote_reply">引用回复</string>
     <string name="thread_detail_menu_reply">回复</string>
     <string name="thread_detail_menu_user_only">只看此人</string>

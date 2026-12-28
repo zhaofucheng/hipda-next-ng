@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.routing.AndroidExternalLinkOpener
@@ -162,7 +163,7 @@ fun ThreadBottomToolbar(
     val safePage = page.coerceIn(1, safeLastPage)
     val isMultiPage = safeLastPage > 1
     var toolbarHasFocus by remember { mutableStateOf(false) }
-    val haptics = rememberHiHaptics()
+    val haptics = rememberHiHaptics(HapticAction.READING)
     val focusManager = LocalFocusManager.current
     val isFullyHidden by remember(scrollController) { derivedStateOf { scrollController?.isFullyHidden == true } }
     LaunchedEffect(isFullyHidden) { if (isFullyHidden && toolbarHasFocus) focusManager.clearFocus() }
@@ -400,7 +401,7 @@ private fun ToolbarPageButton(
     onJumpToEdge: (() -> Unit)?,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val haptics = rememberHiHaptics()
+    val haptics = rememberHiHaptics(HapticAction.READING)
     val enabled = !isFullyHidden && (adjacentPage != null || onJumpToEdge != null)
     // 首尾已是点按动作时，不再向无障碍服务重复提供同一个长按动作。
     val longClick = if (adjacentPage != null && enabled) onJumpToEdge else null

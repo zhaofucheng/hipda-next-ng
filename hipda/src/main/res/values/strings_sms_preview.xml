@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sms_preview_empty">暂无消息预览</string>
-    <string name="sms_preview_unread">有新私信，点击查看</string>
-    <string name="sms_preview_mine">我: %1$s</string>
+    <string name="sms_preview_unread">有新短消息，点击查看</string>
+    <string name="sms_preview_mine">我：%1$s</string>
     <string name="sms_preview_previous">新消息 · 上次：%1$s</string>
 </resources>

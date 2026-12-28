@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.HiTopBarIcons
@@ -221,8 +222,8 @@ internal fun ThreadDetailTopBar(
                             contentDescription = stringResource(R.string.common_action_refresh),
                             active = moreMenu.isRefreshing,
                             iconRotationZState = refreshSpinAngleState,
-                            onClick = { if (!moreMenu.isRefreshing) moreMenu.onRefresh() },
-                            enabled = !isCollapsed,
+                            onClick = moreMenu.onRefresh,
+                            enabled = !isCollapsed && !moreMenu.isRefreshing,
                         )
                         Box {
                             TopBarActionButton(
@@ -257,7 +258,7 @@ private fun TopBarActionButton(
     enabled: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
-    val haptics = rememberHiHaptics()
+    val haptics = rememberHiHaptics(HapticAction.READING)
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier

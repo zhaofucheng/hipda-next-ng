@@ -72,6 +72,9 @@ interface ThreadDetailRepository {
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): ThreadDetailLoadResult
 
+    /** 导航先解析末楼。详情页接手后再记浏览历史。 */
+    suspend fun resolveLastPost(tid: String): ThreadDetailLoadResult = loadLastPage(tid, recordHistory = false)
+
     /**
      * Locates and loads the page containing [pid]:
      * - When [tid] is provided: `redirect.php?goto=findpost&pid={pid}&ptid={tid}`;

@@ -1,13 +1,17 @@
 package net.jejer.hipda.feature.forum
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -34,12 +39,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.dialog
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
+import net.jejer.hipda.feature.common.readablePrimaryOn
+import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.threaddetail.ThreadDetailError
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
@@ -49,14 +63,20 @@ import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.ImageViewerPageMeta
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.PostFloor
+import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
 import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.state.HiSkeletonBlock
+
+private fun ThreadDetailLoadResult.Success.asPeek() =
+    PeekLoadState.Ready(page.floors.firstOrNull { it.floor == 1 }, page.lastPage)
 
 private sealed interface PeekLoadState {
     data object Loading : PeekLoadState
@@ -70,11 +90,7 @@ private sealed interface PeekBodyBlock {
     data class Quote(val text: String) : PeekBodyBlock
 }
 
-/**
- * 帖子列表长按速览浮层（Peek Preview）：
- * - 命中内存 `prefetchCache` 时 0ms 瞬出 1 楼正文与前 3 张缩略图，不污染已读状态；
- * - 底部提供「只看楼主 | 直达末页 | 进入帖子」三大快捷按钮，完美兼容老用户长按去末页习惯。
- */
+/** 长按速览优先使用已缓存的首楼，进入帖子前不改变已读状态。 */
 @Composable
 internal fun ThreadPeekPreviewDialog(
     navArgs: ThreadNavArgs,
@@ -83,47 +99,46 @@ internal fun ThreadPeekPreviewDialog(
     onDismiss: () -> Unit,
     onOpenThread: (ThreadNavArgs) -> Unit,
     onOpenImageViewer: ((ImageViewerLaunchArgs) -> Unit)? = null,
+    listAuthorId: String? = null,
+    listAvatarUrl: String? = null,
+    onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
     val eInkMode = themeState.eInkMode
     val defaultErr = stringResource(R.string.common_error_load_failed)
 
-    var loadState by remember(navArgs.tid) {
-        mutableStateOf<PeekLoadState>(
-            if (initialCached != null) {
-                PeekLoadState.Ready(
-                    floor = initialCached.page.floors.firstOrNull(),
-                    lastPage = initialCached.page.lastPage,
-                )
-            } else {
-                PeekLoadState.Loading
-            },
-        )
+    var loadState by remember(navArgs.tid, initialCached) {
+        mutableStateOf<PeekLoadState>(initialCached?.asPeek() ?: PeekLoadState.Loading)
     }
-
     LaunchedEffect(navArgs.tid, initialCached) {
         if (initialCached != null) return@LaunchedEffect
         val res = loadPreview(navArgs.tid, navArgs.forumName, navArgs.listFingerprint)
         loadState = when (res) {
-            is ThreadDetailLoadResult.Success -> PeekLoadState.Ready(
-                floor = res.page.floors.firstOrNull(),
-                lastPage = res.page.lastPage,
-            )
+            is ThreadDetailLoadResult.Success -> res.asPeek()
             is ThreadDetailError.SiteError -> PeekLoadState.Error(res.message.ifBlank { defaultErr })
             is ThreadDetailError.AuthRequired -> PeekLoadState.Error(res.message.ifBlank { defaultErr })
             else -> PeekLoadState.Error(defaultErr)
         }
     }
 
-    // Dialog 是独立窗口，必须把窗口本身撤掉才能让 Activity 内的看图器接收触摸和返回。
-    // 加载结果和滚动位置仍属于原速览，退出看图时原地恢复。
     val scrollState = rememberScrollState()
-    if (LocalImageViewerVisible.current) return
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    val viewingImage = LocalImageViewerVisible.current
+    val haptics = rememberHiHaptics(HapticAction.OPEN_THREAD)
+    val shortWindow = LocalWindowInfo.current.containerSize.height < with(LocalDensity.current) { 400.dp.roundToPx() }
+    BackHandler(enabled = !viewingImage, onBack = onDismiss)
+    val semantics = if (viewingImage) Modifier.clearAndSetSemantics { } else Modifier.semantics {
+        dialog()
+        dismiss { onDismiss(); true }
+    }
+    Box(Modifier.fillMaxSize().then(semantics), contentAlignment = Alignment.Center) {
+        // 遮罩与卡片为兄弟节点，点击卡片留白和滚动正文都不会关闭速览。
+        Box(
+            Modifier.fillMaxSize().background(cs.scrim.copy(alpha = 0.36f))
+                .pointerInput(viewingImage, onDismiss) {
+                    detectTapGestures { if (!viewingImage) onDismiss() }
+                },
+        )
         Surface(
             shape = HiShapeTokens.Large,
             color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
@@ -131,7 +146,8 @@ internal fun ThreadPeekPreviewDialog(
             tonalElevation = if (eInkMode) 0.dp else 6.dp,
             shadowElevation = if (eInkMode) 0.dp else 10.dp,
             modifier = Modifier
-                .padding(horizontal = 18.dp, vertical = 28.dp)
+                .hiFullscreenOverlaySafePadding()
+                .padding(horizontal = 18.dp, vertical = if (shortWindow) 12.dp else 28.dp)
                 .widthIn(min = 280.dp, max = 560.dp)
                 .fillMaxWidth(),
         ) {
@@ -140,32 +156,57 @@ internal fun ThreadPeekPreviewDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 12.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = if (shortWindow) 8.dp else 16.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = navArgs.title,
                         style = HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.SemiBold),
                         color = cs.onSurface,
-                        maxLines = 3,
+                        maxLines = if (shortWindow) 1 else 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val ready = loadState as? PeekLoadState.Ready
-                    val metaParts = buildList {
-                        navArgs.author?.takeIf { it.isNotBlank() }?.let(::add)
-                        ready?.floor?.timePost?.takeIf { it.isNotBlank() }?.let(::add)
+                    val floor = ready?.floor
+                    val floorId = floor?.uid?.trim()?.takeIf(DiscuzUrlHelper::isValidId)
+                    val listId = listAuthorId?.trim()?.takeIf(DiscuzUrlHelper::isValidId)
+                    val uid = floorId ?: listId
+                    val author = floor?.author?.takeIf { it.isNotBlank() } ?: navArgs.author.orEmpty()
+                    val avatar = floor?.avatarUrl ?: listAvatarUrl.takeIf { uid == listId }
+                    val meta = buildList {
+                        floor?.timePost?.takeIf { it.isNotBlank() }?.let(::add)
                         if (ready != null && ready.lastPage > 1) {
                             add(stringResource(R.string.forum_peek_pages_count, ready.lastPage))
                         }
-                    }
-                    if (metaParts.isNotEmpty()) {
-                        Text(
-                            text = metaParts.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    }.joinToString(" · ")
+                    if (author.isNotBlank() || meta.isNotBlank()) {
+                        val openProfile = if (uid != null && author.isNotBlank() && onOpenUserProfile != null) {
+                            Modifier.clip(HiShapeTokens.Small).clickable(
+                                role = Role.Button, onClickLabel = stringResource(R.string.forum_peek_author_profile),
+                            ) {
+                                onDismiss()
+                                onOpenUserProfile(uid, author)
+                            }
+                        } else Modifier
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = if (shortWindow) 36.dp else 44.dp).then(openProfile),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (themeState.showAvatars && author.isNotBlank()) {
+                                ThreadAuthorAvatar(avatar, author, if (shortWindow) 28.dp else 34.dp, cs.surfaceContainerHigh)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                if (author.isNotBlank()) Text(
+                                    author, style = MaterialTheme.typography.labelLarge, color = cs.onSurface,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                if (meta.isNotBlank()) Text(
+                                    meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -174,13 +215,14 @@ internal fun ThreadPeekPreviewDialog(
                     thickness = hiListDividerThickness(themeState),
                 )
 
-                // 中间可滚正文区
+                // 先为操作栏留出空间，长正文在剩余区域内滚动。
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .heightIn(min = 120.dp, max = 360.dp)
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = if (shortWindow) 10.dp else 14.dp)
+                        .verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     when (val state = loadState) {
@@ -219,45 +261,49 @@ internal fun ThreadPeekPreviewDialog(
                     thickness = hiListDividerThickness(themeState),
                 )
 
-                // 底部三键动作栏：只看楼主 | 直达末页 | 进入帖子
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onOpenThread(navArgs.copy(authorOnly = true))
-                        },
-                        shape = HiShapeTokens.Small,
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
-                    ) {
-                        Text(stringResource(R.string.forum_peek_author_only), maxLines = 1, softWrap = false)
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            onDismiss()
-                            onOpenThread(navArgs.copy(openLastPage = true))
-                        },
-                        shape = HiShapeTokens.Small,
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
-                    ) {
-                        Text(stringResource(R.string.forum_peek_open_last_page), maxLines = 1, softWrap = false)
-                    }
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onOpenThread(navArgs)
-                        },
-                        shape = HiShapeTokens.Small,
-                        modifier = Modifier.weight(1.1f).defaultMinSize(minHeight = 40.dp),
-                    ) {
-                        Text(stringResource(R.string.forum_peek_open_thread), maxLines = 1, softWrap = false)
-                    }
+                PeekActions(navArgs) { target ->
+                    haptics.tap()
+                    onDismiss()
+                    onOpenThread(target)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeekActions(navArgs: ThreadNavArgs, onOpen: (ThreadNavArgs) -> Unit) {
+    HiCappedFontScale {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val button = Modifier.weight(1f).heightIn(min = 48.dp)
+            val padding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+            OutlinedButton(
+                onClick = { onOpen(navArgs.copy(authorOnly = true)) },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                modifier = button,
+                contentPadding = padding,
+                shape = HiShapeTokens.Small,
+            ) {
+                Text(stringResource(R.string.forum_peek_author_only), maxLines = 1, softWrap = false)
+            }
+            FilledTonalButton(
+                onClick = { onOpen(navArgs.copy(openLastPage = true)) },
+                modifier = button,
+                contentPadding = padding,
+                shape = HiShapeTokens.Small,
+            ) {
+                Text(stringResource(R.string.forum_peek_open_last_page), maxLines = 1, softWrap = false)
+            }
+            Button(
+                onClick = { onOpen(navArgs) },
+                modifier = button,
+                contentPadding = padding,
+                shape = HiShapeTokens.Small,
+            ) {
+                Text(stringResource(R.string.forum_action_open_thread), maxLines = 1, softWrap = false)
             }
         }
     }
@@ -279,6 +325,9 @@ private fun PeekFloorBodySummary(
                     is ContentBlock.Text -> {
                         val text = extractPlainTextFromSpans(block.spans)
                         if (text.isNotBlank()) add(PeekBodyBlock.Plain(text))
+                    }
+                    is ContentBlock.Notice -> {
+                        if (block.message.isNotBlank()) add(PeekBodyBlock.Plain(block.message))
                     }
                     is ContentBlock.Quote -> {
                         val text = block.contentText.trim()
@@ -331,6 +380,16 @@ private fun PeekFloorBodySummary(
     val allThumbImages = remember(floor.blocks) {
         extractDigestThumbImages(floor.blocks, maxCount = Int.MAX_VALUE)
     }
+    if (allThumbImages.isEmpty()) {
+        if (bodyBlocks.isEmpty()) {
+            Text(
+                text = stringResource(R.string.forum_peek_no_preview),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+        }
+        return
+    }
     val previewImages = rememberPreviewImages(allThumbImages)
     val viewer = remember(allThumbImages) {
         ImageViewerLaunchArgs(
@@ -340,7 +399,7 @@ private fun PeekFloorBodySummary(
         )
     }
 
-    if (previewImages.isEmpty() && allThumbImages.isNotEmpty()) {
+    if (previewImages.isEmpty()) {
         val openFirstImage: (() -> Unit)? = onOpenImageViewer?.let { open -> { open(viewer) } }
         Surface(
             onClick = { openFirstImage?.invoke() },
@@ -353,26 +412,24 @@ private fun PeekFloorBodySummary(
             Text(
                 text = stringResource(R.string.forum_peek_images_click_to_view, allThumbImages.size),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                color = if (eInkMode) HiEInkTokens.InkBlack else cs.readablePrimaryOn(cs.surfaceContainer),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             )
         }
-    } else if (previewImages.isNotEmpty()) {
+    } else {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             previewImages.forEach { img ->
                 key(img.thumbUrl) {
+                    // 省流模式会过滤无缩略图的图片，序号要对应看图器的完整列表。
+                    val index = allThumbImages.indexOfFirst { it.thumbUrl == img.thumbUrl }.coerceAtLeast(0)
                     ThreadPreviewThumb(
                         image = img,
                         modifier = Modifier.weight(1f).height(88.dp),
-                        onClick = onOpenImageViewer?.let { open ->
-                            {
-                                val idx = allThumbImages.indexOfFirst { it.thumbUrl == img.thumbUrl }.coerceAtLeast(0)
-                                open(viewer.copy(initialIndex = idx))
-                            }
-                        },
+                        contentDescription = stringResource(R.string.forum_peek_image_position, index + 1, allThumbImages.size),
+                        onClick = onOpenImageViewer?.let { open -> { open(viewer.copy(initialIndex = index)) } },
                     )
                 }
             }

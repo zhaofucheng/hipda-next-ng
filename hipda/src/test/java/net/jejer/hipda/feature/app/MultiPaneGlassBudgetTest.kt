@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,9 +107,10 @@ class MultiPaneGlassBudgetTest {
                     androidx.compose.runtime.CompositionLocalProvider(
                         androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides harness.parentOwner,
                     ) {
+                        val appState = harness.hostViewModel.state.collectAsState().value
                         MultiPaneReadingContainer(
                             paneLayout = layout,
-                            appState = harness.hostViewModel.state.value,
+                            appState = appState,
                             hostViewModel = harness.hostViewModel,
                             contentPadding = PaddingValues(0.dp),
                             persistedPaneSplit = PaneSplit.DEFAULT,
@@ -119,7 +121,7 @@ class MultiPaneGlassBudgetTest {
                             onOpenSidebarDrawer = null,
                             forumContent = { chromeSpec, padding, listState ->
                                 ForumPane(
-                                    source = harness.hostViewModel.state.value.activeForumSource,
+                                    source = appState.activeForumSource,
                                     chromeSpec = chromeSpec,
                                     selectedTid = "1001",
                                     onSelectSource = {},

@@ -6,7 +6,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,9 +28,11 @@ import net.jejer.hipda.data.post.PostRepository
 import net.jejer.hipda.data.post.PostSendSession
 import net.jejer.hipda.data.post.PostSubmitRequest
 import net.jejer.hipda.data.post.PostSubmitResult
+import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.feature.common.UiError
 import net.jejer.hipda.feature.common.UiErrorAction
+import net.jejer.hipda.parser.post.PrePostInfo
 
 /** The request carries no draft key. Only the version saved before this attempt may be removed. */
 internal data class PendingPost(
@@ -55,6 +60,7 @@ class PostSendQueue @Inject constructor(
     private val posts: PostRepository,
     private val auth: AuthRepository,
     @ApplicationScope private val scope: CoroutineScope,
+    private val threads: ThreadDetailRepository? = null,
 ) {
     private val ids = AtomicLong()
     private val sending = Mutex()
@@ -77,7 +83,12 @@ class PostSendQueue @Inject constructor(
     internal fun isCurrent(attempt: PostAttempt) = attempt.session.isCurrent(auth)
 
     /** Await only the local save. The application owns both the save and the network worker. */
-    internal suspend fun enqueue(post: PendingPost, ownerUid: String?, previousSave: Job?): UiError? {
+    internal suspend fun enqueue(
+        post: PendingPost,
+        ownerUid: String?,
+        previousSave: Job?,
+        form: Deferred<PrePostInfo?>? = null,
+    ): UiError? {
         val session = PostSendSession.capture(auth)?.takeIf { it.uid == ownerUid } ?: return mapPostSubmitFailureUiError(accountChanged())
         if (!reserve(post.key)) return UiError(R.string.post_send_pending)
         return scope.async {
@@ -88,7 +99,7 @@ class PostSendQueue @Inject constructor(
                     return@async mapPostSubmitFailureUiError(accountChanged())
                 }
                 val draft = posts.stageDraft(post.key, post.draft, session.uid)
-                dispatch(post.copy(draft = draft), session)
+                dispatch(post.copy(draft = draft), session, form)
                 null
             } catch (e: Exception) {
                 release(post.key)
@@ -100,6 +111,7 @@ class PostSendQueue @Inject constructor(
 
     /** A stale notification cannot overwrite a newer draft or send the old text on its behalf. */
     internal suspend fun retry(attempt: PostAttempt): Boolean {
+        if (attempt.result == PostSubmitResult.Unconfirmed) return false
         val session = PostSendSession.capture(auth)?.takeIf { it.uid == attempt.uid } ?: return false
         val post = attempt.post
         if (!reserve(post.key)) return false
@@ -107,7 +119,7 @@ class PostSendQueue @Inject constructor(
         try {
             if (!canRecover(attempt) || !session.isCurrent(auth)) return false
             if (!consume(attempt)) return false
-            dispatch(post.copy(request = post.request.withoutCachedForm()), session)
+            dispatch(post.copy(request = post.request.withForm(null)), session)
             dispatched = true
             return true
         } finally {
@@ -139,7 +151,7 @@ class PostSendQueue @Inject constructor(
         }
     }
 
-    private fun dispatch(post: PendingPost, session: PostSendSession) {
+    private fun dispatch(post: PendingPost, session: PostSendSession, form: Deferred<PrePostInfo?>? = null) {
         val attempt = PostAttempt(ids.incrementAndGet(), session, post)
         _attempts.update { previous ->
             previous.filterNot { it.uid == session.uid && it.post.key == post.key && it.failed } + attempt
@@ -147,17 +159,22 @@ class PostSendQueue @Inject constructor(
         scope.launch {
             val result = try {
                 sending.withLock {
-                    when {
-                        !session.isCurrent(auth) -> accountChanged()
-                        else -> withTimeoutOrNull(PostSendSession.TIMEOUT) {
-                            posts.submitQueuedPost(post.request, session)
-                        } ?: PostSubmitResult.NetworkError("发送超时", SocketTimeoutException())
-                    }
+                    if (!session.isCurrent(auth)) return@withLock accountChanged()
+                    withTimeoutOrNull(PostSendSession.TIMEOUT) {
+                        val info = if (post.request.prePostInfo == null) form?.awaitOrNull() else null
+                        val request = if (info == null) post.request else post.request.withForm(info)
+                        posts.submitQueuedPost(request, session)
+                    } ?: session.networkFailure("发送超时", SocketTimeoutException())
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                PostSubmitResult.NetworkError("发送失败", e)
+                session.networkFailure("发送失败", e)
+            }
+            // The reader may already be closed when the receipt arrives.
+            if (result is PostSubmitResult.Success || result == PostSubmitResult.Unconfirmed) {
+                val reply = post.editor as? FullEditorRequest.Reply
+                if (reply != null) threads?.invalidatePrefetchCache(reply.handoff.tid)
             }
             if (result is PostSubmitResult.Success) {
                 // A cleanup failure must never turn a confirmed send into a retryable failure.
@@ -183,13 +200,24 @@ class PostSendQueue @Inject constructor(
         }
     }
 
+    private fun PostSendSession.networkFailure(message: String, cause: Exception) =
+        if (writeStarted) PostSubmitResult.Unconfirmed else PostSubmitResult.NetworkError(message, cause)
+
     private fun accountChanged() = PostSubmitResult.AuthRequired(AuthRequiredReason.SESSION_STILL_UNAUTHENTICATED)
 
-    private fun PostSubmitRequest.withoutCachedForm() = when (this) {
-        is PostSubmitRequest.NewThread -> copy(prePostInfo = null)
-        is PostSubmitRequest.ReplyThread -> copy(prePostInfo = null)
-        is PostSubmitRequest.ReplyPost -> copy(prePostInfo = null)
-        is PostSubmitRequest.QuotePost -> copy(prePostInfo = null)
+    // The editor can be destroyed after staging. Only losing its GET is recoverable.
+    private suspend fun Deferred<PrePostInfo?>.awaitOrNull(): PrePostInfo? = try {
+        await()
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    }
+
+    private fun PostSubmitRequest.withForm(info: PrePostInfo?) = when (this) {
+        is PostSubmitRequest.NewThread -> copy(prePostInfo = info)
+        is PostSubmitRequest.ReplyThread -> copy(prePostInfo = info)
+        is PostSubmitRequest.ReplyPost -> copy(prePostInfo = info)
+        is PostSubmitRequest.QuotePost -> copy(prePostInfo = info)
         else -> error("Only new threads and replies can be queued")
     }
 }

@@ -646,8 +646,8 @@ class ForumSwitchTopBarStableTest {
                         NextAppRoot(
                             settingsFlow = settingsRepo.settings,
                             currentAccountFlow = authRepo.currentAccount,
-                            smsUnreadCountFlow = MutableStateFlow(0).asStateFlow(),
-                            notifyUnreadCountFlow = MutableStateFlow(0).asStateFlow(),
+                            smsUnreadCountFlow = androidx.compose.runtime.remember { MutableStateFlow(0) },
+                            notifyUnreadCountFlow = androidx.compose.runtime.remember { MutableStateFlow(0) },
                             imageLoader = OfflineTestImageLoader,
                             hostViewModel = hostVm,
                             forumViewModel = forumVm,
@@ -1020,8 +1020,8 @@ class ForumSwitchTopBarStableTest {
                     NextAppRoot(
                         settingsFlow = settingsRepo.settings,
                         currentAccountFlow = authRepo.currentAccount,
-                        smsUnreadCountFlow = MutableStateFlow(0).asStateFlow(),
-                        notifyUnreadCountFlow = MutableStateFlow(0).asStateFlow(),
+                        smsUnreadCountFlow = androidx.compose.runtime.remember { MutableStateFlow(0) },
+                        notifyUnreadCountFlow = androidx.compose.runtime.remember { MutableStateFlow(0) },
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = hostViewModel,
                         forumViewModel = forumViewModel,

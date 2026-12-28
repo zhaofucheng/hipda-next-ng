@@ -1,6 +1,7 @@
 package net.jejer.hipda.parser.post
 
 import net.jejer.hipda.parser.common.DiscuzCommonParser
+import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.firstMatch
 import org.jsoup.Jsoup
@@ -18,7 +19,7 @@ object PrePostParser {
 
     fun parse(html: String, mode: PrePostMode): PrePostParseResult = parse(Jsoup.parse(html), mode)
 
-    fun parse(doc: Document, mode: PrePostMode): PrePostParseResult {
+    fun parse(doc: Document, mode: PrePostMode, meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc)): PrePostParseResult {
         val formhash = DiscuzCommonParser.parseFormhash(doc)
         if (formhash == null) {
             val errorMessage = DiscuzCommonParser.parseErrorMessage(doc)?.trim()?.ifEmpty { null }
@@ -26,7 +27,6 @@ object PrePostParser {
             return PrePostParseResult.Error(errorMessage)
         }
 
-        val meta = DiscuzCommonParser.parsePageMeta(doc)
         val textarea = doc.firstMatch("textarea")
         val isReplyOrQuote = mode == PrePostMode.REPLY_POST || mode == PrePostMode.QUOTE_POST
         val text: String
@@ -75,6 +75,8 @@ object PrePostParser {
                 typeId = typeId,
                 typeOptions = typeOptions,
                 meta = meta,
+                postTimeSeconds = doc.firstMatch("input[name=posttime]")?.attr("value")?.trim()?.toLongOrNull()
+                    ?.takeIf { it in 1..9_999_999_999L },
             ),
         )
     }

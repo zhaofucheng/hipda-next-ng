@@ -27,7 +27,6 @@ import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.favorite.FavoriteListResult
@@ -132,8 +131,8 @@ class U36ReleasePageAndSearchFocusTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = OfflineTestImageLoader,
                     searchMinePaneRenderer = searchRenderer,
                     settingsProfilePaneRenderer = settingsRenderer,

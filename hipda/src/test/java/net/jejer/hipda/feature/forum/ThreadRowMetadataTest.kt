@@ -1,8 +1,11 @@
 package net.jejer.hipda.feature.forum
 
 import android.app.Application
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,29 +14,44 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import net.jejer.hipda.data.settings.HapticAction
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
+import net.jejer.hipda.ui.designsystem.feedback.LocalDisabledHaptics
 import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.app.OfflineTestImageLoader
 import net.jejer.hipda.feature.common.LocalHiImageLoader
+import net.jejer.hipda.feature.mine.MineThreadRow
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
+import net.jejer.hipda.ui.designsystem.HiHighlighterTab
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.HiThreadListLayout
 import net.jejer.hipda.ui.designsystem.HiThreadListOrder
+import net.jejer.hipda.ui.designsystem.feedback.rememberConfiguredHapticFeedback
 import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,6 +60,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -67,6 +86,89 @@ class ThreadRowMetadataTest {
         val results = mutableListOf<TextLayoutResult>()
         config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         return results.single()
+    }
+
+    @Test
+    fun threadRows_oneHapticPerGesture_andNoFeedbackOnScrollOrWhenOff() {
+        val events = mutableListOf<HapticFeedbackType>()
+        val recorder = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { events += hapticFeedbackType }
+        }
+        lateinit var host: View
+        var disabled by mutableStateOf(emptySet<HapticAction>())
+        var level by mutableStateOf(HapticFeedbackLevel.STANDARD)
+        var opened = 0
+        var held = 0
+        var selected by mutableStateOf(false)
+        compose.setContent {
+            host = LocalView.current
+            CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+                CompositionLocalProvider(
+                    LocalHapticFeedback provides rememberConfiguredHapticFeedback(level, HapticAction.LONG_PRESS !in disabled),
+                    LocalDisabledHaptics provides disabled,
+                ) {
+                    HiTheme(showAvatars = false) {
+                        LazyColumn {
+                            item { HiHighlighterTab("切换版块", selected, { selected = true }, hapticAction = HapticAction.SWITCH_FORUM) }
+                            item { MineThreadRow("历史记录", onLongClick = { held++ }) { opened++ } }
+                            items(20) { index ->
+                                ThreadListRow(
+                                    item = item.copy(summary = item.summary.copy(title = "主题 $index")),
+                                    rowIndex = index,
+                                    selected = false,
+                                    compactLayout = false,
+                                    onClick = { opened++ },
+                                    onLongClick = { held++ },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val history = compose.onNodeWithText("历史记录")
+        val forum = compose.onNodeWithText("主题 0")
+        history.performTouchInput { longClick() }
+        forum.performTouchInput { longClick() }
+        assertEquals(2, held)
+        assertEquals(0, opened)
+        assertEquals(List(2) { HapticFeedbackType.LongPress }, events)
+        events.clear()
+        history.performTouchInput { click() }
+        forum.performTouchInput { click() }
+        assertEquals(2, opened)
+        assertEquals(List(2) { HapticFeedbackType.ContextClick }, events)
+        events.clear()
+        val tab = compose.onNodeWithText("切换版块")
+        tab.performClick()
+        tab.performClick()
+        assertEquals(listOf(HapticFeedbackType.ContextClick), events)
+        events.clear()
+        compose.runOnIdle { disabled = setOf(HapticAction.OPEN_THREAD) }
+        forum.performTouchInput { click() }
+        history.performTouchInput { longClick() }
+        assertEquals(listOf(HapticFeedbackType.LongPress), events)
+        events.clear()
+        compose.runOnIdle { disabled = setOf(HapticAction.LONG_PRESS, HapticAction.SWITCH_FORUM); selected = false }
+        tab.performClick()
+        history.performTouchInput { click() }
+        forum.performTouchInput { longClick() }
+        assertEquals(listOf(HapticFeedbackType.ContextClick), events)
+        assertTrue(selected)
+        events.clear()
+        compose.runOnIdle { level = HapticFeedbackLevel.OFF; disabled = emptySet() }
+        forum.performTouchInput { click() }
+        history.performTouchInput { longClick() }
+        assertEquals(5, opened)
+        assertEquals(5, held)
+        compose.runOnIdle { level = HapticFeedbackLevel.LIGHT }
+        history.performTouchInput { click() }
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, shadowOf(host).lastHapticFeedbackPerformed())
+        compose.runOnIdle { level = HapticFeedbackLevel.STANDARD }
+        forum.performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        assertEquals(6, opened)
+        assertTrue(events.isEmpty())
     }
 
     @Test
@@ -148,17 +250,21 @@ class ThreadRowMetadataTest {
     }
 
     @Test
-    fun ngClassic_unreadAuthorMatchesThePresetInBothOrders() {
+    fun ngClassic_keepsBrightPresetAndMakesUnreadAuthorReadableInBothOrders() {
         var order by mutableStateOf(HiThreadListOrder.AUTHOR_TOP)
+        lateinit var scheme: ColorScheme
         compose.setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, showAvatars = false, threadListOrder = order) {
+                scheme = MaterialTheme.colorScheme
                 ThreadListRow(item.copy(isVisited = false), rowIndex = 0, selected = false, compactLayout = false, onClick = {})
             }
         }
         for (position in HiThreadListOrder.entries) {
             order = position
             val author = node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item
-            assertEquals(position.name, Color(0xFF33B6EA), author.color)
+            assertEquals(position.name, Color(0xFF33B6EA), scheme.primary)
+            assertWcagContrastAtLeast(4.5f, scheme.surface, author.color, "$position 未读作者")
+            assertTrue(author.color != scheme.onSurfaceVariant)
         }
     }
 

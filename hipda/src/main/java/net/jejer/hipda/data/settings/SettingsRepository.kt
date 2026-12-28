@@ -1,6 +1,7 @@
 package net.jejer.hipda.data.settings
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /**
  * Reactive store for [AppSettings] backed by Preferences DataStore.
@@ -12,6 +13,9 @@ interface SettingsRepository {
      * Unrecognized enum names or corrupted preference values safely fall back to defaults.
      */
     val settings: Flow<AppSettings>
+
+    /** 网络请求使用同一份论坛地址与解析配置。只有启动镜像提示已选 DoH 时才需等权威值。 */
+    suspend fun awaitNetworkSettings(): AppSettings = settings.first { !it.dohPending }
 
     // 外观与阅读
     suspend fun setThemeMode(themeMode: ThemeMode)
@@ -28,6 +32,7 @@ interface SettingsRepository {
     suspend fun setThreadListLayout(layout: ThreadListLayout)
     suspend fun setThreadListOrder(order: ThreadListOrder) {}
     suspend fun setThreadListTime(time: ThreadListTime)
+    suspend fun setShowTodayInThreadList(show: Boolean)
     suspend fun setThreadListZebra(enabled: Boolean)
     suspend fun setShowAvatars(enabled: Boolean) {}
     suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) {}
@@ -45,6 +50,8 @@ interface SettingsRepository {
     suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
     suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}
     suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) {}
+    suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) {}
+    suspend fun setAnimationsEnabled(enabled: Boolean) {}
     suspend fun setSwipeBackEnabled(enabled: Boolean)
 
     // 论坛与发帖
@@ -70,6 +77,8 @@ interface SettingsRepository {
     // 网络与缓存
     suspend fun setForumServer(server: String)
     suspend fun setDirectConnectMode(mode: DirectConnectMode)
+    /** 仅在当前论坛仍为 [forumServer] 时写入，防止旧页面的选择应用到新论坛。 */
+    suspend fun setDoh(value: DohSettings, forumServer: String)
     suspend fun setPostImageQuality(quality: PostImageQuality) {}
     suspend fun setThreadPrefetchEnabled(enabled: Boolean) {}
     suspend fun setOpenLinksInApp(enabled: Boolean) {}

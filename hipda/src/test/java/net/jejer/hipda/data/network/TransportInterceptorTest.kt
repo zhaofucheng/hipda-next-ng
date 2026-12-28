@@ -67,6 +67,23 @@ class TransportInterceptorTest {
         OkHttp.initialize(appContext)
     }
 
+    @Test
+    fun oneShotWrite_keepsOkHttpBodyGuardEvenInSystemMode() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).build())
+            val factoryCalls = AtomicInteger()
+            val transport = TransportInterceptor(delegateFactory = { factoryCalls.incrementAndGet(); null }, isMainThread = { false })
+            val client = OkHttpClient.Builder().addInterceptor(transport).build()
+            val body = net.jejer.hipda.data.post.SingleUsePostBody("message=test".toRequestBody()) { true }
+            client.newCall(Request.Builder().url(server.url("/forum/post.php")).post(body).build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            assertEquals(0, factoryCalls.get())
+            assertEquals("message=test", server.takeRequest().body!!.utf8())
+        }
+    }
+
     // (b) Unavailable transport matches A3a chain behavior on redirect + per-hop cookie scenario
     @Test
     fun unavailableTransport_matchesBaselineA3aRedirectAndCookieBehavior() {

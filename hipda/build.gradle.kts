@@ -28,8 +28,8 @@ android {
         applicationId = "net.jejer.hipda.ngnext"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1071
-        versionName = "1.7.1"
+        versionCode = 1080
+        versionName = "1.8"
     }
 
     compileOptions {
@@ -224,6 +224,7 @@ dependencies {
     testImplementation(libs.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver3)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.turbine)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)

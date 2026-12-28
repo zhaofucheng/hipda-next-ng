@@ -46,6 +46,7 @@ import net.jejer.hipda.testing.assertFrameContinuity
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.LocalGifAutoplay
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.HiThemeSeed
 import org.junit.Assert.assertEquals
@@ -63,13 +64,15 @@ import org.robolectric.annotation.Config
 class HiMotionBehaviorTest {
 
     @Test
-    fun hiAnimatedContent_eInkAndLocalZeroScaleSkipTransitionsOnFirstFrame() = withAnimatorDurationScale(1f) {
+    fun hiAnimatedContent_eInkDisabledAnimationsAndZeroScaleSkipTransitionsOnFirstFrame() = withAnimatorDurationScale(1f) {
         var target by mutableIntStateOf(0)
         var eInk by mutableStateOf(true)
         val zero = object : MotionDurationScale { override val scaleFactor = 0f }
         var animatedTransitions = 0
+        var autoplay = false
         setContent {
-            HiTheme(eInkMode = eInk, motionDurationScale = if (eInk) null else zero) {
+            HiTheme(eInkMode = eInk, animationsEnabled = target != 2, motionDurationScale = if (target == 3) zero else null) {
+                autoplay = LocalGifAutoplay.current
                 HiAnimatedContent(
                     targetState = target,
                     label = "test",
@@ -83,13 +86,14 @@ class HiMotionBehaviorTest {
         waitForIdle()
         mainClock.autoAdvance = false
         try {
-            for (page in 1..2) {
+            for (page in 1..3) {
                 runOnIdle {
                     eInk = page == 1
                     target = page
                     androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
                 }
                 mainClock.advanceTimeByFrame()
+                assertEquals(page == 2, autoplay)
                 onNodeWithTag("page-$page").assertIsDisplayed()
                 onNodeWithTag("page-${page - 1}").assertDoesNotExist()
             }
@@ -159,7 +163,7 @@ class HiMotionBehaviorTest {
                         animationSpec = HiMotion.spatialDefault(),
                     )
                     currentOffsetDp = x
-                    Box(Modifier.offset(x = x).size(24.dp).testTag("moving"))
+                    Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(24.dp).testTag("moving"))
                 }
             }
             waitForIdle()
@@ -187,7 +191,7 @@ class HiMotionBehaviorTest {
                     )
                     currentOffsetDp = x
                     Column {
-                        Box(Modifier.offset(x = x).size(24.dp).testTag("moving"))
+                        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(24.dp).testTag("moving"))
                         Box(
                             Modifier
                                 .hiAnimateContentSize()

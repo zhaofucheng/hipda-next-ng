@@ -175,7 +175,8 @@ class ForumTopBarScrollTest {
                 2f,
             )
             // 上行标题按钮已移出可视裁切区
-            val collapsedNewThreadBottom = onNodeWithContentDescription("发新帖").fetchSemanticsNode().boundsInRoot.bottom
+            onNodeWithContentDescription("发新帖").assertDoesNotExist()
+            val collapsedNewThreadBottom = onNodeWithContentDescription("发新帖", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
             assertTrue("完全折叠后上行动作应已收起，实际 bottom=$collapsedNewThreadBottom", collapsedNewThreadBottom <= 1f)
 
             // (b) 展开态与完全折叠态下 LazyColumn 的 contentPadding(top) 差值严格 == 0dp
@@ -432,7 +433,7 @@ class ForumTopBarScrollTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun eInkFloatingActions_hideRefreshOnly_keepPagingAvailableAndTitleFixed() = withAnimatorDurationScale(0f) {
+    fun eInkFloatingActions_keepRefreshPagingAndTitleFixed() = withAnimatorDurationScale(0f) {
         val vm = createForumViewModel(itemCount = 60)
         val list = LazyListState()
         var config by mutableStateOf(FloatingRefreshConfig(enabled = true))
@@ -457,7 +458,8 @@ class ForumTopBarScrollTest {
         val top = title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
         onAllNodesWithContentDescription("刷新").assertCountEquals(2)
         dragListUp()
-        onAllNodesWithContentDescription("刷新").assertCountEquals(1)
+        assertTrue(list.canScrollBackward)
+        onAllNodesWithContentDescription("刷新").assertCountEquals(2)
         title.performClick()
         waitForIdle()
         onAllNodesWithContentDescription("刷新").assertCountEquals(2)

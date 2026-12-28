@@ -3,59 +3,48 @@ package net.jejer.hipda.feature.forum
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import net.jejer.hipda.data.settings.ThreadListTime
+import net.jejer.hipda.data.threadlist.ThreadDate
+import net.jejer.hipda.data.threadlist.parseThreadDate
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 
-private val DISCUZ_DATE_TIME_REGEX = Regex("""(?:(\d{4})-(\d{1,2})-(\d{1,2})|(今天|昨天|前天))(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?""")
+private val ThreadDate.minutes: String? get() = time?.withSecond(0)?.toString()
 
-private data class ThreadDate(val date: LocalDate, val time: LocalTime?) {
-    val minutes: String? get() = time?.withSecond(0)?.toString()
-    fun fullText(): String = if (time == null) date.toString() else "$date $minutes"
-}
-
-private fun parseThreadDate(text: String, referenceDate: LocalDate? = null): ThreadDate? {
-    val match = DISCUZ_DATE_TIME_REGEX.matchEntire(text.trim()) ?: return null
-    val (year, month, day, relative, hour, minute, second) = match.destructured
-    return try {
-        val date = when (relative) {
-            "今天" -> referenceDate ?: return null
-            "昨天" -> referenceDate?.minusDays(1) ?: return null
-            "前天" -> referenceDate?.minusDays(2) ?: return null
-            else -> LocalDate.of(year.toInt(), month.toInt(), day.toInt())
-        }
-        val time = if (hour.isEmpty()) null else LocalTime.of(hour.toInt(), minute.toInt(), second.toIntOrNull() ?: 0)
-        ThreadDate(date, time)
-    } catch (_: java.time.DateTimeException) {
-        null
-    }
+private fun ThreadDate.fullText(referenceDate: LocalDate? = null, todayLabel: String? = null): String {
+    val day = if (todayLabel != null && date == referenceDate) todayLabel else date.toString()
+    return if (time == null) day else "$day $minutes"
 }
 
 /** 按站点精度显示时间。只有日期时不补午夜，未知格式原样保留。 */
 fun formatFullThreadDate(raw: String, referenceDate: LocalDate? = null): String =
     parseThreadDate(raw, referenceDate)?.fullText() ?: raw.trim()
 
-internal fun ThreadSummary.listTime(mode: ThreadListTime, firstPostTime: String?, referenceDate: LocalDate?): String {
+internal fun ThreadSummary.listTime(
+    mode: ThreadListTime,
+    firstPostTime: String?,
+    referenceDate: LocalDate?,
+    todayLabel: String? = null,
+): String {
     val last = timeUpdate
     return if (mode == ThreadListTime.LAST_REPLY && !last.isNullOrBlank()) {
-        formatFullThreadDate(last, referenceDate)
+        parseThreadDate(last, referenceDate)?.fullText(referenceDate, todayLabel) ?: last.trim()
     } else {
-        creationTime(firstPostTime, referenceDate)
+        creationTime(firstPostTime, referenceDate, todayLabel)
     }
 }
 
 /** 版块只给日期时复用首楼。仅当楼主为唯一发言人且日期一致时，末帖才是首帖。 */
-internal fun ThreadSummary.creationTime(firstPostTime: String?, referenceDate: LocalDate?): String {
+internal fun ThreadSummary.creationTime(firstPostTime: String?, referenceDate: LocalDate?, todayLabel: String? = null): String {
     val listed = parseThreadDate(timeCreate, referenceDate)
-    if (listed?.time != null) return listed.fullText()
+    if (listed?.time != null) return listed.fullText(referenceDate, todayLabel)
     val first = firstPostTime?.let { parseThreadDate(it, referenceDate) }
-    if (first?.time != null && (listed == null || first.date == listed.date)) return first.fullText()
+    if (first?.time != null && (listed == null || first.date == listed.date)) return first.fullText(referenceDate, todayLabel)
     if (listed != null && replyCount == 0 && author.isNotBlank() && lastPostAuthor == author) {
         val last = timeUpdate?.let { parseThreadDate(it, referenceDate) }
-        if (last?.date == listed.date && last.time != null) return last.fullText()
+        if (last?.date == listed.date && last.time != null) return last.fullText(referenceDate, todayLabel)
     }
-    return listed?.fullText() ?: timeCreate.trim()
+    return listed?.fullText(referenceDate, todayLabel) ?: timeCreate.trim()
 }
 
 /** 论坛列表精简绝对时间（今日 `HH:mm`、昨日 [yesterdayLabel]、前日 [dayBeforeYesterdayLabel]、当年 `MM-dd`、跨年 `yyyy-MM-dd`；无法解析原文透传）。 */

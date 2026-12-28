@@ -35,6 +35,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import net.jejer.hipda.data.settings.AppSettings
 import androidx.compose.ui.unit.sp
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
@@ -170,9 +171,9 @@ class ThreadDetailFullTitleTest {
         assertTrue("正文标题应提供 TextLayoutResult", ok && layouts.isNotEmpty())
         val layout = layouts.single()
         assertEquals("正文标题排版密度 fontScale 应为 1.3", 1.3f, layout.layoutInput.density.fontScale, 0.01f)
-        assertEquals("正文标题字号应跟随 30sp 档位", 30.sp, layout.layoutInput.style.fontSize)
+        assertEquals("旧版最大字号应映射到当前标题上限", AppSettings.MAX_TITLE_FONT_SIZE_SP.sp, layout.layoutInput.style.fontSize)
         assertEquals(FontWeight.SemiBold, layout.layoutInput.style.fontWeight)
-        assertFalse("340dp + 30sp + 1.3x 下长标题必须完整显示、无省略截断", layout.hasVisualOverflow)
+        assertFalse("340dp + 最大字号 + 1.3x 下长标题必须完整显示、无省略截断", layout.hasVisualOverflow)
         assertTrue("长标题应折行显示（lineCount >= 2，实际=${layout.lineCount}）", layout.lineCount >= 2)
 
         val topBarAlpha = findTopBarTitleAlpha(LONG_TITLE_88_CHARS)

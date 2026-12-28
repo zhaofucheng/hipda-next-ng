@@ -84,6 +84,43 @@ class PostSendQueueTest {
     }
 
     @Test
+    fun finishedReply_invalidatesPrefetchEvenWhenTheReaderWasClosed() = runTest {
+        val invalidations = mutableListOf<String?>()
+        val threads = object : net.jejer.hipda.data.threaddetail.ThreadDetailRepository by FakeComposeThreadDetailRepository() {
+            override fun invalidatePrefetchCache(tid: String?) { invalidations += tid }
+        }
+        val queue = PostSendQueue(posts, auth, backgroundScope, threads)
+        assertNull(queue.enqueue(reply(), uid, null))
+        runCurrent()
+        posts.submitHandler = { PostSubmitResult.Unconfirmed }
+        assertNull(queue.enqueue(reply("43"), uid, null))
+        runCurrent()
+        posts.submitHandler = { PostSubmitResult.SiteError("发帖过快") }
+        assertNull(queue.enqueue(reply("44"), uid, null))
+        runCurrent()
+        assertEquals(listOf("42", "43"), invalidations)
+    }
+
+    @Test
+    fun timeoutAfterBodyWrite_preservesDraftAndBlocksImmediateRetry() = runTest {
+        val queue = PostSendQueue(posts, auth, backgroundScope)
+        val post = reply()
+        posts.submitHandler = { awaitCancellation() }
+        assertNull(queue.enqueue(post, uid, null))
+        runCurrent()
+        val session = queue.attempts.value.single().session
+        session.bodyFor(auth, net.jejer.hipda.data.network.gbkFormBody(listOf("message" to "正文"))).writeTo(okio.Buffer())
+        advanceTimeBy(18_000L)
+        runCurrent()
+        val attempt = queue.attempts.value.single()
+        assertEquals(PostSubmitResult.Unconfirmed, attempt.result)
+        assertTrue(queue.canRecover(attempt))
+        assertFalse(queue.retry(attempt))
+        assertEquals(1, posts.submitRequests.size)
+        assertEquals(attempt.post.draft, posts.draftFor(post.key))
+    }
+
+    @Test
     fun laterSaveOfIdenticalText_survivesSuccess_andInvalidatesOldFailureActions() = runTest {
         val queue = PostSendQueue(posts, auth, backgroundScope)
         val post = reply()

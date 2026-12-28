@@ -646,13 +646,13 @@ class MessagesListRowRedesignTest {
                 }
             }
             waitForIdle()
-            onNodeWithText("我: 已发送").assertIsDisplayed()
-            onNodeWithText("有新私信，点击查看").assertIsDisplayed()
+            onNodeWithText("我：已发送").assertIsDisplayed()
+            onNodeWithText("有新短消息，点击查看").assertIsDisplayed()
             onNodeWithText("来自服务器").assertIsDisplayed()
             assertEquals(3, notify.smsUnreadCount.value)
             runOnIdle { auth.signOut() }
             waitForIdle()
-            onNodeWithText("我: 已发送").assertDoesNotExist()
+            onNodeWithText("我：已发送").assertDoesNotExist()
             onNodeWithText("来自服务器").assertDoesNotExist()
         } finally {
             scope.cancel()

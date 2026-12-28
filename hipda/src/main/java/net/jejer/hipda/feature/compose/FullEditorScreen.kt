@@ -193,7 +193,7 @@ internal fun FullEditorScreenContent(
         }
     }
 
-    val titleText = resolveEditorTitle(uiState.mode)
+    val titleText = if (uiState.isFeedback && uiState.mode is FullEditorMode.ReplyThread) stringResource(R.string.compose_feedback_title) else resolveEditorTitle(uiState.mode)
     val previewUriByImageId = remember(uiState.uploads) { buildMap { uiState.uploads.forEach { u -> val id = u.imageIdOrNull; val uri = u.contentUri; if (id != null && uri != null) put(id, uri) } } }
     val isEditWaitingOriginal = uiState.isEditPost && uiState.editOriginal == null
 
@@ -333,7 +333,7 @@ private fun rememberSyncedTextFieldState(
     val latestOnSel by rememberUpdatedState(onSelectionChanged)
     var lastTxt by remember { mutableStateOf(text) }
     var lastSel by remember { mutableStateOf(selection) }
-    var lastVer by remember { mutableStateOf(syncVersion) }
+    var lastVer by remember { mutableLongStateOf(syncVersion) }
     LaunchedEffect(syncVersion, text, selection) {
         val verBumped = syncVersion != lastVer; val externalTxt = text != lastTxt; val externalSel = applySelectionOnSync && selection != lastSel; lastVer = syncVersion
         if (verBumped || externalTxt || externalSel) {
@@ -655,16 +655,8 @@ private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boo
 private fun resolveEditorTitle(mode: FullEditorMode): String = when (mode) {
     is FullEditorMode.NewThread -> stringResource(R.string.compose_title_new_thread)
     is FullEditorMode.ReplyThread -> stringResource(R.string.compose_title_reply)
-    is FullEditorMode.ReplyPost -> mode.targetAuthor?.takeIf { it.isNotBlank() }
-        ?.let { stringResource(R.string.compose_reply_placeholder_user, it) }
-        ?: stringResource(R.string.compose_title_reply)
-    is FullEditorMode.QuotePost -> when {
-        mode.targetFloor != null && !mode.targetAuthor.isNullOrBlank() ->
-            stringResource(R.string.compose_quote_placeholder_floor_user, mode.targetFloor, mode.targetAuthor)
-        !mode.targetAuthor.isNullOrBlank() ->
-            stringResource(R.string.compose_reply_placeholder_user, mode.targetAuthor)
-        else -> stringResource(R.string.compose_title_quote_reply)
-    }
+    is FullEditorMode.ReplyPost -> floorReplyLabel(false, mode.targetFloor, mode.targetAuthor)
+    is FullEditorMode.QuotePost -> floorReplyLabel(true, mode.targetFloor, mode.targetAuthor)
     is FullEditorMode.EditPost -> stringResource(R.string.compose_title_edit_post)
 }
 

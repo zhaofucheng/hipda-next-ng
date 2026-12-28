@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -394,7 +395,11 @@ class DefaultThreadDetailRepository internal constructor(
         )
     }
 
-    // gotopost 已经跟随重定向并解析了目标页。只保留最近一次解析，供详情页按 tid + pid 认领一次。
+    override suspend fun resolveLastPost(tid: String): ThreadDetailLoadResult = resolvePostPage {
+        loadLastPage(tid, recordHistory = false)
+    }
+
+    // 末楼和跨帖定位已经跟随重定向并解析了目标页。只保留最近一次解析，供详情页按 tid + pid 认领一次。
     private class ResolvedPostPage(
         val result: ThreadDetailLoadResult.Success,
         val accountUid: String?,
@@ -404,6 +409,20 @@ class DefaultThreadDetailRepository internal constructor(
     )
 
     private val resolvedPostPage = AtomicReference<ResolvedPostPage?>()
+
+    private suspend fun resolvePostPage(load: suspend () -> ThreadDetailLoadResult): ThreadDetailLoadResult {
+        val server = settingsRepository.settings.first().forumServer
+        val uid = authRepository.currentAccount.value?.uid
+        val epoch = authRepository.sessionEpoch
+        val result = load()
+        if (result !is ThreadDetailLoadResult.Success || result.tid.isNullOrBlank()) return result
+        val pid = result.targetPostId ?: result.page.floors.lastOrNull()?.postId ?: return result
+        if (result.page.findFloorByPostId(pid) == null) return result
+        currentCoroutineContext().ensureActive()
+        val resolved = if (result.targetPostId == pid) result else result.copy(targetPostId = pid)
+        resolvedPostPage.set(ResolvedPostPage(resolved, uid, epoch, server, clock()))
+        return resolved
+    }
 
     private suspend fun takeResolvedPostPage(tid: String, pid: String): ThreadDetailLoadResult.Success? {
         val pending = resolvedPostPage.get() ?: return null
@@ -431,8 +450,9 @@ class DefaultThreadDetailRepository internal constructor(
                 ?: return ThreadDetailError.InvalidInput("主题 ID 无效")
         }
         if (normalizedTid != null) {
+            val resolved = if (recordHistory) null else takeResolvedPostPage(normalizedTid, normalizedPid)
             invalidatePrefetchCache(normalizedTid)
-            if (!recordHistory) takeResolvedPostPage(normalizedTid, normalizedPid)?.let { return it }
+            if (resolved != null) return resolved
         }
 
         val relativePath = if (normalizedTid != null) {
@@ -441,14 +461,7 @@ class DefaultThreadDetailRepository internal constructor(
             "gotopost.php?pid=$normalizedPid"
         }
 
-        val resolveServer = if (normalizedTid == null && !recordHistory) {
-            settingsRepository.settings.first().forumServer
-        } else {
-            null
-        }
-        val accountUid = authRepository.currentAccount.value?.uid
-        val epoch = authRepository.sessionEpoch
-        val result = fetchAndParseThreadPage(
+        suspend fun load() = fetchAndParseThreadPage(
             relativePath = relativePath,
             tidHint = normalizedTid,
             filter = ThreadDetailFilter.All,
@@ -460,12 +473,7 @@ class DefaultThreadDetailRepository internal constructor(
             requireAuth = isSignedIn(),
             priority = priority,
         )
-        if (resolveServer != null && result is ThreadDetailLoadResult.Success && !result.tid.isNullOrBlank() &&
-            result.page.floors.any { it.postId == normalizedPid } && currentCoroutineContext().isActive
-        ) {
-            resolvedPostPage.set(ResolvedPostPage(result, accountUid, epoch, resolveServer, clock()))
-        }
-        return result
+        return if (normalizedTid == null && !recordHistory) resolvePostPage { load() } else load()
     }
 
     private inner class InFlightPrefetch(
@@ -629,6 +637,10 @@ class DefaultThreadDetailRepository internal constructor(
 
     override fun invalidatePrefetchCache(tid: String?) {
         val normalizedTid = if (tid == null) null else validatePositiveId(tid) ?: return
+        val pending = resolvedPostPage.get()
+        if (pending != null && (normalizedTid == null || pending.result.tid == normalizedTid)) {
+            resolvedPostPage.compareAndSet(pending, null)
+        }
         invalidateMatching { normalizedTid == null || it.tid == normalizedTid }
     }
 

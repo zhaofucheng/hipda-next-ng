@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.emoji.EmojiMap
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
@@ -72,7 +73,7 @@ fun copyFloorPlainTextToClipboard(context: Context, label: String, floor: PostFl
 
 /**
  * 帖子楼层长按菜单浮层：
- * 固定提供 `引用回复`/`回复`/`只看此人`/`复制`；仅本人且已登录时显示 `编辑`/`删除`（不提供多余负向入口）；未登录点击回复原地引导登录。
+ * 按楼层内容和作者身份显示可用操作，未登录时在回复入口就近提示。
  */
 @Composable
 fun FloorContextMenuOverlay(
@@ -125,7 +126,9 @@ fun FloorContextMenuOverlay(
             val dividerColor = hiListDividerColor(cs, themeState)
             val dividerThickness = hiListDividerThickness(themeState)
             val title = stringResource(R.string.thread_detail_floor_title, activeFloor.floor, activeFloor.author)
-            val isOwnFloor = isLoggedIn && !currentUserUid.isNullOrBlank() && currentUserUid == activeFloor.uid
+            val hasProfile = DiscuzUrlHelper.isValidId(activeFloor.uid)
+            val isOwnFloor = isLoggedIn && hasProfile && currentUserUid == activeFloor.uid
+            val hasText = remember(activeFloor) { extractFloorPlainText(activeFloor).isNotBlank() }
 
             Surface(
                 modifier = Modifier.fillMaxWidth().semantics { paneTitle = title; isTraversalGroup = true },
@@ -147,18 +150,6 @@ fun FloorContextMenuOverlay(
                     FloorMenuActionRow(stringResource(R.string.thread_detail_menu_reply)) {
                         if (isLoggedIn) { onDismiss(); onReply(activeFloor) } else showLoginPrompt = true
                     }
-                    if (activeFloor.uid.isNotBlank()) {
-                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_user_only)) { onDismiss(); onFilterByUser(activeFloor) }
-                    }
-                    FloorMenuActionRow(stringResource(R.string.thread_detail_menu_copy)) { onDismiss(); onCopy(activeFloor) }
-                    FloorMenuActionRow(stringResource(R.string.thread_detail_menu_select_text)) { onDismiss(); onSelectText(activeFloor) }
-                    FloorMenuActionRow(stringResource(R.string.thread_detail_menu_share)) { onDismiss(); onShare(activeFloor) }
-                    if (isOwnFloor) {
-                        HorizontalDivider(thickness = dividerThickness, color = dividerColor)
-                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_edit)) { onDismiss(); onEdit(activeFloor) }
-                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_delete), isDestructive = true) { onDismiss(); onDelete(activeFloor) }
-                    }
-
                     AnimatedVisibility(
                         visible = showLoginPrompt && !isLoggedIn,
                         enter = hiExpandVertically(expandFrom = Alignment.Top) + hiFadeIn(),
@@ -183,6 +174,19 @@ fun FloorContextMenuOverlay(
                                 ) { Text(stringResource(R.string.common_action_login)) }
                             }
                         }
+                    }
+                    if (hasProfile) {
+                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_user_only)) { onDismiss(); onFilterByUser(activeFloor) }
+                    }
+                    if (hasText) {
+                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_copy)) { onDismiss(); onCopy(activeFloor) }
+                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_select_text)) { onDismiss(); onSelectText(activeFloor) }
+                    }
+                    FloorMenuActionRow(stringResource(R.string.thread_detail_menu_share)) { onDismiss(); onShare(activeFloor) }
+                    if (isOwnFloor) {
+                        HorizontalDivider(thickness = dividerThickness, color = dividerColor)
+                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_edit)) { onDismiss(); onEdit(activeFloor) }
+                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_delete), isDestructive = true) { onDismiss(); onDelete(activeFloor) }
                     }
                 }
             }

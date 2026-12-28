@@ -49,6 +49,7 @@ internal fun PostSendFeedback(
     onOpenThread: (ThreadNavArgs) -> Unit,
     onReply: (FullEditorReplySubmitted) -> Unit,
     onEdit: (FullEditorRequest) -> Unit,
+    isAboutVisible: Boolean = false,
 ) {
     val attempts by queue.attempts.collectAsStateWithLifecycle()
     val account by queue.account.collectAsStateWithLifecycle()
@@ -71,14 +72,21 @@ internal fun PostSendFeedback(
                 message = R.string.compose_snackbar_thread_sent
                 destination = ThreadNavArgs(result.tid, request.subject, request.fid, ForumMetadataRegistry.resolve(request.fid).fullName)
             } else {
-                val page = result.redirectedPage?.takeIf { it.tid == result.tid }
-                val pid = page?.floors?.lastOrNull { it.uid == uid }?.postId
+                val pid = result.submittedPid
                 message = R.string.compose_snackbar_reply_sent
-                destination = if (selectedTid == result.tid) {
-                    onReply(FullEditorReplySubmitted(result.tid, page, targetPid = pid))
-                    null
-                } else {
-                    ThreadNavArgs(result.tid, targetPid = pid, openLastPage = pid == null)
+                val reply = (attempt.post.editor as? FullEditorRequest.Reply)?.handoff
+                val args = ThreadNavArgs(result.tid, targetPid = pid, targetPage = result.submittedPage, replyAuthorUid = uid)
+                destination = when {
+                    selectedTid == result.tid -> {
+                        onReply(FullEditorReplySubmitted(result.tid, targetPid = pid, targetPage = result.submittedPage, replyAuthorUid = uid))
+                        null
+                    }
+                    // 用户已离开「关于」时保留「查看」，避免迟到的回执打断新页面。
+                    isAboutVisible && reply?.isFeedback == true && reply.tid == result.tid -> {
+                        openThread(args)
+                        null
+                    }
+                    else -> args
                 }
             }
             scope.launch {
@@ -98,14 +106,20 @@ internal fun PostSendFeedback(
 
     val attempt = attempts.firstOrNull { it.uid == uid && it.failed } ?: return
     val result = requireNotNull(attempt.result)
-    val target = if (attempt.post.request is PostSubmitRequest.NewThread) PaneSnackbarTarget.ContentArea else PaneSnackbarTarget.DetailPane
-    val timeout = (result as? PostSubmitResult.NetworkError)?.cause is SocketTimeoutException
+    val handoff = (attempt.post.editor as? FullEditorRequest.Reply)?.handoff
+    val target = if (handoff != null && handoff.tid == selectedTid) PaneSnackbarTarget.DetailPane else PaneSnackbarTarget.ContentArea
+    val unconfirmed = result == PostSubmitResult.Unconfirmed
+    val title = when {
+        unconfirmed -> R.string.post_send_unconfirmed
+        (result as? PostSubmitResult.NetworkError)?.cause is SocketTimeoutException -> R.string.post_send_timeout
+        else -> R.string.post_send_failed
+    }
     var showActions by remember(queue, attempt.id) { mutableStateOf(false) }
 
     LaunchedEffect(queue, attempt.id) {
         if (queue.account.value?.uid != uid) return@LaunchedEffect
-        val message = resources.getString(if (timeout) R.string.post_send_timeout else R.string.post_send_failed)
-        snackbar.show(message, target, resources.getString(R.string.post_send_actions)) { showActions = true }
+        val action = if (unconfirmed) R.string.post_send_details else R.string.post_send_actions
+        snackbar.show(resources.getString(title), target, resources.getString(action)) { showActions = true }
         if (!showActions) queue.consume(attempt)
     }
     if (!showActions) return
@@ -126,16 +140,31 @@ internal fun PostSendFeedback(
         }
     }
     val reason = when (result) {
-        is PostSubmitResult.NetworkError -> stringResource(R.string.post_send_check_before_retry)
+        PostSubmitResult.Unconfirmed -> stringResource(
+            if (attempt.post.request is PostSubmitRequest.NewThread) R.string.post_send_check_thread else R.string.post_send_check_reply,
+        )
+        is PostSubmitResult.NetworkError -> stringResource(R.string.common_error_network)
         is PostSubmitResult.CooldownActive -> stringResource(R.string.compose_error_cooldown, result.remainingSeconds)
         is PostSubmitResult.SiteError -> result.message
         else -> stringResource(mapPostSubmitFailureUiError(result).messageRes)
     }
     AlertDialog(
         onDismissRequest = { queue.consume(attempt) },
-        title = { Text(stringResource(if (timeout) R.string.post_send_timeout else R.string.post_send_failed)) },
+        title = { Text(stringResource(title)) },
         text = { Text(reason) },
-        confirmButton = { TextButton(onClick = { recover(true) }) { Text(stringResource(R.string.common_action_retry)) } },
+        confirmButton = {
+            if (unconfirmed && handoff != null) {
+                TextButton(onClick = {
+                    if (queue.consume(attempt) && queue.isCurrent(attempt)) {
+                        openThread(ThreadNavArgs(handoff.tid, openLastPage = true))
+                    }
+                }) { Text(stringResource(R.string.post_send_view_latest)) }
+            } else if (unconfirmed) {
+                TextButton(onClick = { queue.consume(attempt) }) { Text(stringResource(R.string.compose_action_close)) }
+            } else {
+                TextButton(onClick = { recover(true) }) { Text(stringResource(R.string.common_action_retry)) }
+            }
+        },
         dismissButton = { TextButton(onClick = { recover(false) }) { Text(stringResource(R.string.post_send_edit)) } },
     )
 }

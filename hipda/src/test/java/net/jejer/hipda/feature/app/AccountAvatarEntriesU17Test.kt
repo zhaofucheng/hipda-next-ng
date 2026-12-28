@@ -162,8 +162,8 @@ class AccountAvatarEntriesU17Test {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = multiAuthRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         imageLoader = recordingLoader,
                         loginOverlayRenderer = loginOverlayRenderer,
                         searchMinePaneRenderer = searchMineRenderer,

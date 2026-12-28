@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.Dispatcher
@@ -534,6 +536,37 @@ class ThreadListRepositoryTest {
         } finally {
             release.countDown()
         }
+    }
+
+    @Test
+    fun refresh_startsHttpBeforeReadHistoryCompletes_andReusesOneSnapshotAcrossPages() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val reads = AtomicInteger()
+        browseHistoryDao = object : BrowseHistoryDao by browseHistoryDao {
+            override fun observeReadStates() = flow {
+                reads.incrementAndGet()
+                gate.await()
+                emit(listOf(ThreadReadState("203", 9)))
+            }
+        }
+        val repo = createRepository()
+        for (page in 1..2) {
+            val row = syntheticRowHtml("viewthread.php?tid=${202 + page}", "Friend$page")
+            server.enqueue(gbkHtmlResponse(syntheticForumHtml(listOf(row), currentPage = page, lastPage = 2)))
+        }
+        val result = async(Dispatchers.Default) { repo.refresh(ThreadListQuery(fid = 2)) }
+        try {
+            assertNotNull("读取历史时应已发出首个请求", server.takeRequest(5, TimeUnit.SECONDS))
+        } finally {
+            gate.complete(Unit)
+        }
+        val items = (result.await() as ThreadListBatchResult).items
+        assertEquals(listOf("203", "204"), items.map { it.tid })
+        assertTrue(items.first().isVisited)
+        assertEquals(3, items.first().newReplies)
+        assertFalse(items.last().isVisited)
+        assertEquals(1, reads.get())
+        assertEquals(2, server.requestCount)
     }
 
     @Test

@@ -1,8 +1,6 @@
 package net.jejer.hipda.data.network
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -14,6 +12,7 @@ import java.net.Proxy
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import net.jejer.hipda.data.settings.DirectConnectMode
+import net.jejer.hipda.data.settings.DohServer
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.EventListener
@@ -31,6 +30,7 @@ class SmartDohDns internal constructor(
     private val fakeIpReachabilityProber: (InetAddress) -> Boolean = ::probeTcp443Reachable,
     private val dohResolver: (String) -> DohResult? = ::queryDefaultDohEndpoints,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val forumRoute: () -> ForumDnsRoute? = { null },
 ) : Dns {
 
     internal data class DohResult(
@@ -67,7 +67,11 @@ class SmartDohDns internal constructor(
     override fun lookup(hostname: String): List<InetAddress> {
         val host = hostname.trim().lowercase()
         if (host.isEmpty()) throw UnknownHostException("Empty hostname")
+        val route = forumRoute()
+        // Coil follows external redirects on this same client. Keep every third-party host on system DNS.
+        if (route != null && !route.isForumHost(host)) return systemLookup(host)
         if (!isDirectConnectEnabled() || isIpLiteral(host) || isVpnOrProxyActive()) return systemLookup(host)
+        if (route?.handles(host) == true) return route.lookup(host)
 
         val system = try { systemLookup(host) } catch (_: UnknownHostException) { emptyList() }
         val fakeIp = system.firstOrNull(::isFakeIpV4)
@@ -78,7 +82,7 @@ class SmartDohDns internal constructor(
             (resolveDoh(host) + clean).distinct()
         } else clean
         if (resolved.isEmpty()) throw UnknownHostException("SmartDohDns failed to resolve $host")
-        if (ipv4Only()) return resolved.filter { it is Inet4Address }.ifEmpty { resolved }
+        if (ipv4Only()) return resolved.forMode(true)
         return interleave(resolved, preferV4 = failure?.ipv4 != true)
     }
 
@@ -126,15 +130,54 @@ class SmartDohDns internal constructor(
         }
     }
 
+    // One listener per call. Redirects can change the host and fast fallback can race several IPs.
     internal fun connectionListener(): EventListener = object : EventListener() {
+        private var host = ""
+        private var route: ForumDnsRoute? = null
+        private var remaining = mutableSetOf<InetAddress>()
+        private var lastFailed: InetAddress? = null
+        private var epoch = -1L
+
+        @Synchronized
+        override fun dnsStart(call: Call, domainName: String) {
+            host = domainName
+            route = forumRoute()
+            epoch = synchronized(cacheLock) { generation }
+            remaining.clear()
+            lastFailed = null
+        }
+
+        @Synchronized
+        override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+            if (domainName == host && route?.isForumHost(host) != false) remaining.addAll(inetAddressList)
+        }
+
+        @Synchronized
         override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) {
-            if (!call.isCanceled() && proxy == Proxy.NO_PROXY && isDirectConnectEnabled()) {
-                inetSocketAddress.address?.let { recordConnection(call.request().url.host, it, false) }
+            if (proxy == Proxy.NO_PROXY && ioe.isRouteFailure() && remaining.remove(inetSocketAddress.address)) {
+                lastFailed = inetSocketAddress.address
             }
         }
 
+        @Synchronized
         override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
-            if (proxy == Proxy.NO_PROXY) inetSocketAddress.address?.let { recordConnection(call.request().url.host, it, true) }
+            if (proxy != Proxy.NO_PROXY || inetSocketAddress.address !in remaining) return
+            remaining.clear()
+            lastFailed = null
+            synchronized(cacheLock) {
+                if (generation == epoch) recordConnection(host, inetSocketAddress.address, true)
+            }
+        }
+
+        @Synchronized
+        override fun callFailed(call: Call, ioe: IOException) {
+            val address = lastFailed ?: return
+            if (call.isCanceled() || remaining.isNotEmpty() || !isDirectConnectEnabled() || !ioe.isRouteFailure()) return
+            synchronized(cacheLock) {
+                if (generation != epoch || route !== forumRoute()) return
+                val selected = route?.takeIf { it.handles(host) }
+                if (selected != null) selected.onUnreachable(host) else recordConnection(host, address, false)
+            }
         }
     }
 
@@ -188,7 +231,12 @@ class SmartDohDns internal constructor(
             val appContext = context.applicationContext ?: context
             return SmartDohDns(
                 isDirectConnectEnabled = { DirectConnectConfig.enabled },
-                isVpnOrProxyActive = { detectAndroidVpnOrProxy(appContext) },
+                isVpnOrProxyActive = {
+                    val pause = networkPause(appContext)
+                    pause == DohPause.PROXY || pause == DohPause.IPV6_ONLY ||
+                        (pause != null && ForumDoh.route?.config?.selected != null)
+                },
+                forumRoute = { ForumDoh.route },
             )
         }
 
@@ -229,26 +277,7 @@ class SmartDohDns internal constructor(
             return host.all { it in '0'..'9' || it == '.' }
         }
 
-        private fun detectAndroidVpnOrProxy(context: Context): Boolean {
-            if (!System.getProperty("http.proxyHost").isNullOrBlank() ||
-                !System.getProperty("https.proxyHost").isNullOrBlank() ||
-                !System.getProperty("socksProxyHost").isNullOrBlank()
-            ) {
-                return true
-            }
-            return runCatching {
-                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                    ?: return@runCatching false
-                if (cm.defaultProxy != null) return@runCatching true
-                val active = cm.activeNetwork ?: return@runCatching false
-                val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@runCatching true
-                val routes = cm.getLinkProperties(active)?.routes.orEmpty().filter { it.isDefaultRoute }
-                routes.isNotEmpty() && routes.none { it.destination.address is Inet4Address }
-            }.getOrDefault(false)
-        }
-
-        private fun probeTcp443Reachable(addr: InetAddress): Boolean = runCatching {
+        internal fun probeTcp443Reachable(addr: InetAddress): Boolean = runCatching {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(addr, 443), FAKE_IP_PROBE_TIMEOUT_MS)
             }
@@ -273,8 +302,8 @@ class SmartDohDns internal constructor(
         }
 
         private val DOH_ENDPOINTS = listOf(
-            "https://dns.alidns.com/dns-query" to arrayOf("223.5.5.5", "223.6.6.6"),
-            "https://doh.pub/dns-query" to arrayOf("1.12.12.12", "120.53.53.53"),
+            DohServer.ali.url to arrayOf("223.5.5.5", "223.6.6.6"),
+            DohServer.cloudflare.url to arrayOf(DohServer.cloudflare.host),
         )
     }
 }
