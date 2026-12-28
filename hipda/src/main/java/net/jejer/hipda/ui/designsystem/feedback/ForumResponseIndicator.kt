@@ -53,8 +53,8 @@ internal fun ForumResponseContent(state: ForumResponseState, modifier: Modifier,
     }
     val grade = if (state is ForumResponseState.Measured) {
         stringResource(when {
-            state.medianMs <= 300 -> R.string.forum_response_good
-            state.medianMs <= 800 -> R.string.forum_response_fair
+            state.medianMs <= 500 -> R.string.forum_response_good
+            state.medianMs <= 1_000 -> R.string.forum_response_fair
             else -> R.string.forum_response_slow
         })
     } else null

@@ -49,7 +49,7 @@ internal class ImageResumeCache(
                 .header("If-Range", part.tag)
                 .header("Accept-Encoding", "identity")
                 .build()
-            val result = chain.proceed(ranged)
+            val result = chain.proceed(ranged).normalizeFullRange()
             if (result.matches(part, offset)) {
                 val prefix = synchronized(this) {
                     if (parts[part.url] === part && part.data.size == offset) part.data.clone() else null
@@ -64,12 +64,23 @@ internal class ImageResumeCache(
                 chain.proceed(request)
             } else result
         }
-        if (response.isPartial()) {
+        val complete = response.normalizeFullRange()
+        if (complete.isPartial()) {
             response.close()
             throw ProtocolException("Unexpected partial image response")
         }
-        val part = if (eligible && response.code == 200) start(request, response, startedIn) else null
-        return Download(response, part)
+        val part = if (eligible && complete.code == 200) start(request, complete, startedIn) else null
+        return Download(complete, part)
+    }
+
+    // 有些图床对普通 GET 也会标注整图范围。仅移除与完整、未编码的实体长度严格一致的标头。
+    private fun Response.normalizeFullRange(): Response {
+        if (code != 200 || header("Content-Range") == null) return this
+        val size = body.contentLength()
+        if (size <= 0 || !hasIdentityEncoding() || headers.values("Content-Length").singleOrNull()?.toLongOrNull() != size ||
+            !headers.values("Content-Range").singleOrNull().equals("bytes 0-${size - 1}/$size", ignoreCase = true)
+        ) return this
+        return newBuilder().removeHeader("Content-Range").build()
     }
 
     private fun Response.isPartial() = code == 206 || (code == 200 && header("Content-Range") != null)

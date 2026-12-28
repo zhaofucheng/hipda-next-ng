@@ -116,9 +116,9 @@ private fun ByteArray.matchesAt(len: Int, offset: Int, sig: ByteArray): Boolean 
     len >= offset + sig.size && sig.indices.all { this[offset + it] == sig[it] }
 
 internal fun detectImageMimeType(contentType: String?, header: ByteArray, len: Int, url: String): String {
-    contentType?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.startsWith("image/") }?.let { return it }
     MAGIC_PREFIXES.firstOrNull { (sig, _) -> header.matchesAt(len, 0, sig) }?.let { return it.second }
     if (header.matchesAt(len, 0, RIFF_BYTES) && header.matchesAt(len, 8, WEBP_BYTES)) return "image/webp"
+    contentType?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.startsWith("image/") }?.let { return it }
     val cleanPath = url.substringBefore('?')
     return when {
         isGifUrl(url) -> "image/gif"

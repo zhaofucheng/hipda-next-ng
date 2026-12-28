@@ -264,7 +264,8 @@ class FontSize30SpLayoutTest {
         }
         assertEquals("正文应使用设置允许的最大字号", AppSettings.MAX_BODY_FONT_SIZE_SP.sp, getTextLayoutResult(bodyText).layoutInput.style.fontSize)
         assertNoHorizontalOverlap("作者名", authorText.boundsInRoot, "楼主角标", opText.boundsInRoot)
-        assertTrue("作者行与时间行不得纵向重叠", authorText.boundsInRoot.bottom <= timeText.boundsInRoot.top + 1f)
+        assertNoHorizontalOverlap("作者名", authorText.boundsInRoot, "时间", timeText.boundsInRoot)
+        assertTrue("时间与用户名同行", timeText.boundsInRoot.center.y in authorText.boundsInRoot.top..authorText.boundsInRoot.bottom)
         assertTrue("楼层头与正文不得纵向重叠", targets.all { it.second.bottom <= bodyText.boundsInRoot.top + 1f })
     }
 

@@ -156,7 +156,7 @@ internal fun PostFloorCard(
     Column(
         modifier = cardModifier
             .then(longClickModifier)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 12.dp),
     ) {
         if (item.isAuthorBlocked) {
             BlockedFloorCompactBanner(
@@ -181,17 +181,17 @@ internal fun PostFloorCard(
                     if (showAvatars) {
                         FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
                     }
-                    Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = floor.author,
+                            modifier = Modifier.weight(1f, fill = false),
                             style = MaterialTheme.typography.labelLarge,
                             color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (shortTime.isNotBlank()) {
-                            // The parent owns the full profile target. An expanded timestamp hitbox
-                            // would intercept touches on the name immediately above it.
+                            // 时间只响应自身区域，避免与相邻的作者入口争抢点击。
                             val config = LocalViewConfiguration.current
                             val timeConfig = remember(config) {
                                 object : ViewConfiguration by config {
@@ -199,20 +199,27 @@ internal fun PostFloorCard(
                                 }
                             }
                             CompositionLocalProvider(LocalViewConfiguration provides timeConfig) {
-                                val timeToggle = if (shortTime != floor.timePost) {
-                                    Modifier.clip(HiShapeTokens.Small).clickable(
-                                        role = Role.Button,
-                                        onClickLabel = stringResource(if (showExactTime) R.string.thread_detail_time_short else R.string.thread_detail_time_exact),
-                                    ) { showExactTime = !showExactTime }
-                                } else Modifier
+                                val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
+                                    role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
+                                ) { showExactTime = true }
                                 Text(
-                                    text = if (showExactTime) floor.timePost else shortTime,
+                                    text = shortTime,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
-                                    maxLines = if (showExactTime) 2 else 1,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = timeToggle,
+                                    modifier = timeToggle.widthIn(max = 72.dp),
                                 )
+                                if (showExactTime) {
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = true, onDismissRequest = { showExactTime = false },
+                                    ) {
+                                        Text(
+                                            floor.timePost,
+                                            Modifier.clickable { showExactTime = false }.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -227,8 +234,6 @@ internal fun PostFloorCard(
             }
             FloorNumberBadge(floor, onOpenMenu)
         }
-
-        Spacer(Modifier.height(4.dp))
 
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PostBodyRenderer(
