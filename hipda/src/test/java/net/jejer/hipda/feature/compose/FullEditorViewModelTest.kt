@@ -53,6 +53,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class FullEditorViewModelTest {
+    @Test
+    fun nestedTagsPasteAndCodePreviewPreserveTheDraft() {
+        val raw = "[table][b][i]中文[/i][/b][/table]"
+        val at = raw.indexOf("文")
+        val doc = EditorBodyDocument.parse(raw, at, at)
+        assertEquals(setOf("b", "i"), doc.activeTags())
+        assertEquals("[table][b]中文[/b][/table]", doc.wrapSelection(BBCode.Italic).serialize())
+        assertEquals(raw, doc.serialize())
+        val paste = requireNotNull(suggestPaste(EditorBodyBlock.Text("t0", ""), "**粗体**", 6))
+        assertEquals("[b]粗体[/b]", paste.replacement)
+        assertEquals(listOf(net.jejer.hipda.parser.threaddetail.ContentBlock.Code("[b]x[/b]")), previewBlocks("[code][b]x[/b][/code]"))
+        assertTrue(bbsRanges("[i]未关闭").isEmpty())
+    }
+
 
     @Test
     fun bbcode_wrapsReverseSelection_andPlacesEmptyCaretInsideEveryPair() {

@@ -5,7 +5,7 @@ import androidx.compose.runtime.Immutable
 import net.jejer.hipda.feature.compose.emoji.previousEmojiOrGraphemeOffset
 
 internal enum class BBCode(val tag: String) {
-    Bold("b"), Strike("s"), Quote("quote"), Code("code"), Link("url"),
+    Bold("b"), Strike("s"), Quote("quote"), Code("code"), Link("url"), Italic("i"), Underline("u"), Hide("hide"),
 }
 
 /** 编辑器正文块模型：文本块与可视化缩略图块严格交替，UI 永不暴露 `[attachimg]` 原始标签。 */
@@ -111,13 +111,37 @@ data class EditorBodyDocument(
         return updateTextBlock(cur.id, cur.text.substring(0, start) + snippet + cur.text.substring(end), cursor, cursor)
     }
 
-    internal fun wrapSelection(format: BBCode): EditorBodyDocument {
-        val block = blocks[activeTextBlockIndex()] as EditorBodyBlock.Text
-        val start = minOf(activeSelectionStart, activeSelectionEnd).coerceIn(0, block.text.length)
-        val end = maxOf(activeSelectionStart, activeSelectionEnd).coerceIn(0, block.text.length)
-        val opening = "[${format.tag}]"
-        val pair = opening + block.text.substring(start, end) + "[/${format.tag}]"
-        val cursor = start + if (start == end) opening.length else pair.length
+    internal fun wrapSelection(format: BBCode) = applyTag(format.tag)
+
+    internal fun activeText() = blocks[activeTextBlockIndex()] as EditorBodyBlock.Text
+
+    internal fun activeTags(): Set<String> = activeRanges().mapTo(mutableSetOf()) { it.tag }
+
+    private fun activeRanges(): List<BbsRange> {
+        val start = minOf(activeSelectionStart, activeSelectionEnd)
+        val end = maxOf(activeSelectionStart, activeSelectionEnd)
+        return bbsRanges(activeText().text).filter { start >= it.contentStart && end <= it.contentEnd }
+    }
+
+    internal fun applyTag(tag: String, parameter: String? = null, label: String? = null, removeOnly: Boolean = false): EditorBodyDocument {
+        val block = activeText()
+        val start = minOf(activeSelectionStart, activeSelectionEnd)
+        val end = maxOf(activeSelectionStart, activeSelectionEnd)
+        val range = activeRanges().firstOrNull { it.tag == tag }
+        val opening = if (parameter == null) "[$tag]" else "[$tag=$parameter]"
+        val closing = "[/$tag]"
+        if (range != null) {
+            val remove = removeOnly || parameter == null || (range.parameter == parameter && label == null)
+            val content = label ?: block.text.substring(range.contentStart, range.contentEnd)
+            val newOpening = if (remove) "" else opening
+            val replacement = newOpening + content + if (remove) "" else closing
+            fun translate(index: Int) = range.start + newOpening.length + (index - range.contentStart).coerceIn(0, content.length)
+            return updateTextBlock(block.id, block.text.replaceRange(range.start, range.end, replacement),
+                translate(activeSelectionStart), translate(activeSelectionEnd))
+        }
+        if (removeOnly) return this
+        val pair = opening + (label ?: block.text.substring(start, end)) + closing
+        val cursor = start + if (start == end && label == null) opening.length else pair.length
         return updateTextBlock(block.id, block.text.replaceRange(start, end, pair), cursor, cursor)
     }
 

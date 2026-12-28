@@ -209,7 +209,19 @@ internal fun FullEditorScreenContent(
         val navBarBottomDp = emojiController.navBarBottomDp
         val bottomSlotHeightDp = if (isEditWaitingOriginal) 0.dp else emojiController.bottomSlotHeightDp
         LaunchedEffect(uiState.isOpen, uiState.sessionId, isEditWaitingOriginal) { emojiController.close(); if (uiState.isOpen && !isEditWaitingOriginal) suppressKeyboardOnFocus = false }
-        val isEmojiPanelOpen = emojiController.isEmojiModeActive && hasEmojiSlot && !isEditWaitingOriginal
+        var formatMode by remember(uiState.sessionId) { mutableStateOf(false) }
+        var preview by remember(uiState.sessionId) { mutableStateOf(false) }
+        var paste by remember(uiState.sessionId) { mutableStateOf<PasteChange?>(null) }
+        val activeTags = remember(uiState.body) { uiState.body.activeTags() }
+        val showFormat = emojiController.isEmojiModeActive && formatMode
+        if (preview) EditorPreview(uiState, previewUriByImageId) { preview = false }
+        LaunchedEffect(paste) {
+            if (paste != null) {
+                kotlinx.coroutines.delay(4000)
+                paste = null
+            }
+        }
+        val isEmojiPanelOpen = emojiController.isEmojiModeActive && !formatMode && hasEmojiSlot && !isEditWaitingOriginal
 
         val closeEditor: () -> Unit = { emojiController.close(); keyboardController?.hide(); viewModel.requestClose(emitSavedSnackbar = true) }
         val handleBack: () -> Unit = { if (emojiController.isBackInterceptActive) emojiController.close() else closeEditor() }
@@ -231,12 +243,13 @@ internal fun FullEditorScreenContent(
         val bodyContentDescription = visualBodyPlaceholder ?: titleText
         val editorInterior: @Composable (Modifier) -> Unit = { colModifier ->
             Column(colModifier.semantics { paneTitle = titleText; isTraversalGroup = true }) {
-                FullEditorTopBar(titleText, isScrolled, isModalCard, uiState.isSubmitting, uiState.effectiveCooldownSeconds, uiState.canTapSend, uiState.hasSendableContent, uiState.canRestoreOriginal, closeEditor, viewModel::restoreOriginal, viewModel::submit)
+                FullEditorTopBar(titleText, isScrolled, isModalCard, uiState.isSubmitting, uiState.effectiveCooldownSeconds, uiState.canTapSend, uiState.hasSendableContent, uiState.canRestoreOriginal, closeEditor, viewModel::restoreOriginal, viewModel::submit) { emojiController.close(); keyboardController?.hide(); preview = true }
                 if (isEditWaitingOriginal) {
                     EditOriginalStatusArea(uiState.isLoadingEditOriginal, uiState.editLoadError, viewModel::retryEditLoad, onOpenLogin, Modifier.weight(1f).fillMaxWidth())
                     return@Column
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().background(cs.surface).verticalScroll(scrollState)) {
+                    ReplyExcerpt(uiState.mode)
                     if (!uiState.isLoggedIn) EditorGuestBanner(onOpenLogin)
                     AnimatedVisibility(uiState.showDraftRestoredBanner, enter = hiExpandVertically(expandFrom = Alignment.Top) + hiFadeIn(), exit = hiShrinkVertically(shrinkTowards = Alignment.Top) + hiFadeOut()) {
                         EditorDraftRestoredBanner(viewModel::clearRestoredDraft)
@@ -251,7 +264,11 @@ internal fun FullEditorScreenContent(
                         EditPostMetaSection(uiState.typeOptions, uiState.hasSelectableCategories, uiState.selectedTypeId, uiState.subject, uiState.bodySyncVersion, uiState.validationError, viewModel::selectCategory, viewModel::onSubjectChanged, onInputPress, focusTracker, pendingFocusRestore, fieldKeyboardOptions, isModalCard)
                     }
                     ImageUploadStrip(uiState.uploads, uiState.insertedImageIds, uiState.uploadSummaryProgress, viewModel::onInsertUploadedImage, viewModel::retryUpload, viewModel::removeUpload)
-                    EditorRichBodySection(uiState.body, uiState.bodySyncVersion, uiState.focusRequestVersion, consumedFocusVersionState, uiState.isLoggedIn, shouldFocusSubject, previewUriByImageId, visualBodyPlaceholder, bodyContentDescription, viewModel::onTextBlockChanged, viewModel::onTextBlockSelectionChanged, viewModel::onRemoveInlineImageBlock, viewModel::onBackspace, { activeBodyFocusRequester = it }, onInputPress, showAutoFocusKeyboard, focusTracker, pendingFocusRestore, fieldKeyboardOptions)
+                    EditorRichBodySection(uiState.body, uiState.bodySyncVersion, uiState.focusRequestVersion, consumedFocusVersionState, uiState.isLoggedIn, shouldFocusSubject, previewUriByImageId, visualBodyPlaceholder, bodyContentDescription, { id, text, start, end ->
+                        val block = uiState.body.activeText()
+                        paste = if (id == block.id && start == end) suggestPaste(block, text, end) else null
+                        viewModel.onTextBlockChanged(id, text, start, end)
+                    }, viewModel::onTextBlockSelectionChanged, viewModel::onRemoveInlineImageBlock, viewModel::onBackspace, { activeBodyFocusRequester = it }, onInputPress, showAutoFocusKeyboard, focusTracker, pendingFocusRestore, fieldKeyboardOptions)
                     LaunchedEffect(pendingFocusRestore?.version) { pendingFocusRestore?.let { focusTracker.consume(it.version) } }
                     if (uiState.validationError == FullEditorValidationError.ContentTooShort) {
                         Text(stringResource(FullEditorValidationError.ContentTooShort.messageRes), style = MaterialTheme.typography.bodySmall, color = cs.error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
@@ -260,15 +277,29 @@ internal fun FullEditorScreenContent(
                     Spacer(Modifier.height(16.dp))
                 }
                 HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f), thickness = 0.5.dp)
+                paste?.let { change ->
+                    TextButton(onClick = { viewModel.applyPaste(change); paste = null }) {
+                        Text(stringResource(if (change.replacement.startsWith("[img]")) R.string.bbs_image else R.string.bbs_convert))
+                    }
+                }
                 FullEditorBottomToolbar(
                     hasEmojiSlot, isEmojiPanelOpen, isModalCard,
                     if (isModalCard || bottomSlotHeightDp > 0.dp || isEmojiPanelOpen) 0.dp else navBarBottomDp,
-                    launchImagePicker,
+                    launchImagePicker, activeTags, showFormat,
+                    onToggleFormat = {
+                        if (showFormat) emojiController.switchToKeyboard()
+                        else { formatMode = true; emojiController.openEmojiPanel() }
+                    },
                     onFormat = { format ->
                         viewModel.onFormat(format)
                         activeBodyFocusRequester?.requestFocus()
                     },
-                ) { if (hasEmojiSlot) emojiController.toggle() }
+                ) {
+                    if (hasEmojiSlot) {
+                        formatMode = false
+                        if (isEmojiPanelOpen) emojiController.switchToKeyboard() else emojiController.openEmojiPanel()
+                    }
+                }
             }
         }
 
@@ -293,9 +324,9 @@ internal fun FullEditorScreenContent(
             if (!isEditWaitingOriginal) {
                 EmojiPanelSlotBox(
                     controller = emojiController,
-                    emojiPanelSlot = effectiveEmojiSlot,
+                    emojiPanelSlot = if (showFormat) { _ -> EditorFormatDrawer(uiState.body, viewModel, activeTags) } else effectiveEmojiSlot,
                     host = emojiHost,
-                    registerBackHandler = registerBackHandler && hasEmojiSlot,
+                    registerBackHandler = registerBackHandler && (hasEmojiSlot || showFormat),
                 )
             }
         }
@@ -359,7 +390,7 @@ private fun rememberSyncedTextFieldState(
 private fun FullEditorTopBar(
     title: String, isScrolled: Boolean, isModalCard: Boolean,
     isSubmitting: Boolean, cooldownSeconds: Int, canTapSend: Boolean, hasSendableContent: Boolean, showRestoreOriginal: Boolean,
-    onBackClick: () -> Unit, onRestoreOriginalClick: () -> Unit, onSendClick: () -> Unit,
+    onBackClick: () -> Unit, onRestoreOriginalClick: () -> Unit, onSendClick: () -> Unit, onPreview: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val barBg by animateColorAsState(
@@ -395,6 +426,9 @@ private fun FullEditorTopBar(
                         Text(stringResource(R.string.compose_action_restore_original), maxLines = 1, softWrap = false)
                     }
                     Spacer(Modifier.width(4.dp))
+                }
+                TextButton(onClick = onPreview, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text(stringResource(R.string.bbs_preview), maxLines = 1)
                 }
                 EditorSendButton(isSubmitting, cooldownSeconds, canTapSend, hasSendableContent, onSendClick)
             }
@@ -618,7 +652,7 @@ private fun EditorInlineErrorRow(error: FullEditorInlineError, onRetry: () -> Un
 }
 
 @Composable
-private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boolean, isModalCard: Boolean, bottomInset: Dp, onInsertImageClick: () -> Unit, onFormat: (BBCode) -> Unit, onToggleEmojiClick: () -> Unit) = HiCappedFontScale {
+private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boolean, isModalCard: Boolean, bottomInset: Dp, onInsertImageClick: () -> Unit, activeTags: Set<String>, showFormat: Boolean, onToggleFormat: () -> Unit, onFormat: (BBCode) -> Unit, onToggleEmojiClick: () -> Unit) = HiCappedFontScale {
     val cs = MaterialTheme.colorScheme
     val barBg = if (isModalCard) cs.surfaceContainerHigh else cs.surfaceContainerLow
     Row(Modifier.fillMaxWidth().background(barBg).padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = bottomInset + 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -633,18 +667,21 @@ private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boo
                 HiIconSwitch(target = if (isEmojiPanelOpen) ComposeVectorIcons.Keyboard else Icons.Rounded.Face, contentDescription = emojiCd, tint = cs.onSurface, iconSize = 22.dp)
             }
         }
+        val formatLabel = stringResource(R.string.bbs_format)
+        IconButton(onToggleFormat, Modifier.semantics { contentDescription = formatLabel; selected = showFormat }) {
+            Text("Tt", color = if (showFormat) cs.primary else cs.onSurface, style = MaterialTheme.typography.titleMedium)
+        }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
-            BBCode.entries.forEach { format ->
+            for (format in listOf(BBCode.Bold, BBCode.Link, BBCode.Quote)) {
                 val (icon, label) = when (format) {
                     BBCode.Bold -> ComposeVectorIcons.Bold to R.string.post_format_bold
-                    BBCode.Strike -> ComposeVectorIcons.Strike to R.string.post_format_strike
                     BBCode.Quote -> ComposeVectorIcons.Quote to R.string.post_format_quote
-                    BBCode.Code -> ComposeVectorIcons.Code to R.string.post_format_code
                     BBCode.Link -> ComposeVectorIcons.Link to R.string.post_format_link
+                    else -> continue
                 }
                 val interaction = remember { MutableInteractionSource() }
-                IconButton({ onFormat(format) }, Modifier.size(48.dp).hiPressScale(interaction), interactionSource = interaction) {
-                    Icon(icon, stringResource(label), tint = cs.onSurface, modifier = Modifier.size(22.dp))
+                IconButton({ onFormat(format) }, Modifier.size(48.dp).semantics { selected = format.tag in activeTags }.hiPressScale(interaction), interactionSource = interaction) {
+                    Icon(icon, stringResource(label), tint = if (format.tag in activeTags) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
                 }
             }
         }

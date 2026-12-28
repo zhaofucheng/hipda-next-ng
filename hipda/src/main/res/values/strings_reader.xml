@@ -51,4 +51,21 @@
     <string name="thread_find_next">下一处</string>
     <string name="thread_find_empty">没有找到匹配楼层</string>
     <string name="thread_find_clear">结束帖内搜索</string>
+    <string name="bbs_format">格式</string>
+    <string name="bbs_preview">预览</string>
+    <string name="bbs_preview_note">本地预览，字号、颜色和回复可见权限以论坛实际显示为准。</string>
+    <string name="bbs_preview_back">继续编辑</string>
+    <string name="bbs_clear_color">清除颜色</string>
+    <string name="bbs_convert">转为 BBS 格式</string>
+    <string name="bbs_image">转为图片</string>
+    <string name="bbs_collapse">收起</string>
+    <string name="bbs_expand">展开</string>
+    <string name="bbs_italic">斜体</string>
+    <string name="bbs_underline">下划线</string>
+    <string name="bbs_hide">回复可见</string>
+    <string name="bbs_color">文字颜色</string>
+    <string name="bbs_size">字号</string>
+    <string name="bbs_link_text">链接文字</string>
+    <string name="bbs_link_address">链接地址</string>
+    <string name="bbs_insert">插入</string>
 </resources>

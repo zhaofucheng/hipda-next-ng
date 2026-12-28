@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
+import net.jejer.hipda.feature.threaddetail.interact.extractFloorPlainText
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -997,6 +998,7 @@ fun ThreadDetailPane(
                 mode = QuickReplyMode.ReplyPost,
                 targetPid = floor.postId,
                 targetAuthor = floor.author,
+                targetExcerpt = extractFloorPlainText(floor).take(120),
                 targetFloor = floor.floor,
                 threadAuthor = snap.threadAuthorName ?: args.author,
             ),
@@ -1351,6 +1353,7 @@ fun ThreadDetailPane(
                             mode = QuickReplyMode.QuotePost,
                             targetPid = floor.postId,
                             targetAuthor = floor.author,
+                            targetExcerpt = extractFloorPlainText(floor).take(120),
                             targetFloor = floor.floor,
                             threadAuthor = uiState.threadAuthorName ?: args.author,
                         ),

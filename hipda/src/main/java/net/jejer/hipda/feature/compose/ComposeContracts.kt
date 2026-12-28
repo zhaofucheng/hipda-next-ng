@@ -66,12 +66,13 @@ data class QuickReplyTarget(
     val threadAuthor: String? = null,
     val quoteRestoredFromDraft: Boolean = false,
     val isFeedback: Boolean = false,
+    val targetExcerpt: String? = null,
 )
 
 val QuickReplyTargetSaver: Saver<QuickReplyTarget?, Any> = listSaver(
     save = { t ->
         if (t == null) emptyList()
-        else listOf(t.tid, t.fid, t.mode.name, t.targetPid.orEmpty(), t.targetAuthor.orEmpty(), t.targetFloor ?: -1, t.threadAuthor.orEmpty(), t.quoteRestoredFromDraft, t.isFeedback)
+        else listOf(t.tid, t.fid, t.mode.name, t.targetPid.orEmpty(), t.targetAuthor.orEmpty(), t.targetFloor ?: -1, t.threadAuthor.orEmpty(), t.quoteRestoredFromDraft, t.isFeedback, t.targetExcerpt.orEmpty())
     },
     restore = { s ->
         if (s.size < 7) null
@@ -82,6 +83,7 @@ val QuickReplyTargetSaver: Saver<QuickReplyTarget?, Any> = listSaver(
             targetFloor = (s[5] as? Int)?.takeIf { it > 0 }, threadAuthor = (s[6] as String).ifEmpty { null },
             quoteRestoredFromDraft = (s.getOrNull(7) as? Boolean) == true,
             isFeedback = s.getOrNull(8) == true,
+            targetExcerpt = (s.getOrNull(9) as? String)?.ifBlank { null },
         )
     },
 )
@@ -108,6 +110,7 @@ data class FullEditorHandoff(
     val quoteRestoredFromDraft: Boolean = false,
     val ownerUid: String? = null,
     val isFeedback: Boolean = false,
+    val targetExcerpt: String? = null,
     val uploadedImageIds: List<String> = emptyList(),
 )
 
