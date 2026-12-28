@@ -44,7 +44,9 @@ import net.jejer.hipda.feature.threaddetail.body.buildPostTextBlock
 import net.jejer.hipda.feature.threaddetail.body.resolveForumEmoji
 import net.jejer.hipda.feature.threaddetail.body.resolveSmallImageDrawable
 import net.jejer.hipda.feature.threaddetail.body.sanitizePostUrl
+import net.jejer.hipda.feature.threaddetail.media.ActiveInlineVideoController
 import net.jejer.hipda.feature.threaddetail.media.ImageAspectRatioCache
+import net.jejer.hipda.feature.threaddetail.media.LocalActiveInlineVideoController
 import net.jejer.hipda.feature.threaddetail.media.OfflineTestImageLoader
 import net.jejer.hipda.feature.threaddetail.media.captureTestNetworkState
 import net.jejer.hipda.feature.threaddetail.media.configureTestNetworkState
@@ -241,6 +243,39 @@ class PostBodyRendererTest {
             ),
             links,
         )
+    }
+
+    @Test
+    fun videoCopyKeepsOriginalLinkWithoutStartingOrClosingPlayback() {
+        val original = mutableStateOf("https://b23.tv/AM5byqj")
+        val controller = ActiveInlineVideoController()
+        val snackbar = RecordingPaneSnackbarController()
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalPaneSnackbarController provides snackbar,
+                LocalActiveInlineVideoController provides controller,
+            ) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    val text = ContentBlock.Text(listOf(InlineSpan.Link("哔哩哔哩", original.value)))
+                    PostBodyRenderer(listOf(text), "101", rememberLazyListState(), {})
+                }
+            }
+        }
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)!!
+        fun copyAndCheck() {
+            composeRule.onNodeWithContentDescription("复制链接").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            assertEquals(original.value, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        }
+        composeRule.onNodeWithText("b23.tv/AM5byqj").assertIsDisplayed()
+        copyAndCheck()
+        assertNull(controller.activeKey)
+        // 使用长链接展开，离线测试不请求 b23.tv。
+        original.value = "https://www.bilibili.com/video/BV18E2nzCEqM?p=1&t=32"
+        composeRule.onNodeWithText("原地播放").performClick()
+        copyAndCheck()
+        assertTrue(controller.hasActiveVideo)
+        assertEquals(listOf("链接已复制", "链接已复制"), snackbar.events.map { it.message })
     }
 
     @Test

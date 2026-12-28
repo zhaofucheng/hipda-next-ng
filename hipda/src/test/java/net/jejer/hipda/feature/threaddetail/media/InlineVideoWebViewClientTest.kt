@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.webkit.ValueCallback
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -36,11 +37,18 @@ class InlineVideoWebViewClientTest {
     private val webView get() = player.webView
     private val bili = "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=30"
     private val direct = "https://cdn.example.org/test.mp4?a=1&b=2"
+    private val mediaChecks = mutableListOf<ValueCallback<String>>()
 
     private fun createPlayer(url: String): String {
         val video = requireNotNull(VideoLinkParser.parse(url))
         val host = FrameLayout(context)
-        player = InlineVideoFullscreen(host, WebView(context).also { host.addView(it) }, video.directVideoUrl != null)
+        val view = object : WebView(context) {
+            override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
+                mediaChecks += requireNotNull(resultCallback)
+            }
+        }
+        host.addView(view)
+        player = InlineVideoFullscreen(host, view, video.directVideoUrl != null)
         client = InlineVideoWebViewClient(video, player, { opened.add(it) }, { rendererGone++ })
         return video.embedUrl ?: DIRECT_VIDEO_BASE
     }
@@ -106,6 +114,7 @@ class InlineVideoWebViewClientTest {
     fun mainFrameNetworkFailureCanArriveAfterPageFinished() {
         val embed = createPlayer(bili)
         client.onPageFinished(webView, embed)
+        mediaChecks.single().onReceiveValue("1")
         assertEquals(VideoLoadState.Ready, player.loadState)
         client.onReceivedError(webView, request(embed), null)
         assertEquals(VideoLoadState.Failed, player.loadState)
@@ -135,6 +144,7 @@ class InlineVideoWebViewClientTest {
     fun onlyCurrentHttpsPlayerPageStaysInlineAndOnlySafeMainFrameClicksOpenOutside() {
         val embed = createPlayer(bili)
         client.onPageFinished(webView, embed)
+        mediaChecks.single().onReceiveValue("1")
         assertFalse(client.shouldOverrideUrlLoading(webView, request(embed)))
         assertFalse(client.shouldOverrideUrlLoading(webView, request("$embed#player")))
         for (url in listOf(
@@ -204,11 +214,13 @@ class InlineVideoWebViewClientTest {
         assertEquals(emptyList<String>(), requests)
         val resolved = requireNotNull(BilibiliShortLink.resolve(short, http))
         assertEquals(listOf("https://b23.tv/abc"), requests)
-        assertEquals("https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&danmaku=0&autoplay=1&p=4&t=30", resolved.embedUrl)
+        assertEquals("https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&danmaku=0&danmakuClosed=true&autoplay=true&p=4&t=30", resolved.embedUrl)
         val url = createPlayer(resolved.originalUrl)
         assertEquals(resolved.embedUrl, url)
         assertFalse(client.shouldOverrideUrlLoading(webView, request(url)))
         client.onPageFinished(webView, url)
+        assertEquals(VideoLoadState.Loading, player.loadState)
+        mediaChecks.single().onReceiveValue("1")
         assertEquals(VideoLoadState.Ready, player.loadState)
         for (unsupported in listOf("https://b23.tv/next", "https://bilibili.com.evil.org/video/BV1xx411c7mD",
             "http://www.bilibili.com/video/BV1xx411c7mD", "https://live.bilibili.com/456", "https://m.bilibili.com/read/cv12")) {
@@ -216,6 +228,51 @@ class InlineVideoWebViewClientTest {
             assertNull(BilibiliShortLink.resolve(short, http))
         }
         assertEquals(List(6) { "https://b23.tv/abc" }, requests)
+    }
+
+    @Test
+    fun bilibiliMobileHandoffKeepsTheSameVideoAndIgnoresStalePlayerCallbacks() {
+        val embed = createPlayer("https://www.bilibili.com/video/BV18E2nzCEqM?p=1")
+        val mobile = "https://www.bilibili.com/blackboard/webplayer/mbplayer.html?" + embed.substringAfter('?')
+        client.onPageFinished(webView, embed)
+        assertFalse(client.shouldOverrideUrlLoading(webView, request(mobile)))
+        assertFalse(client.shouldOverrideUrlLoading(webView, request(mobile, redirect = true)))
+        client.onPageStarted(webView, mobile, null)
+        mediaChecks.single().onReceiveValue("1")
+        assertEquals(VideoLoadState.Loading, player.loadState)
+        for (other in listOf(
+            mobile.replace("BV18E2nzCEqM", "BV1xx411c7mD"),
+            mobile.replace("www.bilibili.com", "www.bilibili.com.example.org"),
+            mobile.replace(".com/", ".com:8443/"),
+            mobile.replace("https:", "http:"),
+            mobile.replace("mbplayer.html", "other.html"),
+            "$mobile&p=2",
+        )) assertTrue(client.shouldOverrideUrlLoading(webView, request(other)))
+        client.onPageFinished(webView, mobile)
+        assertEquals(2, mediaChecks.size)
+        mediaChecks.last().onReceiveValue("1")
+        assertEquals(VideoLoadState.Ready, player.loadState)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun releasedBilibiliPlayerIgnoresPendingMediaResultAndLaterPageEvents() {
+        val embed = createPlayer(bili)
+        client.onPageFinished(webView, embed)
+        player.release()
+        mediaChecks.single().onReceiveValue("1")
+        client.onPageFinished(webView, embed)
+        assertEquals(1, mediaChecks.size)
+        assertEquals(VideoLoadState.Loading, player.loadState)
+    }
+
+    @Test
+    fun bilibiliErrorClipShowsFailureInsteadOfReportingPlayback() {
+        val embed = createPlayer(bili)
+        client.onPageFinished(webView, embed)
+        mediaChecks.single().onReceiveValue("-1")
+        assertEquals(VideoLoadState.Failed, player.loadState)
+        assertTrue(opened.isEmpty())
     }
 
     @Test

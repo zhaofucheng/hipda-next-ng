@@ -192,10 +192,8 @@ fun PostBodyRenderer(
         else buildMap {
             blocks.forEachIndexed { index, block ->
                 if (block is ContentBlock.Text) {
-                    val videoExtraction = extractBlockVideoCards(block.spans)
-                    val inlineVideos = videoExtraction.entries
-                    val inlineVideoUrls = inlineVideos.mapTo(HashSet()) { it.video.originalUrl }
-                    val externalShares = ExternalShareParser.extractFromSpans(block.spans, excludedUrls = inlineVideoUrls)
+                    val inlineVideos = extractBlockVideoCards(block.spans)
+                    val externalShares = ExternalShareParser.extractFromSpans(block.spans, excludedUrls = inlineVideos.keys)
                     if (inlineVideos.isNotEmpty() || externalShares.isNotEmpty()) {
                         put(
                             index,
@@ -216,13 +214,10 @@ fun PostBodyRenderer(
         blocks.forEachIndexed { blockIndex, block ->
             when (block) {
                 is ContentBlock.Text -> {
-                    val extraction = mediaExtractions[blockIndex]
-                    if (extraction == null) {
-                        PostTextBlockView(block.spans, resolvedLinkHandler)
-                    } else {
-                        // 始终保留正文原文与可点击/可复制原链接，卡片仅作下方附加快捷入口
-                        PostTextBlockView(block.spans, resolvedLinkHandler)
-                        extraction.videoEntries.forEachIndexed { videoIdx, entry ->
+                    // 先保留正文和原链接，媒体卡片只提供附加操作。
+                    PostTextBlockView(block.spans, resolvedLinkHandler)
+                    mediaExtractions[blockIndex]?.let { extraction ->
+                        extraction.videoEntries.values.forEachIndexed { videoIdx, entry ->
                             PostVideoCard(
                                 video = entry.video,
                                 slotKey = "$floorPostId:b$blockIndex:v$videoIdx:${entry.video.originalUrl}",
@@ -261,28 +256,18 @@ internal data class BlockVideoEntry(
 )
 
 @Immutable
-internal data class BlockVideoExtraction(
-    val entries: List<BlockVideoEntry>,
-)
-
-@Immutable
 private data class BlockMediaExtraction(
-    val videoEntries: List<BlockVideoEntry>,
+    val videoEntries: Map<String, BlockVideoEntry>,
     val externalShares: List<ParsedExternalShare>,
 )
 
-internal fun extractBlockVideoCards(spans: List<InlineSpan>): BlockVideoExtraction {
-    val seen = HashSet<String>()
-    val entries = ArrayList<BlockVideoEntry>(1)
+/** 按首次出现顺序去重，键同时供第三方分享卡片排除视频链接。 */
+internal fun extractBlockVideoCards(spans: List<InlineSpan>): Map<String, BlockVideoEntry> = buildMap(1) {
     for (span in spans) {
-        if (span is InlineSpan.Link) {
-            val parsed = VideoLinkParser.parse(span.url)
-            if (parsed != null && seen.add(parsed.originalUrl)) {
-                entries.add(BlockVideoEntry(parsed, span.label))
-            }
-        }
+        if (span !is InlineSpan.Link || containsKey(span.url)) continue
+        val parsed = VideoLinkParser.parse(span.url) ?: continue
+        getOrPut(parsed.originalUrl) { BlockVideoEntry(parsed, span.label) }
     }
-    return BlockVideoExtraction(entries = entries)
 }
 
 @Composable

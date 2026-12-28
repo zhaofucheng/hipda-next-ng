@@ -36,12 +36,18 @@ internal class InlineVideoWebViewClient(
     private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
     private val embed = video.embedUrl?.toHttpUrlOrNull()
+    private val bilibili = video.platform == VideoPlatform.BILIBILI
+    private var mediaCheckId = 0
 
     private fun isPlayerPage(safeUrl: String): Boolean {
         val expected = embed ?: return false
         val url = safeUrl.toHttpUrlOrNull() ?: return false
-        return url.isHttps && url.host == expected.host && url.port == expected.port &&
-            url.encodedPath == expected.encodedPath
+        if (!url.isHttps || url.port != expected.port) return false
+        val original = url.host == expected.host && url.encodedPath == expected.encodedPath
+        if (!bilibili) return original
+        // 官方外链页会用 location.href 转到移动播放器，并原样传递查询参数。
+        val mobile = url.host == "www.bilibili.com" && url.encodedPath == "/blackboard/webplayer/mbplayer.html"
+        return (original || mobile) && url.encodedQuery == expected.encodedQuery
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -61,6 +67,7 @@ internal class InlineVideoWebViewClient(
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         if (player.isReleased) return
+        mediaCheckId++
         // POST 等主帧导航可能跳过 shouldOverrideUrlLoading。此处只终止越界页面，不触发外开。
         if (embed == null && url == DIRECT_VIDEO_BASE) return
         if (SafeLinkPolicy.sanitizeHttpUrl(url)?.let(::isPlayerPage) != true) {
@@ -71,8 +78,23 @@ internal class InlineVideoWebViewClient(
 
     override fun onPageFinished(view: WebView, url: String?) {
         // 直链文档加载完毕不代表媒体可播放，等待 video 的 canplay/error 事件。
-        if (embed != null && SafeLinkPolicy.sanitizeHttpUrl(url)?.let(::isPlayerPage) == true) {
-            player.markReady()
+        if (embed == null || SafeLinkPolicy.sanitizeHttpUrl(url)?.let(::isPlayerPage) != true) return
+        if (bilibili) checkBilibiliMedia(view, ++mediaCheckId) else player.markReady()
+    }
+
+    private fun isCurrentCheck(id: Int) =
+        id == mediaCheckId && !player.isReleased && player.loadState == VideoLoadState.Loading
+
+    // 外链页加载完成时可能还没创建 video。只在已有的加载超时范围内检查，离开页面即停止。
+    private fun checkBilibiliMedia(view: WebView, id: Int) {
+        if (!isCurrentCheck(id)) return
+        view.evaluateJavascript(BILIBILI_MEDIA_STATE) { result ->
+            if (!isCurrentCheck(id)) return@evaluateJavascript
+            when (result) {
+                "1" -> player.markReady()
+                "-1" -> player.markFailed()
+                else -> view.postDelayed({ checkBilibiliMedia(view, id) }, 500L)
+            }
         }
     }
 
@@ -92,3 +114,13 @@ internal class InlineVideoWebViewClient(
         return true
     }
 }
+
+// B 站接口拒绝访问时会播放 error.mp4，它也能触发 canplay。只读取媒体状态，不向网页暴露原生接口。
+private const val BILIBILI_MEDIA_STATE = """
+    (function () {
+        var video = document.querySelector('video');
+        if (!video) return 0;
+        if (video.error || video.currentSrc.split('?')[0].endsWith('/bfs/static/player/media/error.mp4')) return -1;
+        return video.readyState >= 2 ? 1 : 0;
+    })()
+"""

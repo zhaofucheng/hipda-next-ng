@@ -19,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
@@ -453,9 +454,7 @@ fun PostExternalShareCard(
     val haptics = rememberHiHaptics()
     val copiedOpeningFmt = stringResource(R.string.thread_share_copied_opening)
     val copiedOnlyFmt = stringResource(R.string.thread_share_copied_only)
-    val copiedLinkMsg = stringResource(R.string.thread_detail_snackbar_link_copied)
     val copyFailedMsg = stringResource(R.string.thread_detail_copy_failed)
-    val copyActionCd = stringResource(R.string.thread_detail_more_copy_link)
     val actionLabel = if (share.targetUrl != null) {
         stringResource(R.string.thread_share_open_app, share.platform.displayName)
     } else {
@@ -546,28 +545,11 @@ fun PostExternalShareCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(
-                    onClick = {
-                        haptics.tap()
-                        val copied = copyPlainTextToClipboard(context, share.platform.displayName, share.targetUrl ?: share.shareText)
-                        val message = when {
-                            !copied -> copyFailedMsg
-                            share.targetUrl != null -> copiedLinkMsg
-                            else -> String.format(copiedOnlyFmt, share.platform.displayName)
-                        }
-                        scope.launch {
-                            snackbarController.show(message, PaneSnackbarTarget.DetailPane)
-                        }
-                    },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = ShareCopyLinkIcon,
-                        contentDescription = copyActionCd,
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                ShareCopyButton(
+                    text = share.targetUrl ?: share.shareText,
+                    label = share.platform.displayName,
+                    isToken = share.targetUrl == null,
+                )
                 val actionBackground = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f)
                 Surface(
                     shape = HiShapeTokens.Full,
@@ -594,6 +576,36 @@ fun PostExternalShareCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun ShareCopyButton(text: String, label: String, isToken: Boolean = false, showText: Boolean = false) {
+    val context = LocalContext.current
+    val snackbar = LocalPaneSnackbarController.current
+    val scope = rememberCoroutineScope()
+    val haptics = rememberHiHaptics()
+    val action = stringResource(if (isToken) R.string.thread_share_copy_code else R.string.thread_detail_more_copy_link)
+    val onCopy: () -> Unit = {
+        haptics.tap()
+        val message = when {
+            !copyPlainTextToClipboard(context, label, text) -> context.getString(R.string.thread_detail_copy_failed)
+            isToken -> context.getString(R.string.thread_share_copied_only, label)
+            else -> context.getString(R.string.thread_detail_snackbar_link_copied)
+        }
+        scope.launch { snackbar.show(message, PaneSnackbarTarget.DetailPane) }
+    }
+    if (showText) {
+        TextButton(onClick = onCopy) { Text(action) }
+    } else {
+        IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+            Icon(
+                imageVector = ShareCopyLinkIcon,
+                contentDescription = action,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -58,7 +56,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -72,18 +69,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.PostImageQuality
-import net.jejer.hipda.feature.common.LocalPaneSnackbarController
-import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 
 enum class VideoPlatform(
     val brandName: String,
@@ -168,14 +161,13 @@ fun PostVideoCard(
         }
     }
 
-    val displayTitle = remember(customLabel, video) {
-        val trimmed = customLabel?.trim().orEmpty()
-        if (trimmed.isNotEmpty() && !trimmed.startsWith("http://", true) && !trimmed.startsWith("https://", true)) {
-            trimmed
-        } else {
-            "${video.platform.brandName} · ${video.videoIdOrLabel}"
+    val platformName = video.platform.brandName
+    val title = remember(customLabel, platformName) {
+        customLabel?.trim()?.takeUnless {
+            it.isEmpty() || it == platformName || it.startsWith("http://", true) || it.startsWith("https://", true)
         }
     }
+    val videoLabel = "$platformName · ${video.videoIdOrLabel}"
 
     val openNativeOrWeb: () -> Unit = {
         openVideoLink(context, video, onFallbackOpenUrl)
@@ -205,10 +197,10 @@ fun PostVideoCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
-                    .padding(horizontal = 10.dp),
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -254,14 +246,14 @@ fun PostVideoCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = displayTitle,
+                        text = title ?: platformName,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                         color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${video.platform.brandName} · ${video.videoIdOrLabel}",
+                        text = if (title == null) video.videoIdOrLabel else videoLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -269,6 +261,7 @@ fun PostVideoCard(
                     )
                 }
 
+                ShareCopyButton(video.originalUrl, video.platform.brandName)
                 val actionBackground = if (eInkMode) HiEInkTokens.PaperWhite else cs.primary.copy(alpha = 0.12f)
                 Surface(
                     shape = HiShapeTokens.Full,
@@ -318,7 +311,7 @@ fun PostVideoCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = displayTitle,
+                    text = title ?: videoLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.onSurface,
                     maxLines = 1,
@@ -326,6 +319,7 @@ fun PostVideoCard(
                     modifier = Modifier.weight(1f),
                 )
                 if (!failed) {
+                    ShareCopyButton(video.originalUrl, video.platform.brandName)
                     Text(
                         text = stringResource(R.string.thread_video_open_external),
                         style = MaterialTheme.typography.labelSmall,
@@ -379,11 +373,6 @@ fun PostVideoCard(
 
 @Composable
 private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val snackbar = LocalPaneSnackbarController.current
-    val scope = rememberCoroutineScope()
-    val copyLabel = stringResource(R.string.thread_detail_more_copy_link)
     Column(
         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
             .heightIn(min = 120.dp).padding(12.dp),
@@ -398,11 +387,7 @@ private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
         )
         Row {
             TextButton(onClick = onOpen) { Text(stringResource(R.string.thread_video_open_link)) }
-            TextButton(onClick = {
-                val copied = copyPlainTextToClipboard(context, copyLabel, video.originalUrl)
-                val message = if (copied) R.string.thread_detail_snackbar_link_copied else R.string.thread_detail_copy_failed
-                scope.launch { snackbar.show(resources.getString(message), PaneSnackbarTarget.DetailPane) }
-            }) { Text(copyLabel) }
+            ShareCopyButton(video.originalUrl, video.platform.brandName, showText = true)
         }
     }
 }

@@ -257,15 +257,19 @@ class V15FeaturesUnitTest {
         val bareExtraction = extractBlockVideoCards(
             listOf(InlineSpan.Link("https://youtu.be/dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ")),
         )
-        assertEquals(1, bareExtraction.entries.size)
+        assertEquals(1, bareExtraction.size)
 
         val mixedExtraction = extractBlockVideoCards(
             listOf(
                 InlineSpan.Plain("推荐看这个："),
                 InlineSpan.Link("https://youtu.be/dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ"),
+                InlineSpan.Link("重复", "https://YOUTU.BE/dQw4w9WgXcQ"),
+                InlineSpan.Link("短链", "https://b23.tv/AM5byqj"),
+                InlineSpan.Link("重复短链", "https://b23.tv/AM5byqj"),
             ),
         )
-        assertEquals(1, mixedExtraction.entries.size)
+        assertEquals(listOf("https://youtu.be/dQw4w9WgXcQ", "https://b23.tv/AM5byqj"), mixedExtraction.keys.toList())
+        assertEquals("短链", mixedExtraction.values.last().customLabel)
     }
 
     @Test
