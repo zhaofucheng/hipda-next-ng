@@ -80,7 +80,7 @@ internal const val FEEDBACK_THREAD_TID = "3482118"
 internal class FeedbackActions(val reply: () -> Unit, val viewThread: () -> Unit)
 internal val LocalFeedbackActions = staticCompositionLocalOf<FeedbackActions?> { null }
 
-private enum class SettingsSubPage { ManageForums, Blacklist }
+private enum class SettingsSubPage { ManageForums, Blacklist, Remarks }
 private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, Support, ErrorLogs }
 
 /** 纯色设置顶栏（委托设计系统统一 [HiSolidTopBar]，零毛玻璃，静止无底线、滚动后 0.5dp 底线淡入）。 */
@@ -264,6 +264,7 @@ fun SettingsDetailPane(
     BackHandler(enabled = subPage != null) { subPage = null }
     when (subPage) {
         SettingsSubPage.ManageForums -> { ManageForumsScreen(uiState.settings.followedForums, viewModel::addFollowedForum, viewModel::removeFollowedForum, viewModel::moveFollowedForum, { subPage = null }, contentPadding, modifier); return }
+        SettingsSubPage.Remarks -> { RemarksScreen({ subPage = null }, contentPadding, modifier); return }
         SettingsSubPage.Blacklist -> { blacklistContent({ subPage = null }, contentPadding); return }
         null -> Unit
     }
@@ -394,6 +395,7 @@ fun SettingsDetailPane(
                         uiState.settings, viewModel,
                         onOpenManageForums = { subPage = SettingsSubPage.ManageForums },
                         onOpenBlacklist = { subPage = SettingsSubPage.Blacklist },
+                        onOpenRemarks = { subPage = SettingsSubPage.Remarks },
                         onEditTailText = { activeDialog = SettingsDialogKind.TailText },
                         onEditTailUrl = { activeDialog = SettingsDialogKind.TailUrl },
                     )
@@ -775,6 +777,7 @@ private fun LazyListScope.forumAndPostItems(
     vm: SettingsViewModel,
     onOpenManageForums: () -> Unit,
     onOpenBlacklist: () -> Unit,
+    onOpenRemarks: () -> Unit,
     onEditTailText: () -> Unit,
     onEditTailUrl: () -> Unit,
 ) {
@@ -798,6 +801,14 @@ private fun LazyListScope.forumAndPostItems(
                     ClickableSettingRow(stringResource(R.string.settings_tail_url_title), settings.tailUrl, summaryMaxLines = 2, onClick = onEditTailUrl)
                 }
             }
+        }
+    }
+    item("remarks") {
+        LocalRemarks.current?.let { remarks ->
+            ClickableSettingRow(
+                stringResource(R.string.remark_title), stringResource(R.string.remark_count, remarks.items.size),
+                showChevron = true, onClick = onOpenRemarks,
+            )
         }
     }
     item("blacklist") {

@@ -1,5 +1,8 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.feature.common.LocalRemarks
+import net.jejer.hipda.feature.common.rememberRemarks
+import net.jejer.hipda.feature.common.RemarkDialog
 import net.jejer.hipda.data.settings.ShellLayoutMode
 import net.jejer.hipda.feature.common.ReaderButtons
 import android.Manifest
@@ -748,6 +751,7 @@ fun NextAppRoot(
         val readLater = if (laterReady) remember(owner, snackbarController, resources) {
             ReadLaterActions(coroutineScope, snackbarController, resources)
         } else null
+        val remarks = hostViewModel.remarks?.let { rememberRemarks(it, snackbarController) }
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = settings.autoHideTopBarOnScroll)
         val isDarkThemeNow = HiTheme.state.darkTheme
         val onToggleSidebarTheme = remember(isDarkThemeNow, hostViewModel) {
@@ -785,6 +789,7 @@ fun NextAppRoot(
             LocalSidebarNetworkOpener provides if (settingsProfilePaneRenderer != null) ({ showNetworkSheet = true }) else null,
             LocalSidebarOrientationControl provides sidebarOrientationControl,
             LocalSidebarQuickToggles provides sidebarQuickToggles,
+            LocalRemarks provides remarks,
             LocalReadLater provides readLater,
         ) {
             Box(modifier = modifier.fillMaxSize()) {
@@ -1024,6 +1029,7 @@ fun NextAppRoot(
                     ReadLaterDock(readLater, hostViewModel, settings.threadPrefetchEnabled)
                 }
 
+                if (remarks != null) RemarkDialog(remarks)
                 // 速览与看图共用一个窗口。退场过程中始终由原卡片承接，不重建缩略图和滚动区域。
                 threadPeek?.let { target ->
                     val args = target.args

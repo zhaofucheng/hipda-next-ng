@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.forum
 
+import net.jejer.hipda.feature.common.RemarkBadge
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
@@ -206,41 +207,44 @@ internal fun ThreadPeekPreviewDialog(
                             }
                         } else Modifier
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            Modifier.weight(1f).heightIn(min = if (shortWindow) 36.dp else 44.dp).then(openProfile),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (themeState.showAvatars && author.isNotBlank()) {
-                                ThreadAuthorAvatar(avatar, author, if (shortWindow) 28.dp else 34.dp, cs.surfaceContainerHigh)
+                            Row(
+                                Modifier.weight(1f).heightIn(min = if (shortWindow) 36.dp else 44.dp).then(openProfile),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (themeState.showAvatars && author.isNotBlank()) {
+                                    ThreadAuthorAvatar(avatar, author, if (shortWindow) 28.dp else 34.dp, cs.surfaceContainerHigh)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (author.isNotBlank()) Text(
+                                            author, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+                                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.surfaceContainerHigh) else cs.onSurface,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                        RemarkBadge(uid, author, 56.dp)
+                                    }
+                                    if (meta.isNotBlank()) Text(
+                                        meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            Column(Modifier.weight(1f)) {
-                                if (author.isNotBlank()) Text(
-                                    author, style = MaterialTheme.typography.labelLarge,
-                                    color = if (themeState.isNgClassic) cs.contentAccentOn(cs.surfaceContainerHigh) else cs.onSurface,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                                if (meta.isNotBlank()) Text(
-                                    meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
+                            if (viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null) {
+                                IconButton(onClick = { onMessage(uid, author) }) {
+                                    Icon(Icons.Outlined.Email, stringResource(R.string.profile_action_sms))
+                                }
                             }
-                        }
-                        if (viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null) {
-                            IconButton(onClick = { onMessage(uid, author) }) {
-                                Icon(Icons.Outlined.Email, stringResource(R.string.profile_action_sms))
+                            LocalReadLater.current?.let { actions ->
+                                val entries by ReadLaterStore.entries.collectAsStateWithLifecycle()
+                                val saved = entries.any { it.tid == navArgs.tid }
+                                IconButton(onClick = { actions.toggle(ReadLaterEntry(navArgs.tid, navArgs.title, navArgs.fid, navArgs.forumName, author)) }) {
+                                    Icon(
+                                        if (saved) HiTopBarIcons.ReadLaterFilled else HiTopBarIcons.ReadLater,
+                                        stringResource(if (saved) R.string.later_remove else R.string.later_add),
+                                    )
+                                }
                             }
-                        }
-                        LocalReadLater.current?.let { actions ->
-                            val entries by ReadLaterStore.entries.collectAsStateWithLifecycle()
-                            val saved = entries.any { it.tid == navArgs.tid }
-                            IconButton(onClick = { actions.toggle(ReadLaterEntry(navArgs.tid, navArgs.title, navArgs.fid, navArgs.forumName, author)) }) {
-                                Icon(
-                                    if (saved) HiTopBarIcons.ReadLaterFilled else HiTopBarIcons.ReadLater,
-                                    stringResource(if (saved) R.string.later_remove else R.string.later_add),
-                                )
-                            }
-                        }
                         }
                     }
                 }

@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.forum
 
+import net.jejer.hipda.feature.common.RemarkBadge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -520,6 +521,7 @@ private fun ThreadRowMetadata(
                 if (authorText.isNotEmpty()) {
                     Text(authorText, style = authorStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(contentAlpha))
                 }
+                if (contentWidth >= 300.dp && spareWidth >= 84.dp && !item.isAuthorBlocked) RemarkBadge(summary.authorId, author)
             }
             Row(
                 modifier = Modifier.widthIn(max = rightWidth).alpha(contentAlpha),

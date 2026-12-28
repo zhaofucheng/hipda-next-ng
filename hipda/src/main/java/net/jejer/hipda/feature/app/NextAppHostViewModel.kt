@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.data.user.UserRemarkStore
 import android.content.Intent
 import android.os.SystemClock
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
@@ -84,6 +85,7 @@ class NextAppHostViewModel internal constructor(
     private val currentVersionCode: Int,
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     internal val updateController: UpdateController? = null,
+    internal val remarks: UserRemarkStore? = null,
 ) : ViewModel() {
 
     @Inject
@@ -93,6 +95,7 @@ class NextAppHostViewModel internal constructor(
         notificationScheduler: NotificationScheduler,
         releaseNotesPromptStore: ReleaseNotesPromptStore,
         updateController: UpdateController,
+        remarks: UserRemarkStore,
     ) : this(
         settingsRepository = settingsRepository,
         threadDetailRepository = threadDetailRepository,
@@ -100,6 +103,7 @@ class NextAppHostViewModel internal constructor(
         releaseNotesPromptStore = releaseNotesPromptStore,
         currentVersionCode = BuildConfig.VERSION_CODE,
         updateController = updateController,
+        remarks = remarks,
     )
 
     constructor(

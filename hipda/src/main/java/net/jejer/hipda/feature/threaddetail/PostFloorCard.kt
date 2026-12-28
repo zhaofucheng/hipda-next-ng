@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
+import net.jejer.hipda.feature.common.RemarkBadge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.compositeOver
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
@@ -169,7 +170,8 @@ internal fun PostFloorCard(
                 onToggle = { temporarilyExpanded = false },
             )
         }
-        Box(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val showRemark = maxWidth >= (if (isOp) 375.dp else 330.dp)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // 先为操作留足热区，长用户名在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -223,6 +225,7 @@ internal fun PostFloorCard(
                         Spacer(Modifier.width(4.dp))
                         FloorOpBadge(isAuthorOnly, onToggleAuthorOnly)
                     }
+                    if (showRemark) RemarkBadge(floor.uid, floor.author, 66.dp, editable = true)
                 }
                 if (onReplyClick != null) {
                     FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
