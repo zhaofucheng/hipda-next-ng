@@ -167,6 +167,8 @@ data class AppSettings(
     val readingFontId: String = READING_FONT_SYSTEM_DEFAULT,
     val forumListPreviewExpanded: Boolean = false,
     val autoHideTopBarOnScroll: Boolean = true,
+    val floatingControlScalePercent: Int = 100,
+    val floatingControlTransparencyPercent: Int = 50,
     val floatingPagingEnabled: Boolean = false,
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,

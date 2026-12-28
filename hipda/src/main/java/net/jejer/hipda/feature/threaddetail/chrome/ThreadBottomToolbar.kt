@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
+import net.jejer.hipda.feature.common.ReaderButtons
+import net.jejer.hipda.feature.common.followPress
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -156,6 +158,8 @@ fun ThreadBottomToolbar(
     onJumpToFirstFloor: () -> Unit = { onJumpToPage(1) },
     onJumpToLatestReply: () -> Unit = { onJumpToPage(lastPage.coerceAtLeast(1)) },
     scrollController: ScrollHideBarController? = null,
+    buttons: ReaderButtons = ReaderButtons(),
+    preview: Boolean = false,
 ) {
     if (suppressBottomGlass) return
 
@@ -188,11 +192,22 @@ fun ThreadBottomToolbar(
         remember(style) { style.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Medium) }
     }
 
+    val scale = buttons.scale
+    val controlHeight = ThreadBottomToolbarHeight * scale
+    var pressed by remember { mutableStateOf(false) }
+    val opacity = if (eInkMode) 1f else buttons.opacity(pressed)
+    val baseStyle = HiGlassStyle.Toolbar
+    val buttonGlass = baseStyle.copy(
+        lightTintAlpha = opacity, darkTintAlpha = opacity, fallbackAlpha = opacity,
+        blurRadius = baseStyle.blurRadius * (0.45f + 0.55f * opacity),
+        lightShadowAlpha = baseStyle.lightShadowAlpha * opacity,
+        darkShadowAlpha = baseStyle.darkShadowAlpha * opacity,
+    )
     val pillBg = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
-        else replyButtonBackground(cs, darkTheme, themeState.pureBlack)
+        else replyButtonBackground(cs, darkTheme, themeState.pureBlack).copy(alpha = opacity)
     val pillBorder = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState)
     val pillBorderWidth = if (eInkMode) 1.dp else 0.75.dp
-    val pillShadow = if (eInkMode) 0.dp else 4.dp
+    val pillShadow = if (eInkMode) 0.dp else 4.dp * opacity
     val pillDividerColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.SubtleDivider else cs.outlineVariant.copy(alpha = if (themeState.pureBlack) 0.70f else if (darkTheme) 0.58f else 0.50f)
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -205,7 +220,7 @@ fun ThreadBottomToolbar(
         }
 
         val imeBottomDp = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-        val effectiveBottomInset = maxOf(bottomInset, imeBottomDp)
+        val effectiveBottomInset = if (preview) 0.dp else maxOf(bottomInset, imeBottomDp)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -275,15 +290,16 @@ fun ThreadBottomToolbar(
                                 contentAlignment = Alignment.BottomCenter,
                             ) {
                                 Row(
+                                    modifier = Modifier.followPress { pressed = it },
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     HiGlassSurface(
                                         state = glassState,
-                                        style = HiGlassStyle.Toolbar,
+                                        style = buttonGlass,
                                         shape = CircleShape,
                                         floating = true,
-                                        modifier = Modifier.height(ThreadBottomToolbarHeight),
+                                        modifier = Modifier.weight(1f, fill = false).height(controlHeight),
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -292,6 +308,7 @@ fun ThreadBottomToolbar(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             ToolbarPageButton(
+                                                scale = scale,
                                                 adjacentPage = if (safePage > 1) safePage - 1 else null,
                                                 pageIcon = ToolbarVectorIcons.ArrowUpward,
                                                 pageLabel = stringResource(R.string.thread_detail_toolbar_previous_page),
@@ -307,8 +324,8 @@ fun ThreadBottomToolbar(
                                             val pageInteraction = remember { MutableInteractionSource() }
                                             Box(
                                                 modifier = Modifier
-                                                    .defaultMinSize(minWidth = 52.dp)
-                                                    .height(ThreadBottomToolbarHeight)
+                                                    .weight(1f, fill = false).defaultMinSize(minWidth = 52.dp)
+                                                    .height(controlHeight)
                                                     .then(if (isMultiPage) Modifier.hiPressScale(pageInteraction) else Modifier)
                                                     .clip(CircleShape)
                                                     .then(
@@ -344,6 +361,7 @@ fun ThreadBottomToolbar(
                                             Box(Modifier.width(0.5.dp).height(PillDividerHeight).background(pillDividerColor))
 
                                             ToolbarPageButton(
+                                                scale = scale,
                                                 adjacentPage = if (safePage < safeLastPage) safePage + 1 else null,
                                                 pageIcon = ToolbarVectorIcons.ArrowDownward,
                                                 pageLabel = stringResource(R.string.thread_detail_toolbar_next_page),
@@ -360,7 +378,7 @@ fun ThreadBottomToolbar(
                                     val replyInteraction = remember { MutableInteractionSource() }
                                     Box(
                                         modifier = Modifier
-                                            .size(ThreadBottomToolbarHeight)
+                                            .size(controlHeight)
                                             .then(if (pillShadow > 0.dp) Modifier.shadow(elevation = pillShadow, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f)) else Modifier)
                                             .hiPressScale(replyInteraction)
                                             .clip(CircleShape)
@@ -376,7 +394,7 @@ fun ThreadBottomToolbar(
                                             imageVector = Icons.Rounded.Edit,
                                             contentDescription = replyLabel,
                                             tint = cs.onSurface.copy(alpha = 0.88f),
-                                            modifier = Modifier.size(19.dp),
+                                            modifier = Modifier.size(19.dp * scale),
                                         )
                                     }
                                 }
@@ -391,6 +409,7 @@ fun ThreadBottomToolbar(
 
 @Composable
 private fun ToolbarPageButton(
+    scale: Float,
     adjacentPage: Int?,
     pageIcon: ImageVector,
     pageLabel: String,
@@ -407,7 +426,7 @@ private fun ToolbarPageButton(
     val longClick = if (adjacentPage != null && enabled) onJumpToEdge else null
     Box(
         modifier = Modifier
-            .size(width = 40.dp, height = ThreadBottomToolbarHeight)
+            .size(width = maxOf(40.dp, 40.dp * scale), height = ThreadBottomToolbarHeight * scale)
             .hiPressScale(interaction)
             .clip(CircleShape)
             .combinedClickable(
@@ -428,7 +447,7 @@ private fun ToolbarPageButton(
             imageVector = if (adjacentPage != null) pageIcon else edgeIcon,
             contentDescription = if (adjacentPage != null) pageLabel else edgeLabel,
             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.85f else 0.30f),
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(18.dp * scale),
         )
     }
 }

@@ -1,5 +1,8 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.feature.common.ReaderButtonPanel
+import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
+import net.jejer.hipda.feature.common.ReaderButtons
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -581,6 +584,15 @@ private fun LazyListScope.readingAndInteractionItems(
                 settings.floatingPagingEnabled,
                 vm::setFloatingPagingEnabled,
             )
+            var showButtons by remember { mutableStateOf(false) }
+            ClickableSettingRow(
+                stringResource(R.string.reader_buttons), stringResource(R.string.reader_button_summary, settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+                showChevron = true, onClick = { showButtons = true },
+            )
+            if (showButtons) {
+                val controller = LocalReadingTypographyController.current
+                if (controller != null) ReadingTypographySheet(controller, onDismiss = { showButtons = false }, startWithButtons = true)
+            }
             SwitchSettingRow(
                 stringResource(R.string.settings_volume_key_paging_title),
                 stringResource(R.string.settings_volume_key_paging_summary),
@@ -1300,6 +1312,7 @@ private fun LazyListScope.typographyItems(
             settings.fontStep,
             settings.titleFontSizeSp,
             settings.bodyFontSizeSp,
+            settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent,
             settings.linkTitleBodyFontSize,
             settings.lineSpacing,
             settings.lineHeightMultiplier,
@@ -1314,6 +1327,8 @@ private fun LazyListScope.typographyItems(
                 lineSpacing = settings.lineSpacing,
                 lineHeightMultiplier = settings.lineHeightMultiplier,
                 readingFontId = settings.readingFontId,
+                floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+                onSetFloatingControls = vm::setFloatingControls,
                 onSelectFontStep = vm::setFontStep,
                 onSetTitleFontSizeSp = vm::setTitleFontSizeSp,
                 onSetBodyFontSizeSp = vm::setBodyFontSizeSp,
@@ -1328,6 +1343,7 @@ private fun LazyListScope.typographyItems(
             controller = controller,
             showPreviewCanvas = true,
         )
+        ReaderButtonPanel(controller, compact = false)
     }
 }
 

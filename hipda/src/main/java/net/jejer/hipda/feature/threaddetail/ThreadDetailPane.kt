@@ -852,7 +852,9 @@ fun ThreadDetailPane(
     val shareTopicPrefix = stringResource(R.string.thread_detail_share_topic_prefix)
     val shareReplyPrefix = stringResource(R.string.thread_detail_share_reply_prefix)
     val bottomInset = contentPadding.calculateBottomPadding()
-    val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance
+    val buttons = readingTypographyController?.floatingStyle ?: ReaderButtons()
+    val buttonHeight = ThreadBottomToolbarHeight * buttons.scale
+    val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance + (buttonHeight - ThreadBottomToolbarHeight)
     val effectiveListBottomClearance = if (isQuickReplyOpen && shouldLiftListForQuickReply) {
         maxOf(fixedBottomClearance, quickReplyOccupiedBottomDp)
     } else {
@@ -863,7 +865,7 @@ fun ThreadDetailPane(
     val floatingShadowElevation = HiTheme.glass.floatingShadowElevation
     SideEffect {
         toolbarScrollController.syncMaxOffset(
-            if (toolbarMounted && !eInkMode) with(density) { (ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
+            if (toolbarMounted && !eInkMode) with(density) { (buttonHeight + ThreadBottomToolbarBottomGap + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
         )
     }
     LaunchedEffect(toolbarScrollController, toolbarForceVisibleState, eInkMode) {
@@ -889,9 +891,9 @@ fun ThreadDetailPane(
         topBarScrollController.show()
     }
     val latestDensity by rememberUpdatedState(density)
-    DisposableEffect(onToolbarClearanceProviderChanged, args.tid, toolbarScrollController) {
+    DisposableEffect(onToolbarClearanceProviderChanged, args.tid, toolbarScrollController, buttonHeight) {
         onToolbarClearanceProviderChanged?.invoke(args.tid) {
-            toolbarScrollController.visibleToolbarClearanceDp(latestDensity)
+            toolbarScrollController.visibleToolbarClearanceDp(latestDensity, buttonHeight)
         }
         onDispose { onToolbarClearanceProviderChanged?.invoke(args.tid, null) }
     }
@@ -1300,6 +1302,7 @@ fun ThreadDetailPane(
             // 严格兄弟节点 3：底部高透楼层导航胶囊 + 圆形快捷回复按钮（快速回复面板展开或 suppressBottomGlass == true 时整块卸载 HiGlassRegion）
             if (!effectiveSuppressBottomGlass && bodySlot == DetailBodySlot.CONTENT) {
                 ThreadBottomToolbar(
+                    buttons = buttons,
                     page = visiblePage,
                     lastPage = uiState.lastPage,
                     glassState = detailGlassState,
@@ -1333,6 +1336,7 @@ fun ThreadDetailPane(
                 derivedStateOf { toolbarScrollController.hiddenFraction < 0.5f }
             }
             HiFloatingRefreshButton(
+                buttons = buttons,
                 isRefreshing = uiState.isLoading,
                 onRefresh = refreshCurrentPageAnchored,
                 visible = !autoHideRefresh || refreshVisible,

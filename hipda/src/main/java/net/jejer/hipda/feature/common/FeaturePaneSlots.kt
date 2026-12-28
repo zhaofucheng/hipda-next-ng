@@ -298,6 +298,8 @@ data class ReadingTypographyController(
     val onSelectLineSpacing: (LineSpacing) -> Unit = {},
     val onSetLineHeightMultiplier: (Float) -> Unit = {},
     val onSelectReadingFont: (String) -> Unit = {},
+    val floatingStyle: ReaderButtons = ReaderButtons(),
+    val onSetFloatingControls: (Int, Int) -> Unit = { _, _ -> },
     val onResetDefaults: () -> Unit = {},
 )
 

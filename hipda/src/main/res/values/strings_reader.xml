@@ -7,4 +7,16 @@
     <string name="blacklist_done">已同步，共 %1$d 位屏蔽用户</string>
     <string name="blacklist_error">同步失败，已保留上次名单。%1$s</string>
     <string name="blacklist_last">上次同步 %1$s</string>
+    <string name="reader_buttons">悬浮按钮</string>
+    <string name="reader_typeset">字号排版</string>
+    <string name="reader_button_summary">大小 %1$d%% · 背景透明度 %2$d%%</string>
+    <string name="reader_size">按钮大小</string>
+    <string name="reader_alpha">背景透明度</string>
+    <string name="reader_clear">清晰</string>
+    <string name="reader_transparent">通透</string>
+    <string name="reader_example">调节按钮的大小和透明度，看看它们在正文上的显示效果。</string>
+    <string name="reader_button_hint">用于帖内翻屏、翻页与回复。按下时自动增强显示效果。</string>
+    <string name="reader_ink_hint">墨水屏使用实色背景，退出后恢复透明度设置。</string>
+    <string name="reader_less">减小%1$s</string>
+    <string name="reader_more">增大%1$s</string>
 </resources>

@@ -864,6 +864,10 @@ class NextAppHostViewModel internal constructor(
     val previewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>>
         get() = threadDetailRepository?.previewDigests ?: EmptyPreviewDigestsFlow
 
+    fun persistFloatingControls(scale: Int, transparency: Int) {
+        viewModelScope.launch { settingsRepository?.setFloatingControls(scale, transparency) }
+    }
+
     fun persistFontStep(step: Int) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setFontStep(step) }

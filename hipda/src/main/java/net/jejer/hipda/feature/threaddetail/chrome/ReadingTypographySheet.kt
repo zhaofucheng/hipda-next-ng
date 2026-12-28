@@ -1,5 +1,11 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.material3.*
+import androidx.compose.ui.res.stringResource
+import net.jejer.hipda.R
+import net.jejer.hipda.feature.common.ReaderButtonPanel
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +45,7 @@ import net.jejer.hipda.ui.designsystem.HiTheme
 fun ReadingTypographySheet(
     controller: ReadingTypographyController,
     onDismiss: () -> Unit,
+    startWithButtons: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -51,7 +58,7 @@ fun ReadingTypographySheet(
             decorFitsSystemWindows = false,
         ),
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(if (eInkMode) Color.Transparent else Color.Black.copy(alpha = 0.24f))
@@ -59,9 +66,14 @@ fun ReadingTypographySheet(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onDismiss,
-                ),
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center,
         ) {
+            val maxCardHeight = minOf(540.dp, maxHeight * 0.8f)
+            var buttons by remember { mutableStateOf(startWithButtons) }
+            val typeScroll = rememberScrollState()
+            val buttonScroll = rememberScrollState()
             HiCappedFontScale {
                 Surface(
                     shape = HiShapeTokens.Large,
@@ -73,10 +85,10 @@ fun ReadingTypographySheet(
                     },
                     shadowElevation = if (eInkMode) 0.dp else 10.dp,
                     modifier = Modifier
-                        .padding(horizontal = 18.dp, vertical = 24.dp)
-                        .widthIn(min = 300.dp, max = 460.dp)
+                        .padding(horizontal = 18.dp)
+                        .widthIn(max = 460.dp)
                         .fillMaxWidth()
-                        .heightIn(max = 540.dp)
+                        .heightIn(max = maxCardHeight)
                         // 拦截卡片内部点击，避免透传给外层遮罩误关闭
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -84,15 +96,27 @@ fun ReadingTypographySheet(
                             onClick = {},
                         ),
                 ) {
-                    TypographyControlsPanel(
-                        controller = controller,
-                        showPreviewCanvas = false,
-                        compactMode = true,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                    )
+                    Column {
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                            listOf(R.string.reader_typeset, R.string.reader_buttons).forEachIndexed { index, label ->
+                                SegmentedButton(
+                                    selected = buttons == (index == 1),
+                                    onClick = { buttons = index == 1 },
+                                    shape = SegmentedButtonDefaults.itemShape(index, 2),
+                                    icon = {},
+                                ) { Text(stringResource(label), maxLines = 1) }
+                            }
+                        }
+                        if (buttons) {
+                            ReaderButtonPanel(controller, true, Modifier.verticalScroll(buttonScroll), maxCardHeight < 400.dp)
+                        } else {
+                            TypographyControlsPanel(
+                                controller, showPreviewCanvas = false, compactMode = true,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth().verticalScroll(typeScroll),
+                            )
+                        }
+                    }
                 }
             }
         }

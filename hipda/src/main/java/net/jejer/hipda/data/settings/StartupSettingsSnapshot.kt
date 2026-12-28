@@ -45,6 +45,8 @@ private data class PersistedStartupSnapshot(
     val readingFontId: String = AppSettings.READING_FONT_SYSTEM_DEFAULT,
     val forumListPreviewExpanded: Boolean = false,
     val autoHideTopBarOnScroll: Boolean = true,
+    val floatingControlScalePercent: Int = 100,
+    val floatingControlTransparencyPercent: Int = 50,
     val floatingPagingEnabled: Boolean = false,
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: String = ThreadLongPressAction.PREVIEW.name,
@@ -241,6 +243,7 @@ class WarmSettingsRepository(
     override suspend fun setReadingFontId(fontId: String) = mutate { setReadingFontId(fontId) }
     override suspend fun setForumListPreviewExpanded(expanded: Boolean) = mutate { setForumListPreviewExpanded(expanded) }
     override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) = mutate { setAutoHideTopBarOnScroll(enabled) }
+    override suspend fun setFloatingControls(scale: Int, transparency: Int) = mutate { setFloatingControls(scale, transparency) }
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) = mutate { setFloatingPagingEnabled(enabled) }
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) = mutate { setVolumeKeyPagingEnabled(enabled) }
     override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) = mutate { setThreadLongPressAction(action) }
@@ -325,6 +328,8 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         readingFontId = readingFontId.ifBlank { AppSettings.READING_FONT_SYSTEM_DEFAULT },
         forumListPreviewExpanded = forumListPreviewExpanded,
         autoHideTopBarOnScroll = autoHideTopBarOnScroll,
+        floatingControlScalePercent = floatingControlScalePercent.coerceIn(80, 120),
+        floatingControlTransparencyPercent = floatingControlTransparencyPercent.coerceIn(0, 80),
         floatingPagingEnabled = floatingPagingEnabled,
         volumeKeyPagingEnabled = volumeKeyPagingEnabled,
         threadLongPressAction = enumOrDefault(threadLongPressAction, ThreadLongPressAction.entries, ThreadLongPressAction.PREVIEW),
@@ -391,6 +396,8 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     readingFontId = readingFontId,
     forumListPreviewExpanded = forumListPreviewExpanded,
     autoHideTopBarOnScroll = autoHideTopBarOnScroll,
+    floatingControlScalePercent = floatingControlScalePercent.coerceIn(80, 120),
+    floatingControlTransparencyPercent = floatingControlTransparencyPercent.coerceIn(0, 80),
     floatingPagingEnabled = floatingPagingEnabled,
     volumeKeyPagingEnabled = volumeKeyPagingEnabled,
     threadLongPressAction = threadLongPressAction.name,

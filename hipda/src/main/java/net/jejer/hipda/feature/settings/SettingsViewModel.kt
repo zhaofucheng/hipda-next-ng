@@ -81,6 +81,7 @@ class SettingsViewModel(
     fun resetTypographyDefaults() = persist { settingsRepository.resetTypographyDefaults() }
     fun setReadingFontId(fontId: String) = persist { settingsRepository.setReadingFontId(fontId) }
     fun setAutoHideTopBarOnScroll(enabled: Boolean) = persist { settingsRepository.setAutoHideTopBarOnScroll(enabled) }
+    fun setFloatingControls(scale: Int, transparency: Int) = persist { settingsRepository.setFloatingControls(scale, transparency) }
     fun setFloatingPagingEnabled(enabled: Boolean) = persist { settingsRepository.setFloatingPagingEnabled(enabled) }
     fun setVolumeKeyPagingEnabled(enabled: Boolean) = persist { settingsRepository.setVolumeKeyPagingEnabled(enabled) }
     fun setThreadLongPressAction(action: ThreadLongPressAction) = persist { settingsRepository.setThreadLongPressAction(action) }

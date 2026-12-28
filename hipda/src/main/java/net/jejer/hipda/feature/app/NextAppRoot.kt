@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.feature.common.ReaderButtons
 import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -578,6 +579,7 @@ fun NextAppRoot(
         settings.fontStep,
         settings.titleFontSizeSp,
         settings.bodyFontSizeSp,
+        settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent,
         settings.linkTitleBodyFontSize,
         settings.lineSpacing,
         settings.lineHeightMultiplier,
@@ -592,6 +594,8 @@ fun NextAppRoot(
             lineSpacing = settings.lineSpacing,
             lineHeightMultiplier = settings.lineHeightMultiplier,
             readingFontId = settings.readingFontId,
+            floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+            onSetFloatingControls = hostViewModel::persistFloatingControls,
             onSelectFontStep = hostViewModel::persistFontStep,
             onSetTitleFontSizeSp = hostViewModel::persistTitleFontSizeSp,
             onSetBodyFontSizeSp = hostViewModel::persistBodyFontSizeSp,
@@ -1207,7 +1211,7 @@ fun NextAppRoot(
                 val detailToolbarClearanceDp = when {
                     isImageViewerOpen -> navBarsBottomDp + ImageViewerBottomBarHeight
                     detailTopHasBottomBar && !(editorHost.isVisible && (editorHost.isInRightPane || editorHost.isFullScreen)) ->
-                        navBarsBottomDp + ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap
+                        navBarsBottomDp + ThreadBottomToolbarHeight * readingTypographyController.floatingStyle.scale + ThreadBottomToolbarBottomGap
                     else -> 0.dp
                 }
                 val activeThreadClearanceTid = appState.visibleThread?.tid?.takeIf {

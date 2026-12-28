@@ -1092,28 +1092,15 @@ class ThreadDetailRepositoryTest {
         val redirectedGet = server.takeRequest()
         assertEquals("GET", redirectedGet.method)
         assertEquals("/forum/viewthread.php?tid=50002&page=1", redirectedGet.target)
-        // Did not issue a redundant second GET because 302 already landed on logged-in page 1
+        // Only a single canonical GET follows the POST.
         assertEquals(4, server.requestCount)
 
-        // 3. 302 redirect landing on page 2 -> automatically fetches page 1 so poll is refreshed
+        // 3. A redirect to page 2 is ignored. Only the canonical first page may confirm the vote.
         server.enqueue(
             MockResponse.Builder()
                 .code(302)
                 .addHeader("Location", "/forum/viewthread.php?tid=50003&page=2")
                 .build(),
-        )
-        server.enqueue(
-            gbkHtmlResponse(
-                syntheticThreadPageHtml(
-                    tidInDom = "50003",
-                    fid = 2,
-                    forumName = "Discovery",
-                    title = "多页投票帖",
-                    page = 2,
-                    lastPage = 2,
-                    floors = listOf(SyntheticFloor(pid = "51051", floor = 51, uid = "999", author = "R", text = "第二页")),
-                ),
-            ),
         )
         server.enqueue(
             gbkHtmlResponse(
@@ -1139,7 +1126,6 @@ class ThreadDetailRepositoryTest {
         assertEquals(1, (redirectPage2Res as PollVoteResult.Success).refreshedPage.page)
         assertEquals("100.00% (1)", redirectPage2Res.poll?.options?.single()?.ratesText)
         server.takeRequest() // POST
-        server.takeRequest() // 302 GET page 2
         assertEquals("/forum/viewthread.php?tid=50003&page=1", server.takeRequest().target)
     }
 

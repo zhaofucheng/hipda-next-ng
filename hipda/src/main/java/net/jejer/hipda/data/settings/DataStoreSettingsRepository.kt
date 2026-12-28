@@ -64,6 +64,8 @@ internal object SettingsPreferenceKeys {
     val READING_FONT_ID = stringPreferencesKey("reading_font_id")
     val FORUM_LIST_PREVIEW_EXPANDED = booleanPreferencesKey("forum_list_preview_expanded")
     val AUTO_HIDE_TOP_BAR_ON_SCROLL = booleanPreferencesKey("auto_hide_top_bar_on_scroll")
+    val FLOATING_SCALE = intPreferencesKey("floating_control_scale")
+    val FLOATING_TRANSPARENCY = intPreferencesKey("floating_control_transparency")
     val FLOATING_PAGING_ENABLED = booleanPreferencesKey("floating_paging_enabled")
     val VOLUME_KEY_PAGING_ENABLED = booleanPreferencesKey("volume_key_paging_enabled")
     val THREAD_LONG_PRESS_ACTION = stringPreferencesKey("thread_long_press_action")
@@ -241,6 +243,13 @@ class DataStoreSettingsRepository(
 
     override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL, enabled)
+
+    override suspend fun setFloatingControls(scale: Int, transparency: Int) {
+        dataStore.edit {
+            it[SettingsPreferenceKeys.FLOATING_SCALE] = scale.coerceIn(80, 120)
+            it[SettingsPreferenceKeys.FLOATING_TRANSPARENCY] = transparency.coerceIn(0, 80)
+        }
+    }
 
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED, enabled)
@@ -493,6 +502,8 @@ class DataStoreSettingsRepository(
         readingFontId = sanitizeReadingFontId(prefs.safeString(SettingsPreferenceKeys.READING_FONT_ID)),
         forumListPreviewExpanded = prefs.safeBoolean(SettingsPreferenceKeys.FORUM_LIST_PREVIEW_EXPANDED) ?: false,
         autoHideTopBarOnScroll = prefs.safeBoolean(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL) ?: true,
+        floatingControlScalePercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_SCALE) ?: 100).coerceIn(80, 120),
+        floatingControlTransparencyPercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_TRANSPARENCY) ?: 50).coerceIn(0, 80),
         floatingPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED) ?: false,
         volumeKeyPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED) ?: false,
         threadLongPressAction = parseEnumOrDefault(

@@ -46,6 +46,7 @@ interface SettingsRepository {
     suspend fun setReadingFontId(fontId: String) {}
     suspend fun setForumListPreviewExpanded(expanded: Boolean) {}
     suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) {}
+    suspend fun setFloatingControls(scale: Int, transparency: Int) {}
     suspend fun setFloatingPagingEnabled(enabled: Boolean) {}
     suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
     suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}

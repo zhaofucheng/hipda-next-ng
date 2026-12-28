@@ -9,8 +9,8 @@ import androidx.compose.ui.unit.Dp
 import net.jejer.hipda.ui.shell.ScrollHideBarController
 
 /** 计算工具条超出底部安全区的可见高度（供 Snackbar 连续避让，全隐时归零落至安全区上方 8dp）。 */
-internal fun ScrollHideBarController.visibleToolbarClearanceDp(density: Density): Dp = with(density) {
-    ((ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap).toPx() - hiddenOffsetPx).coerceAtLeast(0f).toDp()
+internal fun ScrollHideBarController.visibleToolbarClearanceDp(density: Density, height: Dp = ThreadBottomToolbarHeight): Dp = with(density) {
+    ((height + ThreadBottomToolbarBottomGap).toPx() - hiddenOffsetPx).coerceAtLeast(0f).toDp()
 }
 
 internal fun isThreadListAtEndOrShort(listState: LazyListState): Boolean {

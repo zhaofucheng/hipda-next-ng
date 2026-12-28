@@ -169,6 +169,7 @@ data class HiGlassStyle(
     val darkShadowAlpha: Float = HiGlassTokens.DarkShadowAlpha,
     val darkBlurRadius: Dp? = null,
     val specularHighlight: Boolean = false,
+    val fallbackAlpha: Float = HiGlassTokens.DegradedSurfaceAlpha,
 ) {
     companion object {
         /** 导航胶囊默认档：11.9dp 模糊、8dp/16dp 折射、vibrancy 活色、0.66/0.70 着色、1.06 饱和度、无描边高光。 */
@@ -429,7 +430,7 @@ fun resolveHiGlassStyleSpec(
         saturation = style.saturation.coerceAtLeast(0f),
         surfaceColor = resolvedSurfaceColor,
         activeTintColor = resolvedSurfaceColor.copy(alpha = tintAlpha),
-        degradedSurfaceColor = degradedBaseColor.copy(alpha = HiGlassTokens.DegradedSurfaceAlpha),
+        degradedSurfaceColor = degradedBaseColor.copy(alpha = style.fallbackAlpha),
         borderWidth = when {
             blurEnabled -> style.borderWidth
             floating -> HiGlassTokens.DegradedBorderWidth

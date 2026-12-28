@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -165,6 +164,8 @@ fun HiFloatingRefreshButton(
     onPageDown: (() -> Unit)? = null,
     canPageUp: Boolean = true,
     canPageDown: Boolean = true,
+    buttons: ReaderButtons? = null,
+    preview: Boolean = false,
 ) {
     val config = LocalFloatingRefreshConfig.current
     val showRefresh = config.enabled
@@ -192,10 +193,15 @@ fun HiFloatingRefreshButton(
     val prevScreenLabel = stringResource(R.string.common_screen_prev)
     val nextScreenLabel = stringResource(R.string.common_screen_next)
 
+    val scale = buttons?.scale ?: 1f
+    val capsuleWidth = FLOATING_CAPSULE_WIDTH * scale
+    val slotHeight = FLOATING_CAPSULE_SLOT_HEIGHT * scale
+    val refreshSize = FLOATING_REFRESH_SIZE * scale
+    var pressed by remember { mutableStateOf(false) }
     val slotCount = (if (showPaging) 2 else 0) + (if (showRefresh) 1 else 0)
-    val widgetWidthDp = if (showPaging) FLOATING_CAPSULE_WIDTH else FLOATING_REFRESH_SIZE
-    val widgetHeightDp = if (showPaging) FLOATING_CAPSULE_SLOT_HEIGHT * slotCount else FLOATING_REFRESH_SIZE
-    val widgetShape = if (showPaging) RoundedCornerShape(21.dp) else CircleShape
+    val widgetWidthDp = if (showPaging) capsuleWidth else refreshSize
+    val widgetHeightDp = if (showPaging) slotHeight * slotCount else refreshSize
+    val widgetShape = CircleShape
 
     var isDragging by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
@@ -224,8 +230,8 @@ fun HiFloatingRefreshButton(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val unifiedTop = statusBarTop + FLOATING_REFRESH_UNIFIED_TOP_CLEARANCE
     val unifiedBottom = navBarBottom + FLOATING_REFRESH_UNIFIED_BOTTOM_CLEARANCE
-    val resolvedTopInset = if (topInset != Dp.Unspecified) maxOf(topInset, unifiedTop) else unifiedTop
-    val resolvedBottomInset = if (bottomInset != Dp.Unspecified) maxOf(bottomInset, unifiedBottom) else unifiedBottom
+    val resolvedTopInset = if (preview) 2.dp else if (topInset != Dp.Unspecified) maxOf(topInset, unifiedTop) else unifiedTop
+    val resolvedBottomInset = if (preview) 2.dp else if (bottomInset != Dp.Unspecified) maxOf(bottomInset, unifiedBottom) else unifiedBottom
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val containerW = constraints.maxWidth.toFloat()
@@ -259,16 +265,18 @@ fun HiFloatingRefreshButton(
 
         val surfaceBg = when {
             eInkMode -> HiEInkTokens.PaperWhite
+            buttons != null -> cs.surfaceContainerHigh.copy(alpha = buttons.opacity(pressed || isDragging))
             pureBlack -> cs.surfaceContainerHigh.copy(alpha = 0.86f)
             darkTheme -> cs.surfaceContainerHigh.copy(alpha = 0.72f)
             else -> cs.surfaceContainerHigh.copy(alpha = 0.70f)
         }
-        val borderColor = hiFloatingBorderColor(cs, themeState)
+        val edge = hiFloatingBorderColor(cs, themeState)
+        val borderColor = if (buttons == null || eInkMode) edge else edge.copy(alpha = edge.alpha * surfaceBg.alpha)
         val borderWidth = if (eInkMode) 1.dp else 0.75.dp
         val baseIconTint = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface.copy(alpha = 0.86f)
 
         val dragModifier = Modifier.pointerInput(effectiveVisible, containerW, containerH, topPx, bottomPx, widthPx, heightPx) {
-            if (!effectiveVisible) return@pointerInput
+            if (!effectiveVisible || preview) return@pointerInput
             var currentX = 0f
             var currentY = 0f
             try {
@@ -312,13 +320,13 @@ fun HiFloatingRefreshButton(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-                    .size(FLOATING_REFRESH_SIZE)
+                    .size(refreshSize)
                     .graphicsLayer { alpha = visibilityAlpha }
                     .hiPressScale(interaction)
                     .clip(widgetShape)
                     .background(surfaceBg, widgetShape)
                     .border(borderWidth, borderColor, widgetShape)
-                    .then(dragModifier)
+                    .followPress { pressed = it }.then(dragModifier)
                     .clickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,
@@ -339,7 +347,7 @@ fun HiFloatingRefreshButton(
                     contentDescription = null,
                     tint = iconTint,
                     modifier = Modifier
-                        .size(21.dp)
+                        .size(21.dp * scale)
                         .graphicsLayer { rotationZ = spinAngleState.value },
                 )
             }
@@ -347,18 +355,18 @@ fun HiFloatingRefreshButton(
             Column(
                 modifier = Modifier
                     .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-                    .width(FLOATING_CAPSULE_WIDTH)
+                    .width(capsuleWidth)
                     .graphicsLayer { alpha = visibilityAlpha }
                     .clip(widgetShape)
                     .background(surfaceBg, widgetShape)
                     .border(borderWidth, borderColor, widgetShape)
-                    .then(dragModifier),
+                    .followPress { pressed = it }.then(dragModifier),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
                     modifier = Modifier
-                        .width(FLOATING_CAPSULE_WIDTH)
-                        .height(FLOATING_CAPSULE_SLOT_HEIGHT)
+                        .width(capsuleWidth)
+                        .height(slotHeight)
                         .clickable(
                             enabled = effectiveVisible && !isDragging && canPageUp,
                             role = Role.Button,
@@ -374,7 +382,7 @@ fun HiFloatingRefreshButton(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
                         contentDescription = null,
                         tint = baseIconTint,
-                        modifier = Modifier.size(22.dp).alpha(if (canPageUp) 1f else 0.35f),
+                        modifier = Modifier.size(22.dp * scale).alpha(if (canPageUp) 1f else 0.35f),
                     )
                 }
                 HorizontalDivider(
@@ -383,8 +391,8 @@ fun HiFloatingRefreshButton(
                 )
                 Box(
                     modifier = Modifier
-                        .width(FLOATING_CAPSULE_WIDTH)
-                        .height(FLOATING_CAPSULE_SLOT_HEIGHT)
+                        .width(capsuleWidth)
+                        .height(slotHeight)
                         .clickable(
                             enabled = effectiveVisible && !isDragging && canPageDown,
                             role = Role.Button,
@@ -400,7 +408,7 @@ fun HiFloatingRefreshButton(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
                         tint = baseIconTint,
-                        modifier = Modifier.size(22.dp).alpha(if (canPageDown) 1f else 0.35f),
+                        modifier = Modifier.size(22.dp * scale).alpha(if (canPageDown) 1f else 0.35f),
                     )
                 }
                 if (showRefresh) {
@@ -411,8 +419,8 @@ fun HiFloatingRefreshButton(
                     val iconTint = if (isRefreshing && !eInkMode) cs.primary else baseIconTint
                     Box(
                         modifier = Modifier
-                            .width(FLOATING_CAPSULE_WIDTH)
-                            .height(FLOATING_CAPSULE_SLOT_HEIGHT)
+                            .width(capsuleWidth)
+                            .height(slotHeight)
                             .clickable(
                                 enabled = effectiveVisible && !isDragging,
                                 role = Role.Button,
@@ -431,7 +439,7 @@ fun HiFloatingRefreshButton(
                             contentDescription = null,
                             tint = iconTint,
                             modifier = Modifier
-                                .size(19.dp)
+                                .size(19.dp * scale)
                                 .graphicsLayer { rotationZ = spinAngleState.value },
                         )
                     }

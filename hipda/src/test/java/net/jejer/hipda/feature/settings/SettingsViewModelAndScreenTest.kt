@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.feature.common.ReadingTypographyController
+import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
 import android.Manifest
 import android.app.Application
 import android.content.ClipboardManager
@@ -521,6 +523,25 @@ class SettingsViewModelAndScreenTest {
 
         onNodeWithText(draftUrl).assertIsDisplayed()
         assertEquals("未点确定前草稿不应提前写入仓库", AppSettings.DEFAULT_FORUM_SERVER, repo.state.value.forumServer)
+    }
+
+    @Test
+    fun floatingControlsTab_adjustsOnlyButtonsAndCanReset() = withAnimatorDurationScale(0f) {
+        val changes = mutableListOf<Pair<Int, Int>>()
+        setContent {
+            HiTheme {
+                ReadingTypographySheet(
+                    ReadingTypographyController(onSetFloatingControls = { size, alpha -> changes += size to alpha }),
+                    onDismiss = {},
+                )
+            }
+        }
+        onNodeWithText("字号排版").assertIsDisplayed()
+        onNodeWithText("悬浮按钮").performClick()
+        onNodeWithContentDescription("增大按钮大小").performScrollTo().performClick()
+        onNodeWithContentDescription("减小背景透明度").performScrollTo().performClick()
+        onNodeWithText("恢复默认").performScrollTo().performClick()
+        runOnIdle { assertEquals(listOf(105 to 50, 105 to 45, 100 to 50), changes) }
     }
 
     @Test
