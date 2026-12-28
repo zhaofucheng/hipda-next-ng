@@ -1951,12 +1951,12 @@ class ThreadDetailRepositoryTest {
         )
         server.enqueue(gbkHtmlResponse(html))
         assertEquals(ThreadPrefetchOutcome.Prefetched, repo.prefetchPage("60001"))
-        assertTrue(repo.hasFreshPrefetch("60001"))
+        assertNotNull(repo.peekPrefetchedPage("60001"))
 
         // Invalid non-null tid must NOT wipe the entire cache.
         repo.invalidatePrefetchCache("")
         repo.invalidatePrefetchCache("not-a-number")
-        assertTrue("Invalid non-null tid must not clear valid cached entries", repo.hasFreshPrefetch("60001"))
+        assertNotNull("Invalid non-null tid must not clear valid cached entries", repo.peekPrefetchedPage("60001"))
 
         // Switching forumServer clears prefetch cache.
         settingsRepository.setForumServer("https://other.4d4y.example")
@@ -1964,13 +1964,13 @@ class ThreadDetailRepositoryTest {
         kotlinx.coroutines.withTimeout(2_000L) {
             repo.prefetchedTids.first { "60001" !in it }
         }
-        assertFalse(repo.hasFreshPrefetch("60001"))
+        assertNull(repo.peekPrefetchedPage("60001"))
 
         // Restore server, prefetch again, then switch account -> cache cleared.
         settingsRepository.setForumServer(server.url("").toString().trimEnd('/'))
         server.enqueue(gbkHtmlResponse(html))
         assertEquals(ThreadPrefetchOutcome.Prefetched, repo.prefetchPage("60001"))
-        assertTrue(repo.hasFreshPrefetch("60001"))
+        assertNotNull(repo.peekPrefetchedPage("60001"))
 
         authRepository.setCurrentAccount(
             SavedAccount(
@@ -1983,7 +1983,7 @@ class ThreadDetailRepositoryTest {
         kotlinx.coroutines.withTimeout(2_000L) {
             repo.prefetchedTids.first { "60001" !in it }
         }
-        assertFalse(repo.hasFreshPrefetch("60001"))
+        assertNull(repo.peekPrefetchedPage("60001"))
     }
 
     // region Test Fixtures & Helpers
@@ -2224,6 +2224,7 @@ class ThreadDetailRepositoryTest {
         val foreground = async(start = CoroutineStart.UNDISPATCHED) {
             repo.loadPageFresh(tid, recordHistory = false, expectedFingerprint = "fp").also { nowMs.addAndGet(60_000L) }
         }
+        assertNull("An in-flight request has no renderable page yet", repo.peekPrefetchedPage(tid))
         repo.cancelUnclaimedPrefetchesExcept(emptySet())
         server.enqueue(prefetchResponse(tid))
         server.enqueue(prefetchResponse(tid))

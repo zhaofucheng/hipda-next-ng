@@ -925,6 +925,8 @@ class SinglePaneTransitionContinuityTest {
         composeRule.setContent { harness.RenderRoot() }
         composeRule.waitForIdle()
 
+        // 新页首帧还在屏幕外，裁剪后的高度可能为零。用原列表顶栏身份检查它在交接中没有被替换。
+        val forumBarId = glassNodes().single { it.boundsInRoot.top == 0f }.id
         val frames = mutableListOf<String>()
         composeRule.mainClock.autoAdvance = false
         try {
@@ -937,6 +939,12 @@ class SinglePaneTransitionContinuityTest {
                 assertTrue("进入第 $frame 帧应挂载新页顶栏玻璃", detailTopBar.isNotEmpty())
                 frames += "$frame:${detailTopBar.map { it.config[HiGlassBlurActive] }}"
                 assertTrue("进入第 $frame 帧新页顶栏玻璃必须保持实时模糊（逐帧=$frames）", detailTopBar.all { it.config[HiGlassBlurActive] })
+                val bars = glassNodes()
+                val forumBar = bars.singleOrNull { it.id == forumBarId }
+                assertTrue(
+                    "第 $frame 帧原列表顶栏应保持实时模糊，节点 ${bars.map { it.id to it.boundsInRoot }}",
+                    forumBar?.config?.get(HiGlassBlurActive) == true,
+                )
                 assertFrameGlassBudget("进入帖子第 $frame 帧")
                 if (frame >= 20) break
             }

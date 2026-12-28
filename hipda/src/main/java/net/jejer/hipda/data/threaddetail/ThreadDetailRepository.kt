@@ -174,9 +174,6 @@ interface ThreadDetailRepository {
     val previewDigests: StateFlow<Map<String, ThreadPreviewDigest>>
         get() = EMPTY_PREVIEW_DIGESTS
 
-    /** 非阻塞判断指定帖子首页是否已在有效预取热缓存中（用于进帖时消除无谓骨架屏闪烁）。 */
-    fun hasFreshPrefetch(tid: String): Boolean = false
-
     /** 非破坏性读取预取缓存中的首页结果（供列表长按 0ms 速览预览，不移除缓存以便随后进帖依然秒开）。 */
     fun peekPrefetchedPage(tid: String): ThreadDetailLoadResult.Success? = null
 

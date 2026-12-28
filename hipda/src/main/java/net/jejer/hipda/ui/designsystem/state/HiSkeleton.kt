@@ -29,13 +29,10 @@ object HiSkeletonTokens {
     const val ReducedMotionAlpha: Float = 0.12f
 }
 
-/**
- * 为占位节点叠加明暗呼吸骨架效果（[HiMotion.skeletonRepeatable]）；`Outline` 按尺寸缓存，
- * 透明度在绘制阶段读取零重组；减少动态效果（缩放 0）时静止在 [HiSkeletonTokens.ReducedMotionAlpha]。
- */
+/** 同一组占位块共用一条动画，透明度仅在绘制时读取。 */
 @Composable
-fun Modifier.hiSkeleton(shape: Shape = HiShapeTokens.Small): Modifier {
-    val alphaState: State<Float> = if (HiTheme.isReducedMotion) {
+internal fun rememberSkeletonAlpha(): State<Float> =
+    if (HiTheme.isReducedMotion) {
         remember { mutableFloatStateOf(HiSkeletonTokens.ReducedMotionAlpha) }
     } else {
         rememberInfiniteTransition(label = "hiSkeleton").animateFloat(
@@ -45,6 +42,12 @@ fun Modifier.hiSkeleton(shape: Shape = HiShapeTokens.Small): Modifier {
             label = "hiSkeletonAlpha",
         )
     }
+
+@Composable
+fun Modifier.hiSkeleton(
+    shape: Shape = HiShapeTokens.Small,
+    alphaState: State<Float> = rememberSkeletonAlpha(),
+): Modifier {
     val baseColor = MaterialTheme.colorScheme.onSurface
     return drawWithCache {
         val outline = shape.createOutline(size, layoutDirection, this)
@@ -61,11 +64,12 @@ fun HiSkeletonBlock(
     height: Dp,
     shape: Shape = HiShapeTokens.Small,
     modifier: Modifier = Modifier,
+    alphaState: State<Float> = rememberSkeletonAlpha(),
 ) {
     Box(
         modifier = modifier
             .then(if (width.isSpecified) Modifier.width(width) else Modifier)
             .then(if (height.isSpecified) Modifier.height(height) else Modifier)
-            .hiSkeleton(shape = shape),
+            .hiSkeleton(shape, alphaState),
     )
 }

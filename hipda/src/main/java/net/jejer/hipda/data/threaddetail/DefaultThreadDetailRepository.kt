@@ -602,13 +602,6 @@ class DefaultThreadDetailRepository internal constructor(
         toCancel.forEach { it.cancel() }
     }
 
-    override fun hasFreshPrefetch(tid: String): Boolean {
-        if (peekPrefetchedPage(tid) != null) return true
-        val normalizedTid = validatePositiveId(tid) ?: return false
-        val key = prefetchKey(normalizedTid)
-        return inFlightPrefetches[key]?.let { !it.invalidated } == true
-    }
-
     override fun peekPrefetchedPage(tid: String): ThreadDetailLoadResult.Success? =
         peekCachedPage1(tid, expectedFingerprint = null)?.result
 

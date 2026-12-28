@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -820,7 +821,6 @@ fun ThreadDetailPane(
     val bodySlot = when {
         !argsBound -> DetailBodySlot.PENDING
         showChallenge -> DetailBodySlot.CHALLENGE
-        uiState.isLoading && uiState.floors.isEmpty() && uiState.isPrefetchResolving -> DetailBodySlot.PENDING
         uiState.isLoading && uiState.floors.isEmpty() -> DetailBodySlot.SKELETON
         uiState.error != null && uiState.floors.isEmpty() -> DetailBodySlot.ERROR
         !uiState.isLoading && uiState.floors.isEmpty() -> DetailBodySlot.EMPTY
@@ -1520,17 +1520,22 @@ private fun resolveViewportAnchor(
 
 @Composable
 private fun ThreadDetailSkeleton(topPadding: Dp) {
-    Box(Modifier.fillMaxSize().padding(top = topPadding), Alignment.TopCenter) {
+    val pulse = rememberSkeletonAlpha()
+    val loading = stringResource(R.string.state_loading)
+    Box(Modifier.fillMaxSize().padding(top = topPadding).semantics { contentDescription = loading }, Alignment.TopCenter) {
         Column(Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             repeat(4) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HiSkeletonBlock(36.dp, 36.dp, shape = HiShapeTokens.Full)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { HiSkeletonBlock(110.dp, 14.dp); HiSkeletonBlock(84.dp, 12.dp) }
+                        HiSkeletonBlock(36.dp, 36.dp, shape = HiShapeTokens.Full, alphaState = pulse)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HiSkeletonBlock(110.dp, 14.dp, alphaState = pulse)
+                            HiSkeletonBlock(84.dp, 12.dp, alphaState = pulse)
+                        }
                     }
-                    HiSkeletonBlock(Dp.Unspecified, 16.dp, modifier = Modifier.fillMaxWidth())
-                    HiSkeletonBlock(Dp.Unspecified, 16.dp, modifier = Modifier.fillMaxWidth(0.82f))
-                    HiSkeletonBlock(Dp.Unspecified, 16.dp, modifier = Modifier.fillMaxWidth(0.55f))
+                    HiSkeletonBlock(Dp.Unspecified, 16.dp, alphaState = pulse, modifier = Modifier.fillMaxWidth())
+                    HiSkeletonBlock(Dp.Unspecified, 16.dp, alphaState = pulse, modifier = Modifier.fillMaxWidth(0.82f))
+                    HiSkeletonBlock(Dp.Unspecified, 16.dp, alphaState = pulse, modifier = Modifier.fillMaxWidth(0.55f))
                 }
             }
         }

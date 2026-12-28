@@ -419,11 +419,26 @@ internal class OfflineThreadListRepository(private val richSampleContent: Boolea
 
 internal class OfflineThreadDetailRepository(private val richSampleContent: Boolean = false) : ThreadDetailRepository {
     val loadPageCalls = AtomicInteger(0)
+    val firstPageCalls = AtomicInteger(0)
+    var firstPageGate: Deferred<Unit>? = null
+    var cachedFirstPage: ThreadDetailLoadResult.Success? = null
+
+    override fun peekPrefetchedPage(tid: String) = cachedFirstPage?.takeIf { it.tid == tid }
 
     override suspend fun loadPage(
         tid: String, page: Int, filter: ThreadDetailFilter, recordHistory: Boolean, forumName: String?, priority: AccessPriority,
     ): ThreadDetailLoadResult {
         loadPageCalls.incrementAndGet()
+        if (page == 1) {
+            firstPageCalls.incrementAndGet()
+            firstPageGate?.await()
+        }
+        return pageResult(tid, page, filter, forumName)
+    }
+
+    fun pageResult(
+        tid: String, page: Int, filter: ThreadDetailFilter = ThreadDetailFilter.All, forumName: String? = null,
+    ): ThreadDetailLoadResult.Success {
         val floors = if (richSampleContent) richFloors(tid, page) else numberedFloors(tid, page)
         val title = if (richSampleContent && tid == "1001") "折腾折叠屏客户端：三栏阅读与实时液态玻璃深度体验" else "测试帖子标题 $tid"
         return ThreadDetailLoadResult.Success(

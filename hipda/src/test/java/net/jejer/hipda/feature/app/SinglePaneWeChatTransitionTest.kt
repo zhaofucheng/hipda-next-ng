@@ -43,6 +43,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.CompletableDeferred
 import net.jejer.hipda.data.post.PostSubmitRequest
 import net.jejer.hipda.data.post.PostSubmitResult
 import net.jejer.hipda.data.settings.AppSettings
@@ -102,6 +103,12 @@ class SinglePaneWeChatTransitionTest {
     private fun SemanticsNode.unclippedHeightInRoot(): Float {
         val coords = layoutInfo.coordinates
         return coords.localToRoot(Offset(0f, size.height.toFloat())).y - coords.localToRoot(Offset.Zero).y
+    }
+
+    private fun assertPageSteps(positions: List<Float>, width: Float) {
+        // 受控时钟每帧 16ms。检查实际页面而非仅检查动效定义，防止某个入口又单独加速。
+        val largest = positions.zipWithNext { a, b -> kotlin.math.abs(b - a) / width }.max()
+        assertTrue("单帧位移过大 $largest，轨迹 $positions", largest < 0.13f)
     }
 
     private fun scrollFirstListBy(deltaY: Float) {
@@ -534,6 +541,7 @@ class SinglePaneWeChatTransitionTest {
             "按返回键退场期间下层页位移应落在 (-w/3, 0) 之间，observed=$observedUnderlayDeltas",
             observedUnderlayDeltas.any { it < -10f && it > -rootWidth / 3f - 2f },
         )
+        assertPageSteps(observedTopDeltas, rootWidth)
         assertNull("退场结束后应出栈 1 层回到列表", harness.hostViewModel.state.value.selectedThread)
         val finalListX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
         assertEquals("退场结束后下层页必须精确归零", listItemRestX, finalListX, 0.5f)
@@ -585,12 +593,50 @@ class SinglePaneWeChatTransitionTest {
             "点顶栏返回按钮退场期间下层页位移应落在 (-w/3, 0) 之间，observed=$observedUnderlayDeltas",
             observedUnderlayDeltas.any { it < -10f && it > -rootWidth / 3f - 2f },
         )
+        assertPageSteps(observedTopDeltas, rootWidth)
         assertNull("退场结束后应关闭帖子回到列表", harness.hostViewModel.state.value.selectedThread)
     }
 
     // ============================================================================================
     // 验收 4：进入二级页（新页 w -> 0，下层页 0 -> -w/3，零首帧硬切闪烁）
     // ============================================================================================
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun threadEntry_readyCacheSkipsSkeleton_waitingRequestShowsItUntilContentArrives() {
+        val harness = MultiPaneTestHarness()
+        val repo = harness.threadDetailRepo
+        repo.cachedFirstPage = repo.pageResult("1001", 1)
+        val gate = CompletableDeferred<Unit>()
+        repo.firstPageGate = gate
+        composeRule.setContent { harness.RenderRoot() }
+        val loading = composeRule.onNodeWithContentDescription("正在加载…")
+        val cached = composeRule.onNodeWithText("帖子 1001 第 1 楼正文内容，用于验证多栏阅读与状态迁移。")
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithText("测试帖子标题 1001").performClick()
+            repeat(10) {
+                composeRule.mainClock.advanceTimeByFrame()
+                loading.assertDoesNotExist()
+            }
+            cached.assertExists()
+            assertEquals(0, repo.firstPageCalls.get())
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("测试帖子标题 1002").performClick()
+        composeRule.waitForIdle()
+        loading.assertIsDisplayed()
+        cached.assertDoesNotExist()
+        composeRule.runOnIdle { gate.complete(Unit) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("帖子 1002 第 1 楼正文内容，用于验证多栏阅读与状态迁移。").assertIsDisplayed()
+        loading.assertDoesNotExist()
+        assertEquals(1, repo.firstPageCalls.get())
+    }
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
@@ -634,6 +680,7 @@ class SinglePaneWeChatTransitionTest {
 
         val settledBackX = composeRule.onNodeWithContentDescription("返回").fetchSemanticsNode().positionInRoot.x
         val observedTopDeltas = observedTopXs.map { it - settledBackX }
+        assertPageSteps(observedTopDeltas, rootWidth)
         assertTrue(
             "进入推进若干帧时新页位移应落在 (0, w) 之间，observed=$observedTopDeltas",
             observedTopDeltas.any { it > 10f && it < rootWidth - 10f },

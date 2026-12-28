@@ -492,11 +492,11 @@ fun MultiPaneReadingContainer(
                 when {
                     targetState.depth > initialState.depth ||
                         (targetState.depth == initialState.depth && targetState.threadTid != null && targetState.threadTid != initialState.threadTid) ->
-                        (hiSlideInHorizontally(HiMotion.spatialPageEnter()) { enterOffsetPx } + hiFadeIn(HiMotion.effectsSlow())) togetherWith
+                        (hiSlideInHorizontally(HiMotion.motionScheme.slowSpatialSpec()) { enterOffsetPx } + hiFadeIn(HiMotion.effectsSlow())) togetherWith
                             hiFadeOut(HiMotion.exit(HiMotion.effectsDefault()))
                     targetState.depth < initialState.depth ->
                         hiFadeIn(HiMotion.effectsDefault()) togetherWith
-                            (hiSlideOutHorizontally(HiMotion.exit(HiMotion.spatialDefault())) { exitOffsetPx } + hiFadeOut(HiMotion.exit(HiMotion.effectsDefault())))
+                            (hiSlideOutHorizontally(HiMotion.motionScheme.slowSpatialSpec()) { exitOffsetPx } + hiFadeOut(HiMotion.exit(HiMotion.effectsDefault())))
                     else -> hiFadeIn(HiMotion.effectsDefault()) togetherWith hiFadeOut(HiMotion.exit(HiMotion.effectsDefault()))
                 }.using(null)
             },
@@ -855,9 +855,8 @@ fun MultiPaneReadingContainer(
         else -> listOf(SinglePaneLayer(currentSlotKey, branchAppState, isInteractive = true, isTopCard = false))
     }
 
-    // In drawer mode the list has one glass bar and the thread has two. Keep both
-    // pages live during back so the outgoing toolbar does not flash solid on release.
-    val keepReadingGlass = isTransitioning && effectivePhase != SinglePaneBackPhase.Entering &&
+    // 侧栏模式下列表顶栏与正文上下栏合计三块玻璃，进退时都能保留原来的背景。
+    val keepReadingGlass = isTransitioning &&
         isSidebarNav && !paneLayout.isSidebar && destination == ShellDestination.Forum &&
         !activeLayers.first().state.hasDetailContent && activeLayers.last().state.visibleThread != null
 

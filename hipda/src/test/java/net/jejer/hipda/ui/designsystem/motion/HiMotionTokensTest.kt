@@ -5,6 +5,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.material3.MotionScheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -26,8 +27,6 @@ class HiMotionTokensTest {
     fun springTokens_matchProductDesignSection62() {
         assertSpring(HiMotion.spatialFast<Float>(), expectedDamping = 0.9f, expectedStiffness = 1400f)
         assertSpring(HiMotion.spatialDefault<Float>(), expectedDamping = 0.9f, expectedStiffness = 700f)
-        assertSpring(HiMotion.spatialPageEnter<Float>(), expectedDamping = 0.95f, expectedStiffness = 400f)
-        assertEquals(IntOffset.VisibilityThreshold, HiMotion.spatialPageEnter<IntOffset>().visibilityThreshold)
         assertSpring(HiMotion.spatialSlow<Float>(), expectedDamping = 0.9f, expectedStiffness = 300f)
         assertSpring(HiMotion.spatialSnap<Float>(), expectedDamping = 0.85f, expectedStiffness = 1400f)
 
@@ -130,14 +129,45 @@ class HiMotionTokensTest {
     }
 
     @Test
-    fun motionScheme_delegatesToSixStandardHiMotionTokens() {
+    fun standardMotionScheme_matchesTypedTokensAndReusesSpecs() {
         val scheme = HiMotion.motionScheme
-        assertSame(HiMotion.spatialFast<Float>(), scheme.fastSpatialSpec<Float>())
-        assertSame(HiMotion.spatialDefault<Float>(), scheme.defaultSpatialSpec<Float>())
-        assertSame(HiMotion.spatialSlow<Float>(), scheme.slowSpatialSpec<Float>())
-        assertSame(HiMotion.effectsFast<Float>(), scheme.fastEffectsSpec<Float>())
-        assertSame(HiMotion.effectsDefault<Float>(), scheme.defaultEffectsSpec<Float>())
-        assertSame(HiMotion.effectsSlow<Float>(), scheme.slowEffectsSpec<Float>())
+        val standard = MotionScheme.standard()
+        assertEquals(standard.slowSpatialSpec<Float>(), scheme.slowSpatialSpec<Float>())
+        assertEquals(standard.slowSpatialSpec<IntOffset>(), scheme.slowSpatialSpec<IntOffset>())
+        fun checkCached(token: () -> SpringSpec<Float>, material: () -> Any) {
+            assertEquals(token(), material())
+            assertSame(token(), token())
+            assertSame(material(), material())
+        }
+        checkCached({ HiMotion.spatialFast() }) { scheme.fastSpatialSpec<Float>() }
+        checkCached({ HiMotion.spatialDefault() }) { scheme.defaultSpatialSpec<Float>() }
+        checkCached({ HiMotion.spatialSlow() }) { scheme.slowSpatialSpec<Float>() }
+        checkCached({ HiMotion.effectsFast() }) { scheme.fastEffectsSpec<Float>() }
+        checkCached({ HiMotion.effectsDefault() }) { scheme.defaultEffectsSpec<Float>() }
+        checkCached({ HiMotion.effectsSlow() }) { scheme.slowEffectsSpec<Float>() }
+    }
+
+    @Test
+    fun pageMotion_standardTravelIsContinuousAt60And120Hz() {
+        val spec = HiMotion.motionScheme.slowSpatialSpec<Float>().vectorize(Float.VectorConverter)
+        val start = AnimationVector1D(0f)
+        val end = AnimationVector1D(1f)
+        val velocity = AnimationVector1D(0f)
+        val duration = spec.getDurationNanos(start, end, velocity)
+        for (hz in listOf(60, 120)) {
+            var previous = 0f
+            var largestStep = 0f
+            var frame = 0
+            do {
+                val nanos = ++frame * 1_000_000_000L / hz
+                val progress = if (nanos >= duration) 1f else spec.getValueFromNanos(nanos, start, end, velocity).value.coerceIn(0f, 1f)
+                check(progress >= previous) { "$hz Hz 第 $frame 帧发生倒退" }
+                largestStep = maxOf(largestStep, progress - previous)
+                previous = progress
+            } while (nanos < duration)
+            println("$hz Hz maxStep=$largestStep frames=$frame")
+            check(largestStep < 7.8f / hz) { "$hz Hz 单帧位移 $largestStep" }
+        }
     }
 
     @Test

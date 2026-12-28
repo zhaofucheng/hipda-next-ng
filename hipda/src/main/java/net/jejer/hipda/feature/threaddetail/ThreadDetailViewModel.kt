@@ -132,7 +132,6 @@ data class ThreadDetailUiState(
     val filter: ThreadDetailFilterUi = ThreadDetailFilterUi.All,
     val floors: List<ThreadDetailFloorItem> = emptyList(),
     val isLoading: Boolean = false,
-    val isPrefetchResolving: Boolean = false,
     val error: UiError? = null,
     val challengeFailure: ChallengeFailureKind? = null,
     val challengeState: ChallengeState = ChallengeState.Idle,
@@ -186,7 +185,6 @@ private data class DetailMetaState(
     val filter: ThreadDetailFilterUi = ThreadDetailFilterUi.All,
     val rawFloors: List<PostFloor> = emptyList(),
     val isLoading: Boolean = false,
-    val isPrefetchResolving: Boolean = false,
     val isPrepending: Boolean = false,
     val isAppending: Boolean = false,
     val isAuthRequired: Boolean = false,
@@ -323,7 +321,7 @@ class ThreadDetailViewModel(
         ThreadDetailUiState(
             tid = m.tid, title = m.title, threadAuthorId = m.threadAuthorId, threadAuthorName = m.threadAuthorName,
             page = m.page, lastPage = m.lastPage, filter = m.filter, floors = visibleFloors,
-            isLoading = m.isLoading, isPrefetchResolving = m.isPrefetchResolving, error = m.error, challengeFailure = m.challengeFailure, challengeState = challenge,
+            isLoading = m.isLoading, error = m.error, challengeFailure = m.challengeFailure, challengeState = challenge,
             pendingScroll = m.pendingScroll, firstLoadedPage = m.firstLoadedPage, lastLoadedPage = m.lastLoadedPage,
             isPrepending = m.isPrepending, isAppending = m.isAppending, prependError = m.prependError,
             appendError = m.appendError, prependGeneration = m.prependGeneration, resetEpoch = m.resetEpoch,
@@ -474,7 +472,6 @@ class ThreadDetailViewModel(
                     filter = ThreadDetailFilterUi.All,
                     rawFloors = floors,
                     isLoading = false,
-                    isPrefetchResolving = false,
                     pendingScroll = knownScroll,
                     prependGeneration = prev.prependGeneration,
                     resetEpoch = nextEpoch,
@@ -521,12 +518,12 @@ class ThreadDetailViewModel(
             }
             return
         }
-        val hasCachedPage1 = canUsePage1Cache && threadDetailRepository.hasFreshPrefetch(args.tid)
+        // 只有上面的可用快照能直接展示。仍在途的预取由仓库合并，等待时按正常加载处理。
         metaState.update { prev ->
             DetailMetaState(
                 tid = args.tid, fid = args.fid, title = args.title, forumName = args.forumName,
                 threadAuthorName = args.author?.takeIf { it.isNotBlank() },
-                isLoading = true, isPrefetchResolving = hasCachedPage1,
+                isLoading = true,
                 prependGeneration = prev.prependGeneration, resetEpoch = nextEpoch,
                 currentUserUid = activeUid,
                 isFavorited = initialFavorited,
@@ -873,7 +870,7 @@ class ThreadDetailViewModel(
             it.copy(
                 page = page.coerceIn(1, it.lastPage.coerceAtLeast(1)),
                 resetEpoch = nextEpoch,
-                isLoading = false, isPrefetchResolving = false,
+                isLoading = false,
                 isPrepending = false, isAppending = false,
                 prependError = null, appendError = null,
                 pendingScroll = scroll,
@@ -1650,14 +1647,11 @@ class ThreadDetailViewModel(
         revalidateJob?.cancel(); revalidateJob = null
         loadJob?.cancel()
         val generation = ++sessionGeneration
-        val resolvingPrefetch = requestedPage == 1 &&
-            (requestedFilter ?: cur.filter) is ThreadDetailFilterUi.All &&
-            threadDetailRepository.hasFreshPrefetch(cur.tid)
         metaState.update {
             it.copy(
                 requestedPage = requestedPage ?: it.requestedPage,
                 filter = requestedFilter ?: it.filter,
-                isLoading = true, isPrefetchResolving = resolvingPrefetch, isPrepending = false, isAppending = false, isAuthRequired = false,
+                isLoading = true, isPrepending = false, isAppending = false, isAuthRequired = false,
                 error = if (keepExistingFloorsOnError && it.rawFloors.isNotEmpty()) it.error else null,
                 prependError = null, appendError = null, challengeFailure = null,
                 pendingScroll = null, highlightedFloor = null, resetEpoch = generation,
@@ -1679,10 +1673,10 @@ class ThreadDetailViewModel(
                     }
                     metaState.update { state ->
                         if (keepExistingFloorsOnError && state.rawFloors.isNotEmpty()) {
-                            state.copy(isLoading = false, isPrefetchResolving = false, notice = ThreadDetailNotice(++noticeSeq, mapped))
+                            state.copy(isLoading = false, notice = ThreadDetailNotice(++noticeSeq, mapped))
                         } else {
                             state.copy(
-                                rawFloors = emptyList(), isLoading = false, isPrefetchResolving = false, isPrepending = false, isAppending = false,
+                                rawFloors = emptyList(), isLoading = false, isPrepending = false, isAppending = false,
                                 isAuthRequired = res is ThreadDetailError.AuthRequired, error = mapped,
                                 prependError = null, appendError = null, challengeFailure = challengeFail,
                             )
@@ -1724,7 +1718,7 @@ class ThreadDetailViewModel(
                 page = resolvedPage, requestedPage = resolvedPage, lastLoadedPage = resolvedPage,
                 firstLoadedPage = if (keepEarlier) it.firstLoadedPage else resolvedPage,
                 lastPage = resolvedLastPage, filter = resolvedFilter, rawFloors = visibleFloors,
-                isLoading = false, isPrefetchResolving = false, isPrepending = false, isAppending = false, isAuthRequired = false,
+                isLoading = false, isPrepending = false, isAppending = false, isAuthRequired = false,
                 error = null, prependError = null, appendError = null, challengeFailure = null,
                 pendingScroll = pendingScroll, highlightedFloor = highlightedFloor, currentUserUid = resolvePageUserUid(res),
                 revealedBlockedPids = if (revealBlockedPid != null) it.revealedBlockedPids + revealBlockedPid else it.revealedBlockedPids,

@@ -2,7 +2,6 @@ package net.jejer.hipda.ui.designsystem.motion
 
 import androidx.compose.animation.core.DurationBasedAnimationSpec
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -76,9 +75,6 @@ object HiMotion {
     internal val spatialDefaultCache = SpringTokenCache(dampingRatio = 0.9f, stiffness = 700f)
 
     @PublishedApi
-    internal val spatialPageEnterCache = SpringTokenCache(dampingRatio = 0.95f, stiffness = 400f)
-
-    @PublishedApi
     internal val spatialSlowCache = SpringTokenCache(dampingRatio = 0.9f, stiffness = 300f)
 
     @PublishedApi
@@ -109,13 +105,9 @@ object HiMotion {
     inline fun <reified T> spatialFast(visibilityThreshold: T? = null): SpringSpec<T> =
         spatialFastCache.specFor(T::class, visibilityThreshold)
 
-    /** 标准位移：页面退出、面板升降、展开收起（阻尼比 0.9，刚度 700）；常用几何类型自动填充默认 `VisibilityThreshold`。 */
+    /** 标准位移：面板升降、展开收起（阻尼比 0.9，刚度 700）；常用几何类型自动填充默认 `VisibilityThreshold`。 */
     inline fun <reified T> spatialDefault(visibilityThreshold: T? = null): SpringSpec<T> =
         spatialDefaultCache.specFor(T::class, visibilityThreshold)
-
-    /** 整页推入与右栏切帖，返回和手势收尾仍使用原来的弹簧。 */
-    inline fun <reified T> spatialPageEnter(visibilityThreshold: T? = null): SpringSpec<T> =
-        spatialPageEnterCache.specFor(T::class, visibilityThreshold)
 
     /** 大面积布局变化：双栏出现或消失、看图放大和缩回（阻尼比 0.9，刚度 300）；常用几何类型自动填充默认 `VisibilityThreshold`。 */
     inline fun <reified T> spatialSlow(visibilityThreshold: T? = null): SpringSpec<T> =
@@ -158,7 +150,7 @@ object HiMotion {
         liquidLensScaleYCache.specFor(T::class, visibilityThreshold)
 
     /**
-     * 所有退场动画的统一换算：取对应入场弹簧，刚度 × 2.0，阻尼比改为 1.0（不过冲），并保留原 `visibilityThreshold`。
+     * 局部控件退场动画的换算：取对应入场弹簧，刚度 × 2.0，阻尼比改为 1.0（不过冲），并保留原 `visibilityThreshold`。
      */
     fun <T> exit(token: SpringSpec<T>): SpringSpec<T> = spring(
         dampingRatio = 1.0f,
@@ -211,30 +203,6 @@ object HiMotion {
         repeatMode = RepeatMode.Reverse,
     )
 
-    /** 与 Material 3 标准动效方案对齐的 `MotionScheme`，供 [net.jejer.hipda.ui.designsystem.HiTheme] 注入。 */
-    val motionScheme: MotionScheme = object : MotionScheme {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> =
-            spatialDefaultCache.defaultSpec as FiniteAnimationSpec<T>
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> =
-            spatialFastCache.defaultSpec as FiniteAnimationSpec<T>
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> =
-            spatialSlowCache.defaultSpec as FiniteAnimationSpec<T>
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> =
-            effectsDefaultCache.defaultSpec as FiniteAnimationSpec<T>
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> =
-            effectsFastCache.defaultSpec as FiniteAnimationSpec<T>
-
-        @Suppress("UNCHECKED_CAST")
-        override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> =
-            effectsSlowCache.defaultSpec as FiniteAnimationSpec<T>
-    }
+    /** 整页进退和 Material 组件直接使用标准方案，带自定义精度的控件仍使用上方的类型化令牌。 */
+    val motionScheme: MotionScheme = MotionScheme.standard()
 }

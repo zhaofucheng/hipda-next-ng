@@ -84,7 +84,8 @@ internal class SinglePaneSlotTracker {
 /** 单栏微信式层级转场控制器（跟手、取消弹回、手势/非手势退场与进入二级页共用）。 */
 @Stable
 internal class SinglePanePredictiveBackController(private val scope: CoroutineScope) {
-    private val settleAnim = Animatable(0f)
+    // 到达屏幕边界就结束，快速甩动不会在屏外继续弹动并占用两层页面。
+    private val settleAnim = Animatable(0f).apply { updateBounds(lowerBound = 0f, upperBound = 1f) }
     private var activeAnimJob: Job? = null
     private var animGeneration = 0
     private var pendingSwipeVelocity: Float? = null
@@ -153,14 +154,14 @@ internal class SinglePanePredictiveBackController(private val scope: CoroutineSc
         val start = startProgress.coerceIn(0f, 1f); stopAnimation(); clearPendingCommit()
         if (!scope.isActive || 1f - start <= ANIM_VISIBILITY_THRESHOLD) { clearToIdle(); return }
         snapshot = SinglePaneBackSnapshot(targetKey, exitingKey, exitingState, layoutMode); progress = start
-        launchSettle(SinglePaneBackPhase.Committing, start, 1f, HiMotion.exit(HiMotion.spatialDefault(visibilityThreshold = ANIM_VISIBILITY_THRESHOLD)), initialVelocity.coerceAtLeast(0f))
+        launchSettle(SinglePaneBackPhase.Committing, start, 1f, HiMotion.motionScheme.slowSpatialSpec(), initialVelocity.coerceAtLeast(0f))
     }
 
     fun startEnter(enteringKey: String, underlayKey: String, underlayState: NextAppState, layoutMode: ShellPaneLayoutMode, startProgress: Float) {
         val start = startProgress.coerceIn(0f, 1f); stopAnimation(); clearPendingCommit()
         if (!scope.isActive || start <= ANIM_VISIBILITY_THRESHOLD) { clearToIdle(); return }
         snapshot = SinglePaneBackSnapshot(enteringKey, underlayKey, underlayState, layoutMode); progress = start
-        launchSettle(SinglePaneBackPhase.Entering, start, 0f, HiMotion.spatialPageEnter(visibilityThreshold = ANIM_VISIBILITY_THRESHOLD), 0f)
+        launchSettle(SinglePaneBackPhase.Entering, start, 0f, HiMotion.motionScheme.slowSpatialSpec(), 0f)
     }
 
     fun resetImmediate() { stopAnimation(); clearToIdle(); pendingSwipeVelocity = null }
