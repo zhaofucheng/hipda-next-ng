@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -38,6 +39,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.LocalHiMotionDurationScale
@@ -71,10 +73,11 @@ class HiHaptics internal constructor(private val hapticFeedback: HapticFeedback)
     fun tap() = hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick)
 }
 
-/** 获取绑定当前 [LocalHapticFeedback] 的 [HiHaptics]。 */
+internal val LocalDisabledHaptics = compositionLocalOf { emptySet<HapticAction>() }
+
 @Composable
-fun rememberHiHaptics(): HiHaptics {
-    val hapticFeedback = LocalHapticFeedback.current
+fun rememberHiHaptics(action: HapticAction = HapticAction.CONTROLS): HiHaptics {
+    val hapticFeedback = if (action in LocalDisabledHaptics.current) DisabledHapticFeedback else LocalHapticFeedback.current
     return remember(hapticFeedback) { HiHaptics(hapticFeedback) }
 }
 
@@ -107,18 +110,21 @@ private object DisabledHapticFeedback : HapticFeedback {
  * 根部统一触感反馈代理：按设置将全站所有 [LocalHapticFeedback] 调用统一路由为「关闭 / 轻柔 / 标准」三档。
  */
 @Composable
-fun rememberConfiguredHapticFeedback(level: HapticFeedbackLevel): HapticFeedback {
+fun rememberConfiguredHapticFeedback(level: HapticFeedbackLevel, longPressEnabled: Boolean = true): HapticFeedback {
     val base = LocalHapticFeedback.current
     val view = LocalView.current
-    return remember(level, base, view) {
-        when (level) {
-            HapticFeedbackLevel.OFF -> DisabledHapticFeedback
-            HapticFeedbackLevel.LIGHT -> object : HapticFeedback {
+    return remember(level, longPressEnabled, base, view) {
+        when {
+            level == HapticFeedbackLevel.OFF -> DisabledHapticFeedback
+            level == HapticFeedbackLevel.STANDARD && longPressEnabled -> base
+            else -> object : HapticFeedback {
                 override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    // combinedClickable also sends its own LongPress through this provider.
+                    if (!longPressEnabled && hapticFeedbackType == HapticFeedbackType.LongPress) return
+                    if (level == HapticFeedbackLevel.LIGHT) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    else base.performHapticFeedback(hapticFeedbackType)
                 }
             }
-            HapticFeedbackLevel.STANDARD -> base
         }
     }
 }

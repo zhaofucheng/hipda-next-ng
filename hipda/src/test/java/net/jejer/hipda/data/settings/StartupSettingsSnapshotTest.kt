@@ -39,6 +39,31 @@ class StartupSettingsSnapshotTest {
     }
 
     @Test
+    fun feedbackPreferences_surviveRapidChangesMasterAndColdStart() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            context.filesDir.resolve("feedback.preferences_pb")
+        }
+        val repo = WarmSettingsRepository(DataStoreSettingsRepository(store), StartupSettingsSnapshotStore(context), backgroundScope)
+        val disabled = setOf(HapticAction.SWITCH_FORUM, HapticAction.OPEN_THREAD)
+        assertTrue(repo.settings.value.animationsEnabled)
+        assertTrue(repo.settings.value.disabledHaptics.isEmpty())
+        disabled.map { action -> launch { repo.setHapticActionEnabled(action, false) } }.forEach { it.join() }
+        repo.setHapticFeedbackLevel(HapticFeedbackLevel.OFF)
+        repo.setAnimationsEnabled(false)
+        val restored = StartupSettingsSnapshotStore(context).read()
+        assertEquals(disabled, restored.disabledHaptics)
+        assertFalse(restored.animationsEnabled)
+        assertEquals(HapticFeedbackLevel.OFF, restored.hapticFeedbackLevel)
+        repo.setHapticFeedbackLevel(HapticFeedbackLevel.LIGHT)
+        repo.setHapticActionEnabled(HapticAction.OPEN_THREAD, true)
+        val edited = StartupSettingsSnapshotStore(context).read()
+        assertEquals(setOf(HapticAction.SWITCH_FORUM), edited.disabledHaptics)
+        assertEquals(HapticFeedbackLevel.LIGHT, edited.hapticFeedbackLevel)
+        assertFalse(edited.animationsEnabled)
+        assertEquals(edited.disabledHaptics, HapticAction.fromNames(setOf("SWITCH_FORUM", "UNKNOWN")))
+    }
+
+    @Test
     fun coldStart_keepsDohOutOfBothMirrorsUntilDataStoreEmits() = runTest {
         val snapshot = StartupSettingsSnapshotStore(context)
         val initial = AppSettings(themeMode = ThemeMode.DARK, directConnectMode = DirectConnectMode.SMART)

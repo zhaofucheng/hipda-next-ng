@@ -16,7 +16,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import kotlinx.coroutines.flow.asStateFlow
 import net.jejer.hipda.feature.app.MultiPaneSnackbarController
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.app.NextAppRoot
@@ -96,8 +95,8 @@ class UnsupportedDeepLinkDurationTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     settingsProfilePaneRenderer = probeRenderer,
                     externalLinkOpener = ExternalLinkOpener { true },
                     hostViewModel = harness.hostViewModel,

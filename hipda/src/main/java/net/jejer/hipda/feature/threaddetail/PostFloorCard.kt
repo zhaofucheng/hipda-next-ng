@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
@@ -51,6 +52,7 @@ import net.jejer.hipda.feature.forum.formatRelativePostTime
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.interact.floorHighlight
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.parser.threaddetail.ThreadPoll
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
@@ -108,7 +110,7 @@ internal fun PostFloorCard(
         return
     }
 
-    val haptic = LocalHapticFeedback.current
+    val haptic by rememberUpdatedState(LocalHapticFeedback.current)
     val latestFloor by rememberUpdatedState(floor)
     val latestOnLongPress by rememberUpdatedState(onLongPress)
     val longClickModifier = if (onLongPress != null) {
@@ -135,27 +137,22 @@ internal fun PostFloorCard(
 
     val opBadge = stringResource(R.string.thread_detail_badge_op)
     val authorAccessibilityLabel = if (isOp) "${floor.author}，$opBadge，${floor.timePost}" else "${floor.author}，${floor.timePost}"
-    val authorClickModifier = if (floor.uid.isNotBlank()) {
+    val hasProfile = DiscuzUrlHelper.isValidId(floor.uid)
+    val authorClickModifier = if (hasProfile) {
         Modifier
             .clip(HiShapeTokens.Small)
             .semantics(mergeDescendants = true) { contentDescription = authorAccessibilityLabel }
-            .clickable(role = Role.Button) { onAuthorClick(floor.uid, floor.author) }
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_open_profile)) {
+                onAuthorClick(floor.uid.trim(), floor.author)
+            }
     } else {
         Modifier.semantics(mergeDescendants = true) { contentDescription = authorAccessibilityLabel }
     }
 
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
-    val formattedTime = remember(floor.timePost, showExactTime, yesterdayLabel, dayBeforeYesterdayLabel) {
-        if (showExactTime) {
-            floor.timePost
-        } else {
-            formatRelativePostTime(
-                raw = floor.timePost,
-                yesterdayLabel = yesterdayLabel,
-                dayBeforeYesterdayLabel = dayBeforeYesterdayLabel,
-            )
-        }
+    val shortTime = remember(floor.timePost, yesterdayLabel, dayBeforeYesterdayLabel) {
+        formatRelativePostTime(floor.timePost, yesterdayLabel = yesterdayLabel, dayBeforeYesterdayLabel = dayBeforeYesterdayLabel)
     }
 
     Column(
@@ -195,7 +192,7 @@ internal fun PostFloorCard(
                         Text(
                             text = floor.author,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (isNgClassic) cs.primary else cs.onSurface,
+                            color = if (isNgClassic) cs.readablePrimaryOn(cs.background) else cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
@@ -216,19 +213,6 @@ internal fun PostFloorCard(
                                 )
                             }
                         }
-                        if (formattedTime.isNotBlank()) {
-                            Text(
-                                text = "· $formattedTime",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .clickable { showExactTime = !showExactTime },
-                            )
-                        }
                         if (item.isAuthorBlocked) {
                             Surface(
                                 shape = HiShapeTokens.Small,
@@ -248,6 +232,21 @@ internal fun PostFloorCard(
                             }
                         }
                     }
+                    if (shortTime.isNotBlank()) {
+                        val timeToggle = if (shortTime != floor.timePost) {
+                            Modifier.clip(RoundedCornerShape(4.dp)).clickable(
+                                onClickLabel = stringResource(if (showExactTime) R.string.thread_detail_time_short else R.string.thread_detail_time_exact),
+                            ) { showExactTime = !showExactTime }
+                        } else Modifier
+                        Text(
+                            text = if (showExactTime) floor.timePost else shortTime,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = timeToggle,
+                        )
+                    }
                 }
             }
             Row(
@@ -255,12 +254,12 @@ internal fun PostFloorCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (onReplyClick != null) {
-                    FloorQuickReplyButton(onClick = { onReplyClick(floor) })
+                    FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
                 }
                 if (floor.isWarned) {
                     WarnedFloorBadge(
                         floorNumber = floor.floor,
-                        clickable = onWarningClick != null && floor.uid.isNotBlank(),
+                        clickable = onWarningClick != null && hasProfile,
                         onClick = { onWarningClick?.invoke(floor) },
                     )
                 } else {
@@ -355,11 +354,11 @@ private fun BlockedFloorCompactBanner(
 }
 
 @Composable
-private fun FloorQuickReplyButton(onClick: () -> Unit) {
+private fun FloorQuickReplyButton(floorNumber: Int, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val haptics = rememberHiHaptics()
+    val haptics = rememberHiHaptics(HapticAction.READING)
     val interaction = remember { MutableInteractionSource() }
-    val desc = stringResource(R.string.thread_detail_menu_reply)
+    val desc = stringResource(R.string.compose_reply_floor, floorNumber)
     Box(
         modifier = Modifier
             .size(width = 34.dp, height = 36.dp)

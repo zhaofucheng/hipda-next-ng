@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.ui.designsystem.hiHorizontalSafeInsets
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import androidx.compose.foundation.layout.width
@@ -600,6 +601,11 @@ private fun SidebarColumnBody(
     val forums = remember(state.followedForumIds, state.forumNames) {
         ForumMetadataRegistry.resolveAll(state.followedForumIds, state.forumNames)
     }
+    val forumHaptics = rememberHiHaptics(HapticAction.SWITCH_FORUM)
+    fun selectForum(target: ShellSidebarEntry) {
+        if (target != state.selectedEntry) forumHaptics.tap()
+        onSelectEntry(target)
+    }
     val collapsedDisplays = remember(forums) { resolveCollapsedForumDisplays(forums) }
     val pinnedOpener = LocalPinnedThreadOpener.current
     val pinnedThreads = PinnedThreadsStore.entries.collectAsState().value
@@ -665,7 +671,7 @@ private fun SidebarColumnBody(
                     expanded = expanded,
                     unreadCount = 0,
                     tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew),
-                    onClick = { onSelectEntry(ShellSidebarEntry.TodayNew) },
+                    onClick = { selectForum(ShellSidebarEntry.TodayNew) },
                 )
             }
             item(key = "history") {
@@ -722,7 +728,7 @@ private fun SidebarColumnBody(
                         SidebarExpandedForumRow(
                             forum = forum,
                             selected = state.selectedEntry == ShellSidebarEntry.Forum(forum.fid),
-                            onClick = { onSelectEntry(ShellSidebarEntry.Forum(forum.fid)) },
+                            onClick = { selectForum(ShellSidebarEntry.Forum(forum.fid)) },
                         )
                     }
                 }
@@ -770,7 +776,7 @@ private fun SidebarColumnBody(
                         forum = forum,
                         display = collapsedDisplays.getValue(forum.fid),
                         selected = state.selectedEntry == ShellSidebarEntry.Forum(forum.fid),
-                        onClick = { onSelectEntry(ShellSidebarEntry.Forum(forum.fid)) },
+                        onClick = { selectForum(ShellSidebarEntry.Forum(forum.fid)) },
                     )
                 }
                 item(key = "collapsed_manage_forums") {
@@ -1806,13 +1812,17 @@ private fun SidebarPinnedThreadRow(
     val cs = MaterialTheme.colorScheme
     val rowInteraction = remember { MutableInteractionSource() }
     val unpinInteraction = remember { MutableInteractionSource() }
+    val haptics = rememberHiHaptics(HapticAction.OPEN_THREAD)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .clip(HiShapeTokens.Medium)
-            .clickable(rowInteraction, LocalIndication.current, role = Role.Button, onClick = onOpen)
+            .clickable(rowInteraction, LocalIndication.current, role = Role.Button) {
+                haptics.tap()
+                onOpen()
+            }
+            .heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

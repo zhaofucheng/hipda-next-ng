@@ -120,6 +120,14 @@ enum class HapticFeedbackLevel {
     STANDARD,
 }
 
+enum class HapticAction {
+    OPEN_THREAD, SWITCH_FORUM, SWITCH_TAB, READING, LONG_PRESS, CONTROLS;
+
+    companion object {
+        fun fromNames(names: Set<*>): Set<HapticAction> = entries.filterTo(mutableSetOf()) { it.name in names }
+    }
+}
+
 /**
  * Remembered list/detail split snap position per orientation.
  */
@@ -146,6 +154,7 @@ data class AppSettings(
     val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,
     val threadListOrder: ThreadListOrder = ThreadListOrder.AUTHOR_TOP,
     val threadListTime: ThreadListTime = ThreadListTime.LAST_REPLY,
+    val showTodayInThreadList: Boolean = true,
     val threadListZebra: Boolean = false,
     val showAvatars: Boolean = true,
     val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.HIDE,
@@ -162,6 +171,8 @@ data class AppSettings(
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
     val hapticFeedbackLevel: HapticFeedbackLevel = HapticFeedbackLevel.STANDARD,
+    val disabledHaptics: Set<HapticAction> = emptySet(),
+    val animationsEnabled: Boolean = true,
     val swipeBackEnabled: Boolean = true,
     // 论坛与发帖
     val followedForums: List<Int> = DEFAULT_FOLLOWED_FORUMS,

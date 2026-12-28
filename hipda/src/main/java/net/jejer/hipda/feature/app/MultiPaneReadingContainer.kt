@@ -408,7 +408,10 @@ fun MultiPaneReadingContainer(
                     singlePaneBackController.onScrubProgress((scrubBaseProgress[0] + p).coerceIn(0f, 1f))
                 ) return@SinglePaneBackHandler
                 resolveBackTarget(hostViewModel.state.value)?.let { (topKey, underlayKey, underlayState) ->
-                    val base = singlePaneBackController.interruptibleBackProgressMatchingUnderlay(topKey, underlayKey, underlayState, paneLayout.layoutMode, setOf(SinglePaneBackPhase.Entering))
+                    val base = singlePaneBackController.interruptibleBackProgressMatchingUnderlay(
+                        topKey, underlayKey, underlayState, paneLayout.layoutMode,
+                        setOf(SinglePaneBackPhase.Entering, SinglePaneBackPhase.Cancelling),
+                    )
                     scrubBaseProgress[0] = base
                     singlePaneBackController.onScrubStart(topKey, underlayKey, underlayState, paneLayout.layoutMode, (base + p).coerceIn(0f, 1f))
                 }
@@ -431,9 +434,10 @@ fun MultiPaneReadingContainer(
     }
 
     val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val detailPanePadding = remember(paneLayout.layoutMode, contentPadding, navBarsBottom) {
-        if (paneLayout.layoutMode == ShellPaneLayoutMode.HingeTwoPane) PaddingValues(bottom = navBarsBottom) else contentPadding
-    }
+    // 两层共存时，底部导航只给根页留空，退出中的正文和工具栏仍贴着系统导航栏。
+    val detailPanePadding = if (isSinglePane || paneLayout.layoutMode == ShellPaneLayoutMode.HingeTwoPane) {
+        remember(navBarsBottom) { PaddingValues(bottom = navBarsBottom) }
+    } else contentPadding
     val showForumTabs = !paneLayout.isSidebar && forumSwitchStyle == ForumSwitchStyle.TABS
     val openSidebar = if (!paneLayout.isSidebar && forumSwitchStyle == ForumSwitchStyle.SIDEBAR) onOpenSidebarDrawer else null
     val rootSidebarMenu = remember(openSidebar, sidebarUnreadCount, paneLayout.hasDetailPane) {
@@ -460,7 +464,8 @@ fun MultiPaneReadingContainer(
 
     val listPaneTitle = stringResource(R.string.shell_pane_list_title)
     val detailPaneTitle = stringResource(R.string.shell_pane_detail_title)
-    val slideOffsetPx = with(density) { 24.dp.roundToPx() }
+    val enterOffsetPx = with(density) { 36.dp.roundToPx() }
+    val exitOffsetPx = with(density) { 24.dp.roundToPx() }
     val listGlassModifier = if (isActiveDestination && shellGlassState != null) Modifier.hiGlassSource(shellGlassState) else Modifier
 
     @Composable
@@ -482,12 +487,13 @@ fun MultiPaneReadingContainer(
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
                 when {
-                    targetState.depth > initialState.depth ->
-                        (hiSlideInHorizontally(HiMotion.spatialDefault()) { slideOffsetPx } + hiFadeIn(HiMotion.effectsDefault())) togetherWith
+                    targetState.depth > initialState.depth ||
+                        (targetState.depth == initialState.depth && targetState.threadTid != null && targetState.threadTid != initialState.threadTid) ->
+                        (hiSlideInHorizontally(HiMotion.spatialPageEnter()) { enterOffsetPx } + hiFadeIn(HiMotion.effectsSlow())) togetherWith
                             hiFadeOut(HiMotion.exit(HiMotion.effectsDefault()))
                     targetState.depth < initialState.depth ->
                         hiFadeIn(HiMotion.effectsDefault()) togetherWith
-                            (hiSlideOutHorizontally(HiMotion.exit(HiMotion.spatialDefault())) { slideOffsetPx } + hiFadeOut(HiMotion.exit(HiMotion.effectsDefault())))
+                            (hiSlideOutHorizontally(HiMotion.exit(HiMotion.spatialDefault())) { exitOffsetPx } + hiFadeOut(HiMotion.exit(HiMotion.effectsDefault())))
                     else -> hiFadeIn(HiMotion.effectsDefault()) togetherWith hiFadeOut(HiMotion.exit(HiMotion.effectsDefault()))
                 }.using(null)
             },
@@ -725,7 +731,7 @@ fun MultiPaneReadingContainer(
     val currentSlotDepth = singlePaneSlotDepth(branchAppState, destination, branchSidebarEntry, isSidebarNav)
     val backPhase = singlePaneBackController.phase
     val backSnap = singlePaneBackController.snapshot
-    val controllerHasValidSnap = backPhase != SinglePaneBackPhase.Idle &&
+    val controllerHasValidSnap = isActiveDestination && !reducedMotion && backPhase != SinglePaneBackPhase.Idle &&
         backSnap != null && backSnap.layoutMode == paneLayout.layoutMode &&
         backSnap.anchorSlotKey == currentSlotKey && backSnap.companionSlotKey != currentSlotKey
     val prevTrackedState = singlePaneSlotTracker.state
@@ -803,7 +809,7 @@ fun MultiPaneReadingContainer(
             slotState.selectedSmsConversation == null &&
             !(slotSidebar == ShellSidebarEntry.Settings && slotState.isSettingsDetailOpen) &&
             !(destination == ShellDestination.Mine && !isSidebarNav && slotState.activeMineSubPage != null)
-        // U35：根玻璃只挂在可交互层上（无论是否正在过渡），与这页静止时的挂载完全一致；二级页补非消费型 hit-test 拦截防止进入期顶页触摸穿透到底层 touchGuard
+        // U35：根玻璃只挂在可交互层上（无论是否正在过渡），与这页静止时的挂载完全一致；二级页补非消费型 hit-test 拦截防止进入期顶页触摸穿透到底层手势拦截区
         val rootGlass = if (applyRootGlass && slotIsRoot && destination != ShellDestination.Forum) listGlassModifier else Modifier
         val hitTestBlocker = if (slotIsRoot) Modifier else Modifier.pointerInput(Unit) {}
         CompositionLocalProvider(LocalRootSidebarMenuSpec provides if (slotIsRoot) rootSidebarMenu else null) {
@@ -821,7 +827,7 @@ fun MultiPaneReadingContainer(
                     destination == ShellDestination.Messages -> secondaryMovableFor(slotState.activeMessageEntry)(slotState.activeMessageEntry, false, null, contentPadding)
                     destination == ShellDestination.Search -> secondaryMovableFor(ShellSidebarEntry.Search)(ShellSidebarEntry.Search, false, null, contentPadding)
                     isSidebarNav -> secondaryMovableFor(slotSidebar)(slotSidebar, false, null, contentPadding)
-                    slotState.activeMineSubPage != null -> secondaryMovableFor(slotState.activeMineSubPage)(slotState.activeMineSubPage, true, onMineSubBack, contentPadding)
+                    slotState.activeMineSubPage != null -> secondaryMovableFor(slotState.activeMineSubPage)(slotState.activeMineSubPage, true, onMineSubBack, detailPanePadding)
                     else -> saveableStateHolder.SaveableStateProvider("single:mine_menu") { currentMineMenu(contentPadding) }
                 }
             }

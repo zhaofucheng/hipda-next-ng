@@ -7,6 +7,9 @@ import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
 
+/** Return the original response when the caller needs the Location as a write receipt. */
+internal object ReturnRedirect
+
 /**
  * Outermost application interceptor that follows HTTP 301/302/303/307/308 redirects manually so
  * inner interceptors ([BrowserHeaderInterceptor], [AppCookieInterceptor]) run on every hop.
@@ -28,6 +31,7 @@ class ManualRedirectInterceptor(
                 throw IOException("Canceled")
             }
             val response = chain.proceed(currentRequest)
+            if (currentRequest.tag(ReturnRedirect::class.java) != null) return response
             val nextRequest = buildFollowUpRequest(currentRequest, response) ?: return response
 
             if (chain.call().isCanceled()) {

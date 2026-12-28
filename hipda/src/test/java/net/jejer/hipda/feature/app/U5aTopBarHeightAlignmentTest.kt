@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -107,7 +108,7 @@ class U5aTopBarHeightAlignmentTest {
                         ThreadDetailTopBar(
                             title = "详情顶栏",
                             chromeSpec = DetailChromeSpec(showBack = true, fullScreenState = FullScreenToggle(false) {}),
-                            isScrolledState = mutableStateOf(false),
+                            isScrolledState = remember { mutableStateOf(false) },
                             glassState = rememberHiGlassState(),
                             onBack = {},
                         )

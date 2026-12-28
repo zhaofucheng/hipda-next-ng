@@ -70,13 +70,13 @@ internal object ForumDoh {
         old?.close()
     }
 
-    suspend fun compare(settings: AppSettings, candidate: DohServer, host: String): DohComparison {
+    suspend fun measure(settings: AppSettings, endpoint: DohServer?, host: String): DohMeasurement {
         val current = route
         if (current == null || current.config != ForumNetworkConfig(settings) ||
-            candidate !in DohServer.presets && candidate !in settings.doh.custom
-        ) return DohComparison.changed()
-        if (!runInterruptible(Dispatchers.IO) { current.canTest(host) }) return DohComparison.changed()
-        return compareConnections(current.config, candidate, host) { current.isActive() }
+            endpoint != null && endpoint !in DohServer.presets && endpoint !in settings.doh.custom ||
+            !runInterruptible(Dispatchers.IO) { current.canTest(host) }
+        ) return DohMeasurement(error = DohError.CHANGED)
+        return measureConnection(current.config, endpoint, host)
     }
 }
 

@@ -7,7 +7,11 @@
     <string name="post_format_link">链接</string>
     <string name="post_send_failed">发送失败，草稿已保留</string>
     <string name="post_send_timeout">发送超时，草稿已保留</string>
-    <string name="post_send_check_before_retry">请先确认帖子是否已发出，避免重复发送。</string>
+    <string name="post_send_unconfirmed">发送结果未确认，草稿已保留</string>
+    <string name="post_send_details">查看说明</string>
+    <string name="post_send_check_thread">论坛可能已发布这篇帖子。请先查看「我的帖子」，确认没有发出后再发送。</string>
+    <string name="post_send_check_reply">论坛可能已收到回复。请先查看末页，确认没有发出后再发送。</string>
+    <string name="post_send_view_latest">查看末页</string>
     <string name="post_send_actions">重试 / 重新编辑</string>
     <string name="post_send_edit">重新编辑</string>
     <string name="post_send_stale">草稿或账号已变更，请重新打开编辑器</string>

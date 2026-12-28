@@ -138,6 +138,10 @@ class SettingsViewModelAndScreenTest {
         onNodeWithText("最后回复时间").performScrollTo().performClick()
         waitForIdle()
         assertEquals(ThreadListTime.LAST_REPLY, repo.state.value.threadListTime)
+        onNodeWithText("当天日期显示为「今天」").performScrollTo().performClick()
+        waitForIdle()
+        assertFalse(repo.state.value.showTodayInThreadList)
+        assertEquals(ThreadListTime.LAST_REPLY, repo.state.value.threadListTime)
 
         onNodeWithText("显示用户头像").performScrollTo().performClick()
         waitForIdle()

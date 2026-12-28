@@ -28,7 +28,6 @@ import coil3.request.ImageRequest
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.feature.app.MultiPaneTestHarness
@@ -258,9 +257,9 @@ class SettingsAccountRowU8Test {
                     CompositionLocalProvider(LocalViewModelStoreOwner provides harness.parentOwner) {
                         NextAppRoot(
                             settingsFlow = harness.settingsRepo.settings,
-                            currentAccountFlow = accountFlow.asStateFlow(),
-                            smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                            notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                            currentAccountFlow = accountFlow,
+                            smsUnreadCountFlow = harness.smsUnread,
+                            notifyUnreadCountFlow = harness.notifyUnread,
                             loginOverlayRenderer = loginRenderer,
                             settingsProfilePaneRenderer = settingsRenderer,
                             hostViewModel = harness.hostViewModel,
@@ -381,9 +380,9 @@ class SettingsAccountRowU8Test {
                         CompositionLocalProvider(LocalViewModelStoreOwner provides harness.parentOwner) {
                             NextAppRoot(
                                 settingsFlow = harness.settingsRepo.settings,
-                                currentAccountFlow = accountFlow.asStateFlow(),
-                                smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                                notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                                currentAccountFlow = accountFlow,
+                                smsUnreadCountFlow = harness.smsUnread,
+                                notifyUnreadCountFlow = harness.notifyUnread,
                                 imageLoader = failingRecordingLoader,
                                 hostViewModel = harness.hostViewModel,
                                 forumViewModel = harness.forumViewModel,

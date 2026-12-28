@@ -24,9 +24,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -46,6 +44,7 @@ import java.text.NumberFormat
 import java.time.LocalDate
 import java.util.Locale
 import kotlinx.coroutines.flow.collectLatest
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.search.ForumLinkResolver
 import net.jejer.hipda.data.search.ResolvedForumLink
@@ -54,6 +53,7 @@ import net.jejer.hipda.data.search.SearchTimeRange
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.ComposeSendCapsuleButton
 import net.jejer.hipda.feature.forum.formatThreadTime
+import net.jejer.hipda.feature.forum.threadRowClickable
 import net.jejer.hipda.feature.mine.*
 import net.jejer.hipda.parser.search.SearchItem
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
@@ -388,6 +388,7 @@ internal fun SearchScreenContent(
                             forumName = item.forumName,
                             author = item.author,
                             time = item.time,
+                            enabled = navArgs != null,
                             onLongClickLabel = openLastPageLabel,
                             onLongClick = navArgs?.let { args -> { onOpenThread(args.copy(openLastPage = true)) } },
                             titleColor = item.titleColor,
@@ -444,7 +445,6 @@ private fun FullTextSearchRow(
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
     val resolving = item.pid == LocalResolvingSearchPostId.current
-    val interaction = remember { MutableInteractionSource() }
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
     val displayTitle = remember(item.title, highlightKeywords, highlightStyle) {
@@ -470,7 +470,7 @@ private fun FullTextSearchRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowBackground)
-            .clickable(interaction, hiListItemPressIndication(), enabled = !resolving, onClick = onClick)
+            .threadRowClickable(onClick, enabled = !resolving)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -627,7 +627,7 @@ private fun SearchCompactControlBarAndPanels(
 ) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHiHaptics(HapticAction.SWITCH_TAB)
     val allForumsLabel = stringResource(R.string.search_filter_all_forums)
     val selectedForumLabel = uiState.selectedForumId?.let { ForumMetadataRegistry.resolve(it).fullName } ?: allForumsLabel
     val advancedCount = uiState.activeAdvancedFilterCount
@@ -649,8 +649,10 @@ private fun SearchCompactControlBarAndPanels(
             SearchScopeSegmentedToggle(
                 fullText = uiState.fullText,
                 onSelect = { targetFullText ->
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    vm?.selectFullText(targetFullText)
+                    if (targetFullText != uiState.fullText && vm != null) {
+                        haptics.tap()
+                        vm.selectFullText(targetFullText)
+                    }
                 },
             )
 
@@ -1049,7 +1051,6 @@ private fun SearchInitialContent(
 ) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
-    val haptics = LocalHapticFeedback.current
     val deleteDesc = stringResource(R.string.search_action_delete_history)
     val displayedHistory = remember(recentHistory) { recentHistory.take(MAX_VISIBLE_RECENT_HISTORY) }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
@@ -1101,10 +1102,7 @@ private fun SearchInitialContent(
                                             .combinedClickable(
                                                 onClick = { onClickHistory(query) },
                                                 onLongClickLabel = deleteDesc,
-                                                onLongClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    onDeleteHistory(query)
-                                                },
+                                                onLongClick = { onDeleteHistory(query) },
                                             )
                                             .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                     )

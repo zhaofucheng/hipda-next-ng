@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import net.jejer.hipda.data.auth.AuthRepository
+import net.jejer.hipda.ui.designsystem.motion.HiWindowMotionScale
 import net.jejer.hipda.data.message.ForegroundUnreadPoller
 import net.jejer.hipda.data.message.NotifyRepository
 import net.jejer.hipda.data.settings.SettingsRepository
@@ -89,8 +91,7 @@ class MainActivity : ComponentActivity() {
 
     private val volumeKeyHandlers = ArrayList<VolumeKeyHandlerEntry>()
     private var volumeKeyOrderSeq = 0L
-    private var consumedVolumeDownKey: Boolean = false
-    private var consumedVolumeUpKey: Boolean = false
+    private val consumedVolumeKeys = mutableSetOf<Int>()
 
     internal fun registerVolumeKeyPageHandler(
         priority: Int,
@@ -124,58 +125,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) {
-            consumedVolumeDownKey = false
-            consumedVolumeUpKey = false
-        }
+        if (!hasFocus) consumedVolumeKeys.clear()
     }
 
     override fun onPause() {
-        consumedVolumeDownKey = false
-        consumedVolumeUpKey = false
+        consumedVolumeKeys.clear()
         super.onPause()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val handler = resolveActiveVolumeKeyHandler()
-        if (handler != null) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    when (event.action) {
-                        KeyEvent.ACTION_DOWN -> {
-                            if (event.repeatCount == 0 && handler(true)) {
-                                consumedVolumeDownKey = true
-                                return true
-                            }
-                            if (consumedVolumeDownKey) return true
-                        }
-                        KeyEvent.ACTION_UP -> if (consumedVolumeDownKey) {
-                            consumedVolumeDownKey = false
-                            return true
-                        }
-                    }
-                }
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    when (event.action) {
-                        KeyEvent.ACTION_DOWN -> {
-                            if (event.repeatCount == 0 && handler(false)) {
-                                consumedVolumeUpKey = true
-                                return true
-                            }
-                            if (consumedVolumeUpKey) return true
-                        }
-                        KeyEvent.ACTION_UP -> if (consumedVolumeUpKey) {
-                            consumedVolumeUpKey = false
-                            return true
-                        }
-                    }
-                }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.repeatCount == 0) {
+                consumedVolumeKeys.remove(keyCode)
+                val pageDown = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                if (resolveActiveVolumeKeyHandler()?.invoke(pageDown) == true) consumedVolumeKeys.add(keyCode)
             }
-        } else {
-            consumedVolumeDownKey = false
-            consumedVolumeUpKey = false
+            if (keyCode in consumedVolumeKeys) return true
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        // 翻页后即使原页面已销毁，也要配对消费抬键，避免误调音量。
+        return consumedVolumeKeys.remove(keyCode) || super.onKeyUp(keyCode, event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -186,7 +158,8 @@ class MainActivity : ComponentActivity() {
         }
         bindForegroundUnreadPolling(authRepository, hostViewModel) { foregroundUnreadPoller.get() }
         bindSystemNotificationLifecycle()
-        setContent {
+        val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(HiWindowMotionScale(), lifecycle)
+        setContent(parent = recomposer) {
             NextAppRoot(
                 settingsFlow = settingsRepository.settings,
                 currentAccountFlow = authRepository.currentAccount,

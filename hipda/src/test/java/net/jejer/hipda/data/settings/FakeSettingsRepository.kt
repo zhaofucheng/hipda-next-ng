@@ -64,6 +64,9 @@ open class FakeSettingsRepository(
     override suspend fun setThreadListTime(time: ThreadListTime) =
         state.update { it.copy(threadListTime = time) }
 
+    override suspend fun setShowTodayInThreadList(show: Boolean) =
+        state.update { it.copy(showTodayInThreadList = show) }
+
     override suspend fun setThreadListZebra(enabled: Boolean) =
         state.update { it.copy(threadListZebra = enabled) }
 
@@ -136,6 +139,12 @@ open class FakeSettingsRepository(
 
     override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) =
         state.update { it.copy(hapticFeedbackLevel = level) }
+
+    override suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) = state.update {
+        it.copy(disabledHaptics = if (enabled) it.disabledHaptics - action else it.disabledHaptics + action)
+    }
+
+    override suspend fun setAnimationsEnabled(enabled: Boolean) = state.update { it.copy(animationsEnabled = enabled) }
 
     override suspend fun setSwipeBackEnabled(enabled: Boolean) =
         state.update { it.copy(swipeBackEnabled = enabled) }

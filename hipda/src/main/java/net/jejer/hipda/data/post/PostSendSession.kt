@@ -16,6 +16,14 @@ class PostSendSession private constructor(
     private val epoch: Long,
     private val guard: AuthCookieWriteGuard?,
 ) {
+    @Volatile
+    internal var writeStarted = false
+        private set
+
+    internal fun bodyFor(auth: AuthRepository, body: RequestBody) = SingleUsePostBody(body) {
+        isCurrent(auth).also { if (it) writeStarted = true }
+    }
+
     fun isCurrent(auth: AuthRepository): Boolean {
         var valid = true
         guard?.saveIfValid { valid = it }

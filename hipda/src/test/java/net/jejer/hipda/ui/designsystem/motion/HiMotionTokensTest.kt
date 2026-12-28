@@ -26,6 +26,8 @@ class HiMotionTokensTest {
     fun springTokens_matchProductDesignSection62() {
         assertSpring(HiMotion.spatialFast<Float>(), expectedDamping = 0.9f, expectedStiffness = 1400f)
         assertSpring(HiMotion.spatialDefault<Float>(), expectedDamping = 0.9f, expectedStiffness = 700f)
+        assertSpring(HiMotion.spatialPageEnter<Float>(), expectedDamping = 0.95f, expectedStiffness = 400f)
+        assertEquals(IntOffset.VisibilityThreshold, HiMotion.spatialPageEnter<IntOffset>().visibilityThreshold)
         assertSpring(HiMotion.spatialSlow<Float>(), expectedDamping = 0.9f, expectedStiffness = 300f)
         assertSpring(HiMotion.spatialSnap<Float>(), expectedDamping = 0.85f, expectedStiffness = 1400f)
 

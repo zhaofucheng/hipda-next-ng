@@ -60,7 +60,6 @@ import net.jejer.hipda.feature.threaddetail.ThreadDetailViewModel
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
-import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -354,6 +353,25 @@ class QuickReplySheetTest {
         assertEquals("矮屏恢复草稿", handoffs.single().text)
     }
 
+    @Test
+    @Config(qualifiers = "w891dp-h160dp-xhdpi")
+    fun feedback_compactImageOnlyDraft_disclosesImageCountOnSend() {
+        val key = DraftKey.reply("3482118")
+        val draft = DraftEntity(key.value, content = "", attachments = listOf("77"), updatedAt = 1L)
+        val posts = FakePostRepository(initialDrafts = mapOf(key.value to draft))
+        val vm = QuickReplyViewModel(posts, FakeQuickReplyAuthRepository())
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                QuickReplyHost(QuickReplyTarget("3482118", isFeedback = true), onClose = {}, injectedViewModel = vm) {
+                    QuickReplySheet(it, rememberHiGlassState(), onDismissFinished = {}, onOpenLogin = {})
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("发送（1 图）").assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("77"), posts.submitRequests.single().newAttachments)
+    }
+
     /** 验收项 2c：手势隔离（多行滚底内部滚动 / 选区态不被抢占；顶边界无选区超界或把手下拉关闭；非手势关闭路径一致；减动效 0ms）。 */
     @Test
     fun gestureIsolation_multilineScrollAndSelectionProtected_topOverscrollAndHandleDismiss_andReducedMotionOneFrame() {
@@ -543,14 +561,7 @@ class QuickReplySheetTest {
             signature = null, poll = null, blocks = listOf(ContentBlock.Text(listOf(InlineSpan.Plain("非末页回复内容")))),
         )
         detailRepo.extraLastPageFloors += newFloor
-        val redirectedLastPage = ThreadDetailPage(
-            tid = "2606005", fid = 2, title = "提交流程与过滤模式测试", page = 3, lastPage = 3,
-            floors = (1..10).map { idx ->
-                PostFloor("${300 + idx}", 20 + idx, 3, "1002", "geek", null, "12:00", false, null, null, null, listOf(ContentBlock.Text(listOf(InlineSpan.Plain("第 3 页第 ${20 + idx} 楼")))))
-            } + newFloor,
-            postsPerPageEstimate = 10, meta = composeSampleMeta(), hasPostList = true,
-        )
-        postRepo.submitHandler = { PostSubmitResult.Success("2606005", redirectedPage = redirectedLastPage) }
+        postRepo.submitHandler = { PostSubmitResult.Success("2606005", submittedPid = "311", submittedPage = 3) }
         composeRule.onNodeWithText("重试").performClick()
         composeRule.waitForIdle()
         assertEquals(2, postRepo.submitRequests.size)
@@ -585,8 +596,8 @@ class QuickReplySheetTest {
         composeRule.waitForIdle()
 
         val tailFloor = newFloor.copy(postId = "312", floor = 32, blocks = listOf(ContentBlock.Text(listOf(InlineSpan.Plain("末页尾新楼")))))
-        val tailPage = redirectedLastPage.copy(floors = redirectedLastPage.floors + tailFloor)
-        postRepo.submitHandler = { PostSubmitResult.Success("2606005", redirectedPage = tailPage) }
+        detailRepo.extraLastPageFloors += tailFloor
+        postRepo.submitHandler = { PostSubmitResult.Success("2606005", submittedPid = "312") }
         val sentSnackCountBefore = snackbars.events.count { it.message == "回复已发送" }
 
         composeRule.onNodeWithContentDescription("回复主题").performClick()
@@ -998,12 +1009,12 @@ class QuickReplySheetTest {
         val quoteCtxY = composeRule.onNodeWithText("引用第 5 楼 · alice").fetchSemanticsNode().let { it.positionInRoot.y + it.size.height / 2f }
         assertEquals("QuotePost「展开全屏」应位于顶部上下文行右侧", quoteCtxY, quoteExpandY, with(density) { 4.dp.toPx() })
 
-        // 3. ReplyPost（已登录）：保留单行顶部上下文「回复 bob」，输入框占位为「输入回复内容」，无上下重复
+        // 3. ReplyPost（已登录）：保留单行顶部上下文「回复第 6 楼 · bob」，输入框占位为「输入回复内容」，无上下重复
         composeRule.runOnIdle {
             qrVm.open(QuickReplyTarget("2606092", 2, mode = QuickReplyMode.ReplyPost, targetPid = "506", targetAuthor = "bob", targetFloor = 6, threadAuthor = "linus_hi"))
         }
         composeRule.waitForIdle()
-        assertEquals("ReplyPost 上下文只应显示在顶行一次，不与输入框重复", 1, composeRule.onAllNodesWithText("回复 bob").fetchSemanticsNodes().size)
+        assertEquals("ReplyPost 上下文只应显示在顶行一次，不与输入框重复", 1, composeRule.onAllNodesWithText("回复第 6 楼 · bob").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("输入回复内容").assertIsDisplayed()
 
         // 4. 未登录态：维持顶部上下文行与登录引导，ReplyThread 标题为「回复」（不带人名）
@@ -1017,7 +1028,7 @@ class QuickReplySheetTest {
         composeRule.onNodeWithText("登录后即可操作").assertIsDisplayed()
     }
 
-    /** U32 验收 1、2、5：ReplyThread 不显示人名且占位为「输入回复内容」，ReplyPost 仍显示「回复 某人」，无草稿点底栏「回复」提交 `ReplyThread`。 */
+    /** U32 验收 1、2、5：ReplyThread 不显示人名且占位为「输入回复内容」，ReplyPost 仍显示「回复第 4 楼 · 某人」，无草稿点底栏「回复」提交 `ReplyThread`。 */
     @Test
     fun u32_replyThreadPlaceholderHasNoAuthor_replyPostKeepsContext_andNoDraftBottomReplySubmitsReplyThread() {
         val postRepo = FakePostRepository()
@@ -1054,12 +1065,12 @@ class QuickReplySheetTest {
         composeRule.runOnIdle { authRepo.setSignedIn() }
         composeRule.waitForIdle()
 
-        // 验收 2（反例）：ReplyPost(targetAuthor = "某人") 上下文行仍显示「回复 某人」
+        // 验收 2（反例）：ReplyPost(targetAuthor = "某人") 上下文行仍显示「回复第 4 楼 · 某人」
         composeRule.runOnIdle {
             qrVm.open(QuickReplyTarget("2606191", 2, mode = QuickReplyMode.ReplyPost, targetPid = "509", targetAuthor = "某人", targetFloor = 4, threadAuthor = "楼主A"))
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复 某人").assertIsDisplayed()
+        composeRule.onNodeWithText("回复第 4 楼 · 某人").assertIsDisplayed()
         composeRule.onNodeWithText("输入回复内容").assertIsDisplayed()
     }
 

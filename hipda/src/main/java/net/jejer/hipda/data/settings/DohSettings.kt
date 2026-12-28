@@ -7,13 +7,14 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Serializable
 data class DohServer(
-    val name: String,
+    val name: String = "",
     val url: String,
     val bootstrapIps: List<String> = emptyList(),
     val post: Boolean = false,
 ) {
     val host: String get() = url.toHttpUrl().host
-    val isPreset: Boolean get() = presets.any { it.url == url && it.post == post && it.bootstrapIps == bootstrapIps }
+    internal fun sameEndpoint(other: DohServer): Boolean =
+        url == other.url && post == other.post && bootstrapIps == other.bootstrapIps
 
     // A custom endpoint path may contain a personal identifier.
     override fun toString() = "DohServer(host=" + url.toHttpUrlOrNull()?.host + ")"
@@ -21,22 +22,32 @@ data class DohServer(
     companion object {
         internal val cloudflare = DohServer("Cloudflare", "https://1.1.1.1/dns-query")
         internal val ali = DohServer("Alibaba", "https://dns.alidns.com/dns-query")
+        private val google = DohServer("Google", "https://dns.google/dns-query")
+        // Only these endpoints existed before selections explicitly distinguished presets from custom profiles.
+        internal val legacyPresets = listOf(ali, cloudflare, google)
         val presets = listOf(
             ali,
+            DohServer("DNSPod", "https://doh.pub/dns-query"),
             cloudflare,
-            DohServer("Google", "https://dns.google/dns-query"),
+            DohServer("Quad9", "https://dns.quad9.net/dns-query"),
+            DohServer("Canadian Shield", "https://private.canadianshield.cira.ca/dns-query"),
+            google,
         )
 
         fun create(name: String, url: String, bootstrapIps: String = "", post: Boolean = false): DohServer? {
             val label = name.trim()
             val raw = url.trim()
-            if (label.length > 48 || label.any { it.isISOControl() } || raw.length > 2048 || bootstrapIps.length > 512) return null
+            if (label.length > 48 || label.any { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' } ||
+                raw.length > 2048 || bootstrapIps.length > 512
+            ) return null
             if (!raw.startsWith("https://", ignoreCase = true) || raw.getOrNull(8) == '/' ||
                 raw.any { it.isISOControl() || it.isWhitespace() || it == '\\' } ||
                 '@' in raw.substring(8).substringBefore('/')
             ) return null
             val parsed = raw.toHttpUrlOrNull() ?: return null
-            if (parsed.query != null || parsed.fragment != null || parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
+            if (parsed.query != null || parsed.fragment != null || parsed.username.isNotEmpty() ||
+                parsed.password.isNotEmpty() || parsed.toString().length > 2048
+            ) return null
             val literal = numericAddress(parsed.host)
             if (literal != null) {
                 if (!literal.isPublicDohAddress() || bootstrapIps.isNotBlank()) return null
@@ -56,26 +67,38 @@ data class DohSettings(
     private val selectedPreset: Boolean = false,
 ) {
     val selected: DohServer? get() = selectedUrl?.let { url ->
-        if (!selectedPreset) custom.firstOrNull { it.url == url }?.let { return it }
-        DohServer.presets.firstOrNull { it.url == url }
+        if (selectedPreset) DohServer.presets.firstOrNull { it.url == url }
+        else custom.firstOrNull { it.url == url } ?: DohServer.legacyPresets.firstOrNull { it.url == url }
     }
+
+    // A newly introduced preset may already be saved with a personal label. Keep that profile editable.
+    val providers: List<DohServer> get() = DohServer.presets.filterNot { preset ->
+        custom.any(preset::sameEndpoint)
+    } + custom
 
     override fun toString() = "DohSettings(count=" + custom.size + ", selected=" + selected + ")"
 
     fun normalized(): DohSettings {
         val valid = custom.take(MAX_CUSTOM).mapNotNull { server ->
             DohServer.create(server.name, server.url, server.bootstrapIps.joinToString(","), server.post)
-        }.filterNot { it.isPreset }.distinctBy { it.url }
-        return DohSettings(custom = valid).select(selected?.takeIf { it.isPreset || it in valid })
+        }.filterNot { server -> DohServer.legacyPresets.any(server::sameEndpoint) }.distinctBy { it.url }
+        val active = selected?.let { server ->
+            valid.firstOrNull(server::sameEndpoint) ?: DohServer.presets.firstOrNull(server::sameEndpoint)
+        }
+        return DohSettings(custom = valid).select(active)
     }
 
-    fun select(server: DohServer?) = copy(selectedUrl = server?.url, selectedPreset = server?.isPreset == true)
+    fun select(server: DohServer?) = copy(
+        selectedUrl = server?.url,
+        selectedPreset = server != null && server !in custom && server in DohServer.presets,
+    )
 
     fun save(server: DohServer, replacing: DohServer? = null): DohSettings? {
-        if (server.isPreset || custom.any { it != replacing && it.url == server.url }) return null
+        if (custom.any { it != replacing && it.url == server.url }) return null
+        if (replacing?.sameEndpoint(server) != true && DohServer.presets.any(server::sameEndpoint)) return null
         if (replacing == null) return if (custom.size < MAX_CUSTOM) copy(custom = custom + server) else null
         if (replacing !in custom) return null
-        val changed = replacing == selected && replacing.copy(name = server.name) != server
+        val changed = replacing == selected && !replacing.sameEndpoint(server)
         val updated = copy(custom = custom.map { if (it == replacing) server else it })
         return if (changed) updated.select(null) else updated
     }
@@ -86,7 +109,7 @@ data class DohSettings(
     }
 }
 
-private const val MAX_CUSTOM = 16
+internal const val MAX_CUSTOM = 16
 
 internal fun isDohDomain(host: String): Boolean =
     host.length <= 253 && '.' in host && host.substringAfterLast('.').any { it in 'a'..'z' } &&

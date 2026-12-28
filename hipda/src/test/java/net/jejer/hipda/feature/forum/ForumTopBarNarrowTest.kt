@@ -239,7 +239,7 @@ class ForumTopBarNarrowTest {
         composeRule.waitForIdle()
 
         val filterItemBounds = composeRule.onNodeWithText("分类").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val sortReplyBounds = composeRule.onNodeWithText("按回复排序").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val sortReplyBounds = composeRule.onNodeWithText("按最后回复时间排序").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(
             "「分类」必须是「更多」菜单第一项（filterTop=${filterItemBounds.top}, sortTop=${sortReplyBounds.top}）",
             filterItemBounds.top < sortReplyBounds.top,
@@ -251,8 +251,8 @@ class ForumTopBarNarrowTest {
         composeRule.onNodeWithText("分类").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("按回复排序").assertDoesNotExist()
-        composeRule.onNodeWithText("按发帖排序").assertDoesNotExist()
+        composeRule.onNodeWithText("按最后回复时间排序").assertDoesNotExist()
+        composeRule.onNodeWithText("按发帖时间排序").assertDoesNotExist()
         listOf("全部", "手机", "掌上电脑", "笔记本电脑", "无线产品", "数码相机、摄像机", "MP3随身听", "各类配件", "其他好玩的").forEach { label ->
             composeRule.onNodeWithText(label).assertIsDisplayed()
         }
@@ -275,13 +275,13 @@ class ForumTopBarNarrowTest {
         composeRule.waitForIdle()
 
         val filteredItemBounds = composeRule.onNodeWithText("分类 · 手机").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val sortReplyBounds2 = composeRule.onNodeWithText("按回复排序").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val sortReplyBounds2 = composeRule.onNodeWithText("按最后回复时间排序").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("已筛选时「分类 · 手机」必须是首项", filteredItemBounds.top < sortReplyBounds2.top)
 
         // 5. 再点「分类 · 手机」-> 选「全部」恢复 null -> 「更多」里恢复显示「分类」
         composeRule.onNodeWithText("分类 · 手机").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("按回复排序").assertDoesNotExist()
+        composeRule.onNodeWithText("按最后回复时间排序").assertDoesNotExist()
         composeRule.onNodeWithText("全部").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -295,7 +295,7 @@ class ForumTopBarNarrowTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("分类").assertIsDisplayed()
         composeRule.onNodeWithText("分类 · 全部").assertDoesNotExist()
-        composeRule.onNodeWithText("按回复排序").performClick()
+        composeRule.onNodeWithText("按最后回复时间排序").performClick()
         composeRule.waitForIdle()
 
         // 7. 宽度足够（240dp 无侧栏菜单）：「分类」回到顶栏，「更多」不再带 stateDescription 且不再出现「分类」
@@ -311,10 +311,10 @@ class ForumTopBarNarrowTest {
         )
         composeRule.onNodeWithContentDescription("更多").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("按回复排序").assertIsDisplayed()
+        composeRule.onNodeWithText("按最后回复时间排序").assertIsDisplayed()
         composeRule.onNodeWithText("分类").assertDoesNotExist()
         composeRule.onNodeWithText("分类 · 手机").assertDoesNotExist()
-        composeRule.onNodeWithText("按回复排序").performClick()
+        composeRule.onNodeWithText("按最后回复时间排序").performClick()
         composeRule.waitForIdle()
 
         // 8. 含左侧菜单按钮时，240dp 不足以放下 4 个按钮 + 48dp 标题（需 248dp），因此「分类」折叠进「更多」；248dp 则留在顶栏
@@ -324,7 +324,7 @@ class ForumTopBarNarrowTest {
         composeRule.onNodeWithContentDescription("更多").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("分类 · 手机").assertIsDisplayed()
-        composeRule.onNodeWithText("按回复排序").performClick()
+        composeRule.onNodeWithText("按最后回复时间排序").performClick()
         composeRule.waitForIdle()
 
         composeRule.runOnIdle { widthDp = 248.dp }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.AuthCookieWriteGuard
+import net.jejer.hipda.data.network.ReturnRedirect
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.decodeBody
@@ -14,6 +15,7 @@ import net.jejer.hipda.parser.common.DiscuzCommonParser
 import okhttp3.HttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import org.jsoup.Jsoup
 
 /**
@@ -83,19 +85,17 @@ class ForumHttpClient(
         },
     )
 
-    /** Submit a non-idempotent form once. The caller checks the returned session and handles recovery. */
+    /** The caller owns the response, including the original redirect before any follow-up GET. */
     internal suspend fun postFormOnce(
         relativePath: String,
         body: RequestBody,
         priority: AccessPriority,
         timeout: Duration,
-    ): ForumHtmlResponse {
+    ): Response {
         require(body.isOneShot()) { "A single-attempt form requires a one-shot request body" }
-        return executeSingleAttempt(
-            relativePath, priority,
-            buildRequest = { url -> Request.Builder().url(url).post(body).build() },
-            timeout = timeout,
-        )
+        return executeRequest(relativePath, priority, timeout) { url ->
+            Request.Builder().url(url).post(body).tag(ReturnRedirect::class.java, ReturnRedirect).build()
+        }
     }
 
     private suspend fun executeWithAuthRetry(
@@ -151,8 +151,15 @@ class ForumHttpClient(
         relativePath: String,
         priority: AccessPriority,
         buildRequest: (HttpUrl) -> Request,
-        timeout: Duration = SiteAccessGateway.DEFAULT_TIMEOUT,
-    ): ForumHtmlResponse {
+    ): ForumHtmlResponse = executeRequest(relativePath, priority, SiteAccessGateway.DEFAULT_TIMEOUT, buildRequest)
+        .use { it.readForumHtml() }
+
+    private suspend fun executeRequest(
+        relativePath: String,
+        priority: AccessPriority,
+        timeout: Duration,
+        buildRequest: (HttpUrl) -> Request,
+    ): Response {
         val forumServer = settingsRepository.settings.first().forumServer
         val url = buildForumUrl(forumServer, relativePath)
         val rawRequest = buildRequest(url)
@@ -164,31 +171,23 @@ class ForumHttpClient(
         } else {
             rawRequest
         }
-        siteAccessGateway.execute(request = request, priority = priority, timeout = timeout).use { response ->
-            if (!response.isSuccessful) {
-                throw ForumHttpException(response.code, response.request.url.toString())
-            }
-            val finalUrl = response.request.url.toString()
-            val statusCode = response.code
-            val contentType = response.header("Content-Type") ?: response.body.contentType()?.toString()
-            return withContext(Dispatchers.IO) {
-                val bytes = response.body.bytes()
-                val html = decodeBody(bytes, contentType)
-                val doc = Jsoup.parse(html)
-                val meta = DiscuzCommonParser.parsePageMeta(doc)
-                ForumHtmlResponse(
-                    url = finalUrl,
-                    statusCode = statusCode,
-                    html = html,
-                    meta = meta,
-                ).attachParsedDocument(doc)
-            }
-        }
+        return siteAccessGateway.execute(request = request, priority = priority, timeout = timeout)
     }
 
     companion object {
         val DEFAULT_UNAUTHENTICATED_PREDICATE: (ForumHtmlResponse) -> Boolean = { response ->
             !response.meta.session.isLoggedIn
         }
+    }
+}
+
+internal suspend fun Response.readForumHtml(): ForumHtmlResponse {
+    val finalUrl = request.url.toString()
+    if (!isSuccessful) throw ForumHttpException(code, finalUrl)
+    val contentType = header("Content-Type") ?: body.contentType()?.toString()
+    return withContext(Dispatchers.IO) {
+        val html = decodeBody(body.bytes(), contentType)
+        val doc = Jsoup.parse(html)
+        ForumHtmlResponse(finalUrl, code, html, DiscuzCommonParser.parsePageMeta(doc)).attachParsedDocument(doc)
     }
 }

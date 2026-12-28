@@ -34,7 +34,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.floor
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassTokens
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 
@@ -60,10 +62,12 @@ fun HiHighlighterTab(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    hapticAction: HapticAction = HapticAction.SWITCH_TAB,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
     HiCappedFontScale {
         val interaction = remember { MutableInteractionSource() }
+        val haptics = rememberHiHaptics(hapticAction)
         val cs = MaterialTheme.colorScheme
         val themeState = HiTheme.state
         val eInkMode = themeState.eInkMode
@@ -117,7 +121,10 @@ fun HiHighlighterTab(
             modifier = modifier
                 .defaultMinSize(minWidth = HI_HIGHLIGHTER_TAB_MIN_WIDTH, minHeight = HI_HIGHLIGHTER_TAB_ROW_HEIGHT)
                 .hiPressScale(interaction)
-                .selectable(selected = selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
+                .selectable(selected = selected, interactionSource = interaction, indication = null, role = Role.Tab) {
+                    if (!selected) haptics.tap()
+                    onClick()
+                }
                 .padding(horizontal = HI_HIGHLIGHTER_TAB_HORIZONTAL_PADDING),
             contentAlignment = Alignment.Center,
         ) {

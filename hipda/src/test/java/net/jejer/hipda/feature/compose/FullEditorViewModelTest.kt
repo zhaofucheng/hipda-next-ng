@@ -83,6 +83,61 @@ class FullEditorViewModelTest {
     }
 
     @Test
+    fun feedback_expandingAndRecreatingEditor_preservesOriginThroughQueueAndReedit() = runTest(testDispatcher) {
+        val posts = FakePostRepository()
+        val auth = FakeQuickReplyAuthRepository()
+        val quick = QuickReplyViewModel(posts, auth)
+        val text = "反馈内容，展开编辑器后继续编辑"
+        quick.open(QuickReplyTarget("3482118", isFeedback = true))
+        runCurrent()
+        quick.onTextChanged(text)
+        val handoff = quick.onHandoffToFullEditor(text, 1, 2, false)
+        fun editor() = FullEditorViewModel(posts, FakeImageUploadRepository(), auth, FakeComposeSettingsRepository())
+        val first = editor()
+        first.open(FullEditorRequest.fromHandoff(handoff))
+        val saved = with(FullEditorSavedStateSaver) { androidx.compose.runtime.saveable.SaverScope { true }.save(first.exportSavedState()) }
+        val second = editor()
+        second.restoreSavedStateIfFresh(FullEditorSavedStateSaver.restore(requireNotNull(saved)))
+        runCurrent()
+        assertTrue(second.uiState.value.isFeedback)
+        assertEquals(text, second.uiState.value.body.serialize())
+        second.submit()
+        runCurrent()
+        val post = second.sendQueue.attempts.value.single().post
+        assertTrue((post.editor as FullEditorRequest.Reply).handoff.isFeedback)
+        assertEquals("3482118", (posts.submitRequests.single() as PostSubmitRequest.ReplyThread).tid)
+        assertFalse(second.uiState.value.isFeedback)
+    }
+
+    @Test
+    fun feedback_fullEditorKeepsOnlyImagesFromTheVisibleQuickReply() = runTest(testDispatcher) {
+        val posts = FakePostRepository()
+        val auth = FakeQuickReplyAuthRepository()
+        val target = QuickReplyTarget("3482118", isFeedback = true)
+        val key = DraftKey.reply(target.tid)
+        val quick = QuickReplyViewModel(posts, auth)
+        posts.saveDraft(key, content = "旧反馈", attachments = listOf("42"))
+        quick.open(target)
+        quick.onTextChanged("新反馈")
+        val editor = FullEditorViewModel(posts, FakeImageUploadRepository(), auth, FakeComposeSettingsRepository())
+        editor.open(FullEditorRequest.fromHandoff(quick.onHandoffToFullEditor("新反馈", 3, 3, false)))
+        runCurrent()
+        assertTrue(editor.uiState.value.uploadedImageIds.isEmpty())
+        editor.requestClose()
+        runCurrent()
+
+        posts.saveDraft(key, content = "", attachments = listOf("77"))
+        quick.open(target)
+        runCurrent()
+        val handoff = quick.onHandoffToFullEditor("", 0, 0, false)
+        posts.saveDraft(key, content = "另一版", attachments = listOf("88"))
+        editor.open(FullEditorRequest.fromHandoff(handoff))
+        runCurrent()
+        assertEquals(listOf("77"), editor.uiState.value.uploadedImageIds)
+        assertTrue(editor.uiState.value.showDraftRestoredBanner)
+    }
+
+    @Test
     fun editorBodyDocument_roundTripsAttachImgTags_insertsAtCursor_andNeverExposesRawTags() {
         val doc0 = EditorBodyDocument.parse("前文内容后文", selectionStart = 4, selectionEnd = 4)
         assertEquals(1, doc0.blocks.size)
@@ -263,6 +318,48 @@ class FullEditorViewModelTest {
         assertNull(postRepo.draftFor(replyKey))
 
         collectJob.cancel()
+    }
+
+    @Test
+    fun sameThread_switchingQuoteAndReplyFetchesCorrectFormAndSubmitsOnlyLastTarget() = runTest(testDispatcher) {
+        val repo = FakePostRepository()
+        val vm = FullEditorViewModel(repo, FakeImageUploadRepository(), FakeQuickReplyAuthRepository(), FakeComposeSettingsRepository())
+        val handoff = FullEditorHandoff("42", 2, "这次只回复指定楼层", 0, 0)
+        vm.open(FullEditorRequest.Reply(handoff.copy(quotePid = "301")))
+        runCurrent()
+        vm.open(FullEditorRequest.Reply(handoff.copy(replyPid = "301")))
+        runCurrent()
+        vm.open(FullEditorRequest.Reply(handoff.copy(replyPid = "302")))
+        runCurrent()
+        vm.open(FullEditorRequest.Reply(handoff.copy(replyPid = "302", quoteAuthor = "作者")))
+        runCurrent()
+        assertEquals(
+            listOf(PrePostRequest.QuotePost("42", "301"), PrePostRequest.ReplyPost("42", "301"), PrePostRequest.ReplyPost("42", "302")),
+            repo.prePostRequests,
+        )
+        vm.submit()
+        runCurrent()
+        val request = repo.submitRequests.single() as PostSubmitRequest.ReplyPost
+        assertEquals("302", request.pid)
+    }
+
+    @Test
+    fun replySentDuringPrefetch_usesThatFormAfterEditorClosed() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<PrePostResult>()
+        val repo = FakePostRepository().apply { prePostHandler = { gate.await() } }
+        val vm = FullEditorViewModel(repo, FakeImageUploadRepository(), FakeQuickReplyAuthRepository(), FakeComposeSettingsRepository())
+        vm.open(FullEditorRequest.Reply(FullEditorHandoff("42", 2, "内容已经准备好", 0, 0)))
+        runCurrent()
+        vm.submit()
+        runCurrent()
+        assertFalse(vm.uiState.value.isOpen)
+        assertTrue(repo.submitRequests.isEmpty())
+        val form = defaultSamplePrePostInfo()
+        gate.complete(PrePostResult.Success(form))
+        runCurrent()
+        assertEquals(form, repo.submitRequests.single().prePostInfo)
+        assertNull(vm.uiState.value.prePostInfo)
+        assertEquals(1, repo.prePostRequests.size)
     }
 
     @Test

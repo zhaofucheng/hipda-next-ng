@@ -7,6 +7,8 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -321,8 +323,15 @@ class ThreadDetailScreenshotTest {
             composeRule.runOnIdle { vm.toggleAuthorOnly() }
             composeRule.waitForIdle()
         }
+        // 大字号下首图可能还在屏外。先记录首屏，再滑到图片处验证按需加载。
+        composeRule.assertGlassSurfaceCountAtMost(2)
+        composeRule.onRoot().captureHiSnapshot(name)
         val expectsImageLoad = !holdLoading && errorResult == null
         if (expectsImageLoad) {
+            if (offlineImageLoader.requestedUrls.isEmpty()) {
+                composeRule.onRoot().performTouchInput { swipeUp() }
+                composeRule.waitForIdle()
+            }
             assertTrue(
                 "1楼示例图片必须仅经离线 LocalHiImageLoader 加载（零真实网络），实际：${offlineImageLoader.requestedUrls}",
                 offlineImageLoader.requestedUrls.isNotEmpty() &&
@@ -332,9 +341,6 @@ class ThreadDetailScreenshotTest {
             assertEquals(emptyList<String>(), offlineImageLoader.requestedUrls)
         }
         assertEquals(0, offlineImageLoader.enqueueCount.get())
-        // E4 接入底部三段式工具条后，帖子详情同屏最多 2 个玻璃区域（透明顶栏 1 + 底部工具条 HiGlassRegion 1）
-        composeRule.assertGlassSurfaceCountAtMost(2)
-        composeRule.onRoot().captureHiSnapshot(name)
         ImageAspectRatioCache.Default.clear()
     }
 

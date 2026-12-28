@@ -2,7 +2,6 @@ package net.jejer.hipda.debug.sampleexport
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -414,12 +413,12 @@ class SampleExportEngine(
             }
             if (!tempZip.renameTo(targetZip)) {
                 tempZip.copyTo(targetZip, overwrite = true)
-                Files.deleteIfExists(tempZip.toPath())
+                tempZip.deleteIfExists()
             }
             removeOldArchives(keepName = targetZip.name)
             targetZip
         } catch (e: Throwable) {
-            Files.deleteIfExists(tempZip.toPath())
+            tempZip.deleteIfExists()
             throw e
         }
     }
@@ -443,10 +442,14 @@ class SampleExportEngine(
         return json.encodeToString(doc).toByteArray(Charsets.UTF_8)
     }
 
+    private fun File.deleteIfExists() {
+        if (!delete() && exists()) throw IOException("无法清理导出文件 $name")
+    }
+
     private fun removeOldArchives(keepName: String?) {
         exportDir.listFiles()
             ?.filter { it.isFile && it.name != keepName && it.name.startsWith(SampleExportConstants.ZIP_FILE_PREFIX) }
-            ?.forEach { Files.deleteIfExists(it.toPath()) }
+            ?.forEach { it.deleteIfExists() }
     }
 
     private fun failEntry(

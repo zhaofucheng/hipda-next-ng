@@ -783,7 +783,7 @@ class MultiPaneContinuousDragAndReselectTest {
             HiTheme {
                 MultiPaneReadingContainer(
                     paneLayout = layout,
-                    appState = hostVm.state.value,
+                    appState = hostVm.state.collectAsState().value,
                     hostViewModel = hostVm,
                     contentPadding = PaddingValues(0.dp),
                     persistedPaneSplit = PaneSplit.DEFAULT,
@@ -1202,9 +1202,56 @@ class MultiPaneContinuousDragAndReselectTest {
 
     @Test
     @Config(qualifiers = "w640dp-h1024dp-xhdpi")
+    fun forumSwitch_defaultSidebar_showsCachedTargetWhileRefreshingAndIgnoresRepeatTap() {
+        val clock = AtomicLong(1_000L)
+        val harness = ReselectTestHarness(initialSettings = AppSettings(), clockMs = clock::get)
+        val repo = harness.threadListRepo
+        fun selectForum(fid: Int) {
+            clock.addAndGet(500L)
+            composeRule.onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(fid))).performClick()
+            composeRule.waitForIdle()
+        }
+        composeRule.setContent { harness.RenderRoot() }
+        composeRule.waitForIdle()
+        scrollFirstListBy(900f)
+        assertTrue(readFirstListScrollValue() > 0f)
+        selectForum(6)
+        composeRule.onNodeWithText("测试帖子标题 6001").assertIsDisplayed()
+        assertEquals(2, repo.refreshCalls.get())
+
+        val gate = CompletableDeferred<Unit>()
+        repo.refreshGate = gate
+        try {
+            selectForum(2)
+            composeRule.onNodeWithText("测试帖子标题 1001").assertIsDisplayed()
+            composeRule.onNodeWithText("测试帖子标题 6001").assertDoesNotExist()
+            assertEquals(0f, readFirstListScrollValue(), 1f)
+            val pending = harness.forumViewModel.uiState.value
+            assertTrue(pending.isRefreshing && pending.isSwitchRefresh)
+            assertEquals(3, repo.refreshCalls.get())
+            selectForum(2)
+            assertEquals("刷新中重选不能重复请求", 3, repo.refreshCalls.get())
+        } finally {
+            repo.refreshGate = null
+            gate.complete(Unit)
+        }
+        composeRule.waitForIdle()
+        val settled = harness.forumViewModel.uiState.value
+        assertFalse(settled.isRefreshing || settled.isSwitchRefresh)
+        scrollFirstListBy(900f)
+        selectForum(2)
+        assertEquals(0f, readFirstListScrollValue(), 1f)
+        assertEquals("刷新结束后重选只发一次请求", 4, repo.refreshCalls.get())
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h1024dp-xhdpi")
     fun forumReselect_sidebarSinglePane_640x1024_clickingCurrentForumClosesDetailPreservesScrollZeroRequests() {
         val clock = AtomicLong(1_000L)
-        val harness = ReselectTestHarness(clockMs = clock::get)
+        val harness = ReselectTestHarness(
+            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, refreshOnForumSwitch = false),
+            clockMs = clock::get,
+        )
         composeRule.setContent { harness.RenderRoot() }
         composeRule.waitForIdle()
 
@@ -1381,7 +1428,10 @@ class MultiPaneContinuousDragAndReselectTest {
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
     fun forumReselect_threePaneSidebar_forumAndTodayNew_scrollsAndRefreshesWithoutClosingRightDetail() {
         val clock = AtomicLong(1_000L)
-        val harness = ReselectTestHarness(clockMs = clock::get)
+        val harness = ReselectTestHarness(
+            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, refreshOnForumSwitch = false),
+            clockMs = clock::get,
+        )
         composeRule.setContent { harness.RenderRoot() }
         composeRule.waitForIdle()
 
@@ -1433,7 +1483,7 @@ class MultiPaneContinuousDragAndReselectTest {
     fun forumReselect_narrowU22ModalSidebar_reselectsCurrentForum() {
         val clock = AtomicLong(1_000L)
         val harness = ReselectTestHarness(
-            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR),
+            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR, refreshOnForumSwitch = false),
             clockMs = clock::get,
         )
         composeRule.setContent { harness.RenderRoot() }
@@ -1735,7 +1785,7 @@ private class FullPageSearchRepository : net.jejer.hipda.data.search.SearchRepos
 }
 
 private class ReselectTestHarness(
-    initialSettings: AppSettings = AppSettings(),
+    initialSettings: AppSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS, refreshOnForumSwitch = false),
     clockMs: () -> Long,
 ) {
     val settingsRepo = RecordingSettingsRepository(initialSettings)
@@ -1785,8 +1835,8 @@ private class ReselectTestHarness(
                 NextAppRoot(
                     settingsFlow = settingsRepo.settings,
                     currentAccountFlow = authRepo.currentAccount,
-                    smsUnreadCountFlow = smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = smsUnread,
+                    notifyUnreadCountFlow = notifyUnread,
                     imageLoader = OfflineTestImageLoader,
                     hostViewModel = hostViewModel,
                     forumViewModel = forumViewModel,
@@ -1810,8 +1860,8 @@ private class ReselectRotationActivity : ComponentActivity() {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = OfflineTestImageLoader,
                     hostViewModel = hostVm,
                     forumViewModel = forumVm,

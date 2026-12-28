@@ -21,6 +21,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -41,6 +42,8 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.DohServer
 import net.jejer.hipda.data.settings.FakeSettingsRepository
+import net.jejer.hipda.data.settings.HapticAction
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
 import net.jejer.hipda.data.update.createTestSignature
@@ -189,6 +192,23 @@ class SettingsGuidanceTest {
     }
 
     @Test
+    fun feedbackOptions_preserveCustomSelectionsWhileOffAndAllowIndependentAnimations() = withAnimatorDurationScale(0f) {
+        val repo = showGroup(SettingsGroup.ReadingAndInteraction, AppSettings())
+        onNodeWithText("触感场景").performScrollTo().performClick()
+        onNodeWithText("点按打开帖子").performScrollTo().assertIsOn().performClick()
+        onNodeWithText("关闭").performScrollTo().performClick()
+        onNodeWithText("触感已关闭", substring = true).assertExists()
+        onNodeWithText("切换版块").performScrollTo().performClick()
+        onNodeWithText("轻柔").performScrollTo().performClick()
+        onNodeWithText("已开启 4 项，共 6 项").assertExists()
+        onNodeWithText("界面动画").performScrollTo().assertIsOn().performClick()
+        waitForIdle()
+        assertFalse(repo.state.value.animationsEnabled)
+        assertEquals(HapticFeedbackLevel.LIGHT, repo.state.value.hapticFeedbackLevel)
+        assertEquals(setOf(HapticAction.SWITCH_FORUM, HapticAction.OPEN_THREAD), repo.state.value.disabledHaptics)
+    }
+
+    @Test
     fun defaultConnectionRowShowsIpv4AndRetainsManualSmart() = withAnimatorDurationScale(0f) {
         val repo = showGroup(SettingsGroup.NetworkAndDns, AppSettings())
         onNodeWithText("加密 DNS（DoH）").assertExists()
@@ -204,10 +224,7 @@ class SettingsGuidanceTest {
         val repo = showGroup(SettingsGroup.NetworkAndDns, AppSettings(directConnectMode = DirectConnectMode.SYSTEM))
         onNodeWithText("暂不能测试或启用", substring = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("论坛连接测速").assertIsNotEnabled()
-        onNodeWithText("提供商").performScrollTo().performClick()
-        onNodeWithText("自定义").performScrollTo().performClick()
-        onNodeWithText("未设置").assertExists()
-        onNodeWithText("自定义 URL").performScrollTo().performClick()
+        onNodeWithText("添加地址").performScrollTo().performClick()
         // SetText exercises the editor without Robolectric polling the focused IME cursor.
         fun SemanticsNodeInteraction.replaceText(text: String) =
             performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(text)) }
@@ -231,20 +248,19 @@ class SettingsGuidanceTest {
             assertNull(saved.doh.selected)
             repo.state.value = saved.copy(doh = saved.doh.select(saved.doh.custom.single()))
         }
-        onNodeWithText("自定义 URL").performScrollTo().performClick()
         onNodeWithText("编辑地址").performScrollTo().performClick()
         onNode(hasSetTextAction() and hasText("名称（可选）")).replaceText("自定义")
         onNodeWithText("保存").performClick()
         onNodeWithText("自定义 · dns.example.org").assertExists()
+        onNodeWithText("提供商").performScrollTo().performClick()
+        onNode(isSelectable() and hasText("自定义")).performScrollTo().performClick()
         onNodeWithText("private-path", substring = true).assertDoesNotExist()
         assertEquals(DohServer("自定义", endpoint, listOf("1.1.1.1"), true), repo.state.value.doh.selected)
-        onNodeWithText("自定义 URL").performScrollTo().performClick()
         onNodeWithText("编辑地址").performScrollTo().performClick()
         onNodeWithText("使用 POST 请求").performScrollTo().assertIsOn().performClick()
         onNodeWithText("保存").performClick()
         waitForIdle()
         assertNull(repo.state.value.doh.selected)
-        onNodeWithText("自定义 URL").performScrollTo().performClick()
         onNodeWithText("删除地址").performScrollTo().performClick()
         onNodeWithText("确认删除").performClick()
         waitForIdle()

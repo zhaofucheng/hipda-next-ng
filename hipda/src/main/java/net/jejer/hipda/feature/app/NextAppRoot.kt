@@ -43,6 +43,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
@@ -63,6 +65,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.pin.PinnedThreadsStore
@@ -97,6 +100,7 @@ import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.feature.common.SearchMinePaneRenderer
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.feature.common.SettingsProfilePaneRenderer
+import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.feature.common.ThreadPrefetchConfig
 import net.jejer.hipda.feature.common.accountAvatarUrl
 import net.jejer.hipda.feature.compose.FullEditorPlacement
@@ -105,9 +109,13 @@ import net.jejer.hipda.feature.compose.FullEditorRequestBus
 import net.jejer.hipda.feature.compose.FullEditorViewModel
 import net.jejer.hipda.feature.compose.LocalFullEditorReplyResults
 import net.jejer.hipda.feature.compose.QuickReplyEmojiPanelHost
+import net.jejer.hipda.feature.compose.QuickReplyHost
+import net.jejer.hipda.feature.compose.QuickReplySheet
+import net.jejer.hipda.feature.compose.QuickReplyTarget
 import net.jejer.hipda.feature.compose.referenceRightPaneWidthDp
 import net.jejer.hipda.feature.compose.rememberFullEditorHostController
 import net.jejer.hipda.feature.forum.ForumPane
+import net.jejer.hipda.feature.forum.ThreadPeekPreviewDialog
 import net.jejer.hipda.feature.forum.ForumViewModel
 import net.jejer.hipda.feature.forum.rememberForumTopBarScrollState
 import net.jejer.hipda.feature.common.LocalResolvingSearchPostId
@@ -125,6 +133,9 @@ import net.jejer.hipda.feature.routing.InAppWebOverlay
 import net.jejer.hipda.feature.routing.requiresLegacyDownloadPermission
 import net.jejer.hipda.feature.settings.AboutAssetDocument
 import net.jejer.hipda.feature.settings.AboutAssetDocumentDialog
+import net.jejer.hipda.feature.settings.FEEDBACK_THREAD_TID
+import net.jejer.hipda.feature.settings.FeedbackActions
+import net.jejer.hipda.feature.settings.LocalFeedbackActions
 import net.jejer.hipda.feature.threaddetail.ThreadDetailPane
 import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.feature.threaddetail.media.LocalVideoCardEnabled
@@ -133,9 +144,11 @@ import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarBottomGap
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarHeight
 import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.motion.HiWindowMotionScale
 import net.jejer.hipda.ui.designsystem.LocalOnlineFontManager
 import net.jejer.hipda.ui.designsystem.SyncHiEdgeToEdge
 import net.jejer.hipda.ui.designsystem.resolveOnlineFontManager
+import net.jejer.hipda.ui.designsystem.feedback.LocalDisabledHaptics
 import net.jejer.hipda.ui.designsystem.feedback.performHapticLevelPreview
 import net.jejer.hipda.ui.designsystem.feedback.rememberConfiguredHapticFeedback
 import net.jejer.hipda.ui.designsystem.findComponentActivity
@@ -143,6 +156,8 @@ import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.resolveSystemBarTintColor
 import net.jejer.hipda.ui.designsystem.hasWhiteTextContrast
 import net.jejer.hipda.ui.designsystem.glass.LocalHiGlassSuspended
+import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
+import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import net.jejer.hipda.ui.designsystem.state.HiEmptyState
 import net.jejer.hipda.ui.designsystem.state.HiStateAction
 import net.jejer.hipda.ui.shell.HiAdaptiveShell
@@ -158,6 +173,8 @@ import net.jejer.hipda.ui.shell.ShellDestination
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import net.jejer.hipda.ui.shell.currentShellPaneLayout
+
+private data class ThreadPeekTarget(val args: ThreadNavArgs, val authorId: String?, val avatarUrl: String?)
 
 /** M5/M6 新版应用根容器：驱动实时主题、单源设置持久化、宿主级槽位缓存、多栏阅读引擎、分区 Snackbar 与 M6 可选功能插槽。 */
 @Composable
@@ -236,14 +253,17 @@ fun NextAppRoot(
     var activeInAppWebUrl by rememberSaveable { mutableStateOf<String?>(null) }
     val latestOpenLinksInApp by rememberUpdatedState(settings.openLinksInApp)
     val latestForumServer by rememberUpdatedState(settings.forumServer)
+    val selectForum: (ForumListSource) -> Unit = remember(forumViewModel, hostViewModel) {
+        { target ->
+            forumViewModel.bindSource(target)
+            hostViewModel.selectForumSource(target)
+        }
+    }
+    val openForum: (Int) -> Unit = { fid -> selectForum(ForumListSource.Forum(fid)) }
     val postLinkDispatcher = remember(hostViewModel, forumViewModel, resolvedExternalLinkOpener, snackbarController, resources) {
         DefaultPostLinkDispatcher(
             forumServerProvider = { latestForumServer },
-            onOpenForum = { fid ->
-                val target = ForumListSource.Forum(fid)
-                forumViewModel.bindSource(target)
-                hostViewModel.selectForumSource(target)
-            },
+            onOpenForum = openForum,
             onOpenThread = { tid, page -> hostViewModel.applyInDetailLink(DeepLinkTarget.Thread(tid, page)) },
             onOpenThreadLastPage = { tid -> hostViewModel.applyInDetailLink(DeepLinkTarget.ThreadLastPage(tid)) },
             onOpenPost = { tid, pid -> hostViewModel.applyInDetailLink(DeepLinkTarget.Post(tid, pid)) },
@@ -410,6 +430,13 @@ fun NextAppRoot(
         }
     }
     var activeImageViewerArgs by remember { mutableStateOf<ImageViewerLaunchArgs?>(null) }
+    val forumSession by forumViewModel.authGeneration.collectAsStateWithLifecycle()
+    var threadPeek by remember(forumSession, appState.activeForumSource, appState.selectedDestination, appState.visibleThread?.tid) {
+        mutableStateOf<ThreadPeekTarget?>(null)
+    }
+    val openImageViewer: ((ImageViewerLaunchArgs) -> Unit)? = if (imageViewerRenderer == null) null else {
+        { args -> activeImageViewerArgs = args }
+    }
     val imageViewerBoundsRegistry = remember { ImageViewerBoundsRegistry() }
     val imageViewerSources = remember { ImageViewerSources() }
     val resolvingPostId by hostViewModel.resolvingPostId.collectAsStateWithLifecycle()
@@ -447,11 +474,17 @@ fun NextAppRoot(
     val currentQuickReplyMaxWidthDp = rememberUpdatedState(quickReplyMaxWidthDp)
     val currentQuickReplyAlignment = rememberUpdatedState(quickReplyAlignment)
 
+    val isAboutVisible = appState.selectedSidebarEntry == ShellSidebarEntry.Settings &&
+        appState.selectedSettingsGroup == SettingsGroup.About && !appState.hingeShowingMineMenu &&
+        (appState.isSettingsDetailOpen || currentPaneLayout.hasDetailPane) &&
+        appState.selectedThread == null && appState.selectedSmsConversation == null && appState.detailDrilldownStack.isEmpty()
+    var feedbackOpen by rememberSaveable { mutableStateOf(false) }
     val editorHost = rememberFullEditorHostController(
         paneLayout = currentPaneLayout,
         windowHeightDp = windowDpSize.height.value,
         effectiveMiddleWidthDp = effectiveMiddleForRef,
         selectedThreadTid = appState.visibleThread?.tid,
+        isAboutVisible = isAboutVisible,
         snackbarController = snackbarController,
         coroutineScope = coroutineScope,
         onRefreshForum = { forumViewModel.refresh() },
@@ -489,7 +522,7 @@ fun NextAppRoot(
         family
     }
     val isInAppWebOpen = activeInAppWebUrl != null
-    val hasShellOtherOverlay = isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
+    val hasShellOtherOverlay = threadPeek != null || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
         showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog ||
         (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
     val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && !hasShellOtherOverlay && !isModalDrawerVisible
@@ -528,8 +561,6 @@ fun NextAppRoot(
             onTogglePreviewExpanded = { hostViewModel.persistForumListPreviewExpanded(!settings.forumListPreviewExpanded) },
             onPrefetchThread = hostViewModel::prefetchThread,
             onSyncPrefetchTargets = hostViewModel::syncPrefetchTargets,
-            onPeekCachedPage1 = hostViewModel::peekCachedThreadPage1,
-            onLoadPreview = hostViewModel::loadThreadPreview,
         )
     }
     val readingTypographyController = remember(
@@ -562,7 +593,9 @@ fun NextAppRoot(
     }
     val onlineFontManager = remember(context) { resolveOnlineFontManager(context) }
     val rootView = LocalView.current
-    val configuredHaptics = rememberConfiguredHapticFeedback(settings.hapticFeedbackLevel)
+    val configuredHaptics = rememberConfiguredHapticFeedback(
+        settings.hapticFeedbackLevel, longPressEnabled = HapticAction.LONG_PRESS !in settings.disabledHaptics,
+    )
     var quickTipJob by remember { mutableStateOf<Job?>(null) }
     val showQuickToggleTip: (String) -> Unit = remember(snackbarController, snackbarHostState, coroutineScope) {
         { msg: String ->
@@ -683,9 +716,16 @@ fun NextAppRoot(
         threadListOrder = themeConfig.threadListOrder,
         threadListZebra = themeConfig.threadListZebra,
         eInkMode = themeConfig.eInkMode,
+        animationsEnabled = settings.animationsEnabled,
         showAvatars = themeConfig.showAvatars,
         fontFamily = readingFontFamily,
     ) {
+        // Only the app window owns this scale. Leave other hosts and their test clocks alone.
+        val windowScale = coroutineScope.coroutineContext[MotionDurationScale] as? HiWindowMotionScale
+        if (windowScale != null) {
+            val scale = HiTheme.motionDurationScale.scaleFactor
+            SideEffect { windowScale.scaleFactor = scale }
+        }
         val systemBarTintColor = resolveSystemBarTintColor(MaterialTheme.colorScheme, HiTheme.state)
         val useLightSystemBarIcons = isImageViewerOpen || if (systemBarTintColor != null) {
             systemBarTintColor.hasWhiteTextContrast()
@@ -711,6 +751,7 @@ fun NextAppRoot(
         CompositionLocalProvider(
             LocalHiImageLoader provides (imageLoader ?: LocalHiImageLoader.current),
             LocalHapticFeedback provides configuredHaptics,
+            LocalDisabledHaptics provides settings.disabledHaptics,
             LocalPaneSnackbarController provides snackbarController,
             LocalImageViewerBoundsRegistry provides imageViewerBoundsRegistry,
             LocalImageViewerSources provides imageViewerSources,
@@ -719,6 +760,12 @@ fun NextAppRoot(
             LocalPostLinkDispatcher provides postLinkDispatcher,
             LocalAttachmentDownloadHandler provides attachmentDownloadHandler,
             LocalFullEditorReplyResults provides editorHost.replyResults,
+            LocalFeedbackActions provides remember(hostViewModel) {
+                FeedbackActions(
+                    reply = { feedbackOpen = true },
+                    viewThread = { hostViewModel.openThread(ThreadNavArgs(tid = FEEDBACK_THREAD_TID)) },
+                )
+            },
             LocalFloatingRefreshConfig provides floatingRefreshConfig,
             LocalAutoHideTopBarOnScroll provides settings.autoHideTopBarOnScroll,
             LocalPostImageQuality provides settings.postImageQuality,
@@ -733,11 +780,17 @@ fun NextAppRoot(
             LocalPinnedThreadOpener provides (if (pinsReady) hostViewModel::openThread else null),
         ) {
             Box(modifier = modifier.fillMaxSize()) {
+                val feedbackGlass = if (feedbackOpen) rememberHiGlassState() else null
                 // 全屏看图、应用内网页或单栏全屏编辑器覆盖期间暂停底层液态玻璃与 GPU 离屏采样（V-E14 probeM4 / E6 §4.2）
                 CompositionLocalProvider(LocalHiGlassSuspended provides (isImageViewerOpen || isInAppWebOpen || editorHost.isFullScreen)) {
                 val isShellSecondaryPage = currentPaneLayout.layoutMode.isSinglePaneMode() &&
                     resolveMultiPaneBackAction(appState, currentPaneLayout.layoutMode, isSidebarNav).supportsSinglePanePredictiveBack()
                 HiAdaptiveShell(
+                    modifier = when {
+                        threadPeek != null -> Modifier.clearAndSetSemantics { }
+                        feedbackGlass != null -> Modifier.hiGlassSource(feedbackGlass)
+                        else -> Modifier
+                    },
                     selected = appState.selectedDestination,
                     onSelect = { destination ->
                         if (destination == ShellDestination.Messages) {
@@ -748,14 +801,7 @@ fun NextAppRoot(
                     },
                     sidebarState = sidebarState,
                     onSelectSidebarEntry = { entry ->
-                        val nextForumSource = when (entry) {
-                            ShellSidebarEntry.TodayNew -> ForumListSource.TodayNew
-                            is ShellSidebarEntry.Forum -> ForumListSource.Forum(entry.fid)
-                            else -> null
-                        }
-                        if (nextForumSource != null) {
-                            forumViewModel.bindSource(nextForumSource)
-                        }
+                        entry.toForumListSourceOrNull()?.let(forumViewModel::bindSource)
                         hostViewModel.selectSidebarEntry(
                             entry = entry,
                             layoutMode = currentPaneLayout.layoutMode,
@@ -784,7 +830,7 @@ fun NextAppRoot(
                         paneLayout = paneLayout,
                         appState = appState,
                         hostViewModel = hostViewModel,
-                        contentPadding = contentPadding,
+                        contentPadding = rootContentPadding,
                         persistedPaneSplit = persistedSplit,
                         persistedMiddleWidthDp = persistedMiddleWidthDp,
                         onPaneSplitChange = { next -> hostViewModel.persistPaneSplit(isLandscape, next) },
@@ -799,7 +845,7 @@ fun NextAppRoot(
                         onMiddlePaneWidthChanged = { latestMiddleWidthDp = it },
                         suppressDetailBottomGlass = editorHost.isInRightPane || isModalSidebarOpen,
                         swipeBackEnabled = settings.swipeBackEnabled,
-                        hasSwipeBackOverlay = isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || isModalSidebarOpen ||
+                        hasSwipeBackOverlay = threadPeek != null || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || isModalSidebarOpen ||
                             (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true),
                         rightPaneOverlay = if (editorHost.isInRightPane) {
                             { editorHost.renderInPlacement(FullEditorPlacement.RightPane, windowDpSize.width.value) }
@@ -809,10 +855,7 @@ fun NextAppRoot(
                                 source = appState.activeForumSource,
                                 chromeSpec = chromeSpec,
                                 selectedTid = appState.selectedThread?.tid,
-                                onSelectSource = { target ->
-                                    forumViewModel.bindSource(target)
-                                    hostViewModel.selectForumSource(target)
-                                },
+                                onSelectSource = selectForum,
                                 onOpenThread = hostViewModel::openThread,
                                 onOpenLogin = openLogin,
                                 listState = listState,
@@ -830,8 +873,8 @@ fun NextAppRoot(
                                 onSearchClick = {
                                     hostViewModel.selectDestination(ShellDestination.Search, paneLayout.layoutMode)
                                 },
-                                onOpenImageViewer = { launchArgs ->
-                                    if (imageViewerRenderer != null) activeImageViewerArgs = launchArgs
+                                onPreviewThread = { args, item ->
+                                    threadPeek = ThreadPeekTarget(args, item.summary.authorId, item.summary.avatarUrl)
                                 },
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,
@@ -846,9 +889,7 @@ fun NextAppRoot(
                                 onOpenLogin = openLogin,
                                 listState = listState,
                                 contentPadding = padding,
-                                onOpenImageViewer = { launchArgs ->
-                                    if (imageViewerRenderer != null) activeImageViewerArgs = launchArgs
-                                },
+                                onOpenImageViewer = openImageViewer ?: {},
                                 onOpenUserProfile = hostViewModel::pushUserProfile,
                                 onExpandToFullEditor = { handoff -> editorHost.open(FullEditorRequest.fromHandoff(handoff)) },
                                 emojiPanelSlot = emojiPanelSlot,
@@ -862,18 +903,14 @@ fun NextAppRoot(
                             when {
                                 (entry == ShellSidebarEntry.Sms || entry == ShellSidebarEntry.Notify) && messagesPaneRenderer != null ->
                                     messagesPaneRenderer.ListContent(
-                                        entry, paneLayout.isSidebar, showBack, onBack, appState.selectedSmsConversation?.uid,
+                                        entry, paneLayout.isSidebar, showBack, onBack, appState.selectedSmsConversation?.uid?.takeIf { paneLayout.hasDetailPane },
                                         hostViewModel::selectSidebarEntry, hostViewModel::openSmsConversation,
                                         hostViewModel::openThread, hostViewModel::pushUserProfile, openLogin, padding, listState,
                                     )
                                 entry == ShellSidebarEntry.Search && searchMinePaneRenderer != null ->
                                     searchMinePaneRenderer.SearchContent(
                                         showBack, onBack, hostViewModel::openThread,
-                                        { fid ->
-                                            val target = ForumListSource.Forum(fid)
-                                            forumViewModel.bindSource(target)
-                                            hostViewModel.selectForumSource(target)
-                                        },
+                                        openForum,
                                         hostViewModel::pushUserProfile, openLogin, padding, listState,
                                         searchFocusRequest, hostViewModel::consumeSearchFocusRequest,
                                     )
@@ -944,9 +981,44 @@ fun NextAppRoot(
                 }
                 }
 
+                val closeFeedback = { feedbackOpen = false }
+                QuickReplyHost(
+                    target = if (feedbackOpen) QuickReplyTarget(FEEDBACK_THREAD_TID, isFeedback = true) else null,
+                    onClose = closeFeedback,
+                ) { vm ->
+                    QuickReplySheet(
+                        viewModel = vm,
+                        glassState = requireNotNull(feedbackGlass),
+                        onDismissFinished = closeFeedback,
+                        onOpenLogin = openLogin,
+                        onExpandToFullEditor = { editorHost.open(FullEditorRequest.fromHandoff(it)) },
+                        emojiPanelSlot = emojiPanelSlot,
+                        maxSheetWidthDp = if (currentPaneLayout.hasDetailPane) {
+                            referenceRightPaneWidthDp(currentPaneLayout, effectiveMiddleForRef, persistedSplit, persistedMiddleWidthDp)
+                        } else 680.dp,
+                        sheetAlignment = if (currentPaneLayout.hasDetailPane) Alignment.BottomEnd else Alignment.BottomCenter,
+                    )
+                }
+
                 // 全屏/居中模态完整编辑器承载（BackHandler 随投放形态挂载：右栏态在壳层内低于抽屉，全屏/模态态高于壳层且低于看图与登录浮层）
                 if (editorHost.isVisible && !editorHost.isInRightPane) {
                     editorHost.renderInPlacement(editorHost.placement, windowDpSize.width.value)
+                }
+
+                // 速览与看图共用一个窗口。退场过程中始终由原卡片承接，不重建缩略图和滚动区域。
+                threadPeek?.let { target ->
+                    val args = target.args
+                    ThreadPeekPreviewDialog(
+                        navArgs = args,
+                        listAuthorId = target.authorId,
+                        listAvatarUrl = target.avatarUrl,
+                        onOpenUserProfile = hostViewModel::pushUserProfile,
+                        initialCached = remember(target) { hostViewModel.peekCachedThreadPage1(args.tid, args.listFingerprint) },
+                        loadPreview = hostViewModel::loadThreadPreview,
+                        onDismiss = { threadPeek = null },
+                        onOpenThread = hostViewModel::openThread,
+                        onOpenImageViewer = openImageViewer,
+                    )
                 }
 
                 // 看图全屏覆盖期间暂缓挂起登录浮层（保留 loginOverlayMode 待退出看图后恢复），确保任何触发顺序下均严格满足「看图 > 登录」

@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -158,7 +160,7 @@ internal class SinglePanePredictiveBackController(private val scope: CoroutineSc
         val start = startProgress.coerceIn(0f, 1f); stopAnimation(); clearPendingCommit()
         if (!scope.isActive || start <= ANIM_VISIBILITY_THRESHOLD) { clearToIdle(); return }
         snapshot = SinglePaneBackSnapshot(enteringKey, underlayKey, underlayState, layoutMode); progress = start
-        launchSettle(SinglePaneBackPhase.Entering, start, 0f, HiMotion.spatialDefault(visibilityThreshold = ANIM_VISIBILITY_THRESHOLD), 0f)
+        launchSettle(SinglePaneBackPhase.Entering, start, 0f, HiMotion.spatialPageEnter(visibilityThreshold = ANIM_VISIBILITY_THRESHOLD), 0f)
     }
 
     fun resetImmediate() { stopAnimation(); clearToIdle(); pendingSwipeVelocity = null }
@@ -169,6 +171,10 @@ internal class SinglePanePredictiveBackController(private val scope: CoroutineSc
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 settleAnim.snapTo(from)
+                // Only a fresh push gets a frame for its initial layout. Interrupted motion resumes immediately.
+                if (nextPhase == SinglePaneBackPhase.Entering && from >= 1f - ANIM_VISIBILITY_THRESHOLD) {
+                    withFrameNanos { }
+                }
                 settleAnim.animateTo(targetValue = to, animationSpec = spec, initialVelocity = initialVelocity) { progress = value.coerceIn(0f, 1f) }
                 if (animGeneration == gen) clearToIdle()
             } finally {
@@ -234,9 +240,12 @@ internal fun Modifier.singlePaneTransitionLayer(
     scrimColor: Color,
     progressProvider: () -> Float,
 ): Modifier {
-    val touchGuard = if (isInteractive) Modifier else Modifier.pointerInput(Unit) {
-        awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-    }
+    // 预览和退场页只负责绘制，避免读屏重复报出两个页面的控件。
+    val interactionGuard = if (isInteractive) Modifier else Modifier
+        .semantics { hideFromAccessibility() }
+        .pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+        }
     return fillMaxSize()
         .drawWithCache {
             val shadowW = SINGLE_PANE_EDGE_SHADOW_WIDTH.toPx()
@@ -262,7 +271,7 @@ internal fun Modifier.singlePaneTransitionLayer(
                 if (alpha > 0f) drawRect(color = scrimColor, alpha = alpha)
             }
         }
-        .then(touchGuard)
+        .then(interactionGuard)
 }
 
 /** 供单栏跟手预览底层与退场层隔离返回调度器，防止底层页面劫持宿主 LIFO 返回栈。 */

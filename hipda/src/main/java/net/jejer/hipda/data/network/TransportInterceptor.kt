@@ -40,7 +40,8 @@ class TransportInterceptor internal constructor(
     override fun intercept(chain: Interceptor.Chain): Response {
         if (chain.call().isCanceled()) throw IOException("Canceled")
         // 智能和仅 IPv4 通过 OkHttp 应用 DNS 策略。跟随系统时优先沿用设备可用的 Cronet。
-        if (isDirectConnectEnabled()) {
+        // Keep single-use writes on OkHttp so the body guard runs at the actual socket write.
+        if (isDirectConnectEnabled() || chain.request().body?.isOneShot() == true) {
             return chain.proceed(chain.request())
         }
         val transport = resolveDelegate()

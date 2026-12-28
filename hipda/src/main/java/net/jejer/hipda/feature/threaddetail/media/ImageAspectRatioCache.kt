@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.threaddetail.media
 
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import okio.ByteString.Companion.encodeUtf8
@@ -54,9 +55,10 @@ class ImageAspectRatioCache(
         for (change in changes) {
             delay(500)
             val snapshot = synchronized(this) { entries.toMap() }
-            val editor = preferences.edit().clear()
-            for ((key, value) in snapshot) editor.putFloat(key, value)
-            editor.apply()
+            preferences.edit {
+                clear()
+                for ((key, value) in snapshot) putFloat(key, value)
+            }
         }
     }
 

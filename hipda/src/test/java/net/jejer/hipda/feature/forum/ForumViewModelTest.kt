@@ -156,6 +156,10 @@ class ForumViewModelTest {
 
         assertEquals(R.string.common_error_session_expired, vm.uiState.value.error?.messageRes)
 
+        vm.toggleStickyThreads(vm.uiState.value.source as ForumListSource.Forum)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.stickyCollapsed)
+
         // 同账号 E15 重新登录成功（epoch 递增 + SessionExpired -> SignedIn）
         authRepo.markSessionExpired(accountA)
         sessionValid = true
@@ -164,6 +168,7 @@ class ForumViewModelTest {
 
         assertNull("同账号重新登录后应自动恢复", vm.uiState.value.error)
         assertEquals("账号 42 的帖子", vm.uiState.value.items.single().summary.title)
+        assertTrue(vm.uiState.value.stickyCollapsed)
 
         // 切换为账号 B
         authRepo.signIn(accountB)
@@ -171,6 +176,7 @@ class ForumViewModelTest {
 
         assertNull(vm.uiState.value.error)
         assertEquals("账号 99 的帖子", vm.uiState.value.items.single().summary.title)
+        assertFalse(vm.uiState.value.stickyCollapsed)
         collector.cancel()
     }
 
@@ -493,6 +499,145 @@ class ForumViewModelTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun cachedSwitch_keepsOnlyTargetRowsDuringRefresh_andIgnoresRepeatedGestures() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var visits = 0
+        val repo = TestThreadListRepository { query ->
+            if (query.fid == 2 && ++visits == 2) {
+                gate.await()
+                ThreadListError.NetworkError("offline")
+            } else successBatch(query, listOf(summary("${query.fid}001", "版块 ${query.fid}")))
+        }
+        val vm = ForumViewModel(repo, TestSearchRepository(), TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        val observed = mutableListOf<ForumUiState>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect { observed += it } }
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        observed.clear()
+        vm.bindSource(ForumListSource.Forum(2))
+        advanceUntilIdle()
+        val refreshing = vm.uiState.value
+        assertTrue(refreshing.isSwitchRefresh && refreshing.isRefreshing)
+        assertFalse(refreshing.isLoading)
+        assertEquals("2001", refreshing.items.single().tid)
+        vm.bindSource(ForumListSource.Forum(2))
+        vm.refreshIfIdle()
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(2, 6, 2), repo.refreshQueries.map { it.fid })
+        assertTrue(repo.loadMoreQueries.isEmpty())
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSwitchRefresh || vm.uiState.value.isRefreshing)
+        assertNotNull(vm.uiState.value.error)
+        assertTrue(observed.filter { it.source == ForumListSource.Forum(2) }.all { it.items.singleOrNull()?.tid == "2001" })
+        collector.cancel()
+    }
+
+    @Test
+    fun cachedSwitch_todayNewKeepsPreviousPageUntilNewPageArrives() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        var attempt = 0
+        val search = TestSearchRepository { page, _ ->
+            if (++attempt == 2) gate.await()
+            val item = SearchItem("910$attempt", null, "新帖", null, "甲", "1", null, "刚刚", "讨论")
+            SearchResult.Success(page, false, SearchPage("id", 1, listOf(item), emptyMeta()))
+        }
+        val vm = ForumViewModel(TestThreadListRepository(), search, TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.TodayNew)
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.TodayNew)
+        advanceUntilIdle()
+        assertEquals("9101", vm.uiState.value.items.single().tid)
+        assertTrue(vm.uiState.value.isRefreshing && vm.uiState.value.isSwitchRefresh)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("9102", vm.uiState.value.items.single().tid)
+        assertFalse(vm.uiState.value.isRefreshing || vm.uiState.value.isSwitchRefresh)
+        assertEquals(2, attempt)
+        collector.cancel()
+    }
+
+    @Test
+    fun displayPreferences_doNotRestartQueriesAndDisabledSwitchRefreshReusesCache() = runTest {
+        val settings = TestSettingsRepository(AppSettings(refreshOnForumSwitch = false))
+        val repo = TestThreadListRepository()
+        val vm = ForumViewModel(repo, TestSearchRepository(), settings, TestAuthRepository(), idleGateway())
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        val queries = repo.observedQueries.toList()
+        settings.settingsFlow.update { it.copy(showTodayInThreadList = false, animationsEnabled = false) }
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showTodayInThreadList)
+        assertEquals(queries, repo.observedQueries.toList())
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(2))
+        advanceUntilIdle()
+        assertEquals(listOf(2, 6), repo.refreshQueries.map { it.fid })
+        assertEquals(0L, vm.uiState.value.scrollResetToken)
+        assertEquals("2001", vm.uiState.value.items.single().tid)
+        collector.cancel()
+    }
+
+    @Test
+    fun disabledSwitchRefresh_slowPreviousForumCannotBlockManualRefreshOfCachedTarget() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repo = TestThreadListRepository { query ->
+            if (query.fid == 6) gate.await()
+            successBatch(query, listOf(summary("${query.fid}001", "版块 ${query.fid}")))
+        }
+        val settings = TestSettingsRepository(AppSettings(refreshOnForumSwitch = false))
+        val vm = ForumViewModel(repo, TestSearchRepository(), settings, TestAuthRepository(), idleGateway())
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(2))
+        advanceUntilIdle()
+        assertEquals("2001", vm.uiState.value.items.single().tid)
+        assertEquals(listOf(2, 6), repo.refreshQueries.map { it.fid })
+        vm.refreshIfIdle()
+        advanceUntilIdle()
+        assertEquals(listOf(2, 6, 2), repo.refreshQueries.map { it.fid })
+        gate.complete(Unit)
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        assertEquals("6001", vm.uiState.value.items.single().tid)
+        assertEquals(listOf(2, 6, 2, 6), repo.refreshQueries.map { it.fid })
+        collector.cancel()
+    }
+
+    @Test
+    fun disabledSwitchRefresh_cancelledSortIsNotMistakenForLoadedCache() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val repo = TestThreadListRepository { query ->
+            if (query.sortByPostTime == true) gate.await()
+            successBatch(query, listOf(summary("${query.fid}001", "排序 ${query.sortByPostTime}")))
+        }
+        val settings = TestSettingsRepository(AppSettings(refreshOnForumSwitch = false))
+        val vm = ForumViewModel(repo, TestSearchRepository(), settings, TestAuthRepository(), idleGateway())
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        vm.setSortByPostTime(true)
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        gate.complete(Unit)
+        vm.bindSource(ForumListSource.Forum(2))
+        advanceUntilIdle()
+        assertEquals(2, repo.refreshQueries.count { it.fid == 2 && it.sortByPostTime == true })
+        assertEquals("排序 true", vm.uiState.value.items.single().summary.title)
+        assertFalse(vm.uiState.value.isLoading)
+        collector.cancel()
     }
 
     /** 闭合 R-E0 S3 & R-E1 S2：慢网下 2→6→2 往返绝不闪现「暂无帖子」空态、不被旧慢请求阻塞，且取消后回滚初始化标记会重新拉取版块 2。 */

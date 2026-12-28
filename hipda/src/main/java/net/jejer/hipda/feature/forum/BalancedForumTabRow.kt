@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.*
 import kotlin.math.roundToInt
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.ui.designsystem.HI_HIGHLIGHTER_TAB_HORIZONTAL_PADDING
@@ -161,6 +162,7 @@ private fun ForumTabItem(
 ) {
     HiHighlighterTab(
         text = entry.label,
+        hapticAction = HapticAction.SWITCH_FORUM,
         selected = selected,
         onClick = onClick,
         modifier = modifier,

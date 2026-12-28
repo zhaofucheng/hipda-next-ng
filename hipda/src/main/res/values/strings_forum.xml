@@ -4,8 +4,8 @@
     <string name="forum_action_new_thread">发新帖</string>
     <string name="forum_action_more">更多</string>
     <string name="forum_action_filter_type">分类</string>
-    <string name="forum_sort_by_reply">按回复排序</string>
-    <string name="forum_sort_by_post">按发帖排序</string>
+    <string name="forum_sort_by_reply">按最后回复时间排序</string>
+    <string name="forum_sort_by_post">按发帖时间排序</string>
 
     <!-- Buy & Sell（fid=6）分类筛选项（逐字取自旧版 HiUtils.BS_TYPES） -->
     <string name="forum_bs_type_all">全部</string>
@@ -23,16 +23,25 @@
     <string name="forum_refresh_up_to_date">已是最新</string>
 
     <!-- 列表项轻量标记与日期 -->
+    <string name="forum_sticky_count">置顶帖 · %1$d</string>
+    <string name="forum_collapse_sticky">收起置顶帖</string>
+    <string name="forum_expand_sticky">展开置顶帖</string>
+    <string name="forum_sticky_collapsed">已收起</string>
+    <string name="forum_sticky_expanded">已展开</string>
     <string name="forum_badge_sticky">置顶</string>
+    <string name="forum_today">今天</string>
     <string name="forum_badge_poll">投票</string>
     <string name="forum_time_yesterday">昨天</string>
     <string name="forum_time_day_before_yesterday">前天</string>
     <string name="forum_badge_prefetched_cd">帖子已预加载</string>
     <string name="forum_peek_preview_action">速览首楼</string>
-    <string name="forum_peek_open_thread">进入帖子</string>
+    <string name="forum_peek_author_profile">查看楼主资料</string>
+    <string name="forum_action_open_thread">进入帖子</string>
     <string name="forum_peek_open_last_page">直达末页</string>
     <string name="forum_peek_author_only">只看楼主</string>
     <string name="forum_peek_pages_count">共 %1$d 页</string>
+    <string name="forum_peek_no_preview">请进入帖子查看完整内容</string>
+    <string name="forum_peek_image_position">查看第 %1$d 张图片，共 %2$d 张</string>
     <string name="forum_peek_images_click_to_view">含 %1$d 张图片 · 点此查看</string>
     <string name="forum_digest_expand_cd">展开摘要</string>
     <string name="forum_digest_collapse_cd">收起摘要</string>

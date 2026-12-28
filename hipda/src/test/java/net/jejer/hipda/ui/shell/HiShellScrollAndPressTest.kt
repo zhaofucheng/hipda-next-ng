@@ -29,9 +29,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Velocity
@@ -41,6 +45,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import net.jejer.hipda.data.pin.PinnedThreadEntry
+import net.jejer.hipda.data.pin.PinnedThreadsStore
+import net.jejer.hipda.data.settings.HapticAction
+import net.jejer.hipda.ui.designsystem.feedback.LocalDisabledHaptics
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import net.jejer.hipda.testing.RecompositionCounter
 import net.jejer.hipda.testing.assertFrameContinuity
 import net.jejer.hipda.testing.withAnimatorDurationScale
@@ -579,6 +589,32 @@ class HiShellScrollAndPressTest {
         onNodeWithTag(HiShellTestTags.BottomPill).assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun eInkPill_keyboardStillHidesAndRestoresFixedNavigation() = withAnimatorDurationScale(0f) {
+        lateinit var host: View
+        setContent {
+            host = LocalView.current
+            HiTheme(eInkMode = true) {
+                HiAdaptiveShell(selected = ShellDestination.Forum, onSelect = {}) { _, padding ->
+                    ScrollableItems(count = 60, contentPadding = padding)
+                }
+            }
+        }
+        val pill = onNodeWithTag(HiShellTestTags.BottomPill)
+        val y = pill.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        for (visible in listOf(true, false)) {
+            val ime = WindowInsetsCompat.Type.ime()
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(ime, if (visible) Insets.of(0, 0, 0, 520) else Insets.NONE)
+                .setVisible(ime, visible)
+                .build()
+            runOnUiThread { ViewCompat.dispatchApplyWindowInsets(host, insets) }
+            if (visible) pill.assertIsNotDisplayed()
+            else assertEquals(y, pill.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 0.5f)
+        }
+    }
+
     // ---- (e) 注入 IME insets 时同一帧内不可见；移除后回到可见 ----
 
     @Test
@@ -813,7 +849,77 @@ class HiShellScrollAndPressTest {
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
     fun navItemPress_sidebar_scalesTo097AndReboundsTo1WithoutHaptics() =
-        verifyItemPressScale(itemTag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms))
+        verifyItemPressScale(itemTag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify))
+
+    @Test
+    @Config(qualifiers = "w1100dp-h880dp-land-xhdpi")
+    fun sidebarForumHaptics_onlyOnChangeInBothLayouts() = withAnimatorDurationScale(0f) {
+        var selected by mutableStateOf<ShellSidebarEntry>(ShellSidebarEntry.TodayNew)
+        var expanded by mutableStateOf(true)
+        var disabled by mutableStateOf(emptySet<HapticAction>())
+        var taps = 0
+        val recorder = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { taps++ }
+        }
+        setContent {
+            CompositionLocalProvider(LocalHapticFeedback provides recorder, LocalDisabledHaptics provides disabled) {
+                HiTheme {
+                    HiNavigationSidebar(
+                        state = HiSidebarState(selectedEntry = selected, followedForumIds = listOf(2)),
+                        expanded = expanded, mineGroupExpanded = false,
+                        onToggleSidebar = {}, onToggleMineGroup = {}, onCollapsedMineClick = {},
+                        onSelectEntry = { selected = it }, onManageForumsClick = {},
+                    )
+                }
+            }
+        }
+        val forum = ShellSidebarEntry.Forum(2)
+        for (layout in listOf(true, false)) {
+            runOnIdle { expanded = layout; disabled = emptySet(); taps = 0 }
+            repeat(2) { onNodeWithTag(HiShellTestTags.sidebarEntry(forum)).performScrollTo().performClick() }
+            assertEquals(forum, selected)
+            assertEquals(1, taps)
+            runOnIdle { disabled = setOf(HapticAction.SWITCH_FORUM) }
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew)).performScrollTo().performClick()
+            assertEquals(ShellSidebarEntry.TodayNew, selected)
+            assertEquals(1, taps)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w1100dp-h880dp-land-xhdpi")
+    fun sidebarPinnedThread_tapsOnceAndUnpinDoesNotOpenThread() = withAnimatorDurationScale(0f) {
+        val opened = mutableListOf<String>()
+        val events = mutableListOf<HapticFeedbackType>()
+        val recorder = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { events += hapticFeedbackType }
+        }
+        PinnedThreadsStore.clearInMemoryForTest()
+        try {
+            PinnedThreadsStore.toggle(PinnedThreadEntry("42", "固定的主题"))
+            setContent {
+                CompositionLocalProvider(
+                    LocalHapticFeedback provides recorder,
+                    LocalPinnedThreadOpener provides { opened += it.tid },
+                ) {
+                    HiTheme {
+                        HiAdaptiveShell(
+                            selected = ShellDestination.Forum,
+                            onSelect = {},
+                            sidebarState = HiSidebarState(followedForumIds = emptyList()),
+                        ) { _, _ -> }
+                    }
+                }
+            }
+            onNodeWithText("固定的主题").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+            onNodeWithContentDescription("取消固定").performTouchInput { click() }
+            onNodeWithText("固定的主题").assertDoesNotExist()
+            assertEquals(listOf("42"), opened)
+            assertEquals(listOf(HapticFeedbackType.ContextClick), events)
+        } finally {
+            PinnedThreadsStore.clearInMemoryForTest()
+        }
+    }
 
     private fun verifyNavItemPressScale(target: ShellDestination) =
         verifyItemPressScale(itemTag = HiShellTestTags.navItem(target))

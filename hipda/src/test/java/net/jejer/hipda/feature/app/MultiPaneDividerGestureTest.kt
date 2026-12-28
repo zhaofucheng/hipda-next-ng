@@ -3,6 +3,7 @@ package net.jejer.hipda.feature.app
 import android.app.Application
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.MotionDurationScale
@@ -100,7 +101,7 @@ class MultiPaneDividerGestureTest {
         // 1. 点击中栏顶栏右上角「更多」（位于 314..362dp 分隔线热区重叠处）必须正常弹出排序菜单
         composeRule.onNodeWithContentDescription("更多").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("按发帖排序").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("按发帖时间排序").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(true, harness.settingsRepo.settingsFlow.value.isSortByPostTime(2))
 
@@ -415,7 +416,7 @@ class MultiPaneDividerGestureTest {
             HiTheme(motionDurationScale = zeroMotion) {
                 MultiPaneReadingContainer(
                     paneLayout = layout,
-                    appState = hostVm.state.value,
+                    appState = hostVm.state.collectAsState().value,
                     hostViewModel = hostVm,
                     contentPadding = PaddingValues(0.dp),
                     persistedPaneSplit = splitState.value,

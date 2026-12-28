@@ -18,7 +18,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.MessagesPaneRenderer
@@ -154,8 +153,8 @@ class DetailDrilldownSnackbarClearanceTest {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         messagesPaneRenderer = messagesRenderer,
                         settingsProfilePaneRenderer = settingsProfileRenderer,
                         hostViewModel = harness.hostViewModel,

@@ -179,7 +179,7 @@ fun QuoteBlock(
                             Icon(
                                 imageVector = QuoteJumpArrowVectorIcon,
                                 contentDescription = null,
-                                tint = cs.primary.copy(alpha = 0.8f),
+                                tint = linkColor,
                                 modifier = Modifier.size(13.dp),
                             )
                         }

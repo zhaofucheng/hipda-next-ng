@@ -361,6 +361,24 @@ class FloorContextMenuTest {
         assertEquals(listOf("1002" to "路人坛友"), openedProfiles)
     }
 
+    @Test
+    fun anonymousNonTextFloor_doesNotOfferProfileFilteringOrEmptyClipboardActions() {
+        val anonymous = PostFloor("123", 2, 1, "0", "匿名", null, "", false, null, null, null, emptyList())
+        composeRule.setContent {
+            HiTheme {
+                FloorContextMenuOverlay(
+                    floor = anonymous, isLoggedIn = true, currentUserUid = "0",
+                    onQuoteReply = {}, onReply = {}, onFilterByUser = {}, onCopy = {}, onOpenLogin = {}, onDismiss = {},
+                )
+            }
+        }
+        for (label in listOf("只看此人", "复制", "文字选择", "编辑", "删除")) {
+            composeRule.onNodeWithText(label).assertDoesNotExist()
+        }
+        composeRule.onNodeWithText("回复").assertIsDisplayed()
+        composeRule.onNodeWithText("分享").assertIsDisplayed()
+    }
+
     private data class LoadCall(val page: Int, val filter: ThreadDetailFilter)
 
     private class MenuTestRepository : ThreadDetailRepository {

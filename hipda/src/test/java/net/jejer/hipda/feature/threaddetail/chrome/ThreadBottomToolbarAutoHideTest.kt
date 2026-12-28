@@ -735,8 +735,8 @@ class ThreadBottomToolbarAutoHideTest {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         messagesPaneRenderer = messagesRenderer,
                         settingsProfilePaneRenderer = settingsRenderer,
                         hostViewModel = harness.hostViewModel,

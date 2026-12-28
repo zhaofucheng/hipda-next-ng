@@ -16,6 +16,7 @@ import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.DohSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PostImageQuality
@@ -67,6 +68,7 @@ class SettingsViewModel(
     fun setThreadListLayout(layout: ThreadListLayout) = persist { settingsRepository.setThreadListLayout(layout) }
     fun setThreadListOrder(order: ThreadListOrder) = persist { settingsRepository.setThreadListOrder(order) }
     fun setThreadListTime(time: ThreadListTime) = persist { settingsRepository.setThreadListTime(time) }
+    fun setShowTodayInThreadList(show: Boolean) = persist { settingsRepository.setShowTodayInThreadList(show) }
     fun setThreadListZebra(enabled: Boolean) = persist { settingsRepository.setThreadListZebra(enabled) }
     fun setShowAvatars(enabled: Boolean) = persist { settingsRepository.setShowAvatars(enabled) }
     fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = persist { settingsRepository.setBlacklistDisplayMode(mode) }
@@ -83,6 +85,8 @@ class SettingsViewModel(
     fun setVolumeKeyPagingEnabled(enabled: Boolean) = persist { settingsRepository.setVolumeKeyPagingEnabled(enabled) }
     fun setThreadLongPressAction(action: ThreadLongPressAction) = persist { settingsRepository.setThreadLongPressAction(action) }
     fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = persist { settingsRepository.setHapticFeedbackLevel(level) }
+    fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) = persist { settingsRepository.setHapticActionEnabled(action, enabled) }
+    fun setAnimationsEnabled(enabled: Boolean) = persist { settingsRepository.setAnimationsEnabled(enabled) }
     fun setSwipeBackEnabled(enabled: Boolean) = persist { settingsRepository.setSwipeBackEnabled(enabled) }
     fun setForumSwitchStyle(style: ForumSwitchStyle) = persist { settingsRepository.setForumSwitchStyle(style) }
     fun setRefreshOnForumSwitch(enabled: Boolean) = persist { settingsRepository.setRefreshOnForumSwitch(enabled) }

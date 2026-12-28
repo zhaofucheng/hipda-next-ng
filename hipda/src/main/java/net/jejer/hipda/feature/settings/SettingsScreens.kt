@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -70,6 +71,10 @@ import net.jejer.hipda.ui.shell.ForumMetadata
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.ui.shell.ForumVectorIcons
 
+internal const val FEEDBACK_THREAD_TID = "3482118"
+internal class FeedbackActions(val reply: () -> Unit, val viewThread: () -> Unit)
+internal val LocalFeedbackActions = staticCompositionLocalOf<FeedbackActions?> { null }
+
 private enum class SettingsSubPage { ManageForums, Blacklist }
 private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, Support, ErrorLogs }
 
@@ -102,10 +107,11 @@ internal fun SettingsSolidTopBar(
 
 @Composable
 internal fun HiExpandableSection(visible: Boolean, content: @Composable () -> Unit) {
+    val instant = HiTheme.isReducedMotion
     AnimatedVisibility(
         visible = visible,
-        enter = hiExpandVertically(HiMotion.spatialDefault(), expandFrom = Alignment.Top) + hiFadeIn(),
-        exit = hiShrinkVertically(HiMotion.exit(HiMotion.spatialDefault()), shrinkTowards = Alignment.Top) + hiFadeOut(),
+        enter = if (instant) EnterTransition.None else hiExpandVertically(HiMotion.spatialDefault(), expandFrom = Alignment.Top) + hiFadeIn(),
+        exit = if (instant) ExitTransition.None else hiShrinkVertically(HiMotion.exit(HiMotion.spatialDefault()), shrinkTowards = Alignment.Top) + hiFadeOut(),
     ) { content() }
 }
 
@@ -127,7 +133,7 @@ fun SettingsGroupsPane(
 ) {
     val cs = MaterialTheme.colorScheme
     var showHelp by rememberSaveable { mutableStateOf(false) }
-    val bgColor by animateColorAsState(cs.surface, HiMotion.effectsSlow(), label = "SettingsGroupsBg")
+    val bgColor = if (HiTheme.isReducedMotion) cs.surface else animateColorAsState(cs.surface, HiMotion.effectsSlow(), label = "SettingsGroupsBg").value
     val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
 
     Column(modifier.fillMaxSize().background(bgColor)) {
@@ -258,10 +264,11 @@ fun SettingsDetailPane(
     }
 
     val cs = MaterialTheme.colorScheme
-    val bgColor by animateColorAsState(cs.surface, HiMotion.effectsSlow(), label = "SettingsDetailBg")
+    val bgColor = if (HiTheme.isReducedMotion) cs.surface else animateColorAsState(cs.surface, HiMotion.effectsSlow(), label = "SettingsDetailBg").value
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestViewModel by rememberUpdatedState(viewModel)
     val latestSettings by rememberUpdatedState(uiState.settings)
@@ -346,7 +353,7 @@ fun SettingsDetailPane(
         if (onOpenSystemNotificationSettings()) {
             pendingEnableNotificationsAfterSettings = enableOnReturn
         } else {
-            showContentSnackbar(context.getString(R.string.settings_notification_settings_failed))
+            showContentSnackbar(resources.getString(R.string.settings_notification_settings_failed))
         }
     }
     fun withLogs(onNonEmpty: (String) -> Unit) = viewModel.loadErrorLogs { safe -> if (safe.isBlank()) showContentSnackbar(logsEmptyMsg) else onNonEmpty(safe) }
@@ -425,7 +432,7 @@ fun SettingsDetailPane(
                         onCopyLogs = {
                             withLogs { logs ->
                                 val copied = copyPlainTextToClipboard(context, logsTitle, logs)
-                                showContentSnackbar(context.getString(if (copied) R.string.settings_copied_content else R.string.settings_copy_failed))
+                                showContentSnackbar(resources.getString(if (copied) R.string.settings_copied_content else R.string.settings_copy_failed))
                             }
                         },
                         onShareLogs = {
@@ -437,7 +444,7 @@ fun SettingsDetailPane(
                                 }
                                 runCatching {
                                     context.startActivity(Intent.createChooser(send, logsTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }.onFailure { showContentSnackbar(context.getString(R.string.settings_share_failed)) }
+                                }.onFailure { showContentSnackbar(resources.getString(R.string.settings_share_failed)) }
                             }
                         },
                     )
@@ -522,6 +529,11 @@ private fun LazyListScope.appearanceItems(
                 settings.threadListTime, vm::setThreadListTime,
                 summary = stringResource(R.string.settings_thread_list_time_summary),
             )
+            SwitchSettingRow(
+                stringResource(R.string.settings_show_today_title),
+                stringResource(R.string.settings_show_today_summary),
+                settings.showTodayInThreadList, vm::setShowTodayInThreadList,
+            )
             SegmentedSettingBlock(
                 stringResource(R.string.settings_thread_list_layout_title),
                 listOf(
@@ -589,7 +601,7 @@ private fun LazyListScope.readingAndInteractionItems(
             )
             SwitchSettingRow(
                 stringResource(R.string.settings_refresh_on_forum_switch_title),
-                null,
+                stringResource(R.string.settings_refresh_on_forum_switch_summary),
                 settings.refreshOnForumSwitch,
                 vm::setRefreshOnForumSwitch,
             )
@@ -618,22 +630,10 @@ private fun LazyListScope.readingAndInteractionItems(
                 settings.threadLongPressAction,
                 vm::setThreadLongPressAction,
             )
-            val hapticsView = LocalView.current
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_haptics_title),
-                listOf(
-                    HapticFeedbackLevel.OFF to stringResource(R.string.settings_haptics_off),
-                    HapticFeedbackLevel.LIGHT to stringResource(R.string.settings_haptics_light),
-                    HapticFeedbackLevel.STANDARD to stringResource(R.string.settings_haptics_standard),
-                ),
-                settings.hapticFeedbackLevel,
-                onSelect = { level ->
-                    performHapticLevelPreview(hapticsView, level)
-                    vm.setHapticFeedbackLevel(level)
-                },
-                hapticOnSelect = false,
-            )
             SwitchSettingRow(stringResource(R.string.settings_swipe_back_title), stringResource(R.string.settings_swipe_back_summary), settings.swipeBackEnabled, vm::setSwipeBackEnabled)
+
+            SettingsSectionHeader(stringResource(R.string.settings_section_feedback), showTopDivider = true)
+            FeedbackSettings(settings, vm)
 
             SettingsSectionHeader(stringResource(R.string.settings_section_media_links), showTopDivider = true)
             SwitchSettingRow(
@@ -650,6 +650,63 @@ private fun LazyListScope.readingAndInteractionItems(
             )
         }
     }
+}
+
+@Composable
+private fun FeedbackSettings(settings: AppSettings, vm: SettingsViewModel) {
+    val hapticsView = LocalView.current
+    SegmentedSettingBlock(
+        stringResource(R.string.settings_haptics_title),
+        listOf(
+            HapticFeedbackLevel.OFF to stringResource(R.string.settings_haptics_off),
+            HapticFeedbackLevel.LIGHT to stringResource(R.string.settings_haptics_light),
+            HapticFeedbackLevel.STANDARD to stringResource(R.string.settings_haptics_standard),
+        ),
+        settings.hapticFeedbackLevel,
+        onSelect = { level ->
+            performHapticLevelPreview(hapticsView, level)
+            vm.setHapticFeedbackLevel(level)
+        },
+        hapticOnSelect = false,
+    )
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val total = HapticAction.entries.size
+    val summary = if (settings.hapticFeedbackLevel == HapticFeedbackLevel.OFF) {
+        stringResource(R.string.settings_haptics_paused)
+    } else {
+        stringResource(R.string.settings_haptics_count, total - settings.disabledHaptics.size, total)
+    }
+    ClickableSettingRow(
+        stringResource(R.string.settings_haptics_scenarios), summary,
+        trailing = {
+            Icon(
+                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                stringResource(if (expanded) R.string.settings_haptics_collapse else R.string.settings_haptics_expand),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    ) { expanded = !expanded }
+    HiExpandableSection(expanded) {
+        Column(Modifier.padding(start = 12.dp)) {
+            HapticAction.entries.forEach { action ->
+                val title = when (action) {
+                    HapticAction.OPEN_THREAD -> R.string.settings_haptics_open_thread
+                    HapticAction.SWITCH_FORUM -> R.string.settings_haptics_switch_forum
+                    HapticAction.SWITCH_TAB -> R.string.settings_haptics_switch_tab
+                    HapticAction.READING -> R.string.settings_haptics_reading
+                    HapticAction.LONG_PRESS -> R.string.settings_haptics_long_press
+                    HapticAction.CONTROLS -> R.string.settings_haptics_controls
+                }
+                SwitchSettingRow(stringResource(title), null, action !in settings.disabledHaptics, { enabled ->
+                    vm.setHapticActionEnabled(action, enabled)
+                }, vibrate = false)
+            }
+        }
+    }
+    SwitchSettingRow(
+        stringResource(R.string.settings_animations_title), stringResource(R.string.settings_animations_summary),
+        settings.animationsEnabled, vm::setAnimationsEnabled,
+    )
 }
 
 private fun LazyListScope.forumAndPostItems(
@@ -919,6 +976,26 @@ private fun LazyListScope.aboutItems(
     }
     item("release_page") { ClickableSettingRow(stringResource(R.string.settings_about_release_page), null, showChevron = true, onClick = onOpenReleasePage) }
     item("release_notes") { ClickableSettingRow(stringResource(R.string.settings_about_release_notes), null, showChevron = true) { onOpenDocument(AboutAssetDocument.ReleaseNotes) } }
+    item("feedback") {
+        val actions = LocalFeedbackActions.current
+        val colors = MaterialTheme.colorScheme
+        ClickableSettingRow(
+            title = stringResource(R.string.settings_about_feedback),
+            summary = stringResource(R.string.settings_about_feedback_summary),
+            enabled = actions != null,
+            role = Role.Button,
+            trailing = {
+                HiCappedFontScale {
+                    TextButton(
+                        onClick = { actions?.viewThread?.invoke() },
+                        enabled = actions != null,
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.readablePrimaryOn(colors.surface)),
+                    ) { Text(stringResource(R.string.settings_about_view_feedback)) }
+                }
+            },
+            onClick = { actions?.reply?.invoke() },
+        )
+    }
     item("license") { ClickableSettingRow(stringResource(R.string.settings_about_license), null, showChevron = true) { onOpenDocument(AboutAssetDocument.License) } }
     item("support") {
         ClickableSettingRow(stringResource(R.string.settings_support), null, showChevron = true, onClick = onSupport)
@@ -1015,7 +1092,8 @@ private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported
                 stringResource(R.string.settings_theme_color_wallpaper),
                 summary = null,
                 checked = isWallpaperActive,
-            ) { checked -> onSelectSeed(if (checked) AppSettings.THEME_SEED_WALLPAPER else HiColorPresets.Brand.id) }
+                onCheckedChange = { checked -> onSelectSeed(if (checked) AppSettings.THEME_SEED_WALLPAPER else HiColorPresets.Brand.id) },
+            )
         }
         FlowRow(
             Modifier.padding(horizontal = 16.dp).alpha(if (isWallpaperActive) 0.55f else 1f),
@@ -1058,6 +1136,7 @@ private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported
 private fun AppIconSelectorBlock() {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val resources = LocalResources.current
     val haptics = rememberHiHaptics()
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
@@ -1130,7 +1209,7 @@ private fun AppIconSelectorBlock() {
                         Text(
                             text = stringResource(icon.labelRes),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isSelected) cs.primary else cs.onSurface,
+                            color = if (isSelected) cs.onPrimaryContainer else cs.onSurface,
                             textAlign = TextAlign.Center,
                         )
                     }
@@ -1159,7 +1238,7 @@ private fun AppIconSelectorBlock() {
                             activeIcon = target
                             String.format(switchedFmt, label)
                         } else {
-                            context.getString(R.string.settings_app_icon_switch_failed)
+                            resources.getString(R.string.settings_app_icon_switch_failed)
                         }
                         scope.launch { snackbar.show(message, PaneSnackbarTarget.ContentArea) }
                     },
@@ -1235,12 +1314,14 @@ private fun LazyListScope.typographyItems(
 }
 
 @Composable
-private fun SwitchSettingRow(title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SwitchSettingRow(
+    title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit, vibrate: Boolean = true,
+) {
     val haptics = rememberHiHaptics()
     ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, trailing = {
         Switch(checked = checked, onCheckedChange = null)
     }) {
-        haptics.tap()
+        if (vibrate) haptics.tap()
         onCheckedChange(!checked)
     }
 }

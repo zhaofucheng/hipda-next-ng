@@ -650,6 +650,7 @@ class SearchPaneTest {
                     first,
                     first.copy(pid = "22", title = "第二项"),
                     first.copy(tid = "103", pid = null, title = "普通主题"),
+                    first.copy(pid = null, title = "无效结果"),
                 ),
                 page = 1, hasLoadedOnce = true,
             ),
@@ -666,6 +667,7 @@ class SearchPaneTest {
                 }
             }
         }
+        composeRule.onNodeWithText("无效结果").assertIsNotEnabled()
         composeRule.onNodeWithText("普通主题").assertIsEnabled().performClick()
         assertEquals("103", opened.single().tid)
         composeRule.onNodeWithText("第一项").performClick()

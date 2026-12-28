@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -29,42 +28,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToLong
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import net.jejer.hipda.R
 import net.jejer.hipda.data.network.DOH_ROUNDS
-import net.jejer.hipda.data.network.DohComparison
 import net.jejer.hipda.data.network.DohError
 import net.jejer.hipda.data.network.DohMeasurement
 import net.jejer.hipda.data.network.DohPause
 import net.jejer.hipda.data.network.DohStatus
 import net.jejer.hipda.data.network.ForumDoh
+import net.jejer.hipda.data.network.compareDohRoutes
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.DohServer
 import net.jejer.hipda.data.settings.DohSettings
-import net.jejer.hipda.feature.compose.ComposeVectorIcons
 import net.jejer.hipda.ui.designsystem.HiFilledFieldError
 import net.jejer.hipda.ui.designsystem.HiFilledTextField
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
-private const val CUSTOM_PROVIDER = "custom"
-private enum class ServiceDialog { Providers, Addresses, Add, Edit, Delete }
+private enum class ServiceDialog { Add, Edit, Delete }
 
-// 路径可能含个人标识。同名、同主机的自定义地址用列表序号区分，完整 URL 只在编辑时显示。
-private fun serviceLabels(custom: List<DohServer>): Map<DohServer, String> {
-    val labels = (DohServer.presets + custom).associateWith { server ->
-        if (server.isPreset) server.name else {
-            val host = server.host
-            if (server.name.isBlank() || server.name == host) host else "${server.name} · $host"
-        }
+// Never display personal paths outside the editor. Identical names and hosts need a stable distinction.
+internal val DohServer.displayLabel: String
+    get() {
+        val domain = host
+        return if (name.isBlank() || name == domain) domain else "$name · $domain"
     }
+
+private fun serviceLabels(doh: DohSettings): Map<DohServer, String> {
+    val labels = doh.providers.associateWith { if (it in doh.custom) it.displayLabel else it.name }
     val counts = labels.values.groupingBy { it }.eachCount()
     return labels.mapValues { (server, label) ->
-        if (counts.getValue(label) == 1 || server.isPreset) label else "$label #${custom.indexOf(server) + 1}"
+        if (counts.getValue(label) == 1 || server !in doh.custom) label else "$label #${doh.custom.indexOf(server) + 1}"
     }
 }
 
@@ -74,20 +70,21 @@ internal fun DohSettingsBlock(
     onChange: (DohSettings) -> Unit,
     network: StateFlow<DohStatus> = ForumDoh.status,
     targets: List<String> = ForumDoh.targets(settings.forumServer),
-    compare: suspend (AppSettings, DohServer, String) -> DohComparison = ForumDoh::compare,
+    measure: suspend (AppSettings, DohServer?, String) -> DohMeasurement = ForumDoh::measure,
 ) {
     val status by network.collectAsStateWithLifecycle()
     val doh = settings.doh
     val selected = doh.selected
-    val labels = remember(doh.custom) { serviceLabels(doh.custom) }
-    // 提供商与已启用的配置分开。选取或编辑地址均不触发请求。
-    var providerUrl by rememberSaveable(settings.forumServer) { mutableStateOf<String?>(null) }
-    var customUrl by rememberSaveable(settings.forumServer) { mutableStateOf<String?>(null) }
-    val preset = when (providerUrl) {
-        null -> (selected ?: DohServer.presets.first()).takeIf { it.isPreset }
-        else -> DohServer.presets.firstOrNull { it.url == providerUrl }
+    val labels = remember(doh.custom) { serviceLabels(doh) }
+    // A custom POST endpoint can share a URL with a built-in GET endpoint.
+    var pendingUrl by rememberSaveable(settings.forumServer) { mutableStateOf<String?>(null) }
+    var pendingCustom by rememberSaveable(settings.forumServer) { mutableStateOf(false) }
+    fun choose(server: DohServer?) {
+        pendingUrl = server?.url
+        pendingCustom = server != null && server in doh.custom
     }
-    val candidate = preset ?: doh.custom.firstOrNull { it.url == (customUrl ?: selected?.url) } ?: doh.custom.firstOrNull()
+    val candidate = labels.keys.firstOrNull { it.url == pendingUrl && (it in doh.custom) == pendingCustom }
+        ?: selected ?: DohServer.ali
     var dialog by rememberSaveable(settings.forumServer, doh) { mutableStateOf<ServiceDialog?>(null) }
     val dismiss = { dialog = null }
     val reason = when {
@@ -125,85 +122,41 @@ internal fun DohSettingsBlock(
                 }
             }
         }
-        NetworkCard {
-            ProviderRow(
-                stringResource(R.string.settings_doh_provider),
-                preset?.name ?: stringResource(R.string.settings_doh_custom),
-                painterResource(R.drawable.ic_dns_server),
-            ) { dialog = ServiceDialog.Providers }
-            if (preset == null) {
-                HorizontalDivider()
-                ProviderRow(
-                    stringResource(R.string.settings_doh_custom_url),
-                    candidate?.let(labels::getValue) ?: stringResource(R.string.settings_doh_empty),
-                    rememberVectorPainter(ComposeVectorIcons.Link),
-                ) { dialog = if (candidate == null) ServiceDialog.Add else ServiceDialog.Addresses }
-            }
+        val unavailable = reason?.let {
+            stringResource(if (selected == null) R.string.settings_doh_unavailable else R.string.settings_doh_paused, stringResource(it))
         }
-        val unavailable = when {
-            reason != null -> stringResource(
-                if (selected == null) R.string.settings_doh_unavailable else R.string.settings_doh_paused,
-                stringResource(reason),
+        key(settings.forumServer, settings.directConnectMode, doh, status.generation, status.paused, targets) {
+            DohTest(
+                settings, candidate, labels, targets, network, status.generation, unavailable, measure,
+                onChoose = ::choose,
+                onEnable = { onChange(doh.select(candidate)) },
+                onAdd = { dialog = ServiceDialog.Add },
             )
-            candidate == null -> stringResource(R.string.settings_doh_url_required)
-            else -> null
-        }
-        NetworkCard {
-            if (unavailable != null || candidate == null) {
-                SpeedRow(stringResource(R.string.settings_doh_test), unavailable.orEmpty(), enabled = false) {}
-            } else {
-                key(settings.forumServer, settings.directConnectMode, selected, status.generation, candidate, targets) {
-                    DohTest(settings, candidate, labels, targets, network, status.generation, compare) {
-                        onChange(doh.select(candidate))
-                    }
-                }
-            }
         }
         if (selected != null && reason == null) {
             SettingSummary(stringResource(R.string.settings_doh_enable_scope, targets.joinToString("、")))
         }
+        if (candidate in doh.custom) {
+            Row {
+                TextButton({ dialog = ServiceDialog.Edit }) { Text(stringResource(R.string.settings_doh_edit)) }
+                TextButton({ dialog = ServiceDialog.Delete }) {
+                    Text(stringResource(R.string.settings_doh_delete), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        DohProfileActions(doh, onChange, onAdd = { dialog = ServiceDialog.Add })
     }
 
     when (dialog) {
-        ServiceDialog.Providers -> ChoiceSheet(stringResource(R.string.settings_doh_provider), dismiss) {
-            for (server in DohServer.presets) {
-                SettingChoiceRow(server.name, server == preset, server.url) {
-                    providerUrl = server.url
-                    dismiss()
-                }
-            }
-            SettingChoiceRow(stringResource(R.string.settings_doh_custom), preset == null) {
-                providerUrl = CUSTOM_PROVIDER
-                dismiss()
-            }
-        }
-        ServiceDialog.Addresses -> ChoiceSheet(stringResource(R.string.settings_doh_custom_url), dismiss) {
-            for (server in doh.custom) {
-                SettingChoiceRow(labels.getValue(server), server == candidate) {
-                    customUrl = server.url
-                    dismiss()
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton({ dialog = ServiceDialog.Add }) { Text(stringResource(R.string.settings_doh_add)) }
-                if (candidate != null) {
-                    TextButton({ dialog = ServiceDialog.Edit }) { Text(stringResource(R.string.settings_doh_edit)) }
-                    TextButton({ dialog = ServiceDialog.Delete }) {
-                        Text(stringResource(R.string.settings_doh_delete), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
         ServiceDialog.Add, ServiceDialog.Edit -> DohEditor(
             doh, if (dialog == ServiceDialog.Edit) candidate else null, dismiss,
         ) { server, updated ->
-            providerUrl = CUSTOM_PROVIDER
-            customUrl = server.url
+            pendingCustom = true
+            pendingUrl = server.url
             onChange(updated)
             dismiss()
         }
-        ServiceDialog.Delete -> if (candidate != null) {
+        ServiceDialog.Delete -> if (candidate in doh.custom) {
             AlertDialog(
                 onDismissRequest = dismiss, shape = HiShapeTokens.Large,
                 text = {
@@ -215,8 +168,7 @@ internal fun DohSettingsBlock(
                 dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.settings_action_cancel)) } },
                 confirmButton = {
                     TextButton({
-                        providerUrl = CUSTOM_PROVIDER
-                        customUrl = null
+                        choose(null)
                         onChange(doh.remove(candidate))
                         dismiss()
                     }) { Text(stringResource(R.string.settings_doh_delete_action)) }
@@ -277,7 +229,7 @@ private fun ChoiceSheet(title: String, onDismiss: () -> Unit, content: @Composab
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
             Text(title, Modifier.padding(bottom = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            Column(Modifier.fillMaxWidth().selectableGroup(), content = content)
+            content()
         }
     }
 }
@@ -345,8 +297,8 @@ private fun DohCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> 
     }
 }
 
-// 同一组域名取消后可立即重测，每次确认都对应一个独立请求。
-private class TestRequest(val hosts: List<String>)
+// Only a confirmed request may perform network work. Leaving this screen or changing networks invalidates it.
+private class TestRequest(val hosts: List<String>, val routes: List<DohServer?>, val all: Boolean)
 
 @Composable
 private fun DohTest(
@@ -356,80 +308,91 @@ private fun DohTest(
     targets: List<String>,
     network: StateFlow<DohStatus>,
     generation: Long,
-    compare: suspend (AppSettings, DohServer, String) -> DohComparison,
+    unavailable: String?,
+    measure: suspend (AppSettings, DohServer?, String) -> DohMeasurement,
+    onChoose: (DohServer) -> Unit,
     onEnable: () -> Unit,
+    onAdd: () -> Unit,
 ) {
     val selected = settings.doh.selected
-    val baseline = selected?.takeUnless { it == candidate }?.let(labels::getValue) ?: stringResource(R.string.settings_doh_default)
+    val reference = selected?.takeUnless { it == candidate }
+    val baseline = reference?.let(labels::getValue) ?: stringResource(R.string.settings_doh_default)
     val candidateLabel = labels.getValue(candidate)
-    var confirm by remember { mutableStateOf(false) }
+    var showProviders by remember { mutableStateOf(false) }
+    var confirmAll by remember { mutableStateOf<Boolean?>(null) }
     var request by remember { mutableStateOf<TestRequest?>(null) }
-    var results by remember { mutableStateOf<List<Pair<String, DohComparison>>>(emptyList()) }
+    var runningHost by remember { mutableStateOf<String?>(null) }
+    val results = remember { mutableStateMapOf<Pair<String, DohServer?>, DohMeasurement>() }
     var interrupted by remember { mutableStateOf<DohError?>(null) }
     fun isCurrent() = network.value.let { it.generation == generation && it.paused == null }
-
-    // 请求只由确认按钮创建，离页或更换测试条件会取消整个批次，旋转后也不自动重发。
-    request?.let { run ->
-        LaunchedEffect(run) {
-            try {
-                for (host in run.hosts) {
-                    if (request !== run || !isCurrent()) return@LaunchedEffect
-                    val result = try {
-                        compare(settings, candidate, host)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        val failed = DohMeasurement(error = DohError.CONNECTION)
-                        DohComparison(failed, failed)
-                    }
-                    ensureActive()
-                    if (request !== run || !isCurrent()) return@LaunchedEffect
-                    val abort = listOf(result.baseline.error, result.candidate.error)
-                        .firstOrNull { it == DohError.CHANGED || it == DohError.CANCELLED }
-                    if (abort != null) {
-                        interrupted = abort
-                        return@LaunchedEffect
-                    }
-                    results = results + (host to result)
+    fun clearTest() {
+        request = null
+        runningHost = null
+        interrupted = null
+        results.clear()
+    }
+    LaunchedEffect(request) {
+        val run = request ?: return@LaunchedEffect
+        fun valid() = request === run && isCurrent() && interrupted == null
+        try {
+            for (host in run.hosts) {
+                if (!valid()) break
+                runningHost = host
+                compareDohRoutes(run.routes, ::valid, { measure(settings, it, host) }) { route, result ->
+                    if (result.error == DohError.CHANGED || result.error == DohError.CANCELLED) {
+                        interrupted = result.error
+                        results.clear()
+                    } else results[host to route] = result
                 }
-            } finally {
-                if (request === run) request = null
             }
+        } finally {
+            if (request === run) runningHost = null
         }
     }
-
-    val running = request
+    val run = request
+    val running = runningHost != null
+    val main = targets.firstOrNull().orEmpty()
+    val all = run != null && run.all
+    val mainResult = results[main to candidate]
     val title = when {
-        running != null -> R.string.settings_doh_cancel_test
-        results.isNotEmpty() || selected == candidate -> R.string.settings_doh_retest
+        running -> R.string.settings_doh_cancel_test
+        unavailable == null && (mainResult != null || selected == candidate) -> R.string.settings_doh_retest
         else -> R.string.settings_doh_test
     }
-    val summary = if (running == null) {
-        stringResource(R.string.settings_doh_compare, baseline, candidateLabel)
-    } else {
-        stringResource(R.string.settings_doh_running, running.hosts.getOrNull(results.size) ?: running.hosts.last())
-    }
-    SpeedRow(stringResource(title), summary, running = running != null) {
-        if (running != null) {
-            request = null
-            results = emptyList()
-        } else confirm = true
-    }
-
-    if (interrupted != null || results.isNotEmpty()) {
+    val progress = if (run != null && run.all) {
+        stringResource(R.string.settings_doh_progress, results.size, run.routes.size * run.hosts.size)
+    } else stringResource(R.string.settings_doh_running, runningHost.orEmpty())
+    NetworkCard {
+        ProviderRow(
+            stringResource(R.string.settings_doh_provider), candidateLabel, painterResource(R.drawable.ic_dns_server),
+        ) { showProviders = true }
         HorizontalDivider()
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            interrupted?.let { HiFilledFieldError(stringResource(it.messageId)) }
-            results.forEach { (host, comparison) ->
-                Text(host, style = MaterialTheme.typography.titleSmall)
-                Measurement(baseline, comparison.baseline)
-                Measurement(candidateLabel, comparison.candidate)
+        SpeedRow(
+            stringResource(title),
+            unavailable ?: if (running) progress else stringResource(R.string.settings_doh_compare, baseline, candidateLabel),
+            enabled = unavailable == null, running = running,
+        ) {
+            if (running) clearTest() else confirmAll = false
+        }
+        if (unavailable == null && !running) {
+            HorizontalDivider()
+            TextButton({ if (all && results.isNotEmpty()) showProviders = true else confirmAll = true }, Modifier.fillMaxWidth()) {
+                Text(stringResource(if (all && results.isNotEmpty()) R.string.settings_doh_show_results else R.string.settings_doh_all))
             }
-            if (running == null && interrupted == null) {
-                SettingSummary(stringResource(R.string.settings_doh_times_hint, DOH_ROUNDS))
-                if (candidate != selected) {
-                    if (results.first().second.candidate.passed) {
-                        if (results.drop(1).any { !it.second.candidate.passed }) {
+        }
+        interrupted?.let { HiFilledFieldError(stringResource(it.messageId)) }
+        if (mainResult != null && run != null) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (host in run.hosts) {
+                    val sample = results[host to candidate] ?: continue
+                    Text(host, style = MaterialTheme.typography.titleSmall)
+                    results[host to reference]?.let { Measurement(baseline, it) }
+                    Measurement(candidateLabel, sample)
+                }
+                if (!running) {
+                    SettingSummary(stringResource(R.string.settings_doh_times_hint, DOH_ROUNDS))
+                    if (candidate != selected && mainResult.passed) {
+                        if (run.hosts.drop(1).any { results[it to candidate]?.passed != true }) {
                             HiFilledFieldError(stringResource(R.string.settings_doh_images_failed))
                         }
                         if (selected == null) {
@@ -438,35 +401,60 @@ private fun DohTest(
                         Button({ if (isCurrent()) onEnable() }, Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.settings_doh_enable, candidate.name.ifBlank { candidateLabel }))
                         }
-                    } else {
+                    } else if (!mainResult.passed && candidate == selected) {
+                        HiFilledFieldError(stringResource(R.string.settings_doh_retest_failed))
+                    } else if (!mainResult.passed) {
                         HiFilledFieldError(stringResource(R.string.settings_doh_not_passed, DOH_ROUNDS))
                     }
                 }
             }
         }
     }
-
-    if (confirm) {
+    if (showProviders) {
+        ChoiceSheet(stringResource(R.string.settings_doh_provider), { showProviders = false }) {
+            if (all && running) {
+                TextButton({ clearTest() }) { Text(stringResource(R.string.settings_doh_cancel_progress, progress)) }
+            } else if (!running && unavailable == null) {
+                TextButton({ showProviders = false; confirmAll = true }) { Text(stringResource(R.string.settings_doh_all)) }
+            }
+            if (all) {
+                results[main to null]?.let { Measurement(stringResource(R.string.settings_doh_default), it) }
+                SettingSummary(stringResource(R.string.settings_doh_times_hint, DOH_ROUNDS))
+            }
+            ProviderChoices(
+                labels, settings.doh, candidate, run?.takeIf { it.all }, results, running,
+            ) { server ->
+                if (!all && candidate != server) clearTest()
+                onChoose(server)
+                showProviders = false
+            }
+            TextButton({ showProviders = false; onAdd() }) { Text(stringResource(R.string.settings_doh_add)) }
+        }
+    }
+    confirmAll?.let { batch ->
         var images by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { confirm = false }, shape = HiShapeTokens.Large,
-            title = { Text(stringResource(R.string.settings_doh_test)) },
+            onDismissRequest = { confirmAll = null }, shape = HiShapeTokens.Large,
+            title = { Text(stringResource(if (batch) R.string.settings_doh_all else R.string.settings_doh_test)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.settings_doh_scope, baseline, candidateLabel, targets.first(), DOH_ROUNDS))
+                    Text(if (batch) stringResource(R.string.settings_doh_all_scope, labels.size, targets.first(), DOH_ROUNDS)
+                        else stringResource(R.string.settings_doh_scope, baseline, candidateLabel, targets.first(), DOH_ROUNDS))
                     if (targets.size > 1) {
                         DohCheckbox(stringResource(R.string.settings_doh_images), images) { images = it }
                         SettingSummary(targets.drop(1).joinToString("、"))
                     }
                 }
             },
-            dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.settings_action_cancel)) } },
+            dismissButton = { TextButton({ confirmAll = null }) { Text(stringResource(R.string.settings_action_cancel)) } },
             confirmButton = {
                 TextButton({
-                    confirm = false
-                    results = emptyList()
-                    interrupted = null
-                    request = TestRequest(if (images) targets else targets.take(1))
+                    confirmAll = null
+                    clearTest()
+                    val routes = if (batch) listOf(null) + labels.keys else listOf(reference, candidate)
+                    runningHost = targets.first()
+                    request = TestRequest(if (images) targets else targets.take(1), routes, batch)
+                    showProviders = batch
                 }) { Text(stringResource(R.string.settings_doh_start)) }
             },
         )
@@ -474,12 +462,53 @@ private fun DohTest(
 }
 
 @Composable
-private fun Measurement(label: String, measurement: DohMeasurement) {
-    val value = if (measurement.passed) {
-        stringResource(R.string.settings_doh_times, measurement.millis.average().roundToLong())
-    } else {
-        stringResource((measurement.error ?: DohError.CONNECTION).messageId)
+private fun ProviderChoices(
+    labels: Map<DohServer, String>,
+    doh: DohSettings,
+    candidate: DohServer,
+    run: TestRequest?,
+    results: Map<Pair<String, DohServer?>, DohMeasurement>,
+    running: Boolean,
+    onChoose: (DohServer) -> Unit,
+) {
+    val selected = doh.selected
+    val main = run?.hosts?.firstOrNull().orEmpty()
+    val best = if (run != null && !running) run.routes.mapNotNull { server ->
+        results[main to server]?.takeIf { it.passed }?.millis?.average()
+    }.minOrNull() else null
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        for ((server, label) in labels) {
+            val custom = server in doh.custom
+            val summary = if (custom) server.host else server.url
+            val sample = if (run != null) results[main to server] else null
+            val details = buildList {
+                if (selected == server) add(stringResource(R.string.settings_doh_current))
+                if (sample != null) {
+                    add(measurementText(sample))
+                    if (sample.passed && sample.millis.average() == best) add(stringResource(R.string.settings_doh_fastest))
+                    if (run?.hosts?.drop(1)?.any { results[it to server]?.passed == false } == true) {
+                        add(stringResource(R.string.settings_doh_image_warning))
+                    }
+                }
+            }
+            val name = if (custom && server.name.isNotBlank() && server.displayLabel == label) server.name else label
+            SettingChoiceRow(name, candidate == server, (listOf(summary) + details).joinToString(" · ")) {
+                onChoose(server)
+            }
+        }
     }
+}
+
+@Composable
+private fun measurementText(measurement: DohMeasurement): String = if (measurement.passed) {
+    stringResource(R.string.settings_doh_times, measurement.millis.average().roundToLong())
+} else {
+    stringResource((measurement.error ?: DohError.CONNECTION).messageId)
+}
+
+@Composable
+private fun Measurement(label: String, measurement: DohMeasurement) {
+    val value = measurementText(measurement)
     FlowRow(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,

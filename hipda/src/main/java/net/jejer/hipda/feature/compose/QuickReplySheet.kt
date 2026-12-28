@@ -31,9 +31,11 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.text.BreakIterator
 import kotlinx.coroutines.*
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.common.readablePrimaryOn
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.emoji.*
 import net.jejer.hipda.ui.designsystem.*
@@ -160,6 +162,42 @@ internal fun previousGraphemeOffset(text: CharSequence, cursor: Int): Int {
     iterator.setText(text.toString())
     val prev = iterator.preceding(safeCursor)
     return if (prev != BreakIterator.DONE) prev else Character.offsetByCodePoints(text, safeCursor, -1)
+}
+
+/** 帖内回复和设置反馈共用会话。提示由所在页面承载，收起面板后仍可放弃草稿。 */
+@Composable
+internal fun QuickReplyHost(
+    target: QuickReplyTarget?,
+    onClose: () -> Unit,
+    injectedViewModel: QuickReplyViewModel? = null,
+    resolveFloorInfo: ((String) -> Pair<Int, String>?)? = null,
+    content: @Composable (QuickReplyViewModel) -> Unit,
+) {
+    // 保存可能晚于退场动画完成。弹层收起后继续接收落盘结果，首次打开前不创建 ViewModel。
+    var bound by remember(injectedViewModel) { mutableStateOf(injectedViewModel) }
+    val vm = if (target != null) {
+        val current = injectedViewModel ?: viewModel<QuickReplyViewModel>(key = "quick_reply:${target.tid}")
+        SideEffect { if (bound !== current) bound = current }
+        current
+    } else bound ?: return
+    val snackbar = LocalPaneSnackbarController.current
+    val resources = LocalResources.current
+    val close by rememberUpdatedState(onClose)
+    LaunchedEffect(vm, target) { if (target != null) vm.open(target, resolveFloorInfo) }
+    LaunchedEffect(vm, snackbar, resources) {
+        vm.events.collect { event ->
+            when (event) {
+                QuickReplyEvent.Queued -> close()
+                is QuickReplyEvent.DraftSaved -> launch {
+                    snackbar.show(
+                        resources.getString(R.string.compose_snackbar_draft_saved), PaneSnackbarTarget.DetailPane,
+                        resources.getString(R.string.compose_action_discard_draft),
+                    ) { vm.discardSavedDraft(event) }
+                }
+            }
+        }
+    }
+    if (target != null) content(vm)
 }
 
 /** 毛玻璃跟手弹出快速回复面板：复用 `detailGlassState`、`HiGlassStyle.Sheet`，仅占所在详情栏宽度。 */
@@ -372,7 +410,12 @@ fun QuickReplySheet(
 
     BackHandler(enabled = true) { requestDismiss(0f) }
 
-    val contextLabel = resolveReplyContextLabel(uiState.target)
+    val target = uiState.target
+    val contextLabel = when (target.mode) {
+        QuickReplyMode.ReplyThread -> stringResource(if (target.isFeedback) R.string.compose_feedback_title else R.string.compose_title_reply)
+        QuickReplyMode.ReplyPost -> floorReplyLabel(false, target.targetFloor, target.targetAuthor)
+        QuickReplyMode.QuotePost -> floorReplyLabel(true, target.targetFloor, target.targetAuthor)
+    }
     val collapseCd = stringResource(R.string.compose_quick_reply_collapse_cd)
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -404,16 +447,16 @@ fun QuickReplySheet(
         val bottomOccupiedDp = emojiController.bottomSlotHeightDp
         val metrics = calculateQuickReplyLayoutMetrics(paneHeightDp, statusBarTopDp, bottomOccupiedDp, navBarBottomDp)
         val innerBottomPadding = if (bottomOccupiedDp > 0.dp || isEmojiPanelOpen) 8.dp else (navBarBottomDp + 8.dp)
-        val suppressContextRow = uiState.isLoggedIn && uiState.target.mode == QuickReplyMode.ReplyThread
+        val suppressContextRow = !target.isFeedback && target.mode == QuickReplyMode.ReplyThread
         val plan = resolveSheetSlotPlan(
             density, metrics.maxSheetHeightDp, uiState.isLoggedIn, metrics.isCompactShortScreen, canExpandToFullEditor,
             uiState.showDraftRestoredBanner, uiState.inlineError != null, uiState.inlineError?.uiError?.action != null,
             innerBottomPadding, oneLineBodyPx, ctxLinePx, smallLinePx, suppressContextRow = suppressContextRow,
         )
-        val inputPlaceholder = if (plan.showContext || uiState.target.mode == QuickReplyMode.ReplyThread) {
-            stringResource(R.string.compose_reply_body_hint)
-        } else {
-            contextLabel
+        val inputPlaceholder = when {
+            !plan.showContext && !suppressContextRow -> contextLabel
+            target.isFeedback -> stringResource(R.string.compose_feedback_hint)
+            else -> stringResource(R.string.compose_reply_body_hint)
         }
         LaunchedEffect(uiState.inlineError, plan.shedErrorToSnackbar) {
             val err = uiState.inlineError
@@ -462,7 +505,7 @@ fun QuickReplySheet(
                 Column(Modifier.fillMaxWidth()) {
                     if (plan.showHandle) QuickReplyDragHandle(collapseCd, headerDragState, { onDragSettled(it, true) }) { requestDismiss(0f) }
                     if (plan.showContext) QuickReplyContextRow(contextLabel, plan.showExpandInContext, plan.contextHeightDp, headerDragState, { onDragSettled(it, true) }) { requestExpandToFullEditor(false, 0f) }
-                    if (plan.showDraft) QuickReplyDraftRestoredBanner(plan.draftHeightDp, viewModel::clearRestoredDraft)
+                    if (plan.showDraft) QuickReplyDraftRestoredBanner(plan.draftHeightDp, uiState.restoredImageCount, viewModel::clearRestoredDraft)
                     when {
                         !uiState.isLoggedIn -> QuickReplyGuestPrompt(metrics.isCompactShortScreen, innerBottomPadding, onOpenLogin)
                         plan.useCompactRow -> {
@@ -477,7 +520,7 @@ fun QuickReplySheet(
                                 if (hasEmojiPanel) QuickReplyEmojiToggleButton(isEmojiPanelOpen, onToggleEmoji)
                                 if (canExpandToFullEditor) QuickReplyToolIconButton(ComposeVectorIcons.ExpandFullScreen, stringResource(R.string.compose_action_expand_fullscreen)) { requestExpandToFullEditor(false, 0f) }
                                 Spacer(Modifier.width(4.dp))
-                                QuickReplySendButton(uiState.isSubmitting, uiState.cooldownSeconds, uiState.canSend, viewModel::submit)
+                                QuickReplySendButton(uiState, plan.showDraft, viewModel::submit)
                             }
                         }
                         else -> {
@@ -489,7 +532,7 @@ fun QuickReplySheet(
                             if (plan.showErrorInline) uiState.inlineError?.let { QuickReplyInlineErrorStrip(it, compact = false, plan.errorHeightDp, viewModel::submit, onOpenLogin) }
                             QuickReplyBottomActionBar(
                                 plan.expandInBottomBar, canExpandToFullEditor, hasEmojiPanel, isEmojiPanelOpen,
-                                uiState.isSubmitting, uiState.cooldownSeconds, uiState.canSend, innerBottomPadding, plan.bottomBarHeightDp,
+                                uiState, plan.showDraft, innerBottomPadding, plan.bottomBarHeightDp,
                                 { requestExpandToFullEditor(false, 0f) }, { requestExpandToFullEditor(true, 0f) }, onToggleEmoji, viewModel::submit,
                             )
                         }
@@ -536,21 +579,6 @@ private fun resolveInlineErrorContent(context: android.content.Context, error: Q
 }
 
 @Composable
-private fun resolveReplyContextLabel(target: QuickReplyTarget): String = when (target.mode) {
-    QuickReplyMode.ReplyThread -> stringResource(R.string.compose_reply_placeholder_default)
-    QuickReplyMode.ReplyPost -> target.targetAuthor?.takeIf { it.isNotBlank() }
-        ?.let { stringResource(R.string.compose_reply_placeholder_user, it) }
-        ?: stringResource(R.string.compose_reply_placeholder_default)
-    QuickReplyMode.QuotePost -> when {
-        target.targetFloor != null && !target.targetAuthor.isNullOrBlank() ->
-            stringResource(R.string.compose_quote_placeholder_floor_user, target.targetFloor, target.targetAuthor)
-        !target.targetAuthor.isNullOrBlank() ->
-            stringResource(R.string.compose_reply_placeholder_user, target.targetAuthor)
-        else -> stringResource(R.string.compose_title_quote_reply)
-    }
-}
-
-@Composable
 private fun QuickReplyDragHandle(collapseCd: String, dragState: DraggableState, onDragStopped: (Float) -> Unit, onCollapseClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(
@@ -578,14 +606,15 @@ private fun QuickReplyContextRow(contextLabel: String, showExpandButton: Boolean
 }
 
 @Composable
-private fun QuickReplyDraftRestoredBanner(rowHeight: Dp, onClear: () -> Unit) {
+private fun QuickReplyDraftRestoredBanner(rowHeight: Dp, imageCount: Int, onClear: () -> Unit) {
+    val label = if (imageCount > 0) stringResource(R.string.compose_draft_with_images, imageCount) else stringResource(R.string.compose_draft_restored_banner)
     val cs = MaterialTheme.colorScheme
     HiCappedFontScale {
         Row(
             Modifier.fillMaxWidth().height(rowHeight).padding(start = 16.dp, end = 16.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.compose_draft_restored_banner), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(label, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             TextButton(onClick = onClear, shape = HiShapeTokens.Small, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) {
                 Text(stringResource(R.string.compose_action_clear_draft))
             }
@@ -657,8 +686,8 @@ private fun QuickReplyGuestPrompt(compact: Boolean, bottomPadding: Dp, onOpenLog
 
 @Composable
 private fun QuickReplyBottomActionBar(
-    showExpand: Boolean, showInsertImage: Boolean, showEmojiToggle: Boolean, isEmojiPanelOpen: Boolean, isSubmitting: Boolean,
-    cooldownSeconds: Int, canSend: Boolean, bottomPadding: Dp, rowHeight: Dp,
+    showExpand: Boolean, showInsertImage: Boolean, showEmojiToggle: Boolean, isEmojiPanelOpen: Boolean,
+    uiState: QuickReplyUiState, showDraft: Boolean, bottomPadding: Dp, rowHeight: Dp,
     onExpandClick: () -> Unit, onInsertImageClick: () -> Unit, onToggleEmojiClick: () -> Unit, onSendClick: () -> Unit,
 ) {
     HiCappedFontScale {
@@ -667,7 +696,7 @@ private fun QuickReplyBottomActionBar(
             if (showEmojiToggle) QuickReplyEmojiToggleButton(isEmojiPanelOpen, onToggleEmojiClick)
             if (showExpand) QuickReplyToolIconButton(ComposeVectorIcons.ExpandFullScreen, stringResource(R.string.compose_action_expand_fullscreen), onExpandClick)
             Spacer(Modifier.weight(1f))
-            QuickReplySendButton(isSubmitting, cooldownSeconds, canSend, onSendClick)
+            QuickReplySendButton(uiState, showDraft, onSendClick)
         }
     }
 }
@@ -682,8 +711,11 @@ private fun QuickReplyEmojiToggleButton(isEmojiPanelOpen: Boolean, onClick: () -
 }
 
 @Composable
-private fun QuickReplySendButton(isSubmitting: Boolean, cooldownSeconds: Int, enabled: Boolean, onClick: () -> Unit) {
-    ComposeSendCapsuleButton(isSubmitting = isSubmitting, cooldownSeconds = cooldownSeconds, enabled = enabled, filled = true, onClick = onClick)
+private fun QuickReplySendButton(state: QuickReplyUiState, showDraft: Boolean, onClick: () -> Unit) {
+    val label = if (!showDraft && state.restoredImageCount > 0) {
+        stringResource(R.string.compose_send_with_images, state.restoredImageCount)
+    } else stringResource(R.string.compose_action_send)
+    ComposeSendCapsuleButton(state.isSubmitting, state.cooldownSeconds, state.canSend, filled = true, onClick = onClick, label = label)
 }
 
 /** 统一发送胶囊按钮（U3：视觉高度固定 32dp，外层以 `minimumInteractiveComponentSize()` 保证 ≥ 48dp 触控区）。 */
@@ -712,7 +744,7 @@ internal fun ComposeSendCapsuleButton(
     val targetContent = when {
         !enabled -> cs.onSurface.copy(alpha = 0.38f)
         filled -> cs.onPrimary
-        else -> cs.primary
+        else -> cs.readablePrimaryOn(cs.surface)
     }
     val containerColor by animateColorAsState(targetContainer, HiMotion.effectsFast(), label = "ComposeSendBg")
     val contentColor by animateColorAsState(targetContent, HiMotion.effectsFast(), label = "ComposeSendFg")

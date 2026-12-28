@@ -168,6 +168,76 @@ class ThreadReadingActionsTest {
     }
 
     @Test
+    fun feedback_directPageSkipsOldProgressAndCache_andRetryKeepsTheTarget() = readingTest { vm, repo ->
+        repo.fail = true
+        val args = ThreadNavArgs("3482118", targetPid = "201", targetPage = 2, replyAuthorUid = "1001", navSeq = 1)
+        vm.bindArgs(args)
+        runCurrent()
+        assertNotNull(vm.uiState.value.error)
+        repo.fail = false
+        vm.retry()
+        runCurrent()
+        vm.bindArgs(args)
+        runCurrent()
+        assertTrue(repo.bypassCache)
+        assertEquals(listOf(1, 2, 2), repo.pages)
+        assertTrue(repo.lookups.isEmpty())
+        assertEquals(0, repo.lastPageRequests)
+        assertEquals("201", vm.uiState.value.pendingScroll?.highlightPostId)
+    }
+
+    @Test
+    fun feedback_movedFloorResolvesByPid_andMissingTargetNeverHighlightsSomeoneElse() = readingTest { vm, repo ->
+        vm.bindArgs(ThreadNavArgs("3482118", targetPid = "203", targetPage = 1, replyAuthorUid = "1003", navSeq = 1))
+        runCurrent()
+        assertEquals(listOf("203"), repo.lookups)
+        assertEquals(AccessPriority.UserBlocking, repo.priority)
+        assertEquals("203", vm.uiState.value.pendingScroll?.highlightPostId)
+        vm.bindArgs(ThreadNavArgs("3482118", targetPid = "999", replyAuthorUid = "1003", navSeq = 2))
+        runCurrent()
+        assertEquals(listOf("203", "999"), repo.lookups)
+        assertNull(vm.uiState.value.pendingScroll?.highlightPostId)
+        assertNull(vm.uiState.value.highlightedFloor)
+    }
+
+    @Test
+    fun feedback_missingPid_readsLastPageOnceAndFindsSenderEvenAfterLaterReplies() = readingTest { vm, repo ->
+        vm.bindArgs(ThreadNavArgs("3482118", replyAuthorUid = "1004", navSeq = 1))
+        runCurrent()
+        assertEquals(1, repo.lastPageRequests)
+        assertTrue(repo.lookups.isEmpty())
+        assertEquals("204", vm.uiState.value.pendingScroll?.postId)
+        assertNull(vm.uiState.value.highlightedFloor)
+        vm.bindArgs(ThreadNavArgs("3482118", replyAuthorUid = "777", navSeq = 2))
+        runCurrent()
+        assertEquals("210", vm.uiState.value.pendingScroll?.postId)
+        assertNull(vm.uiState.value.pendingScroll?.highlightPostId)
+    }
+
+    @Test
+    fun confirmedReply_readsReceiptPageOnce_keepsEarlierFloorsAndTargetsExactPid() = readingTest { vm, repo ->
+        vm.loadNextPage()
+        runCurrent()
+        val start = repo.pages.size
+        vm.jumpToNewReply("209", targetPage = 2, atTail = true)
+        runCurrent()
+        assertEquals(listOf(2), repo.pages.drop(start))
+        assertTrue(repo.bypassCache)
+        assertEquals(0, repo.lastPageRequests)
+        assertTrue(repo.lookups.isEmpty())
+        assertEquals(1, vm.uiState.value.firstLoadedPage)
+        assertEquals(20, vm.uiState.value.floors.size)
+        assertEquals("209", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(true, vm.uiState.value.pendingScroll?.smooth)
+        val visible = vm.uiState.value.floors
+        repo.fail = true
+        vm.jumpToNewReply("210", targetPage = 2)
+        runCurrent()
+        assertEquals(visible, vm.uiState.value.floors)
+        assertNotNull(vm.uiState.value.notice)
+    }
+
+    @Test
     fun nextPageTap_joinOngoingAppend_andRetryOnceWithoutMovingOnFailure() = readingTest(3) { vm, repo ->
         val gate = CompletableDeferred<Unit>()
         repo.gate = gate
@@ -365,6 +435,7 @@ class ThreadReadingActionsTest {
         assertEquals(11, vm.loadReplyPreview("201", "111")?.floor?.floor)
         assertEquals(11, vm.loadReplyPreview("201", null)?.floor?.floor)
         assertEquals(listOf("201"), repo.lookups)
+        assertEquals(AccessPriority.BackgroundSilent, repo.priority)
         assertNull(vm.loadReplyPreview("999", null))
         assertNull(vm.loadReplyPreview("999", null))
         assertEquals(listOf("201", "999", "999"), repo.lookups)
@@ -451,7 +522,7 @@ class ThreadReadingActionsTest {
         ): ThreadDetailLoadResult {
             lookups += pid
             assertFalse(recordHistory)
-            assertEquals(AccessPriority.BackgroundSilent, priority)
+            this.priority = priority
             return source.loadByPostId(pid, tid, recordHistory, forumName, priority)
         }
     }

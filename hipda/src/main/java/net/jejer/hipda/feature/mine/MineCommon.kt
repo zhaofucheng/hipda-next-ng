@@ -22,9 +22,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -55,6 +53,7 @@ import net.jejer.hipda.feature.forum.resolveLargeAvatarTopOffset
 import net.jejer.hipda.feature.forum.resolveThreadRowDividerStartIndent
 import net.jejer.hipda.feature.forum.resolveThreadRowZebraBackground
 import net.jejer.hipda.feature.forum.resolveThreadTitleFontWeight
+import net.jejer.hipda.feature.forum.threadRowClickable
 import net.jejer.hipda.ui.challenge.*
 import net.jejer.hipda.ui.designsystem.*
 import net.jejer.hipda.ui.designsystem.feedback.*
@@ -452,7 +451,6 @@ private fun MineThreadRowContent(
     val titleStyle = remember(baseTitleStyle, titleWeight) {
         if (baseTitleStyle.fontWeight == titleWeight) baseTitleStyle else baseTitleStyle.copy(fontWeight = titleWeight)
     }
-    val rowInt = remember { MutableInteractionSource() }
     val hasDismiss = dismissDesc != null && onDismiss != null
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
@@ -470,23 +468,10 @@ private fun MineThreadRowContent(
     }
     val bodySmall = MaterialTheme.typography.bodySmall
     val metaNumericStyle = remember(bodySmall) { bodySmall.copy(fontFeatureSettings = "tnum") }
-    val haptics = LocalHapticFeedback.current
     Row(
         Modifier
             .fillMaxWidth()
-            .combinedClickable(
-                interactionSource = rowInt,
-                enabled = enabled,
-                indication = hiListItemPressIndication(),
-                onClick = onClick,
-                onLongClickLabel = if (onLongClick != null) onLongClickLabel else null,
-                onLongClick = onLongClick?.let { cb ->
-                    {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        cb()
-                    }
-                },
-            )
+            .threadRowClickable(onClick, enabled, onLongClickLabel, onLongClick)
             .padding(start = horizontalPadding, end = if (hasDismiss) 4.dp else horizontalPadding, top = 12.dp, bottom = 12.dp),
         verticalAlignment = if (useAvatarLayout) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (useAvatarLayout) 12.dp else 8.dp),

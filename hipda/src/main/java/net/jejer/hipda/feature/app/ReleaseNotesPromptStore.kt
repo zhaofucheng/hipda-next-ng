@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.app
 
 import android.content.Context
+import androidx.core.content.edit
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -41,7 +42,7 @@ class SharedPrefsReleaseNotesPromptStore internal constructor(
 
     override suspend fun setLastSeenVersionCode(versionCode: Int) {
         withContext(ioDispatcher) {
-            prefs().edit().putInt(KEY_LAST_SEEN_VERSION_CODE, versionCode).commit()
+            prefs().edit(commit = true) { putInt(KEY_LAST_SEEN_VERSION_CODE, versionCode) }
         }
     }
 

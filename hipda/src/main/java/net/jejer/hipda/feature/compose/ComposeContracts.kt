@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import dagger.BindsOptionalOf
 import dagger.Module
@@ -39,6 +40,20 @@ import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 /** 快速回复目标模式：回复主题 / 回复指定楼层 / 引用指定楼层。 */
 enum class QuickReplyMode { ReplyThread, ReplyPost, QuotePost }
 
+/** 快速回复和完整编辑器使用相同的目标说明，缺少楼层或昵称时也保留引用语义。 */
+@Composable
+internal fun floorReplyLabel(quote: Boolean, floor: Int?, author: String?): String {
+    val name = author?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        floor != null && floor > 0 -> {
+            val label = stringResource(if (quote) R.string.compose_quote_floor else R.string.compose_reply_floor, floor)
+            if (name == null) label else stringResource(R.string.compose_floor_with_author, label, name)
+        }
+        name != null -> stringResource(if (quote) R.string.compose_quote_user else R.string.compose_reply_placeholder_user, name)
+        else -> stringResource(if (quote) R.string.compose_title_quote_reply else R.string.compose_title_reply)
+    }
+}
+
 /** 快速回复目标描述（支持进程重建 `rememberSaveable` 无损恢复）。 */
 @Immutable
 data class QuickReplyTarget(
@@ -50,12 +65,13 @@ data class QuickReplyTarget(
     val targetFloor: Int? = null,
     val threadAuthor: String? = null,
     val quoteRestoredFromDraft: Boolean = false,
+    val isFeedback: Boolean = false,
 )
 
 val QuickReplyTargetSaver: Saver<QuickReplyTarget?, Any> = listSaver(
     save = { t ->
         if (t == null) emptyList()
-        else listOf(t.tid, t.fid, t.mode.name, t.targetPid.orEmpty(), t.targetAuthor.orEmpty(), t.targetFloor ?: -1, t.threadAuthor.orEmpty(), t.quoteRestoredFromDraft)
+        else listOf(t.tid, t.fid, t.mode.name, t.targetPid.orEmpty(), t.targetAuthor.orEmpty(), t.targetFloor ?: -1, t.threadAuthor.orEmpty(), t.quoteRestoredFromDraft, t.isFeedback)
     },
     restore = { s ->
         if (s.size < 7) null
@@ -65,6 +81,7 @@ val QuickReplyTargetSaver: Saver<QuickReplyTarget?, Any> = listSaver(
             targetPid = (s[3] as String).ifEmpty { null }, targetAuthor = (s[4] as String).ifEmpty { null },
             targetFloor = (s[5] as? Int)?.takeIf { it > 0 }, threadAuthor = (s[6] as String).ifEmpty { null },
             quoteRestoredFromDraft = (s.getOrNull(7) as? Boolean) == true,
+            isFeedback = s.getOrNull(8) == true,
         )
     },
 )
@@ -90,6 +107,8 @@ data class FullEditorHandoff(
     val isFirstFloor: Boolean = false,
     val quoteRestoredFromDraft: Boolean = false,
     val ownerUid: String? = null,
+    val isFeedback: Boolean = false,
+    val uploadedImageIds: List<String> = emptyList(),
 )
 
 /** 零耦合完整编辑器交接插槽：由 [ComposeSlotBindingModule] `@BindsOptionalOf` 暴露，`E6` 绑定后启用「展开全屏」与「插入图片」。 */
@@ -132,10 +151,12 @@ interface ComposeSlotsEntryPoint {
 @Immutable
 data class FullEditorReplySubmitted(
     val tid: String,
-    val redirectedPage: ThreadDetailPage?,
+    val redirectedPage: ThreadDetailPage? = null,
     val editedPid: String? = null,
     val editedPage: Int? = null,
     val targetPid: String? = null,
+    val targetPage: Int? = null,
+    val replyAuthorUid: String? = null,
 )
 
 /** 宿主向 `ThreadDetailPane` 下发的完整编辑器回复成功事件流（可选，未提供时由宿主兜底提示）。 */

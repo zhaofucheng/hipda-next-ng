@@ -34,7 +34,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -244,8 +243,8 @@ class StartupNotificationAndReleaseNotesTest {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         hostViewModel = hostVm,
                         forumViewModel = harness.forumViewModel,
                     )

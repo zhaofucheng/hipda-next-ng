@@ -8,10 +8,14 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import net.jejer.hipda.data.settings.DirectConnectMode
@@ -33,63 +37,62 @@ internal data class DohMeasurement(val millis: List<Long> = emptyList(), val err
     val passed: Boolean get() = millis.size == DOH_ROUNDS && error == null
 }
 
-internal data class DohComparison(val baseline: DohMeasurement, val candidate: DohMeasurement) {
-    companion object {
-        fun changed(): DohComparison {
-            val failed = DohMeasurement(error = DohError.CHANGED)
-            return DohComparison(failed, failed)
+// Null represents the normal connection policy. Sample it only once per batch, like each provider.
+private const val MAX_CONCURRENT_ROUTES = 4
+
+internal suspend fun compareDohRoutes(
+    routes: List<DohServer?>,
+    active: () -> Boolean,
+    measure: suspend (DohServer?) -> DohMeasurement,
+    onResult: (DohServer?, DohMeasurement) -> Unit,
+) = coroutineScope {
+    val slots = Semaphore(MAX_CONCURRENT_ROUTES)
+    for (route in routes.distinct()) launch {
+        slots.withPermit {
+            val times = mutableListOf<Long>()
+            var error: DohError? = null
+            repeat(DOH_ROUNDS) {
+                ensureActive()
+                if (!active()) return@withPermit
+                val attempt = try {
+                    measure(route)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    DohMeasurement(error = DohError.CONNECTION)
+                }
+                times += attempt.millis
+                error = attempt.error ?: error
+                if (error == DohError.CHANGED || error == DohError.CANCELLED) {
+                    if (active()) onResult(route, DohMeasurement(error = error))
+                    return@withPermit
+                }
+            }
+            ensureActive()
+            if (active()) onResult(route, DohMeasurement(times, error))
         }
     }
 }
 
-internal suspend fun compareConnections(
+internal suspend fun measureConnection(
     config: ForumNetworkConfig,
-    candidate: DohServer,
+    endpoint: DohServer?,
     host: String,
-    active: () -> Boolean,
-): DohComparison = withContext(Dispatchers.IO) {
+): DohMeasurement = withContext(Dispatchers.IO) {
     val forum = config.server.toHttpUrl()
     val target = HttpUrl.Builder().scheme("https").host(host)
         .port(if (host == forum.host) forum.port else 443).build()
     val ipv4 = config.mode == DirectConnectMode.IPV4_ONLY
-    val baseline = config.selected?.takeUnless { it == candidate.copy(name = "") }
-    compareDohRoutes(baseline, candidate, active) { endpoint ->
-        // Cold app caches for each attempt. Android's own DNS and TLS caches remain in effect.
-        val resolver = endpoint?.let { DohResolver(it, ipv4) }
-        val dns = if (resolver == null) {
-            SmartDohDns(isDirectConnectEnabled = { true }, ipv4Only = { ipv4 })
-        } else Dns { resolver.lookup(it) }
-        try {
-            measureHandshake(target, dns)
-        } finally {
-            resolver?.close()
-        }
+    // Cold app caches for each attempt. Android's own DNS and TLS caches remain in effect.
+    val resolver = endpoint?.let { DohResolver(it, ipv4) }
+    val dns = if (resolver == null) {
+        SmartDohDns(isDirectConnectEnabled = { true }, ipv4Only = { ipv4 })
+    } else Dns { resolver.lookup(it) }
+    try {
+        measureHandshake(target, dns)
+    } finally {
+        resolver?.close()
     }
-}
-
-// Compare both routes concurrently, with only one handshake in flight per route.
-internal suspend fun compareDohRoutes(
-    baseline: DohServer?,
-    candidate: DohServer,
-    active: () -> Boolean,
-    measure: suspend (DohServer?) -> DohMeasurement,
-): DohComparison = coroutineScope {
-    suspend fun sample(endpoint: DohServer?): DohMeasurement {
-        val times = mutableListOf<Long>()
-        var error: DohError? = null
-        repeat(DOH_ROUNDS) {
-            if (!active()) return DohMeasurement(error = DohError.CHANGED)
-            val attempt = measure(endpoint)
-            times += attempt.millis
-            error = attempt.error ?: error
-        }
-        return DohMeasurement(times, error)
-    }
-
-    val reference = async { sample(baseline) }
-    val proposed = sample(candidate)
-    val original = reference.await()
-    if (active()) DohComparison(original, proposed) else DohComparison.changed()
 }
 
 // A network interceptor runs after certificate and hostname checks, before CallServerInterceptor.

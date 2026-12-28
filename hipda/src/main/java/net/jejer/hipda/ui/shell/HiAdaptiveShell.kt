@@ -86,6 +86,9 @@ import net.jejer.hipda.ui.designsystem.motion.hiSlideOutVertically
 interface ShellContentScope {
     val paneLayout: ShellPaneLayout
 
+    /** 根页预览与最终落位使用同一份导航留白。 */
+    val rootContentPadding: PaddingValues
+
     val onOpenSidebarDrawer: (() -> Unit)?
 
     val sidebarUnreadCount: Int
@@ -120,6 +123,7 @@ private class ShellGlassSourceClaim {
 @Stable
 private data class ShellContentScopeImpl(
     override val paneLayout: ShellPaneLayout,
+    override val rootContentPadding: PaddingValues,
     override val onOpenSidebarDrawer: (() -> Unit)?,
     override val sidebarUnreadCount: Int,
     override val shellGlassState: HiGlassState?,
@@ -244,6 +248,7 @@ fun HiAdaptiveShell(
     var mineGroupOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val mineGroupExpanded = mineGroupOverride ?: false
     val canShowModalSidebar = canShowModalSidebar(paneLayout, selected, allowNarrowModalSidebar, isFullScreen, hideBottomNavigation)
+    val latestCanShowModalSidebar by rememberUpdatedState(canShowModalSidebar)
     val modalDrawerVisible = isModalDrawerOpen && canShowModalSidebar
     val swipeOpenEnabled = isSidebarModalSwipeOpenEnabled(canShowModalSidebar, isModalDrawerOpen, isSecondaryPage, hasOtherOverlay)
     val latestReducedMotion by rememberUpdatedState(HiTheme.isReducedMotion)
@@ -312,12 +317,14 @@ fun HiAdaptiveShell(
         minHeight.roundToPx()
     }
     val effectivePillHeightPx = if (measuredPillHeightPx > 0) measuredPillHeightPx else minPillHeightPx
-    val maxHiddenOffsetPx = if (isSidebar || bottomPillSuppressed) {
+    val imeVisible = WindowInsets.isImeVisible
+    val eInkMode = HiTheme.state.eInkMode
+    // 墨水屏不跟随滚动，键盘打开时仍按实际高度避让。回到固定模式时清空旧偏移。
+    val maxHiddenOffsetPx = if (isSidebar || bottomPillSuppressed || (eInkMode && !imeVisible)) {
         0f
     } else {
         (effectivePillHeightPx + bottomGapPx + navBarsBottomPx + shadowClearancePx).toFloat()
     }
-    val imeVisible = WindowInsets.isImeVisible
 
     SideEffect {
         barState.syncLayout(newMaxHiddenOffsetPx = maxHiddenOffsetPx, imeVisible = imeVisible)
@@ -339,14 +346,11 @@ fun HiAdaptiveShell(
         ).value.coerceAtLeast(0.dp)
     }
 
-    val bottomPaddingDp = with(density) {
-        if (isSidebar || bottomPillSuppressed) {
-            navBarsBottomPx.toDp()
-        } else {
-            (effectivePillHeightPx + bottomGapPx + navBarsBottomPx).toDp()
-        }
-    }
-    val contentPadding = remember(bottomPaddingDp) { PaddingValues(bottom = bottomPaddingDp) }
+    val navBottom = with(density) { navBarsBottomPx.toDp() }
+    val rootBottom = if (isSidebar || sidebarReplacesBottomPill || isFullScreen) navBottom
+        else with(density) { (effectivePillHeightPx + bottomGapPx + navBarsBottomPx).toDp() }
+    val rootPadding = remember(rootBottom) { PaddingValues(bottom = rootBottom) }
+    val contentPadding = if (bottomPillSuppressed) remember(navBottom) { PaddingValues(bottom = navBottom) } else rootPadding
     val contentPaneTitle = stringResource(R.string.shell_pane_content_title)
 
     val underlyingInteractionGuard = Modifier
@@ -439,18 +443,20 @@ fun HiAdaptiveShell(
                         isSidebar,
                         sidebarReplacesBottomPill,
                         canShowModalSidebar,
+                        rootPadding,
                         destination,
                         messagesUnreadCount,
                     ) {
-                        val canOpenHere = canShowModalSidebar && (
-                            sidebarReplacesBottomPill || (!isSidebar && destination == ShellDestination.Forum)
-                            )
-                        val openDrawer: (() -> Unit)? = if (canOpenHere) {
-                            { if (currentSelected == destination) isModalDrawerOpen = true }
+                        // 预测返回时根页已露出，保留菜单和角标位置。只有当前页允许打开时才响应。
+                        val showRootMenu = sidebarReplacesBottomPill ||
+                            (canShowModalSidebar && !isSidebar && destination == ShellDestination.Forum)
+                        val openDrawer: (() -> Unit)? = if (showRootMenu) {
+                            { if (latestCanShowModalSidebar && currentSelected == destination) isModalDrawerOpen = true }
                         } else null
-                        val drawerUnread = if (canOpenHere && sidebarReplacesBottomPill) messagesUnreadCount.coerceAtLeast(0) else 0
+                        val drawerUnread = if (sidebarReplacesBottomPill) messagesUnreadCount.coerceAtLeast(0) else 0
                         ShellContentScopeImpl(
                             paneLayout = paneLayout,
+                            rootContentPadding = rootPadding,
                             onOpenSidebarDrawer = openDrawer,
                             sidebarUnreadCount = drawerUnread,
                             shellGlassState = gatedGlassState,
@@ -468,7 +474,7 @@ fun HiAdaptiveShell(
                         fallbackGlassState = gatedGlassState,
                         explicitlyManaged = explicitlyManaged,
                         sourceClaim = sourceClaim,
-                        nestedScrollConnection = if (isSidebar || bottomPillSuppressed) null else destinationScrollConnection,
+                        nestedScrollConnection = if (isSidebar || bottomPillSuppressed || eInkMode) null else destinationScrollConnection,
                     ) {
                         ShellDestinationContent(
                             scope = destinationScope,
@@ -536,7 +542,7 @@ fun HiAdaptiveShell(
                             suppressed = bottomPillSuppressed || imeVisible,
                             modifier = Modifier
                                 .graphicsLayer {
-                                    translationY = if (imeVisible) maxHiddenOffsetPx else barState.hiddenOffsetPx
+                                    translationY = if (imeVisible || eInkMode) maxHiddenOffsetPx else barState.hiddenOffsetPx
                                 }
                                 .windowInsetsPadding(WindowInsets.navigationBars)
                                 .padding(

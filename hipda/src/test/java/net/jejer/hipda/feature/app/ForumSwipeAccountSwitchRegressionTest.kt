@@ -41,6 +41,7 @@ import net.jejer.hipda.data.search.ResolvedForumLink
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.search.SearchResult
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.threadlist.ThreadListBatchResult
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.data.threadlist.ThreadListLoadResult
@@ -166,6 +167,7 @@ class ForumSwipeAccountSwitchRegressionTest {
                 }
                 mainClock.advanceTimeByFrame()
                 mainClock.advanceTimeByFrame()
+                assertTrue("切号前应已滑出一段距离", findForumVerticalListNode()!!.positionInRoot.x < -50f)
                 harness.switchAccount(uid = "108", username = "User108")
             } finally {
                 mainClock.autoAdvance = true
@@ -178,6 +180,7 @@ class ForumSwipeAccountSwitchRegressionTest {
             )
             assertEquals(0f, findForumVerticalListNode()!!.positionInRoot.x, 0.5f)
             assertNull("切号后待交接状态必须清空", harness.forumViewModel.consumeSwipeHandoff(ForumListSource.Forum(6)))
+            assertEquals("版块2帖 1 [uid=108]", harness.forumViewModel.uiState.value.items.firstOrNull()?.summary?.title)
             onNodeWithText("版块2帖 1 [uid=108]").assertIsDisplayed()
         }
 
@@ -243,7 +246,7 @@ class ForumSwipeAccountSwitchRegressionTest {
         }
 
     private class AccountSwitchProbeHarness {
-        val settingsRepo = RecordingSettingsRepository(AppSettings(followedForums = listOf(2, 6, 7)))
+        val settingsRepo = RecordingSettingsRepository(AppSettings(followedForums = listOf(2, 6, 7), forumSwitchStyle = ForumSwitchStyle.TABS))
         private val currentAccount = MutableStateFlow<SavedAccount?>(
             SavedAccount("42", "User42", "0".repeat(32), lastLoginAt = 1L),
         )
@@ -349,8 +352,8 @@ class ForumSwipeAccountSwitchRegressionTest {
                     NextAppRoot(
                         settingsFlow = settingsRepo.settings,
                         currentAccountFlow = authRepo.currentAccount,
-                        smsUnreadCountFlow = smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = smsUnread,
+                        notifyUnreadCountFlow = notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = hostViewModel,
                         forumViewModel = forumViewModel,

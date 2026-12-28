@@ -61,9 +61,9 @@ class PostSendFeedbackTest {
         scheduler.runCurrent()
     }
 
-    private fun mount() {
+    private fun mount(aboutVisible: Boolean = false) {
         compose.setContent {
-            PostSendFeedback(queue, snackbar, "42", { refreshes++ }, { opened += it }, { replies += it.tid }, { edits += it })
+            PostSendFeedback(queue, snackbar, "42", { refreshes++ }, { opened += it }, { replies += it.tid }, { edits += it }, isAboutVisible = aboutVisible)
             // Match the root's sibling order: the shell and its shared host are composed later.
             Box(Modifier.fillMaxSize()) {
                 Text("标题", Modifier.height(48.dp))
@@ -78,6 +78,51 @@ class PostSendFeedbackTest {
         }
         scheduler.runCurrent()
         compose.waitForIdle()
+    }
+
+    private fun feedback(): PendingPost {
+        val post = reply("3482118")
+        val editor = post.editor as FullEditorRequest.Reply
+        return post.copy(editor = editor.copy(handoff = editor.handoff.copy(isFeedback = true)))
+    }
+
+    @Test
+    fun feedback_opensReceiptOnce_withoutWaitingForSnackbar_andOrdinaryRepliesNeverAutoOpen() {
+        mount(aboutVisible = true)
+        posts.submitHandler = { PostSubmitResult.Success("3482118", submittedPid = "8201", submittedPage = 4) }
+        enqueue(reply("3482118"))
+        assertTrue(opened.isEmpty())
+        enqueue(feedback())
+        assertEquals(ThreadNavArgs("3482118", targetPid = "8201", targetPage = 4, replyAuthorUid = owner.uid), opened.single())
+        assertTrue(queue.attempts.value.isEmpty())
+        assertTrue(replies.isEmpty())
+        assertEquals(0, refreshes)
+    }
+
+    @Test
+    fun feedback_afterLeavingAbout_requiresViewAction_andUsesAuthorWhenPidIsMissing() {
+        mount()
+        enqueue(feedback())
+        assertTrue(opened.isEmpty())
+        compose.runOnIdle { requireNotNull(host.currentSnackbarData).performAction() }
+        compose.waitForIdle()
+        assertEquals(ThreadNavArgs("3482118", replyAuthorUid = owner.uid), opened.single())
+    }
+
+    @Test
+    fun feedback_lostReceipt_keepsDraftAndOnlyOpensThreadOnRequest() {
+        mount(aboutVisible = true)
+        posts.submitHandler = { PostSubmitResult.Unconfirmed }
+        val post = feedback()
+        enqueue(post)
+        assertTrue(opened.isEmpty())
+        compose.runOnIdle { requireNotNull(host.currentSnackbarData).performAction() }
+        compose.onNodeWithText("重试").assertDoesNotExist()
+        compose.onNodeWithText("查看末页").performClick()
+        compose.waitForIdle()
+        assertEquals(ThreadNavArgs("3482118", openLastPage = true), opened.single())
+        assertEquals(post.draft.content, posts.draftFor(post.key)?.content)
+        assertEquals(1, posts.submitRequests.size)
     }
 
     @Test
@@ -105,6 +150,25 @@ class PostSendFeedbackTest {
         assertTrue(queue.attempts.value.isEmpty())
         assertEquals(1, refreshes)
         assertEquals(2, replies.size)
+    }
+
+    @Test
+    fun missingReceipt_explainsHowToCheckInsteadOfOfferingResend() {
+        mount()
+        posts.submitHandler = { PostSubmitResult.Unconfirmed }
+        val pending = reply("42")
+        enqueue(pending)
+        assertEquals("发送结果未确认，草稿已保留", host.currentSnackbarData?.visuals?.message)
+        compose.runOnIdle { requireNotNull(host.currentSnackbarData).performAction() }
+        compose.onNodeWithText("重试").assertDoesNotExist()
+        compose.onNodeWithText("重新编辑").assertIsDisplayed()
+        assertTrue(opened.isEmpty())
+        compose.onNodeWithText("查看末页").performClick()
+        compose.waitForIdle()
+        assertEquals(ThreadNavArgs("42", openLastPage = true), opened.single())
+        assertEquals(pending.draft.content, posts.draftFor(pending.key)?.content)
+        assertEquals(1, posts.submitRequests.size)
+        assertTrue(queue.attempts.value.isEmpty())
     }
 
     @Test

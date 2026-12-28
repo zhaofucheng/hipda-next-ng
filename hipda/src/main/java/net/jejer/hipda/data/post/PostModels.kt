@@ -157,6 +157,15 @@ sealed interface PostSubmitRequest {
     ) : PostSubmitRequest
 }
 
+internal fun PostSubmitRequest.toPrePostRequest(): PrePostRequest = when (this) {
+    is PostSubmitRequest.NewThread -> PrePostRequest.NewThread(fid)
+    is PostSubmitRequest.ReplyThread -> PrePostRequest.ReplyThread(tid, quickReply)
+    is PostSubmitRequest.ReplyPost -> PrePostRequest.ReplyPost(tid, pid)
+    is PostSubmitRequest.QuotePost -> PrePostRequest.QuotePost(tid, pid)
+    is PostSubmitRequest.EditPost -> PrePostRequest.EditPost(fid, tid, pid, page)
+    is PostSubmitRequest.DeletePost -> PrePostRequest.EditPost(fid, tid, pid, page)
+}
+
 /**
  * Result of executing [PostRepository.submitPost].
  */
@@ -165,7 +174,12 @@ sealed interface PostSubmitResult {
         val tid: String,
         val threadDeleted: Boolean = false,
         val redirectedPage: ThreadDetailPage? = null,
+        val submittedPid: String? = null,
+        val submittedPage: Int? = null,
     ) : PostSubmitResult
+
+    /** The server may already have committed the write. Never offer an immediate resend. */
+    data object Unconfirmed : PostSubmitResult
 
     /**
      * 30-second post cooldown is active; [remainingSeconds] is rounded UP (`1ms..1000ms -> 1`).

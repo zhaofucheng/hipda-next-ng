@@ -32,6 +32,7 @@ private data class PersistedStartupSnapshot(
     val threadListLayout: String = ThreadListLayout.AVATAR.name,
     val threadListOrder: String = ThreadListOrder.AUTHOR_TOP.name,
     val threadListTime: String = ThreadListTime.LAST_REPLY.name,
+    val showTodayInThreadList: Boolean = true,
     val threadListZebra: Boolean = false,
     val showAvatars: Boolean = true,
     val blacklistDisplayMode: String = BlacklistDisplayMode.HIDE.name,
@@ -48,6 +49,8 @@ private data class PersistedStartupSnapshot(
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: String = ThreadLongPressAction.PREVIEW.name,
     val hapticFeedbackLevel: String = HapticFeedbackLevel.STANDARD.name,
+    val disabledHaptics: Set<String> = emptySet(),
+    val animationsEnabled: Boolean = true,
     val swipeBackEnabled: Boolean = true,
     val followedForums: List<Int> = AppSettings.DEFAULT_FOLLOWED_FORUMS,
     val forumSwitchStyle: String = ForumSwitchStyle.SIDEBAR.name,
@@ -224,6 +227,7 @@ class WarmSettingsRepository(
     override suspend fun setThreadListLayout(layout: ThreadListLayout) = mutate { setThreadListLayout(layout) }
     override suspend fun setThreadListOrder(order: ThreadListOrder) = mutate { setThreadListOrder(order) }
     override suspend fun setThreadListTime(time: ThreadListTime) = mutate { setThreadListTime(time) }
+    override suspend fun setShowTodayInThreadList(show: Boolean) = mutate { setShowTodayInThreadList(show) }
     override suspend fun setThreadListZebra(enabled: Boolean) = mutate { setThreadListZebra(enabled) }
     override suspend fun setShowAvatars(enabled: Boolean) = mutate { setShowAvatars(enabled) }
     override suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = mutate { setBlacklistDisplayMode(mode) }
@@ -241,6 +245,8 @@ class WarmSettingsRepository(
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) = mutate { setVolumeKeyPagingEnabled(enabled) }
     override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) = mutate { setThreadLongPressAction(action) }
     override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = mutate { setHapticFeedbackLevel(level) }
+    override suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) = mutate { setHapticActionEnabled(action, enabled) }
+    override suspend fun setAnimationsEnabled(enabled: Boolean) = mutate { setAnimationsEnabled(enabled) }
     override suspend fun setSwipeBackEnabled(enabled: Boolean) = mutate { setSwipeBackEnabled(enabled) }
 
     override suspend fun setFollowedForums(forumIds: List<Int>) = mutate { setFollowedForums(forumIds) }
@@ -303,6 +309,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         threadListLayout = enumOrDefault(threadListLayout, ThreadListLayout.entries, ThreadListLayout.AVATAR),
         threadListOrder = enumOrDefault(threadListOrder, ThreadListOrder.entries, ThreadListOrder.AUTHOR_TOP),
         threadListTime = enumOrDefault(threadListTime, ThreadListTime.entries, ThreadListTime.LAST_REPLY),
+        showTodayInThreadList = showTodayInThreadList,
         threadListZebra = threadListZebra,
         showAvatars = showAvatars,
         blacklistDisplayMode = enumOrDefault(blacklistDisplayMode, BlacklistDisplayMode.entries, BlacklistDisplayMode.HIDE),
@@ -322,6 +329,8 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         volumeKeyPagingEnabled = volumeKeyPagingEnabled,
         threadLongPressAction = enumOrDefault(threadLongPressAction, ThreadLongPressAction.entries, ThreadLongPressAction.PREVIEW),
         hapticFeedbackLevel = enumOrDefault(hapticFeedbackLevel, HapticFeedbackLevel.entries, HapticFeedbackLevel.STANDARD),
+        disabledHaptics = HapticAction.fromNames(disabledHaptics),
+        animationsEnabled = animationsEnabled,
         swipeBackEnabled = swipeBackEnabled,
         followedForums = followedForums.ifEmpty { AppSettings.DEFAULT_FOLLOWED_FORUMS },
         forumSwitchStyle = enumOrDefault(forumSwitchStyle, ForumSwitchStyle.entries, ForumSwitchStyle.SIDEBAR),
@@ -369,6 +378,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     threadListLayout = threadListLayout.name,
     threadListOrder = threadListOrder.name,
     threadListTime = threadListTime.name,
+    showTodayInThreadList = showTodayInThreadList,
     threadListZebra = threadListZebra,
     showAvatars = showAvatars,
     blacklistDisplayMode = blacklistDisplayMode.name,
@@ -385,6 +395,8 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     volumeKeyPagingEnabled = volumeKeyPagingEnabled,
     threadLongPressAction = threadLongPressAction.name,
     hapticFeedbackLevel = hapticFeedbackLevel.name,
+    disabledHaptics = disabledHaptics.mapTo(mutableSetOf()) { it.name },
+    animationsEnabled = animationsEnabled,
     swipeBackEnabled = swipeBackEnabled,
     followedForums = followedForums,
     forumSwitchStyle = forumSwitchStyle.name,

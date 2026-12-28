@@ -21,6 +21,7 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
 import net.jejer.hipda.parser.common.PromptCounts
@@ -41,6 +42,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class OpenThreadLastPageRoutingTest {
+
+    @Test
+    fun feedback_returnsToAbout_andChangingSettingsReplacesRightPane() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val vm = NextAppHostViewModel(MultiPaneTestHarness().settingsRepo)
+            val args = ThreadNavArgs("3482118", targetPid = "201", targetPage = 2, replyAuthorUid = "1001")
+            for (layout in listOf(ShellPaneLayoutMode.SinglePane, ShellPaneLayoutMode.ExpandedThreePane, ShellPaneLayoutMode.HingeTwoPane)) {
+                vm.openSettingsGroup(SettingsGroup.About, openDetailInSinglePane = layout == ShellPaneLayoutMode.SinglePane)
+                val before = vm.state.value
+                vm.openThread(args)
+                assertEquals(args, vm.state.value.visibleThread?.copy(navSeq = 0L))
+                vm.handleBack(layout)
+                assertEquals(before, vm.state.value)
+            }
+            vm.openThread(args)
+            vm.selectSettingsGroup(SettingsGroup.Appearance)
+            assertNull(vm.state.value.visibleThread)
+            assertEquals(SettingsGroup.Appearance, vm.state.value.selectedSettingsGroup)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     fun openThread_withOpenLastPageTrue_resolvesLastPageLastPostPidAndClearsFlag() = runTest {

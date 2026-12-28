@@ -30,9 +30,11 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import net.jejer.hipda.data.account.CredentialsStore
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRequiredReason
+import net.jejer.hipda.data.auth.AuthState
 import net.jejer.hipda.data.auth.DefaultAuthRepository
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.auth.LoginResult
@@ -176,6 +178,9 @@ class PostRepositoryTest {
             clock = { virtualClockMs.get() },
             scope = scope,
         )
+        if (seedLoggedInAccount != null) runBlocking {
+            withTimeout(3.seconds) { authRepo.authState.first { it is AuthState.SignedIn } }
+        }
         val forumClient = ForumHttpClient(
             siteAccessGateway = primaryGateway,
             settingsRepository = settingsRepository,
@@ -207,6 +212,7 @@ class PostRepositoryTest {
         val info = (result as PrePostResult.Success).info
 
         assertEquals("00000000", info.formhash)
+        assertEquals(1_795_601_329L, info.postTimeSeconds)
         assertEquals("10000", info.uid)
         assertEquals("00000000000000000000000000000000", info.hash)
         assertEquals(8 * 1024 * 1024, info.maxUploadFileSizeBytes)
@@ -347,7 +353,6 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=100&extra=#pid300")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
 
         val result = stack.postRepo.submitPost(
             PostSubmitRequest.QuotePost(
@@ -372,20 +377,19 @@ class PostRepositoryTest {
     }
 
     @Test
-    fun submitPost_newThreadSendsExpectedFieldsAttachmentsTailAndParsesRealThreadDetailRedirect() = runBlocking {
+    fun submitPost_newThreadSendsExpectedFieldsAttachmentsTailAndDoesNotWaitForLandingPage() = runBlocking {
         val stack = createStack()
         settingsRepository.setTailEnabled(true)
         settingsRepository.setTailText("发自 HiPDA")
         settingsRepository.setTailUrl("www.4d4y.com/forum/viewthread.php?tid=1")
 
-        val realThreadHtml = SampleTestLoader.loadSample("thread_detail/thread_p1.html")
         server.enqueue(
             MockResponse.Builder()
                 .code(302)
                 .addHeader("Location", "/forum/viewthread.php?tid=2602293&extra=")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(realThreadHtml))
+        server.enqueue(MockResponse.Builder().code(504).build())
 
         val prePostInfo = minimalPrePostInfo(formhash = "newfh123")
         val result = stack.postRepo.submitPost(
@@ -403,8 +407,8 @@ class PostRepositoryTest {
         val success = result as PostSubmitResult.Success
         assertEquals("2602293", success.tid)
         assertFalse(success.threadDeleted)
-        assertNotNull(success.redirectedPage)
-        assertEquals(50, success.redirectedPage!!.floors.size)
+        assertNull(success.redirectedPage)
+        assertEquals(1, server.requestCount)
 
         val postReq = server.takeRequest()
         assertEquals("POST", postReq.method)
@@ -413,7 +417,7 @@ class PostRepositoryTest {
         val pairs = decodeGbkFormPairs(postReq.body!!.utf8())
         val map = pairs.toMap()
         assertEquals("newfh123", map["formhash"])
-        assertEquals(virtualClockMs.get().toString(), map["posttime"])
+        assertEquals((virtualClockMs.get() / 1_000L).toString(), map["posttime"])
         assertEquals("0", map["wysiwyg"])
         assertEquals("1", map["usesig"])
         assertEquals("新帖标题测试", map["subject"])
@@ -451,7 +455,6 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/redirect.php?goto=findpost&ptid=500&pid=900")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
 
         val replyThreadRes = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyThread(
@@ -475,8 +478,8 @@ class PostRepositoryTest {
             "快速回复内容 [url]www.example.com/test[/url]  [size=1]纯文本尾巴[/size]",
             fields1["message"],
         )
-        // Consume redirected GET
-        server.takeRequest()
+        assertEquals("900", replyThreadRes.submittedPid)
+        assertEquals(2, server.requestCount)
 
         // Advance past 30s cooldown before ReplyPost
         virtualClockMs.addAndGet(30_000L)
@@ -499,7 +502,6 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=500")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
 
         val replyPostRes = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyPost(
@@ -630,7 +632,6 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=123")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
 
         val okRes = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyThread(tid = "123", content = "合法回复内容", prePostInfo = info),
@@ -768,7 +769,7 @@ class PostRepositoryTest {
 
         // 2) AuthRequired failure (manual logout) -> draft MUST be preserved
         stack.authRepo.logout()
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedOutHtml()))
+        val countBeforeLogoutAttempt = server.requestCount
         val authFail = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyThread(
                 tid = "1001",
@@ -777,7 +778,8 @@ class PostRepositoryTest {
                 prePostInfo = info,
             ),
         )
-        assertEquals(PostSubmitResult.AuthRequired(AuthRequiredReason.MANUALLY_LOGGED_OUT), authFail)
+        assertEquals(PostSubmitResult.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN), authFail)
+        assertEquals(countBeforeLogoutAttempt, server.requestCount)
         draftDao.observe("10000:reply:1001").test {
             assertEquals("草稿正文内容", awaitItem()?.content)
             cancelAndIgnoreRemainingEvents()
@@ -794,7 +796,6 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=1001")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
 
         val success = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyThread(
@@ -980,7 +981,6 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/memcp.php?action=bind")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse("<html><body>实名绑定</body></html>"))
         val bindRes = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyThread(tid = "2001", content = "重要草稿内容", draftKey = key, prePostInfo = info),
         )
@@ -1006,7 +1006,7 @@ class PostRepositoryTest {
         val httpErrRes = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyThread(tid = "2001", content = "重要草稿内容", draftKey = key, prePostInfo = info),
         )
-        assertTrue("Expected NetworkError but got $httpErrRes", httpErrRes is PostSubmitResult.NetworkError)
+        assertEquals(PostSubmitResult.Unconfirmed, httpErrRes)
         assertEquals(0, stack.postRepo.getRemainingCooldownSeconds())
 
         // Draft must remain intact after all 3 failure modes
@@ -1070,10 +1070,66 @@ class PostRepositoryTest {
         server.enqueue(MockResponse.Builder().code(500).build())
         assertTrue(stack.postRepo.submitQueuedPost(request, session) is PostSubmitResult.AuthRequired)
         assertEquals(1, server.requestCount)
-        assertTrue(stack.postRepo.submitQueuedPost(request, session) is PostSubmitResult.NetworkError)
+        assertEquals(PostSubmitResult.Unconfirmed, stack.postRepo.submitQueuedPost(request, session))
         assertEquals(2, server.requestCount)
         assertEquals("POST", server.takeRequest().method)
         assertEquals("POST", server.takeRequest().method)
+    }
+
+    @Test
+    fun queuedReply_usesOriginalReceipt_evenWhenReadingTheDestinationWouldFail() = runBlocking {
+        val stack = createStack()
+        val request = PostSubmitRequest.ReplyThread("555", "只发一次", prePostInfo = minimalPrePostInfo("once"))
+        server.enqueue(MockResponse.Builder().code(303).addHeader("Location", "viewthread.php?tid=555&page=2#pid809").build())
+        server.enqueue(MockResponse.Builder().code(504).build())
+        val result = stack.postRepo.submitQueuedPost(request, requireNotNull(PostSendSession.capture(stack.authRepo)))
+        assertEquals(PostSubmitResult.Success("555", submittedPid = "809", submittedPage = 2), result)
+        assertEquals(30, stack.postRepo.getRemainingCooldownSeconds())
+        assertEquals(1, server.requestCount)
+        assertEquals("POST", server.takeRequest().method)
+    }
+
+    @Test
+    fun lostReceipt_unknownPage_andUntrustedRedirects_doNotReplayOrClearDraft() = runBlocking {
+        val stack = createStack()
+        val key = DraftKey.reply("555")
+        stack.postRepo.saveDraft(key, content = "保留我")
+        val request = PostSubmitRequest.ReplyThread("555", "保留我", draftKey = key, prePostInfo = minimalPrePostInfo("once"))
+        val responses = listOf(
+            MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
+            MockResponse.Builder().code(502).build(),
+            gbkHtmlResponse("<html>上游服务响应异常</html>"),
+            gbkHtmlResponse("""<div class="alert_info">回复发布成功</div>"""),
+            MockResponse.Builder().code(302).addHeader("Location", "https://example.org/forum/viewthread.php?tid=555").build(),
+            MockResponse.Builder().code(302).addHeader("Location", "viewthread.php?tid=556").build(),
+            MockResponse.Builder().code(302).addHeader("Location", "other.php?next=viewthread.php&tid=555").build(),
+            MockResponse.Builder().code(302).addHeader("Location", "redirect.php?goto=findpost&ptid=555").build(),
+            MockResponse.Builder().code(308).addHeader("Location", "viewthread.php?tid=555").build(),
+        )
+        for ((index, response) in responses.withIndex()) {
+            server.enqueue(response)
+            assertEquals("response $index", PostSubmitResult.Unconfirmed, stack.postRepo.submitPost(request))
+            assertEquals(index + 1, server.requestCount)
+            assertEquals(0, stack.postRepo.getRemainingCooldownSeconds())
+            assertEquals("保留我", stack.postRepo.observeDraft(key).first()?.content)
+        }
+    }
+
+    @Test
+    fun htmlReceipt_distinguishesServerErrorLoginAndSuccessfulLinkWithoutHeader() = runBlocking {
+        val stack = createStack()
+        val request = PostSubmitRequest.ReplyThread("555", "保留我", prePostInfo = minimalPrePostInfo("once"))
+        val success = """<div class="alert_right">回复发布成功<a href="redirect.php?goto=findpost&amp;ptid=555&amp;pid=99">查看</a></div>"""
+        server.enqueue(gbkHtmlResponse("""<div class="alert_error">发帖过快</div>$success"""))
+        server.enqueue(MockResponse.Builder().code(302).addHeader("Location", "logging.php?action=login&referer=viewthread.php?tid=555").build())
+        server.enqueue(gbkHtmlResponse(success))
+        assertEquals(PostSubmitResult.SiteError("发帖过快"), stack.postRepo.submitPost(request))
+        assertTrue(stack.postRepo.submitPost(request) is PostSubmitResult.AuthRequired)
+        assertEquals(PostSubmitResult.Success("555", submittedPid = "99"), stack.postRepo.submitPost(request))
+        assertEquals(3, server.requestCount)
+        virtualClockMs.addAndGet(30_000L)
+        server.enqueue(gbkHtmlResponse(success.replace("alert_right", "alert_info")))
+        assertEquals(PostSubmitResult.Success("555", submittedPid = "99"), stack.postRepo.submitPost(request))
     }
 
     @Test
@@ -1127,7 +1183,7 @@ class PostRepositoryTest {
     }
 
     @Test
-    fun fetchPrePost_andSubmitPost_expiredSessionTriggersSilentReloginAndRetriesSuccessfully() = runBlocking {
+    fun expiredSession_retriesOnlyThePrePostGet_neverThePost() = runBlocking {
         val stack = createStack()
         withTimeout(3.seconds) {
             stack.authRepo.currentAccount.first { it?.uid == "10000" }
@@ -1150,20 +1206,8 @@ class PostRepositoryTest {
                     }
 
                     request.method == "POST" && target.contains("post.php?action=reply&tid=555&replysubmit=yes") -> {
-                        if (submitPostAttempts.incrementAndGet() == 1) {
-                            gbkHtmlResponse(PostTestFixtures.loggedOutHtml("您还未登录"))
-                        } else {
-                            val pairs = decodeGbkFormPairs(request.body?.utf8().orEmpty()).toMap()
-                            assertEquals("重登后重试正文", pairs["message"])
-                            MockResponse.Builder()
-                                .code(302)
-                                .addHeader("Location", "/forum/viewthread.php?tid=555&page=1")
-                                .build()
-                        }
-                    }
-
-                    request.method == "GET" && target.contains("viewthread.php?tid=555") -> {
-                        gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div id=\"postlist\"></div>"))
+                        submitPostAttempts.incrementAndGet()
+                        gbkHtmlResponse(PostTestFixtures.loggedOutHtml("您还未登录"))
                     }
 
                     request.method == "POST" && target.contains("logging.php?action=login&loginsubmit=yes") -> {
@@ -1192,7 +1236,7 @@ class PostRepositoryTest {
         assertEquals(2, prePostAttempts.get())
         assertEquals(1, loginSubmitAttempts.get())
 
-        // 2) submitPost (with pre-supplied prePostInfo): expired session triggers silent relogin and retries POST (locks requireAuth = true)
+        // 2) A POST cannot be silently replayed after a session failure.
         val submitResult = stack.postRepo.submitPost(
             PostSubmitRequest.ReplyThread(
                 tid = "555",
@@ -1200,10 +1244,9 @@ class PostRepositoryTest {
                 prePostInfo = info,
             ),
         )
-        assertTrue("Expected submitPost Success after silent relogin, got $submitResult", submitResult is PostSubmitResult.Success)
-        assertEquals("555", (submitResult as PostSubmitResult.Success).tid)
-        assertEquals(2, submitPostAttempts.get())
-        assertEquals(2, loginSubmitAttempts.get())
+        assertTrue(submitResult is PostSubmitResult.AuthRequired)
+        assertEquals(1, submitPostAttempts.get())
+        assertEquals(1, loginSubmitAttempts.get())
     }
 
     @Test
@@ -1283,7 +1326,7 @@ class PostRepositoryTest {
             // Submit under account B -> fresh cooldown starts
             virtualClockMs.addAndGet(1_000L)
             val secondRes = stack.postRepo.submitPost(
-                PostSubmitRequest.ReplyThread(tid = "666", content = "账号B回复", prePostInfo = info),
+                PostSubmitRequest.ReplyThread(tid = "666", content = "账号B回复", prePostInfo = info.copy(meta = info.meta.copy(session = info.meta.session.copy(uid = accountB.uid)))),
             )
             assertTrue("Expected Success under account B, got $secondRes", secondRes is PostSubmitResult.Success)
             val cooldownB = awaitItem()

@@ -28,7 +28,6 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionEntity
@@ -358,8 +357,8 @@ class SameThreadRepeatJumpNavSeqTest {
                     NextAppRoot(
                         settingsFlow = settingsRepo.settings,
                         currentAccountFlow = authRepo.currentAccount,
-                        smsUnreadCountFlow = smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = smsUnread,
+                        notifyUnreadCountFlow = notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = hostVm,
                         forumViewModel = forumVm,

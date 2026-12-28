@@ -40,7 +40,18 @@ sealed interface FullEditorMode {
 @Immutable
 sealed interface FullEditorRequest {
     @Immutable data class NewThread(val initialFid: Int? = null) : FullEditorRequest
-    @Immutable data class Reply(val handoff: FullEditorHandoff) : FullEditorRequest
+    @Immutable data class Reply(val handoff: FullEditorHandoff) : FullEditorRequest {
+        val mode: FullEditorMode.Reply = with(handoff) {
+            val id = tid.trim()
+            val quote = quotePid?.trim()?.takeIf { it.isNotEmpty() }
+            val reply = replyPid?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                quote != null -> FullEditorMode.QuotePost(id, fid, quote, quoteAuthor, quoteFloor, threadAuthor, quoteRestoredFromDraft)
+                reply != null -> FullEditorMode.ReplyPost(id, fid, reply, quoteAuthor, quoteFloor, threadAuthor)
+                else -> FullEditorMode.ReplyThread(id, fid, threadAuthor)
+            }
+        }
+    }
     @Immutable data class EditPost(val fid: Int, val tid: String, val pid: String, val page: Int = 1, val isFirstFloor: Boolean = false, val floorNumber: Int? = null, val author: String? = null) : FullEditorRequest
 
     companion object {
@@ -116,6 +127,7 @@ data class FullEditorUiState(
     val editLoadError: FullEditorInlineError? = null,
     val restoreSnackbarEvent: RestoreOriginalSnackbarEvent? = null,
     val snackbarResetSeq: Long = 0L,
+    val isFeedback: Boolean = false,
 ) {
     val isNewThread: Boolean get() = mode is FullEditorMode.NewThread
     val isEditPost: Boolean get() = mode is FullEditorMode.EditPost
@@ -141,7 +153,9 @@ data class FullEditorUiState(
 @Immutable
 sealed interface FullEditorEvent {
     @Immutable data class PostEdited(val tid: String, val pid: String, val page: Int, val isFirstFloor: Boolean, val redirectedPage: ThreadDetailPage?) : FullEditorEvent
-    @Immutable data class DraftSaved(val draftKey: DraftKey, val isReply: Boolean) : FullEditorEvent
+    @Immutable data class DraftSaved(val draftKey: DraftKey, val version: DraftEntity, val ownerUid: String?) : FullEditorEvent {
+        val isReply: Boolean get() = draftKey.kind != DraftKey.Kind.NEW
+    }
     data object Closed : FullEditorEvent
 }
 
@@ -174,7 +188,7 @@ class FullEditorViewModel internal constructor(
     private val uploadIdSeq = AtomicLong(0L)
     private val uploadJobs = LinkedHashMap<String, Job>()
     private var openDraftJob: Job? = null
-    private var prePostJob: Job? = null
+    private var prePostJob: Deferred<PrePostInfo?>? = null
     private var submitJob: Job? = null
     private var localCooldownJob: Job? = null
     private var draftMutationJob: Job? = null
@@ -257,22 +271,21 @@ class FullEditorViewModel internal constructor(
             }
             is FullEditorRequest.Reply -> {
                 val h = request.handoff
-                val tid = h.tid.trim()
-                val qPid = h.quotePid?.trim()?.takeIf { it.isNotEmpty() }
-                val rPid = h.replyPid?.trim()?.takeIf { it.isNotEmpty() }
-                val mode = when {
-                    qPid != null -> FullEditorMode.QuotePost(tid, h.fid, qPid, h.quoteAuthor, h.quoteFloor, h.threadAuthor, h.quoteRestoredFromDraft)
-                    rPid != null -> FullEditorMode.ReplyPost(tid, h.fid, rPid, h.quoteAuthor, h.quoteFloor, h.threadAuthor)
-                    else -> FullEditorMode.ReplyThread(tid, h.fid, h.threadAuthor)
-                }
+                val mode = request.mode
+                val tid = mode.tid
                 val doc = EditorBodyDocument.parse(h.text, h.selectionStart, h.selectionEnd)
                 resetSession(
                     isOpen = true, sessionId = token, mode = mode, selectedFid = h.fid.takeIf { it > 0 },
-                    body = doc, uploads = toUploadedItems(doc.insertedImageIds()),
-                    hadPersistedDraft = h.hadPersistedDraft, showDraftBanner = h.showDraftRestoredBanner && h.text.isNotBlank(),
-                    bumpPickerTrigger = h.openImagePickerImmediately,
+                    body = doc, uploads = toUploadedItems((h.uploadedImageIds + doc.insertedImageIds()).distinct()),
+                    hadPersistedDraft = h.hadPersistedDraft, showDraftBanner = h.showDraftRestoredBanner,
+                    bumpPickerTrigger = h.openImagePickerImmediately, isFeedback = h.isFeedback,
                 )
-                syncReplyDraftMeta(tid, handoffHasContent = h.text.isNotBlank(), token = token)
+                // 交接包含本次输入的附件。只补查尚未恢复的同文草稿，不能将另一版图片追加到新正文。
+                if (!h.hadPersistedDraft && h.text.isNotBlank()) {
+                    launchDraftRead(safeReplyDraftKey(tid), token) { draft ->
+                        if (draft.content == h.text) _uiState.update { it.copy(hadPersistedDraft = true) }
+                    }
+                }
                 prefetchPrePostIfEligible(token)
             }
             is FullEditorRequest.EditPost -> {
@@ -298,13 +311,13 @@ class FullEditorViewModel internal constructor(
             uploads = toUploadedItems((saved.uploadedImageIds + doc.insertedImageIds()).distinct()),
             hadPersistedDraft = saved.hadPersistedDraft, showDraftBanner = saved.showDraftRestoredBanner,
             editOriginal = restoredOrig, isLoadingEditOriginal = saved.mode is FullEditorMode.EditPost && restoredOrig == null,
-            requestFocus = false,
+            requestFocus = false, isFeedback = saved.isFeedback,
         )
         if (saved.mode is FullEditorMode.EditPost) loadEditPostSession(token, preserveRestoredInput = restoredOrig != null) else prefetchPrePostIfEligible(token)
     }
 
     fun exportSavedState(): FullEditorSavedState = _uiState.value.let { s ->
-        FullEditorSavedState(s.isOpen, s.mode, s.selectedFid, s.selectedTypeId, s.subject, s.body.serialize(), s.body.activeSelectionStart, s.body.activeSelectionEnd, s.uploadedImageIds, s.hadPersistedDraft, s.showDraftRestoredBanner, s.body.activeTextBlockOrdinal(), s.editOriginal?.subject, s.editOriginal?.typeId ?: "0", s.editOriginal?.serializedBody.orEmpty(), s.editOriginal?.imageIds.orEmpty(), ownerUid)
+        FullEditorSavedState(s.isOpen, s.mode, s.selectedFid, s.selectedTypeId, s.subject, s.body.serialize(), s.body.activeSelectionStart, s.body.activeSelectionEnd, s.uploadedImageIds, s.hadPersistedDraft, s.showDraftRestoredBanner, s.body.activeTextBlockOrdinal(), s.editOriginal?.subject, s.editOriginal?.typeId ?: "0", s.editOriginal?.serializedBody.orEmpty(), s.editOriginal?.imageIds.orEmpty(), ownerUid, s.isFeedback)
     }
 
     fun retryEditLoad() {
@@ -434,7 +447,9 @@ class FullEditorViewModel internal constructor(
         if (key != null) enqueueDraftMutation { postRepository.deleteDraft(key) }
     }
 
-    fun discardSavedDraft(key: DraftKey) = enqueueDraftMutation { postRepository.deleteDraft(key) }
+    fun discardSavedDraft(event: FullEditorEvent.DraftSaved) = enqueueDraftMutation {
+        postRepository.deleteDraftIfUnchanged(event.draftKey, event.version, event.ownerUid)
+    }
 
     /** 统一退出与草稿保存/清理出口（闭合 R-D6 S2 与 R-D1）。 */
     fun requestClose(emitSavedSnackbar: Boolean = true) {
@@ -442,9 +457,8 @@ class FullEditorViewModel internal constructor(
         if (!snap.isOpen) return
         cancelSessionJobs()
         activeRestoreUndoToken = null
-        val savedEvent = persistOrCleanDraft(snap, emitSavedSnackbar = false)
+        persistOrCleanDraft(snap, emitSavedSnackbar)
         resetSession(isOpen = false, resetSnackbar = true)
-        if (emitSavedSnackbar && savedEvent != null) _events.tryEmit(savedEvent)
         _events.tryEmit(FullEditorEvent.Closed)
     }
 
@@ -502,6 +516,7 @@ class FullEditorViewModel internal constructor(
                     quoteAuthor = quote?.targetAuthor ?: reply?.targetAuthor, quoteFloor = quote?.targetFloor ?: reply?.targetFloor,
                     hadPersistedDraft = true, showDraftRestoredBanner = true,
                     quoteRestoredFromDraft = quote?.quoteRestoredFromDraft == true, ownerUid = ownerUid,
+                    isFeedback = snap.isFeedback, uploadedImageIds = ids,
                 ),
             )
             is FullEditorMode.EditPost -> error("Editing an existing floor stays in the editor")
@@ -511,7 +526,7 @@ class FullEditorViewModel internal constructor(
         openDraftJob?.cancel()
         _uiState.update { it.copy(isSubmitting = true, validationError = null, inlineError = null) }
         submitJob = viewModelScope.launch {
-            val error = sendQueue.enqueue(PendingPost(request, key, draft, editor), owner, draftMutationJob)
+            val error = sendQueue.enqueue(PendingPost(request, key, draft, editor), owner, draftMutationJob, prePostJob)
             if (snap.sessionId != sessionToken || !_uiState.value.isOpen) return@launch
             val current = _uiState.value
             if (error != null) {
@@ -521,14 +536,16 @@ class FullEditorViewModel internal constructor(
             ) {
                 _uiState.update { it.copy(isSubmitting = false) }
             } else {
-                prePostJob?.cancel()
+                prePostJob = null // The queue may still be waiting for this form.
                 resetSession(isOpen = false, resetSnackbar = true)
                 _events.tryEmit(FullEditorEvent.Closed)
             }
         }
     }
 
-    override fun onCleared() { if (_uiState.value.isOpen) requestClose(emitSavedSnackbar = false); super.onCleared() }
+    override fun onCleared() {
+        if (_uiState.value.isOpen) requestClose(emitSavedSnackbar = false)
+    }
 
     private fun enqueueUploadBatch(items: List<UploadAttachmentItem>, keepError: Boolean, updateList: (List<UploadAttachmentItem>) -> List<UploadAttachmentItem>) {
         _uiState.update { cur ->
@@ -543,32 +560,28 @@ class FullEditorViewModel internal constructor(
         items.forEach { startUploadJob(it, sessionToken) }
     }
 
-    private fun persistOrCleanDraft(snap: FullEditorUiState, emitSavedSnackbar: Boolean): FullEditorEvent.DraftSaved? {
-        if (snap.isSubmitting && !snap.isEditPost) return null
-        val key = currentDraftKey(snap) ?: return null
-        val serialized = snap.body.serialize()
+    private fun persistOrCleanDraft(snap: FullEditorUiState, emitSavedSnackbar: Boolean) {
+        if (snap.isSubmitting && !snap.isEditPost) return
+        val key = currentDraftKey(snap) ?: return
+        val owner = ownerUid
+        if (snap.isEditPost && snap.editOriginal == null) return
         val uploadedIds = snap.uploadedImageIds
-        val isEmpty = snap.subject.isBlank() && snap.body.isVisuallyEmpty() && uploadedIds.isEmpty()
-        if (snap.isEditPost) {
-            if (snap.editOriginal == null) return null
-            val matchesOriginal = !isDifferentFromEditOriginal(snap)
-            if (isEmpty || matchesOriginal) {
-                if (snap.hadPersistedDraft) enqueueDraftMutation { postRepository.deleteDraft(key) }
-                return null
+        val empty = snap.subject.isBlank() && snap.body.isVisuallyEmpty() && uploadedIds.isEmpty()
+        if (empty || (snap.isEditPost && !isDifferentFromEditOriginal(snap))) {
+            if (snap.hadPersistedDraft) enqueueDraftMutation {
+                if (owner == authRepository.currentAccount.value?.uid) postRepository.deleteDraft(key)
             }
-            val typeToSave = if (snap.hasSelectableCategories) snap.selectedTypeId else ""
-            enqueueDraftMutation { postRepository.saveDraft(key, snap.subject, typeToSave, serialized, null, uploadedIds) }
-            return FullEditorEvent.DraftSaved(key, isReply = true).also { if (emitSavedSnackbar) _events.tryEmit(it) }
-        }
-        if (isEmpty) {
-            if (snap.hadPersistedDraft && ownerUid == authRepository.currentAccount.value?.uid) enqueueDraftMutation { postRepository.deleteDraft(key) }
-            return null
+            return
         }
         val quotePid = (snap.mode as? FullEditorMode.QuotePost)?.targetPid
-        val owner = ownerUid
-        val draft = DraftEntity(key.value, snap.subject, if (snap.isNewThread) snap.selectedTypeId else "", serialized, quotePid, uploadedIds, 0L)
-        enqueueDraftMutation { postRepository.stageDraft(key, draft, owner) }
-        return FullEditorEvent.DraftSaved(key, isReply = !snap.isNewThread).also { if (emitSavedSnackbar) _events.tryEmit(it) }
+        val typeId = if (snap.isNewThread || (snap.isEditPost && snap.hasSelectableCategories)) snap.selectedTypeId else ""
+        val draft = DraftEntity(key.value, snap.subject, typeId, snap.body.serialize(), quotePid, uploadedIds, 0L)
+        enqueueDraftMutation {
+            val version = postRepository.stageDraft(key, draft, owner)
+            if (emitSavedSnackbar && owner == authRepository.currentAccount.value?.uid) {
+                _events.tryEmit(FullEditorEvent.DraftSaved(key, version, owner))
+            }
+        }
     }
 
     private fun startUploadJob(item: UploadAttachmentItem, token: Long) {
@@ -612,13 +625,13 @@ class FullEditorViewModel internal constructor(
         if (!snap.isOpen || !snap.isLoggedIn || buildPrePostRequest(snap) == null) return
         prePostJob?.cancel()
         _uiState.update { it.copy(isPrefetchingPrePost = true) }
-        prePostJob = viewModelScope.launch { fetchPrePostAndApply(token, reportAuthError = false) }
+        prePostJob = viewModelScope.async { fetchPrePostAndApply(token, reportAuthError = false) }
     }
 
     private suspend fun fetchPrePostAndApply(token: Long, reportAuthError: Boolean): PrePostInfo? {
         val req = buildPrePostRequest(_uiState.value) ?: return null
         val res = runCatching { postRepository.fetchPrePost(req) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-        if (token != sessionToken) return null
+        if (token != sessionToken || !_uiState.value.isOpen) return (res as? PrePostResult.Success)?.info
         return when (res) {
             is PrePostResult.Success -> {
                 val info = res.info
@@ -674,16 +687,6 @@ class FullEditorViewModel internal constructor(
         }
     }
 
-    /** 回复交接以 `handoff.text` 为权威正文（绝不覆盖正文）；仅在非空交接或纯图草稿时补齐已存附件（保留 R-D6 S2 删空不复活）。 */
-    private fun syncReplyDraftMeta(tid: String, handoffHasContent: Boolean, token: Long) = launchDraftRead(safeReplyDraftKey(tid), token) { draft ->
-        if (draft.content.isBlank() && draft.attachments.isEmpty()) return@launchDraftRead
-        val shouldRestoreAttachments = handoffHasContent || draft.content.isBlank()
-        _uiState.update { cur ->
-            val extra = if (shouldRestoreAttachments) toUploadedItems(draft.attachments.filterNot { it in cur.uploadedImageIds }) else emptyList()
-            cur.copy(uploads = cur.uploads + extra, hadPersistedDraft = true)
-        }
-    }
-
     private fun loadEditPostSession(token: Long, preserveRestoredInput: Boolean) {
         val snap = _uiState.value
         val mode = snap.mode as? FullEditorMode.EditPost ?: return
@@ -693,13 +696,13 @@ class FullEditorViewModel internal constructor(
         }
         prePostJob?.cancel()
         if (!preserveRestoredInput) _uiState.update { it.copy(isLoadingEditOriginal = true, editLoadError = null) }
-        prePostJob = viewModelScope.launch {
+        prePostJob = viewModelScope.async {
             val res = runCatching { postRepository.fetchPrePost(PrePostRequest.EditPost(mode.fid, mode.tid, mode.pid, mode.page)) }
                 .onFailure { if (it is CancellationException) throw it }.getOrElse { PrePostResult.NetworkError(it.message.orEmpty(), it) }
-            if (token != sessionToken || !_uiState.value.isOpen) return@launch
+            if (token != sessionToken || !_uiState.value.isOpen) return@async null
             if (res !is PrePostResult.Success) {
                 _uiState.update { cur -> cur.copy(isLoadingEditOriginal = false, isPrefetchingPrePost = false, editLoadError = if (preserveRestoredInput) cur.editLoadError else mapPrePostFailure(res)) }
-                return@launch
+                return@async null
             }
             val info = res.info
             val origDoc = EditorBodyDocument.parse(info.text)
@@ -708,11 +711,11 @@ class FullEditorViewModel internal constructor(
             val original = EditOriginalSnapshot(info.subject.orEmpty(), origType, origDoc.serialize(), origImages)
             if (preserveRestoredInput) {
                 _uiState.update { cur -> cur.copy(prePostInfo = info, typeOptions = info.typeOptions, editOriginal = cur.editOriginal ?: original, isLoadingEditOriginal = false, isPrefetchingPrePost = false, editLoadError = null) }
-                return@launch
+                return@async null
             }
             draftMutationJob?.join()
             val draft = safeEditDraftKey(mode.pid)?.let { key -> runCatching { postRepository.observeDraft(key).first() }.onFailure { if (it is CancellationException) throw it }.getOrNull() }
-            if (token != sessionToken || !_uiState.value.isOpen) return@launch
+            if (token != sessionToken || !_uiState.value.isOpen) return@async null
             val restored = draft?.takeIf { it.subject.isNotBlank() || it.content.isNotBlank() || it.attachments.isNotEmpty() }
             val doc = restored?.let { EditorBodyDocument.parse(it.content) } ?: origDoc
             val typeId = restored?.typeId?.takeIf { it.isNotBlank() && it in info.typeOptions } ?: origType
@@ -726,6 +729,7 @@ class FullEditorViewModel internal constructor(
                     isLoadingEditOriginal = false, isPrefetchingPrePost = false, editLoadError = null,
                 )
             }
+            info
         }
     }
 
@@ -735,11 +739,11 @@ class FullEditorViewModel internal constructor(
         body: EditorBodyDocument = EditorBodyDocument.empty(), uploads: List<UploadAttachmentItem> = emptyList(),
         hadPersistedDraft: Boolean = false, showDraftBanner: Boolean = false, cooldownSeconds: Int? = null, bumpPickerTrigger: Boolean = false,
         editOriginal: EditOriginalSnapshot? = null, isLoadingEditOriginal: Boolean = false, resetSnackbar: Boolean = false,
-        requestFocus: Boolean = true,
+        requestFocus: Boolean = true, isFeedback: Boolean = false,
     ) = _uiState.update { cur ->
         val nextReset = if (resetSnackbar) ++snackbarResetSeq else cur.snackbarResetSeq
         cur.copy(
-            isOpen = isOpen, sessionId = sessionId, mode = mode, selectedFid = selectedFid, typeOptions = emptyMap(), selectedTypeId = selectedTypeId,
+            isOpen = isOpen, sessionId = sessionId, mode = mode, isFeedback = isFeedback, selectedFid = selectedFid, typeOptions = emptyMap(), selectedTypeId = selectedTypeId,
             subject = subject, body = body, bodySyncVersion = cur.bodySyncVersion + 1L,
             focusRequestVersion = if (isOpen && requestFocus && cur.isLoggedIn) cur.focusRequestVersion + 1L else cur.focusRequestVersion,
             uploads = uploads, uploadBatchTotal = 0, uploadBatchCompleted = 0,
@@ -818,19 +822,14 @@ class FullEditorViewModel internal constructor(
         }
 
         private fun isSameSessionTarget(cur: FullEditorUiState, req: FullEditorRequest): Boolean {
-            val curKey = when (val m = cur.mode) {
-                is FullEditorMode.Reply -> safeReplyDraftKey(m.tid)
-                is FullEditorMode.EditPost -> safeEditDraftKey(m.pid)
-                is FullEditorMode.NewThread -> cur.selectedFid?.takeIf { it > 0 }?.let(::safeNewThreadDraftKey)
+            // 同帖共用草稿，但引用、普通回复及不同楼层使用不同的提交表单。
+            return when (req) {
+                is FullEditorRequest.Reply -> cur.mode is FullEditorMode.Reply &&
+                    cur.mode.formRequest() == req.mode.formRequest() && cur.isFeedback == req.handoff.isFeedback
+                is FullEditorRequest.EditPost -> cur.mode is FullEditorMode.EditPost && cur.mode.pid == req.pid.trim()
+                is FullEditorRequest.NewThread -> cur.isNewThread &&
+                    ((req.initialFid ?: 0) <= 0 || cur.selectedFid == req.initialFid)
             }
-            val reqKey = when (req) {
-                is FullEditorRequest.NewThread -> req.initialFid?.takeIf { it > 0 }?.let(::safeNewThreadDraftKey)
-                is FullEditorRequest.Reply -> safeReplyDraftKey(req.handoff.tid)
-                is FullEditorRequest.EditPost -> safeEditDraftKey(req.pid)
-            }
-            return if (curKey != null && reqKey != null) curKey == reqKey
-            else if (cur.mode is FullEditorMode.EditPost && req is FullEditorRequest.EditPost) cur.mode.pid == req.pid.trim()
-            else cur.isNewThread && req is FullEditorRequest.NewThread && (req.initialFid ?: 0) <= 0
         }
 
         internal fun validateForSubmit(state: FullEditorUiState): FullEditorValidationError? {
@@ -860,11 +859,15 @@ class FullEditorViewModel internal constructor(
             return if (state.body.plainTextTrimmedCodePoints() < MIN_CONTENT_CODE_POINTS && state.uploadedImageIds.isEmpty()) FullEditorValidationError.ContentTooShort else null
         }
 
+        private fun FullEditorMode.Reply.formRequest(): PrePostRequest = when (this) {
+            is FullEditorMode.ReplyThread -> PrePostRequest.ReplyThread(tid, quickReply = false)
+            is FullEditorMode.ReplyPost -> PrePostRequest.ReplyPost(tid, targetPid)
+            is FullEditorMode.QuotePost -> PrePostRequest.QuotePost(tid, targetPid)
+        }
+
         private fun buildPrePostRequest(state: FullEditorUiState): PrePostRequest? = when (val m = state.mode) {
             is FullEditorMode.NewThread -> state.selectedFid?.takeIf { it > 0 }?.let(PrePostRequest::NewThread)
-            is FullEditorMode.ReplyThread -> m.tid.takeIf { it.isNotBlank() }?.let { PrePostRequest.ReplyThread(it, quickReply = false) }
-            is FullEditorMode.ReplyPost -> m.tid.takeIf { it.isNotBlank() }?.let { PrePostRequest.ReplyPost(it, m.targetPid) }
-            is FullEditorMode.QuotePost -> m.tid.takeIf { it.isNotBlank() }?.let { PrePostRequest.QuotePost(it, m.targetPid) }
+            is FullEditorMode.Reply -> m.takeIf { it.tid.isNotBlank() }?.formRequest()
             is FullEditorMode.EditPost -> m.tid.takeIf { it.isNotBlank() && m.pid.isNotBlank() }?.let { PrePostRequest.EditPost(m.fid, it, m.pid, m.page) }
         }
 

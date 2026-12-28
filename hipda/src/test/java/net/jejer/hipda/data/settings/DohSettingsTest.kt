@@ -39,11 +39,14 @@ class DohSettingsTest {
         assertNull(active.select(server.copy(url = "https://unknown.com/")).normalized().selected)
     }
 
-    @Test fun onlyThreePublicProvidersUseTheSpecifiedEndpoints() {
+    @Test fun publicProvidersUseDistinctEndpointsWithAlibabaFirst() {
         assertEquals(
             listOf(
                 "Alibaba" to "https://dns.alidns.com/dns-query",
+                "DNSPod" to "https://doh.pub/dns-query",
                 "Cloudflare" to "https://1.1.1.1/dns-query",
+                "Quad9" to "https://dns.quad9.net/dns-query",
+                "Canadian Shield" to "https://private.canadianshield.cira.ca/dns-query",
                 "Google" to "https://dns.google/dns-query",
             ),
             DohServer.presets.map { it.name to it.url },
@@ -51,6 +54,19 @@ class DohSettingsTest {
         for (preset in DohServer.presets) {
             assertEquals(preset, DohServer.create(preset.name, preset.url))
         }
+    }
+
+    @Test fun newlyBuiltInEndpointRetainsAnExistingAliasAndDoesNotReviveDanglingSelections() {
+        val preset = DohServer.presets.single { it.host == "doh.pub" }
+        val mine = preset.copy(name = "mochuan")
+        val saved = DohSettings(listOf(mine), mine.url).normalized()
+        assertEquals(mine, saved.selected)
+        assertEquals(listOf(mine), saved.providers.filter { it.url == mine.url })
+        val renamed = mine.copy(name = "work")
+        assertEquals(renamed, saved.save(renamed, mine)?.normalized()?.selected)
+        assertTrue(preset in saved.remove(mine).providers)
+        assertNull(DohSettings(selectedUrl = preset.url).normalized().selected)
+        assertEquals(preset, DohSettings().select(preset).normalized().selected)
     }
 
     @Test fun upgradesNeverSilentlySwitchAnEnabledProviderOrMethod() {

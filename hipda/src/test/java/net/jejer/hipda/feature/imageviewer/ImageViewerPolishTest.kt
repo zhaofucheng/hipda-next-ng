@@ -69,7 +69,6 @@ import java.util.zip.DeflaterOutputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -653,8 +652,8 @@ class ImageViewerPolishTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = loader,
                     imageViewerRenderer = renderer,
                     hostViewModel = harness.hostViewModel,
@@ -716,8 +715,8 @@ class ImageViewerPolishTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = loader,
                     imageViewerRenderer = renderer,
                     hostViewModel = harness.hostViewModel,

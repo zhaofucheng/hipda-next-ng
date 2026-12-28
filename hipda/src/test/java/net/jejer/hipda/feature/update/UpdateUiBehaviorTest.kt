@@ -615,8 +615,8 @@ class UpdateUiBehaviorTest {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         hostViewModel = hostVm,
                         forumViewModel = harness.forumViewModel,

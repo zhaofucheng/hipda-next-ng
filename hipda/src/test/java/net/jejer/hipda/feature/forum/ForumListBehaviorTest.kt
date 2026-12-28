@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,6 +37,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import java.time.LocalDate
 import kotlin.math.abs
+import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
+import net.jejer.hipda.feature.common.ThreadPrefetchConfig
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import androidx.compose.ui.unit.dp
 import java.util.concurrent.atomic.AtomicInteger
@@ -353,7 +356,7 @@ class ForumListBehaviorTest {
         }
         composeRule.waitForIdle()
 
-        // 1. withPic=true 不渲染「图」；isSticky=true 内联图钉且无独立「置顶」文本；isNew=true 不渲染「新」标签；isPoll + typeName 合入元信息行；今日发帖也显示完整日期和时分
+        // 1. withPic=true 不渲染「图」；isSticky=true 内联图钉且无独立「置顶」文本；isNew=true 不渲染「新」标签；isPoll + typeName 合入元信息行；关闭今日简写时显示完整日期和时分
         composeRule.onNodeWithText("图", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("置顶", useUnmergedTree = true).assertDoesNotExist()
         val pinNode = composeRule.onNodeWithContentDescription("置顶", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
@@ -654,13 +657,107 @@ class ForumListBehaviorTest {
         assertTrue("浅色选中行左缘不得有独立竖条色差", pixelDelta(lightSelectedOuter, lightSelectedInner) <= 2)
     }
 
-    /** 验收 4：更多排序菜单读写 SettingsRepository，今日新帖下不展示排序菜单；发新帖/管理版块回调正常触发。 */
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun stickyHeader_collapsesLocallyAndRestoresEachForumWithoutLosingNormalRows() {
+        val harness = UiHarness(initialItemCount = 3, stickyCount = 2, totalBatches = 1)
+        var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
+        var opened: String? = null
+        composeRule.setContent {
+            HiTheme(showAvatars = false) {
+                ForumPane(
+                    source = source,
+                    chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = false),
+                    selectedTid = null, onSelectSource = { source = it }, onOpenThread = { opened = it.tid },
+                    onOpenLogin = {}, viewModel = harness.viewModel,
+                )
+            }
+        }
+        fun sticky() = composeRule.onNodeWithText("论坛列表测试帖 1", substring = true)
+        fun header() = composeRule.onNodeWithText("置顶帖 · 2")
+        sticky().assertIsDisplayed()
+        val requests = harness.refreshQueries.toList()
+        val expandedHeight = header().assertIsDisplayed().fetchSemanticsNode().size.height
+        header().performClick()
+        sticky().assertDoesNotExist()
+        val collapsed = header().assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(collapsed.size.height < expandedHeight)
+        assertTrue(collapsed.size.height <= with(composeRule.density) { 28.dp.roundToPx() })
+        assertEquals("展开置顶帖", collapsed.config[SemanticsActions.OnClick].label)
+        composeRule.onNodeWithText("论坛列表测试帖 3").performClick()
+        assertEquals("1003", opened)
+        assertEquals(requests, harness.refreshQueries.toList())
+        composeRule.runOnIdle { harness.viewModel.refresh() }
+        sticky().assertDoesNotExist()
+        source = ForumListSource.Forum(6)
+        sticky().assertIsDisplayed()
+        source = ForumListSource.Forum(2)
+        sticky().assertDoesNotExist()
+        header().performClick()
+        sticky().assertIsDisplayed()
+        source = ForumListSource.TodayNew
+        header().assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun stickyHeader_whenOnlyStickyPostsRemain_canExpandAndLoadMoreWithoutLooping() {
+        val harness = UiHarness(initialItemCount = 12, stickyCount = 12, totalBatches = 2)
+        composeRule.setContent {
+            HiTheme(showAvatars = false) {
+                ForumPane(
+                    source = ForumListSource.Forum(2),
+                    chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = false),
+                    selectedTid = null, onSelectSource = {}, onOpenThread = {}, onOpenLogin = {},
+                    viewModel = harness.viewModel,
+                )
+            }
+        }
+        val header = composeRule.onNodeWithText("置顶帖 · 12")
+        header.performClick()
+        composeRule.onNodeWithText("加载更多").assertIsDisplayed()
+        assertEquals(0, harness.loadMoreCalls.get())
+        composeRule.onNodeWithText("加载更多").performClick()
+        composeRule.onNodeWithText("第二页续载帖子 1").assertIsDisplayed()
+        header.performClick()
+        composeRule.onNodeWithText("论坛列表测试帖 1", substring = true).assertIsDisplayed()
+        assertEquals(1, harness.loadMoreCalls.get())
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun stickyHeader_prefetchOnlyTargetsVisibleOrdinaryThreadsAfterCollapse() {
+        val harness = UiHarness(initialItemCount = 14, stickyCount = 12, totalBatches = 1)
+        var targets = emptySet<String>()
+        val config = ThreadPrefetchConfig(enabled = true, previewExpanded = true, onSyncPrefetchTargets = { targets = it })
+        composeRule.setContent {
+            HiTheme(showAvatars = false) {
+                CompositionLocalProvider(LocalThreadPrefetchConfig provides config) {
+                    ForumPane(
+                        source = ForumListSource.Forum(2),
+                        chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = false),
+                        selectedTid = "1014", onSelectSource = {}, onOpenThread = {}, onOpenLogin = {},
+                        viewModel = harness.viewModel,
+                    )
+                }
+            }
+        }
+        val header = composeRule.onNodeWithText("置顶帖 · 12")
+        header.assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(setOf("1014"), targets) }
+        header.performClick()
+        composeRule.onNodeWithText("论坛列表测试帖 13").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(setOf("1013", "1014"), targets) }
+        header.performClick()
+        composeRule.runOnIdle { assertEquals(setOf("1014"), targets) }
+    }
+
+    @Test
     fun listTime_switchesBothSourcesWithoutRefreshingOrChangingSort() {
         val today = SearchItem("88", null, "测试新帖", null, "新帖作者", "7", null, "2026-11-25", "讨论",
-            replyCount = 2, viewCount = 30, lastPostTime = "2026-11-26 12:18")
-        val harness = UiHarness(initialItemCount = 1, totalBatches = 1, todayItems = listOf(today))
+            replyCount = 2, viewCount = 30, lastPostTime = "今天 12:18")
+        var date = LocalDate.of(2026, 11, 26)
+        val harness = UiHarness(initialItemCount = 1, totalBatches = 1, todayItems = listOf(today), todayProvider = { date })
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         composeRule.setContent {
             HiTheme(showAvatars = false) {
@@ -685,6 +782,11 @@ class ForumListBehaviorTest {
         assertTime("刚刚")
         val queries = harness.refreshQueries.toList()
         select(ThreadListTime.CREATED)
+        assertTime("今天")
+        fun showToday(enabled: Boolean) = composeRule.runOnIdle {
+            harness.settingsFlow.value = harness.settingsFlow.value.copy(showTodayInThreadList = enabled)
+        }
+        showToday(false)
         assertTime("2026-11-26")
         assertEquals(queries, harness.refreshQueries.toList())
         assertFalse(harness.viewModel.uiState.value.sortByPostTime)
@@ -692,6 +794,14 @@ class ForumListBehaviorTest {
         assertTime("2026-11-25")
         select(ThreadListTime.LAST_REPLY)
         assertTime("2026-11-26 12:18")
+        showToday(true)
+        assertTime("今天 12:18")
+        composeRule.runOnIdle {
+            date = date.plusDays(1)
+            harness.viewModel.syncReferenceDate()
+        }
+        assertTime("2026-11-26 12:18")
+        assertEquals(queries, harness.refreshQueries.toList())
         assertEquals(2, harness.viewModel.uiState.value.items.single().replyCount)
     }
 
@@ -726,14 +836,14 @@ class ForumListBehaviorTest {
         assertEquals(1, newThreadClicks)
         assertEquals(1, manageForumsClicks)
 
-        // 版块下打开「更多」菜单切换「按发帖排序」
+        // 版块下打开「更多」菜单切换「按发帖时间排序」
         composeRule.onNodeWithContentDescription("更多").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("按回复排序").assertIsDisplayed()
-        composeRule.onNodeWithText("按发帖排序").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("按最后回复时间排序").assertIsDisplayed()
+        composeRule.onNodeWithText("按发帖时间排序").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        assertTrue("点击按发帖排序必须写入 SettingsRepository", harness.settingsFlow.value.isSortByPostTime(2))
+        assertTrue("点击按发帖时间排序必须写入 SettingsRepository", harness.settingsFlow.value.isSortByPostTime(2))
         assertEquals(true, harness.lastRefreshQuery?.sortByPostTime)
 
         // 切至「今日新帖」：不展示无意义的版块排序入口
@@ -1164,10 +1274,12 @@ class ForumListBehaviorTest {
     private class UiHarness(
         private val holdInitialRefresh: CompletableDeferred<Unit>? = null,
         initialItemCount: Int = 30,
+        stickyCount: Int = 0,
         private val stopReason: ThreadListBackfillStopReason = ThreadListBackfillStopReason.TARGET_REACHED,
         private val totalBatches: Int = 2,
         private val itemsPerLoadMore: Int = 1,
         private val todayItems: List<SearchItem> = emptyList(),
+        todayProvider: () -> LocalDate = LocalDate::now,
     ) {
         val settingsFlow = MutableStateFlow(AppSettings())
         val loadMoreCalls = AtomicInteger(0)
@@ -1178,7 +1290,7 @@ class ForumListBehaviorTest {
         private var pendingNewThreads = 0
         private val states = LinkedHashMap<ThreadListQuery, MutableStateFlow<ThreadListLoadState>>()
         private var currentRaw = (1..initialItemCount).map { idx ->
-            sampleSummary((1000 + idx).toString(), "论坛列表测试帖 $idx")
+            sampleSummary((1000 + idx).toString(), "论坛列表测试帖 $idx").copy(isSticky = idx <= stickyCount)
         }
 
         fun prependNewThreadsOnNextRefresh(count: Int) {
@@ -1285,6 +1397,7 @@ class ForumListBehaviorTest {
             settingsRepository = settingsRepo,
             authRepository = authRepo,
             siteAccessGateway = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled }),
+            todayProvider = todayProvider,
         )
 
         private fun emptyMeta() = DiscuzPageMeta(DiscuzSessionInfo(true, "42", "HiUser"), "fh", null, PromptCounts())

@@ -46,7 +46,6 @@ import coil3.request.SuccessResult
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionEntity
@@ -241,8 +240,8 @@ class ImageViewerShellMergeTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = loader,
                     imageViewerRenderer = renderer,
                     hostViewModel = harness.hostViewModel,
@@ -311,8 +310,8 @@ class ImageViewerShellMergeTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = loader,
                     imageViewerRenderer = renderer,
                     hostViewModel = harness.hostViewModel,
@@ -374,8 +373,8 @@ class ImageViewerShellMergeTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = loader,
                     imageViewerRenderer = renderer,
                     hostViewModel = harness.hostViewModel,
@@ -419,8 +418,8 @@ class ImageViewerShellMergeTest {
                 NextAppRoot(
                     settingsFlow = harness.settingsRepo.settings,
                     currentAccountFlow = harness.authRepo.currentAccount,
-                    smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                    notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
                     imageLoader = loader,
                     imageViewerRenderer = renderer,
                     hostViewModel = harness.hostViewModel,
@@ -476,8 +475,8 @@ class ImageViewerShellMergeTest {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         imageLoader = loader,
                         imageViewerRenderer = renderer,
                         hostViewModel = harness.hostViewModel,

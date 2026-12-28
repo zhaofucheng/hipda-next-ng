@@ -50,7 +50,6 @@ import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import net.jejer.hipda.data.local.ReadingFilterMode
@@ -375,8 +374,8 @@ class SidebarModalSwipeOpenIntegrationTest {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         imageLoader = OfflineTestImageLoader,
                         loginOverlayRenderer = loginRenderer,
                         hostViewModel = harness.hostViewModel,
@@ -518,8 +517,8 @@ class SidebarModalSwipeOpenIntegrationTest {
                     NextAppRoot(
                         settingsFlow = harness.settingsRepo.settings,
                         currentAccountFlow = harness.authRepo.currentAccount,
-                        smsUnreadCountFlow = harness.smsUnread.asStateFlow(),
-                        notifyUnreadCountFlow = harness.notifyUnread.asStateFlow(),
+                        smsUnreadCountFlow = harness.smsUnread,
+                        notifyUnreadCountFlow = harness.notifyUnread,
                         imageLoader = offlineColorLoader,
                         imageViewerRenderer = imageViewerRenderer,
                         hostViewModel = harness.hostViewModel,

@@ -32,6 +32,7 @@ interface SettingsRepository {
     suspend fun setThreadListLayout(layout: ThreadListLayout)
     suspend fun setThreadListOrder(order: ThreadListOrder) {}
     suspend fun setThreadListTime(time: ThreadListTime)
+    suspend fun setShowTodayInThreadList(show: Boolean)
     suspend fun setThreadListZebra(enabled: Boolean)
     suspend fun setShowAvatars(enabled: Boolean) {}
     suspend fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) {}
@@ -49,6 +50,8 @@ interface SettingsRepository {
     suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
     suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}
     suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) {}
+    suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) {}
+    suspend fun setAnimationsEnabled(enabled: Boolean) {}
     suspend fun setSwipeBackEnabled(enabled: Boolean)
 
     // 论坛与发帖

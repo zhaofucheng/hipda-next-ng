@@ -34,14 +34,17 @@ internal fun buildSafeForumEndpointUrl(
 fun buildSafeFloorShareUrl(forumServer: String, tid: String, floorNumber: Int, postId: String): String? {
     val cleanTid = tid.trim()
     if (!isPositiveNumericId(cleanTid)) return null
-    val endpoint = if (floorNumber == 1) {
-        "viewthread.php?tid=$cleanTid"
+    return if (floorNumber == 1) {
+        buildSafeForumEndpointUrl(forumServer, "viewthread.php?tid=$cleanTid", preferHttps = true)
     } else {
-        val cleanPid = postId.trim()
-        if (!isPositiveNumericId(cleanPid)) return null
-        "redirect.php?goto=findpost&ptid=$cleanTid&pid=$cleanPid"
+        buildSafePostUrl(forumServer, cleanTid, postId)
     }
-    return buildSafeForumEndpointUrl(forumServer, endpoint, preferHttps = true)
+}
+
+internal fun buildSafePostUrl(forumServer: String, tid: String, postId: String): String? {
+    val pid = postId.trim()
+    if (!isPositiveNumericId(tid) || !isPositiveNumericId(pid)) return null
+    return buildSafeForumEndpointUrl(forumServer, "redirect.php?goto=findpost&ptid=$tid&pid=$pid", preferHttps = true)
 }
 
 /** 拼装单楼层纯文本分享内容（`主题`/`回复` 与 `第 {N} 楼 · {作者}`）。 */
