@@ -76,7 +76,7 @@ internal fun ReaderButtonPanel(
                 stringResource(if (ink) R.string.reader_ink_hint else R.string.reader_button_hint),
                 Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = { style = ReaderButtons(); commit() }) { Text(stringResource(R.string.typography_reset_defaults)) }
+            TextButton(onClick = { style = ReaderButtons(); commit() }) { Text(stringResource(if (compact) R.string.typography_reset_defaults else R.string.reader_reset)) }
         }
     }
 }

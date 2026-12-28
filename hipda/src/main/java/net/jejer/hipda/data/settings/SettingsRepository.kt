@@ -28,6 +28,7 @@ interface SettingsRepository {
     suspend fun setNavBarTinted(enabled: Boolean) {}
     suspend fun setEInkModeEnabled(enabled: Boolean) {}
     suspend fun setScreenOrientation(mode: ScreenOrientationMode) {}
+    suspend fun setShellLayoutMode(mode: ShellLayoutMode) {}
     suspend fun setLandscapeCompactThreePane(enabled: Boolean) {}
     suspend fun setThreadListLayout(layout: ThreadListLayout)
     suspend fun setThreadListOrder(order: ThreadListOrder) {}

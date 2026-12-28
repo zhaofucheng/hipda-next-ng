@@ -28,6 +28,7 @@ private data class PersistedStartupSnapshot(
     val navBarTinted: Boolean = false,
     val eInkModeEnabled: Boolean = false,
     val screenOrientation: String = ScreenOrientationMode.AUTO.name,
+    val shellLayoutMode: String = ShellLayoutMode.AUTO.name,
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: String = ThreadListLayout.AVATAR.name,
     val threadListOrder: String = ThreadListOrder.AUTHOR_TOP.name,
@@ -225,6 +226,7 @@ class WarmSettingsRepository(
     override suspend fun setNavBarTinted(enabled: Boolean) = mutate { setNavBarTinted(enabled) }
     override suspend fun setEInkModeEnabled(enabled: Boolean) = mutate { setEInkModeEnabled(enabled) }
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) = mutate { setScreenOrientation(mode) }
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) = mutate { setShellLayoutMode(mode) }
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) = mutate { setLandscapeCompactThreePane(enabled) }
     override suspend fun setThreadListLayout(layout: ThreadListLayout) = mutate { setThreadListLayout(layout) }
     override suspend fun setThreadListOrder(order: ThreadListOrder) = mutate { setThreadListOrder(order) }
@@ -308,6 +310,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         navBarTinted = navBarTinted,
         eInkModeEnabled = eInkModeEnabled,
         screenOrientation = enumOrDefault(screenOrientation, ScreenOrientationMode.entries, ScreenOrientationMode.AUTO),
+        shellLayoutMode = enumOrDefault(shellLayoutMode, ShellLayoutMode.entries, ShellLayoutMode.AUTO),
         landscapeCompactThreePane = landscapeCompactThreePane,
         threadListLayout = enumOrDefault(threadListLayout, ThreadListLayout.entries, ThreadListLayout.AVATAR),
         threadListOrder = enumOrDefault(threadListOrder, ThreadListOrder.entries, ThreadListOrder.AUTHOR_TOP),
@@ -379,6 +382,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     navBarTinted = navBarTinted,
     eInkModeEnabled = eInkModeEnabled,
     screenOrientation = screenOrientation.name,
+    shellLayoutMode = shellLayoutMode.name,
     landscapeCompactThreePane = landscapeCompactThreePane,
     threadListLayout = threadListLayout.name,
     threadListOrder = threadListOrder.name,

@@ -215,6 +215,7 @@ data class SidebarQuickTogglesState(
     val onEInkModeChange: (Boolean) -> Unit,
     val onCycleHapticFeedback: () -> Unit,
     val onToggleLandscapeThreePane: () -> Unit,
+    val showLandscapeToggle: Boolean = true,
     val onForumSwitchStyleChange: (ForumSwitchStyle) -> Unit = {},
 )
 
@@ -998,7 +999,7 @@ private fun SidebarThemeQuickRow() {
                         modifier = Modifier.weight(1f),
                     )
                 }
-                if (quickToggles != null) {
+                if (quickToggles?.showLandscapeToggle == true) {
                     val threePaneInteraction = remember { MutableInteractionSource() }
                     val threePaneActive = quickToggles.landscapeCompactThreePane
                     val threePaneLabel = stringResource(R.string.shell_sidebar_toggle_landscape_three_pane)

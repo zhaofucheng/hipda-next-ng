@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.threaddetail
 
+import androidx.compose.ui.graphics.compositeOver
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -378,7 +380,9 @@ private fun FloorOpBadge(isAuthorOnly: Boolean, onToggle: (() -> Unit)?) {
             color = background,
             border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
         ) {
-            val tint = if (isAuthorOnly) cs.onPrimary else cs.contentAccentOn(background, cs.background)
+            val tint = if (isAuthorOnly) cs.onPrimary else remember(cs, background) {
+                TextColorContrastAdjuster.adjustForBackground(cs.primary, background.compositeOver(cs.background))
+            }
             Row(
                 Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,

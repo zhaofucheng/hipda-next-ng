@@ -1,5 +1,6 @@
 package net.jejer.hipda.ui.shell
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ShoppingCart
 import java.io.File
@@ -11,6 +12,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShellNavigationModeTest {
+    @Test
+    fun manualLayoutHonorsWidthsAndHinge() {
+        fun layout(width: Float, mode: ShellLayoutMode) = calculateShellPaneLayout(width, 800f, layoutPreference = mode)
+        assertFalse(layout(599f, ShellLayoutMode.THREE_PANE).isSidebar)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, layout(679f, ShellLayoutMode.THREE_PANE).layoutMode)
+        assertTrue(layout(680f, ShellLayoutMode.THREE_PANE).isThreePane)
+        assertTrue(layout(840f, ShellLayoutMode.SIDEBAR_SINGLE).isSidebarExpanded)
+        assertFalse(layout(1200f, ShellLayoutMode.SIDEBAR_SINGLE).hasDetailPane)
+        assertFalse(layout(1200f, ShellLayoutMode.SINGLE).isSidebar)
+        val hinge = ShellHingeBoundsDp(410f, 450f)
+        assertEquals(ShellPaneLayoutMode.HingeTwoPane, calculateShellPaneLayout(900f, 800f, hinge, layoutPreference = ShellLayoutMode.SINGLE).layoutMode)
+    }
+
 
     @Test
     fun shellNavigationMode_matchesAllSpecBreakpoints() {

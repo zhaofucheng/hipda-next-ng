@@ -47,6 +47,7 @@ internal object SettingsPreferenceKeys {
     val NAV_BAR_TINTED = booleanPreferencesKey("nav_bar_tinted")
     val E_INK_MODE_ENABLED = booleanPreferencesKey("e_ink_mode_enabled")
     val SCREEN_ORIENTATION = stringPreferencesKey("screen_orientation")
+    val SHELL_LAYOUT = stringPreferencesKey("shell_layout_mode")
     val LANDSCAPE_COMPACT_THREE_PANE = booleanPreferencesKey("landscape_compact_three_pane")
     val THREAD_LIST_LAYOUT = stringPreferencesKey("thread_list_layout")
     val THREAD_LIST_ORDER = stringPreferencesKey("thread_list_order")
@@ -159,6 +160,8 @@ class DataStoreSettingsRepository(
 
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
         setPreference(SettingsPreferenceKeys.SCREEN_ORIENTATION, mode.name)
+
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) = setPreference(SettingsPreferenceKeys.SHELL_LAYOUT, mode.name)
 
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.LANDSCAPE_COMPACT_THREE_PANE, enabled)
@@ -469,6 +472,7 @@ class DataStoreSettingsRepository(
                 entries = ScreenOrientationMode.entries,
                 default = ScreenOrientationMode.AUTO,
             ),
+            shellLayoutMode = parseEnumOrDefault(prefs.safeString(SettingsPreferenceKeys.SHELL_LAYOUT), ShellLayoutMode.entries, ShellLayoutMode.AUTO),
             landscapeCompactThreePane = prefs.safeBoolean(SettingsPreferenceKeys.LANDSCAPE_COMPACT_THREE_PANE) ?: true,
             threadListLayout = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_LAYOUT),

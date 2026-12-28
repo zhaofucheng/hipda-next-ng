@@ -68,6 +68,8 @@ enum class LineSpacing(val multiplier: Float) {
 /**
  * Narrow-screen forum switching style preference.
  */
+enum class ShellLayoutMode { AUTO, SINGLE, SIDEBAR_SINGLE, THREE_PANE }
+
 enum class ForumSwitchStyle {
     TABS,
     SIDEBAR,
@@ -150,6 +152,7 @@ data class AppSettings(
     val navBarTinted: Boolean = false,
     val eInkModeEnabled: Boolean = false,
     val screenOrientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
+    val shellLayoutMode: ShellLayoutMode = ShellLayoutMode.AUTO,
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,
     val threadListOrder: ThreadListOrder = ThreadListOrder.AUTHOR_TOP,

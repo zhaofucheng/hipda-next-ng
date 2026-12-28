@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
 import net.jejer.hipda.feature.common.ReaderButtonPanel
 import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
 import net.jejer.hipda.feature.common.ReaderButtons
@@ -565,6 +566,45 @@ private fun LazyListScope.appearanceItems(
     }
 }
 
+@Composable
+private fun LayoutChoices(current: ShellLayoutMode, choose: (ShellLayoutMode) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val labels = listOf(R.string.layout_auto, R.string.layout_single, R.string.layout_sidebar, R.string.layout_three)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.layout_title), style = MaterialTheme.typography.titleSmall)
+        ShellLayoutMode.entries.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { mode ->
+                    val selected = current == mode
+                    val color = if (selected) cs.primary else cs.onSurfaceVariant
+                    Column(
+                        Modifier.weight(1f).clip(HiShapeTokens.Medium)
+                            .background(if (selected && !HiTheme.state.eInkMode) cs.primaryContainer else cs.surface)
+                            .border(if (selected) 2.dp else 1.dp, if (selected) color else cs.outlineVariant, HiShapeTokens.Medium)
+                            .selectable(selected, role = Role.RadioButton) { choose(mode) }.padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(Modifier.height(28.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            val widths = when (mode) {
+                                ShellLayoutMode.AUTO -> listOf(14, 32)
+                                ShellLayoutMode.SINGLE -> listOf(48)
+                                ShellLayoutMode.SIDEBAR_SINGLE -> listOf(10, 35)
+                                ShellLayoutMode.THREE_PANE -> listOf(8, 14, 21)
+                            }
+                            widths.forEachIndexed { index, width ->
+                                Box(Modifier.width(width.dp).height(if (mode == ShellLayoutMode.AUTO && index == 0) 21.dp else 28.dp)
+                                    .align(Alignment.Bottom).border(1.dp, color, HiShapeTokens.Small))
+                            }
+                        }
+                        Text(stringResource(labels[mode.ordinal]), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+        Text(stringResource(R.string.layout_hint), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+    }
+}
+
 private fun LazyListScope.readingAndInteractionItems(
     settings: AppSettings,
     vm: SettingsViewModel,
@@ -633,12 +673,15 @@ private fun LazyListScope.readingAndInteractionItems(
                 settings.screenOrientation,
                 vm::setScreenOrientation,
             )
-            SwitchSettingRow(
-                stringResource(R.string.settings_landscape_three_pane_title),
-                stringResource(R.string.settings_landscape_three_pane_summary),
-                settings.landscapeCompactThreePane,
-                vm::setLandscapeCompactThreePane,
-            )
+            LayoutChoices(settings.shellLayoutMode, vm::setShellLayoutMode)
+            HiExpandableSection(settings.shellLayoutMode == ShellLayoutMode.AUTO) {
+                SwitchSettingRow(
+                    stringResource(R.string.settings_landscape_three_pane_title),
+                    stringResource(R.string.settings_landscape_three_pane_summary),
+                    settings.landscapeCompactThreePane,
+                    vm::setLandscapeCompactThreePane,
+                )
+            }
             SegmentedSettingBlock(
                 stringResource(R.string.settings_thread_long_press_title),
                 listOf(

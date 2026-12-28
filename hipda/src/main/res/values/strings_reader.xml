@@ -19,4 +19,11 @@
     <string name="reader_ink_hint">墨水屏使用实色背景，退出后恢复透明度设置。</string>
     <string name="reader_less">减小%1$s</string>
     <string name="reader_more">增大%1$s</string>
+    <string name="layout_title">页面布局</string>
+    <string name="layout_auto">自动适配</string>
+    <string name="layout_single">单栏</string>
+    <string name="layout_sidebar">侧栏单栏</string>
+    <string name="layout_three">三栏</string>
+    <string name="layout_hint">窗口不足 600dp 时使用单栏，三栏需至少 680dp。铰链和矮屏优先适配。</string>
+    <string name="reader_reset">重置悬浮按钮</string>
 </resources>

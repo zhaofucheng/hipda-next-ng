@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -64,6 +65,7 @@ class SettingsViewModel(
     fun setNavBarTinted(enabled: Boolean) = persist { settingsRepository.setNavBarTinted(enabled) }
     fun setEInkModeEnabled(enabled: Boolean) = persist { settingsRepository.setEInkModeEnabled(enabled) }
     fun setScreenOrientation(mode: ScreenOrientationMode) = persist { settingsRepository.setScreenOrientation(mode) }
+    fun setShellLayoutMode(mode: ShellLayoutMode) = persist { settingsRepository.setShellLayoutMode(mode) }
     fun setLandscapeCompactThreePane(enabled: Boolean) = persist { settingsRepository.setLandscapeCompactThreePane(enabled) }
     fun setThreadListLayout(layout: ThreadListLayout) = persist { settingsRepository.setThreadListLayout(layout) }
     fun setThreadListOrder(order: ThreadListOrder) = persist { settingsRepository.setThreadListOrder(order) }

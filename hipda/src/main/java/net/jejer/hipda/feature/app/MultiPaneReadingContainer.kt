@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.app
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
@@ -863,6 +865,11 @@ fun MultiPaneReadingContainer(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .then(
+                if (paneLayout.layoutMode == ShellPaneLayoutMode.SinglePane &&
+                    paneLayout.windowWidthDp > 720
+                ) Modifier.wrapContentWidth().widthIn(max = 720.dp).fillMaxSize() else Modifier,
+            )
             .clipToBounds()
             .onGloballyPositioned { singlePaneRootLeftPx = it.positionInRoot().x }
             .singlePaneSwipeBack(

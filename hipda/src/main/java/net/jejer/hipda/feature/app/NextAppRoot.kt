@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
 import net.jejer.hipda.feature.common.ReaderButtons
 import android.Manifest
 import android.content.pm.ActivityInfo
@@ -416,6 +417,7 @@ fun NextAppRoot(
         leftCollapsedPref = sidebarCollapsedPref,
         hasDetailContent = appState.hasDetailContent,
         preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
+        layoutPreference = settings.shellLayoutMode,
     )
     val isSidebarNav = currentPaneLayout.isSidebar ||
         (!currentPaneLayout.hasDetailPane && settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR)
@@ -642,6 +644,7 @@ fun NextAppRoot(
         settings.floatingPagingEnabled,
         settings.volumeKeyPagingEnabled,
         settings.hapticFeedbackLevel,
+        settings.shellLayoutMode,
         settings.landscapeCompactThreePane,
         settings.forumSwitchStyle,
         hostViewModel,
@@ -656,6 +659,7 @@ fun NextAppRoot(
             floatingPagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = settings.volumeKeyPagingEnabled,
             hapticFeedbackLevel = settings.hapticFeedbackLevel,
+            showLandscapeToggle = settings.shellLayoutMode == ShellLayoutMode.AUTO,
             landscapeCompactThreePane = settings.landscapeCompactThreePane,
             forumSwitchStyle = settings.forumSwitchStyle,
             onToggleFloatingRefresh = {
@@ -817,6 +821,7 @@ fun NextAppRoot(
                     hideBottomNavigation = appState.isSinglePaneSecondary(isSidebarNav),
                     allowNarrowModalSidebar = settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR,
                     preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
+                    layoutPreference = settings.shellLayoutMode,
                     isSecondaryPage = isShellSecondaryPage,
                     hasOtherOverlay = hasShellOtherOverlay,
                     messagesUnreadCount = sidebarState.totalUnreadCount,
