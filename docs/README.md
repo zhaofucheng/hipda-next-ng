@@ -1,6 +1,6 @@
 # HiPDA NG+ 使用指南
 
-[返回项目主页](../README.md) · [下载正式版](https://github.com/zhaofucheng/hipda-next-ng/releases/latest) · [常用操作](../hipda/src/main/assets/usage-help.txt) · [更新记录](../hipda/src/main/assets/release-notes.txt)
+[返回项目主页](../README.md) · [下载正式版](https://github.com/zhaofucheng/hipda-next-ng/releases/latest) · [操作图解](guides/README.md) · [常用操作](../hipda/src/main/assets/usage-help.txt) · [更新记录](../hipda/src/main/assets/release-notes.txt)
 
 ## 安装和更新
 
@@ -9,6 +9,15 @@
 3. 使用已有的 HiPDA 账号登录。NG+ 的应用包名为 `net.jejer.hipda.ngnext`，与 hipda-next 和 HiPDA·NG 各自保存数据。
 
 以后可以在「设置 › 关于 › 检查更新」升级。应用会校验下载文件的 SHA-256 和签名，安装仍需系统确认。网络中断时，支持续传的下载进度最多保留 24 小时。检查或下载失败时，点「前往反馈帖」可直接查看首楼有无附件。论坛附件需要手动安装，请确认来源。遇到签名不一致时，请先确认已装版本的来源，避免卸载导致本地数据丢失。
+
+## 操作图解
+
+[查看四张长图](guides/README.md)，或从下面选一个想了解的操作。
+
+- [逛版块](guides/README.md#逛版块)　闪电和 `+3` 表示什么？怎样先看首楼，又不丢掉未读标记？
+- [读帖子](guides/README.md#读帖子)　怎样只看楼主、引用某一楼，或直接跳到最新回复？
+- [侧边栏](guides/README.md#侧边栏)　在哪里换配色、切深色、锁定方向和开启墨水屏模式？
+- [阅读设置](guides/README.md#阅读设置)　怎样分别调整标题和正文、导入字体，或给论坛连接测速？
 
 ## 界面预览
 
