@@ -9,17 +9,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -29,38 +24,6 @@ import kotlinx.coroutines.*
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.ui.shell.interiorRightSwipe
-
-/** 单栏微信式转场下层视差比例（progress 0 时左偏 1/3 容器宽，progress 1 时归零）。 */
-const val SINGLE_PANE_UNDERLAY_PARALLAX_FRACTION: Float = 1f / 3f
-/** 单栏微信式转场下层黑色暗层最大透明度（progress 0 时为 0.25，线性降至 progress 1 时的 0）。 */
-const val SINGLE_PANE_UNDERLAY_SCRIM_ALPHA: Float = 0.25f
-/** 单栏微信式转场顶页左缘向左投影宽度。 */
-val SINGLE_PANE_EDGE_SHADOW_WIDTH: Dp = 8.dp
-/** 单栏微信式转场顶页左缘投影最大透明度（随 progress 线性淡出至 0）。 */
-const val SINGLE_PANE_EDGE_SHADOW_MAX_ALPHA: Float = 0.24f
-
-private const val ANIM_VISIBILITY_THRESHOLD: Float = 0.001f
-
-@Immutable
-internal data class SinglePaneBackTransform(
-    val topTranslationX: Float,
-    val underlayTranslationX: Float,
-    val underlayScrimAlpha: Float,
-    val topEdgeShadowAlpha: Float,
-)
-
-/** 纯函数计算单栏微信式整页平移几何变换（跟手、非手势退场与二级页进入共用；顶页 1:1 不缩放无圆角不淡出）。 */
-internal fun computeSinglePaneBackTransform(progress: Float, containerWidthPx: Float): SinglePaneBackTransform {
-    val p = progress.coerceIn(0f, 1f)
-    val w = containerWidthPx.coerceAtLeast(0f)
-    val remaining = 1f - p
-    return SinglePaneBackTransform(
-        topTranslationX = w * p,
-        underlayTranslationX = if (remaining == 0f || w == 0f) 0f else -w * SINGLE_PANE_UNDERLAY_PARALLAX_FRACTION * remaining,
-        underlayScrimAlpha = SINGLE_PANE_UNDERLAY_SCRIM_ALPHA * remaining,
-        topEdgeShadowAlpha = SINGLE_PANE_EDGE_SHADOW_MAX_ALPHA * remaining,
-    )
-}
 
 internal enum class SinglePaneBackPhase { Idle, Scrubbing, Cancelling, Committing, Entering }
 
@@ -81,7 +44,7 @@ internal class SinglePaneSlotTracker {
     fun clear() { active = false; layoutMode = null; slotKey = ""; depth = 0; state = null }
 }
 
-/** 单栏微信式层级转场控制器（跟手、取消弹回、手势/非手势退场与进入二级页共用）。 */
+/** 单栏层级转场控制器（跟手、取消弹回、手势/非手势退场与进入二级页共用）。 */
 @Stable
 internal class SinglePanePredictiveBackController(private val scope: CoroutineScope) {
     // 到达屏幕边界就结束，快速甩动不会在屏外继续弹动并占用两层页面。
@@ -146,22 +109,22 @@ internal class SinglePanePredictiveBackController(private val scope: CoroutineSc
     fun cancelScrub(reducedMotion: Boolean, initialVelocity: Float) {
         if (phase != SinglePaneBackPhase.Scrubbing) return
         val start = progress.coerceIn(0f, 1f); stopAnimation()
-        if (reducedMotion || !scope.isActive || start <= ANIM_VISIBILITY_THRESHOLD) { clearToIdle(); return }
-        launchSettle(SinglePaneBackPhase.Cancelling, start, 0f, HiMotion.spatialSnap(visibilityThreshold = ANIM_VISIBILITY_THRESHOLD), initialVelocity.coerceAtMost(0f))
+        if (reducedMotion || !scope.isActive || start <= HiMotion.pageProgressThreshold) { clearToIdle(); return }
+        launchSettle(SinglePaneBackPhase.Cancelling, start, 0f, HiMotion.spatialSnap(visibilityThreshold = HiMotion.pageProgressThreshold), initialVelocity.coerceAtMost(0f))
     }
 
     fun commitExit(exitingKey: String, exitingState: NextAppState, targetKey: String, layoutMode: ShellPaneLayoutMode, startProgress: Float, initialVelocity: Float) {
         val start = startProgress.coerceIn(0f, 1f); stopAnimation(); clearPendingCommit()
-        if (!scope.isActive || 1f - start <= ANIM_VISIBILITY_THRESHOLD) { clearToIdle(); return }
+        if (!scope.isActive || 1f - start <= HiMotion.pageProgressThreshold) { clearToIdle(); return }
         snapshot = SinglePaneBackSnapshot(targetKey, exitingKey, exitingState, layoutMode); progress = start
-        launchSettle(SinglePaneBackPhase.Committing, start, 1f, HiMotion.motionScheme.slowSpatialSpec(), initialVelocity.coerceAtLeast(0f))
+        launchSettle(SinglePaneBackPhase.Committing, start, 1f, HiMotion.pageSlide, initialVelocity.coerceAtLeast(0f))
     }
 
     fun startEnter(enteringKey: String, underlayKey: String, underlayState: NextAppState, layoutMode: ShellPaneLayoutMode, startProgress: Float) {
         val start = startProgress.coerceIn(0f, 1f); stopAnimation(); clearPendingCommit()
-        if (!scope.isActive || start <= ANIM_VISIBILITY_THRESHOLD) { clearToIdle(); return }
+        if (!scope.isActive || start <= HiMotion.pageProgressThreshold) { clearToIdle(); return }
         snapshot = SinglePaneBackSnapshot(enteringKey, underlayKey, underlayState, layoutMode); progress = start
-        launchSettle(SinglePaneBackPhase.Entering, start, 0f, HiMotion.motionScheme.slowSpatialSpec(), 0f)
+        launchSettle(SinglePaneBackPhase.Entering, start, 0f, HiMotion.pageSlide, 0f)
     }
 
     fun resetImmediate() { stopAnimation(); clearToIdle(); pendingSwipeVelocity = null }
@@ -173,7 +136,7 @@ internal class SinglePanePredictiveBackController(private val scope: CoroutineSc
             try {
                 settleAnim.snapTo(from)
                 // Only a fresh push gets a frame for its initial layout. Interrupted motion resumes immediately.
-                if (nextPhase == SinglePaneBackPhase.Entering && from >= 1f - ANIM_VISIBILITY_THRESHOLD) {
+                if (nextPhase == SinglePaneBackPhase.Entering && from >= 1f - HiMotion.pageProgressThreshold) {
                     withFrameNanos { }
                 }
                 settleAnim.animateTo(targetValue = to, animationSpec = spec, initialVelocity = initialVelocity) { progress = value.coerceIn(0f, 1f) }
@@ -228,17 +191,11 @@ internal fun SinglePaneBackHandler(enabled: Boolean, onProgress: (Float) -> Unit
     }
 }
 
-/**
- * 单栏微信式转场层修饰符：仅在图层/绘制阶段读取 [progressProvider]，动画期间零逐帧重组。
- *
- * U35：过渡与静止挂**同一组**修饰符节点，静止时由调用方把进度固定在恒等取值（位移 0、暗层 0、无投影、
- * 背景透明），消除结束帧 RenderNode 拓扑跳变；顶页/下层页的差异只体现在取值上，不增删节点。
- */
+/** 只在前景页的图层中读取进度。底页和静止页保持原位，交接时不增删图层。 */
 internal fun Modifier.singlePaneTransitionLayer(
-    isTopCard: Boolean,
+    isSliding: Boolean,
     isInteractive: Boolean,
     bgColor: Color,
-    scrimColor: Color,
     progressProvider: () -> Float,
 ): Modifier {
     // 预览和退场页只负责绘制，避免读屏重复报出两个页面的控件。
@@ -248,30 +205,10 @@ internal fun Modifier.singlePaneTransitionLayer(
             awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
         }
     return fillMaxSize()
-        .drawWithCache {
-            val shadowW = SINGLE_PANE_EDGE_SHADOW_WIDTH.toPx()
-            val brush = Brush.horizontalGradient(listOf(Color.Transparent, scrimColor), startX = 0f, endX = shadowW)
-            onDrawBehind {
-                if (isTopCard) {
-                    val t = computeSinglePaneBackTransform(progressProvider(), size.width)
-                    if (t.topTranslationX > 0f && t.topEdgeShadowAlpha > 0f) {
-                        translate(left = t.topTranslationX - shadowW) { drawRect(brush, size = Size(shadowW, size.height), alpha = t.topEdgeShadowAlpha) }
-                    }
-                }
-            }
-        }
         .graphicsLayer {
-            val t = computeSinglePaneBackTransform(progressProvider(), size.width)
-            translationX = if (isTopCard) t.topTranslationX else t.underlayTranslationX
+            translationX = if (isSliding) size.width * progressProvider() else 0f
         }
-        .background(if (isTopCard) bgColor else Color.Transparent)
-        .drawWithContent {
-            drawContent()
-            if (!isTopCard) {
-                val alpha = computeSinglePaneBackTransform(progressProvider(), size.width).underlayScrimAlpha
-                if (alpha > 0f) drawRect(color = scrimColor, alpha = alpha)
-            }
-        }
+        .background(if (isSliding) bgColor else Color.Transparent)
         .then(interactionGuard)
 }
 

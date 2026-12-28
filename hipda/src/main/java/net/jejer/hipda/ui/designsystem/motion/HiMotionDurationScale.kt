@@ -35,7 +35,7 @@ private val DefaultMotionDurationScale: MotionDurationScale = object : MotionDur
  *
  * - 主窗口将应用与系统的合并值同步给 [HiWindowMotionScale]，同时控制 Compose 内置动画。
  * - 本 CompositionLocal 同步读取并监听系统 `ANIMATOR_DURATION_SCALE`，供需要根据“减少动态效果”调整行为
- *   （例如数字直接跳变、禁用视差、引用高亮改为静态停留 `HiMotion.highlightHold`）的组件与自定义动画协程读取。
+ *   （例如数字直接跳变、关闭页面转场、引用高亮改为静态停留 `HiMotion.highlightHold`）的组件与自定义动画协程读取。
  */
 val LocalHiMotionDurationScale = compositionLocalOf<MotionDurationScale> {
     DefaultMotionDurationScale

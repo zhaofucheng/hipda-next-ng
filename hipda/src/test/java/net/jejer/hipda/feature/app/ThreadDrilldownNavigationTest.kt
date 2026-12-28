@@ -1131,7 +1131,7 @@ class ThreadDrilldownNavigationTest {
         // 进入 A(1001) 并静止
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        val aRestLeft = composeRule.onNodeWithText("pid=1001_1", substring = true).fetchSemanticsNode().boundsInRoot.left
+        val aRestLeft = composeRule.onNodeWithText("pid=1001_1", substring = true).fetchSemanticsNode().positionInRoot.x
 
         fun assertGlassBudget(label: String) {
             composeRule.assertGlassSurfaceCountAtMost(HiGlassTokens.MaxGlassSurfacesOnScreen)
@@ -1140,9 +1140,9 @@ class ThreadDrilldownNavigationTest {
             assertTrue("$label: LayerBackdrop 数量不得超 2（实际=${audit.layerBackdropCount}）", audit.layerBackdropCount <= 2)
         }
 
-        // 1. A -> B 进入走 Entering：B 从右侧逐帧单调向左滑入，下层 A 向左视差移动
+        // 1. A -> B 进入走 Entering：B 从右侧逐帧单调向左滑入，下层 A 保持原位
         val enterBLefts = mutableListOf<Float>()
-        val enterADeltas = mutableListOf<Float>()
+        var observedA = false
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.onAllNodesWithText("前往关联帖子1002").onFirst().performTouchInput { click(Offset(12f, centerY)) }
@@ -1152,7 +1152,8 @@ class ThreadDrilldownNavigationTest {
                     if (node.boundsInRoot.width > 0f) enterBLefts += node.boundsInRoot.left
                 }
                 composeRule.onAllNodesWithText("pid=1001_1", substring = true).fetchSemanticsNodes().firstOrNull()?.let { node ->
-                    enterADeltas += node.boundsInRoot.left - aRestLeft
+                    observedA = true
+                    assertEquals("打开关联帖时原帖保持原位", aRestLeft, node.positionInRoot.x, 0f)
                 }
                 assertGlassBudget("A->B Entering 第 $frame 帧")
             }
@@ -1170,7 +1171,7 @@ class ThreadDrilldownNavigationTest {
                 enterBDeltas[i] <= enterBDeltas[i - 1] + 0.5f,
             )
         }
-        assertTrue("A->B 进入期间下层 A 应向左视差移动（underlay=$enterADeltas）", enterADeltas.any { it < -5f && it > -rootWidth / 3f - 2f })
+        assertTrue("打开关联帖时应保留原帖", observedA)
 
         // 2. B -> A 返回走 Committing：B 逐帧单调向右退出，无整屏回跳帧
         val exitBDeltas = mutableListOf<Float>()
@@ -1215,7 +1216,7 @@ class ThreadDrilldownNavigationTest {
         )
         assertTrue(env.hostVm.state.value.detailDrilldownStack.isEmpty())
         assertEquals("1001", env.hostVm.state.value.selectedThread?.tid)
-        val aFinalLeft = composeRule.onNodeWithText("pid=1001_1", substring = true).fetchSemanticsNode().boundsInRoot.left
+        val aFinalLeft = composeRule.onNodeWithText("pid=1001_1", substring = true).fetchSemanticsNode().positionInRoot.x
         assertEquals("B->A 结束后 A 必须精确归零", aRestLeft, aFinalLeft, 0.5f)
     }
 

@@ -124,7 +124,7 @@ private sealed interface RightPaneSlot {
     }
 }
 
-private data class SinglePaneLayer(val slotKey: String, val state: NextAppState, val isInteractive: Boolean, val isTopCard: Boolean)
+private data class SinglePaneLayer(val slotKey: String, val state: NextAppState, val isInteractive: Boolean, val isSliding: Boolean)
 
 private data class PendingSinglePaneTransition(val phase: SinglePaneBackPhase, val snapshot: SinglePaneBackSnapshot, val startProgress: Float)
 
@@ -408,7 +408,7 @@ fun MultiPaneReadingContainer(
                 if (reducedMotion) return@SinglePaneBackHandler
                 // U35：进度是否继续当前跟手由控制器判定（待落位提交期间返回 false），否则重新起手建快照
                 if (singlePaneBackController.phase == SinglePaneBackPhase.Scrubbing &&
-                    singlePaneBackController.onScrubProgress((scrubBaseProgress[0] + p).coerceIn(0f, 1f))
+                    singlePaneBackController.onScrubProgress(scrubBaseProgress[0] + p)
                 ) return@SinglePaneBackHandler
                 resolveBackTarget(hostViewModel.state.value)?.let { (topKey, underlayKey, underlayState) ->
                     val base = singlePaneBackController.interruptibleBackProgressMatchingUnderlay(
@@ -416,7 +416,7 @@ fun MultiPaneReadingContainer(
                         setOf(SinglePaneBackPhase.Entering, SinglePaneBackPhase.Cancelling),
                     )
                     scrubBaseProgress[0] = base
-                    singlePaneBackController.onScrubStart(topKey, underlayKey, underlayState, paneLayout.layoutMode, (base + p).coerceIn(0f, 1f))
+                    singlePaneBackController.onScrubStart(topKey, underlayKey, underlayState, paneLayout.layoutMode, base + p)
                 }
             },
             onCancel = { scrubBaseProgress[0] = 0f; singlePaneBackController.cancelScrub(reducedMotion, singlePaneBackController.consumeSwipeVelocity()) },
@@ -797,7 +797,7 @@ fun MultiPaneReadingContainer(
     val realBackOwner = LocalOnBackPressedDispatcherOwner.current
     val realNavOwner = LocalNavigationEventDispatcherOwner.current
     val inertBackOwner = rememberInertBackDispatcherOwner()
-    val bgColor = MaterialTheme.colorScheme.background; val scrimColor = MaterialTheme.colorScheme.scrim
+    val bgColor = MaterialTheme.colorScheme.background
 
     @Composable
     fun RenderSingleSlotContent(
@@ -845,14 +845,14 @@ fun MultiPaneReadingContainer(
 
     val activeLayers = when {
         effectiveSnap != null && effectivePhase == SinglePaneBackPhase.Committing -> listOf(
-            SinglePaneLayer(effectiveSnap.anchorSlotKey, branchAppState, isInteractive = true, isTopCard = false),
-            SinglePaneLayer(effectiveSnap.companionSlotKey, effectiveSnap.companionState, isInteractive = false, isTopCard = true),
+            SinglePaneLayer(effectiveSnap.anchorSlotKey, branchAppState, isInteractive = true, isSliding = false),
+            SinglePaneLayer(effectiveSnap.companionSlotKey, effectiveSnap.companionState, isInteractive = false, isSliding = true),
         )
         effectiveSnap != null -> listOf(
-            SinglePaneLayer(effectiveSnap.companionSlotKey, effectiveSnap.companionState, isInteractive = false, isTopCard = false),
-            SinglePaneLayer(currentSlotKey, branchAppState, isInteractive = true, isTopCard = true),
+            SinglePaneLayer(effectiveSnap.companionSlotKey, effectiveSnap.companionState, isInteractive = false, isSliding = false),
+            SinglePaneLayer(currentSlotKey, branchAppState, isInteractive = true, isSliding = true),
         )
-        else -> listOf(SinglePaneLayer(currentSlotKey, branchAppState, isInteractive = true, isTopCard = false))
+        else -> listOf(SinglePaneLayer(currentSlotKey, branchAppState, isInteractive = true, isSliding = false))
     }
 
     // 侧栏模式下列表顶栏与正文上下栏合计三块玻璃，进退时都能保留原来的背景。
@@ -890,12 +890,10 @@ fun MultiPaneReadingContainer(
                 val handleMineSubBack = remember(hostViewModel) { { if (latestLayerInteractive) hostViewModel.returnToMineMenu(false) } }
                 Box(
                     modifier = Modifier.singlePaneTransitionLayer(
-                        isTopCard = layer.isTopCard,
+                        isSliding = layer.isSliding,
                         isInteractive = layer.isInteractive,
                         bgColor = bgColor,
-                        scrimColor = scrimColor,
-                        // 静止时固定为恒等取值（位移 0、暗层 0、无投影），修饰符节点不增删
-                        progressProvider = { if (isTransitioning) singlePaneBackController.progress else 1f },
+                        progressProvider = { singlePaneBackController.progress },
                     ),
                 ) {
                     CompositionLocalProvider(

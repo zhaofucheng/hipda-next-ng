@@ -292,30 +292,12 @@ class SinglePaneSwipeBackTest {
     }
 
     @Test
-    fun pureThresholds_commitAndTransformMath_matchSpec() {
+    fun commitThresholds_respectProgressAndFlingDirection() {
         assertTrue(shouldCommitInteriorRightSwipe(progress = 0.5f, velocityXPxPerSec = 0f, flingVelocityThresholdPxPerSec = 1200f))
         assertTrue(shouldCommitInteriorRightSwipe(progress = 0.15f, velocityXPxPerSec = 1200f, flingVelocityThresholdPxPerSec = 1200f))
         assertFalse(shouldCommitInteriorRightSwipe(progress = 0.30f, velocityXPxPerSec = 400f, flingVelocityThresholdPxPerSec = 1200f))
         assertFalse(shouldCommitInteriorRightSwipe(progress = 0.30f, velocityXPxPerSec = -1500f, flingVelocityThresholdPxPerSec = 1200f))
         assertFalse(shouldCommitInteriorRightSwipe(progress = 0f, velocityXPxPerSec = 2000f, flingVelocityThresholdPxPerSec = 1200f))
-
-        val idle = computeSinglePaneBackTransform(progress = 0f, containerWidthPx = 900f)
-        assertEquals(0f, idle.topTranslationX, 0.0001f)
-        assertEquals(-300f, idle.underlayTranslationX, 0.001f)
-        assertEquals(0.25f, idle.underlayScrimAlpha, 0.0001f)
-        assertEquals(SINGLE_PANE_EDGE_SHADOW_MAX_ALPHA, idle.topEdgeShadowAlpha, 0.0001f)
-
-        val half = computeSinglePaneBackTransform(progress = 0.5f, containerWidthPx = 900f)
-        assertEquals(450f, half.topTranslationX, 0.001f)
-        assertEquals(-150f, half.underlayTranslationX, 0.001f)
-        assertEquals(0.125f, half.underlayScrimAlpha, 0.0001f)
-        assertEquals(SINGLE_PANE_EDGE_SHADOW_MAX_ALPHA * 0.5f, half.topEdgeShadowAlpha, 0.0001f)
-
-        val full = computeSinglePaneBackTransform(progress = 1.0f, containerWidthPx = 900f)
-        assertEquals(900f, full.topTranslationX, 0.001f)
-        assertEquals(0f, full.underlayTranslationX, 0.0001f)
-        assertEquals(0f, full.underlayScrimAlpha, 0.0001f)
-        assertEquals(0f, full.topEdgeShadowAlpha, 0.0001f)
     }
 
     // ============================================================================================
@@ -970,12 +952,12 @@ class SinglePaneSwipeBackTest {
     }
 
     // ============================================================================================
-    // 验收 4：跟手动画（逐帧：进度 0.5 1:1 右移 + 无缩放 + 下层 -w/6 视差、取消回 0 零残留、减动效不跟手）
+    // 验收 4：跟手动画（逐帧：进度 0.5 1:1 右移 + 无缩放 + 底页固定、取消回 0 零残留、减动效不跟手）
     // ============================================================================================
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun predictiveBackAnimation_atHalfProgress_scalesTo095AndRevealsUnderlay_cancelRestoresExact10() {
+    fun predictiveBackAnimation_atHalfProgress_slidesWithoutScalingOverStationaryList_cancelRestoresPosition() {
         val harness = MultiPaneTestHarness()
         var dispatcher: OnBackPressedDispatcher? = null
 
@@ -1007,7 +989,7 @@ class SinglePaneSwipeBackTest {
         assertEquals("进度 0.5 时当前页水平缩放恒为 1.0", 1.0f, scaleX, 0.005f)
         assertEquals("进度 0.5 时当前页垂直缩放恒为 1.0", 1.0f, scaleY, 0.005f)
         assertEquals("进度 0.5 时当前页必须 1:1 右移半屏", rootWidth * 0.5f, backNodeHalf.left - backNodeRest.left, 1.5f)
-        assertEquals("进度 0.5 时下层页必须位于 -w/6 视差位", -rootWidth / 6f, listItemHalfX - listItemRestX, 1.5f)
+        assertEquals("进度 0.5 时下层页保持原位", listItemRestX, listItemHalfX, 0f)
         // 上一层帖子列表必须在下方可见
         composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
         composeRule.assertGlassSurfaceCountAtMost(HiGlassTokens.MaxGlassSurfacesOnScreen)
@@ -1100,7 +1082,7 @@ class SinglePaneSwipeBackTest {
         val listItemHalfX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
         assertEquals("关闭整屏右滑开关后，系统边缘预测性返回仍须保持 1.0 无缩放", 1.0f, backHalf.width / backRest.width, 0.005f)
         assertEquals("关闭整屏右滑开关后，系统边缘预测性返回仍须 1:1 右移半屏", rootWidth * 0.5f, backHalf.left - backRest.left, 1.5f)
-        assertEquals("关闭整屏右滑开关后，下层页仍须处于 -w/6 视差位", -rootWidth / 6f, listItemHalfX - listItemRestX, 1.5f)
+        assertEquals("关闭整屏右滑开关后，下层页保持原位", listItemRestX, listItemHalfX, 0f)
         composeRule.onNodeWithText("测试帖子标题 1002").assertIsDisplayed()
 
         composeRule.runOnIdle { requireNotNull(dispatcher).onBackPressed() }

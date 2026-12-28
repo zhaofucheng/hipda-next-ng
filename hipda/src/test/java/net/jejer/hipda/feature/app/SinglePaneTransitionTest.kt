@@ -84,11 +84,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * U34 验收测试：微信式单栏整页平移动画（跟手 1:1 + 底层 -1/3 视差、非手势返回、进入二级页、连点/打断、减少动效与三栏切帖）。
+ * U34 验收测试：单栏整页平移动画（前景页 1:1 跟手、底页固定、非手势返回、进入二级页、连点/打断、减少动效与三栏切帖）。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
-class SinglePaneWeChatTransitionTest {
+class SinglePaneTransitionTest {
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -104,6 +104,8 @@ class SinglePaneWeChatTransitionTest {
         val coords = layoutInfo.coordinates
         return coords.localToRoot(Offset(0f, size.height.toFloat())).y - coords.localToRoot(Offset.Zero).y
     }
+
+    private fun listItemX(): Float = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
 
     private fun assertPageSteps(positions: List<Float>, width: Float) {
         // 受控时钟每帧 16ms。检查实际页面而非仅检查动效定义，防止某个入口又单独加速。
@@ -124,37 +126,27 @@ class SinglePaneWeChatTransitionTest {
     }
 
     // ============================================================================================
-    // 验收 1：几何纯函数单测与松手初速度传递验证
+    // 验收 1：跟手进度边界与松手初速度传递验证
     // ============================================================================================
 
     @Test
-    fun geometryPureFunction_progressZeroHalfOneAndClamping_matchesWeChatSpec() {
-        val w = 900f
-        val at0 = computeSinglePaneBackTransform(progress = 0f, containerWidthPx = w)
-        assertEquals(0f, at0.topTranslationX, 0.0001f)
-        assertEquals(-w / 3f, at0.underlayTranslationX, 0.001f)
-        assertEquals(0.25f, at0.underlayScrimAlpha, 0.0001f)
-        assertEquals(SINGLE_PANE_EDGE_SHADOW_MAX_ALPHA, at0.topEdgeShadowAlpha, 0.0001f)
-
-        val atHalf = computeSinglePaneBackTransform(progress = 0.5f, containerWidthPx = w)
-        assertEquals(w * 0.5f, atHalf.topTranslationX, 0.001f)
-        assertEquals(-w / 6f, atHalf.underlayTranslationX, 0.001f)
-        assertEquals(0.125f, atHalf.underlayScrimAlpha, 0.0001f)
-        assertEquals(SINGLE_PANE_EDGE_SHADOW_MAX_ALPHA * 0.5f, atHalf.topEdgeShadowAlpha, 0.0001f)
-
-        val at1 = computeSinglePaneBackTransform(progress = 1f, containerWidthPx = w)
-        assertEquals(w, at1.topTranslationX, 0.001f)
-        assertEquals(0f, at1.underlayTranslationX, 0.0001f)
-        assertEquals(0f, at1.underlayScrimAlpha, 0.0001f)
-        assertEquals(0f, at1.topEdgeShadowAlpha, 0.0001f)
-
-        // 越界裁剪与零宽安全
-        assertEquals(at0, computeSinglePaneBackTransform(progress = -0.3f, containerWidthPx = w))
-        assertEquals(at1, computeSinglePaneBackTransform(progress = 1.4f, containerWidthPx = w))
-        val zeroW = computeSinglePaneBackTransform(progress = 0.5f, containerWidthPx = 0f)
-        assertEquals(0f, zeroW.topTranslationX, 0.0001f)
-        assertEquals(0f, zeroW.underlayTranslationX, 0.0001f)
-        assertEquals(0.125f, zeroW.underlayScrimAlpha, 0.0001f)
+    fun scrubProgress_clampsToScreenAndStopsTrackingAfterRelease() {
+        lateinit var controller: SinglePanePredictiveBackController
+        composeRule.setContent {
+            val scope = net.jejer.hipda.ui.designsystem.motion.rememberHiMotionCoroutineScope()
+            controller = androidx.compose.runtime.remember(scope) { SinglePanePredictiveBackController(scope) }
+        }
+        composeRule.runOnIdle {
+            controller.onScrubStart("thread", "list", NextAppState(), ShellPaneLayoutMode.SinglePane, -0.3f)
+            assertEquals(0f, controller.progress, 0f)
+            for (progress in listOf(0f, 0.5f, 1f, 1.4f, -0.3f, 0.6f)) {
+                assertTrue(controller.onScrubProgress(progress))
+                assertEquals(progress.coerceIn(0f, 1f), controller.progress, 0f)
+            }
+            controller.onCommitReleased(0f)
+            assertFalse(controller.onScrubProgress(0f))
+            assertEquals(0.6f, controller.progress, 0f)
+        }
     }
 
     @Test
@@ -225,13 +217,13 @@ class SinglePaneWeChatTransitionTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun frameByFrame_swipeHoldAtHalf_tracksOneToOneAndUnderlayMinusOneSixth_cancelAndCommit() {
+    fun frameByFrame_swipeHoldAtHalf_tracksOneToOneOverStationaryList_cancelAndCommit() {
         val harness = MultiPaneTestHarness()
         composeRule.setContent { harness.RenderRoot() }
         composeRule.waitForIdle()
 
         val rootWidth = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width
-        val listItemRestX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
+        val listItemRestX = listItemX()
 
         // 进入帖子并等动画结束
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
@@ -258,7 +250,7 @@ class SinglePaneWeChatTransitionTest {
 
             val backHalfNode = composeRule.onNodeWithContentDescription("返回").fetchSemanticsNode()
             val backHalfX = backHalfNode.positionInRoot.x
-            val listItemHalfX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
+            val listItemHalfX = listItemX()
 
             assertEquals("跟手 50% 时当前页水平缩放恒为 1.0", 1.0f, backHalfNode.unclippedWidthInRoot() / backRestW, 0.005f)
             assertEquals("跟手 50% 时当前页垂直缩放恒为 1.0", 1.0f, backHalfNode.unclippedHeightInRoot() / backRestH, 0.005f)
@@ -268,12 +260,7 @@ class SinglePaneWeChatTransitionTest {
                 backHalfX - backRestX,
                 2.5f,
             )
-            assertEquals(
-                "跟手 50% 时下层页应位于 -w/6 视差位",
-                -rootWidth / 6f,
-                listItemHalfX - listItemRestX,
-                2.5f,
-            )
+            assertEquals("跟手 50% 时列表保持原位", listItemRestX, listItemHalfX, 0f)
 
             // 拖回 30% 慢速松手 -> 不足阈值走 spatialSnap 回到 0，无残留位移
             composeRule.onRoot().performTouchInput {
@@ -404,7 +391,7 @@ class SinglePaneWeChatTransitionTest {
         val menu = composeRule.onNodeWithContentDescription("展开侧栏", substring = true)
         menu.assertDoesNotExist()
         fun menuOffset() = menu.fetchSemanticsNode().positionInRoot.x -
-            composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
+            listItemX()
         dispatcher.holdBackAtHalf()
         composeRule.mainClock.autoAdvance = false
         try {
@@ -498,7 +485,7 @@ class SinglePaneWeChatTransitionTest {
         composeRule.waitForIdle()
 
         val rootWidth = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width
-        val listItemRestX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
+        val listItemRestX = listItemX()
 
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
@@ -507,7 +494,6 @@ class SinglePaneWeChatTransitionTest {
         val backRestW = backRestNode.unclippedWidthInRoot()
 
         val observedTopDeltas = mutableListOf<Float>()
-        val observedUnderlayDeltas = mutableListOf<Float>()
 
         composeRule.mainClock.autoAdvance = false
         try {
@@ -522,10 +508,7 @@ class SinglePaneWeChatTransitionTest {
                     assertEquals("非手势退场缩放恒为 1.0", 1.0f, node.unclippedWidthInRoot() / backRestW, 0.005f)
                     observedTopDeltas += node.positionInRoot.x - backRestX
                 }
-                val listNodes = composeRule.onAllNodesWithText("测试帖子标题 1002").fetchSemanticsNodes()
-                if (listNodes.isNotEmpty()) {
-                    observedUnderlayDeltas += listNodes.first().positionInRoot.x - listItemRestX
-                }
+                assertEquals("过渡期间列表应保持原位", listItemRestX, listItemX(), 0f)
                 composeRule.assertGlassSurfaceCountAtMost(HiGlassTokens.MaxGlassSurfacesOnScreen)
             }
         } finally {
@@ -537,14 +520,10 @@ class SinglePaneWeChatTransitionTest {
             "按返回键推进若干帧时当前页位移应落在 (0, w) 之间（不再硬切），observed=$observedTopDeltas",
             observedTopDeltas.any { it > 10f && it < rootWidth - 10f },
         )
-        assertTrue(
-            "按返回键退场期间下层页位移应落在 (-w/3, 0) 之间，observed=$observedUnderlayDeltas",
-            observedUnderlayDeltas.any { it < -10f && it > -rootWidth / 3f - 2f },
-        )
         assertPageSteps(observedTopDeltas, rootWidth)
         assertNull("退场结束后应出栈 1 层回到列表", harness.hostViewModel.state.value.selectedThread)
-        val finalListX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
-        assertEquals("退场结束后下层页必须精确归零", listItemRestX, finalListX, 0.5f)
+        val finalListX = listItemX()
+        assertEquals("退场结束后列表仍在原位", listItemRestX, finalListX, 0.5f)
     }
 
     @Test
@@ -555,14 +534,13 @@ class SinglePaneWeChatTransitionTest {
         composeRule.waitForIdle()
 
         val rootWidth = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width
-        val listItemRestX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
+        val listItemRestX = listItemX()
 
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
         val backRestX = composeRule.onNodeWithContentDescription("返回").fetchSemanticsNode().positionInRoot.x
 
         val observedTopDeltas = mutableListOf<Float>()
-        val observedUnderlayDeltas = mutableListOf<Float>()
 
         composeRule.mainClock.autoAdvance = false
         try {
@@ -575,10 +553,7 @@ class SinglePaneWeChatTransitionTest {
                 if (backNodes.isNotEmpty()) {
                     observedTopDeltas += backNodes.first().positionInRoot.x - backRestX
                 }
-                val listNodes = composeRule.onAllNodesWithText("测试帖子标题 1002").fetchSemanticsNodes()
-                if (listNodes.isNotEmpty()) {
-                    observedUnderlayDeltas += listNodes.first().positionInRoot.x - listItemRestX
-                }
+                assertEquals("过渡期间列表应保持原位", listItemRestX, listItemX(), 0f)
             }
         } finally {
             composeRule.mainClock.autoAdvance = true
@@ -589,16 +564,12 @@ class SinglePaneWeChatTransitionTest {
             "点顶栏返回按钮推进若干帧时当前页位移应落在 (0, w) 之间，observed=$observedTopDeltas",
             observedTopDeltas.any { it > 10f && it < rootWidth - 10f },
         )
-        assertTrue(
-            "点顶栏返回按钮退场期间下层页位移应落在 (-w/3, 0) 之间，observed=$observedUnderlayDeltas",
-            observedUnderlayDeltas.any { it < -10f && it > -rootWidth / 3f - 2f },
-        )
         assertPageSteps(observedTopDeltas, rootWidth)
         assertNull("退场结束后应关闭帖子回到列表", harness.hostViewModel.state.value.selectedThread)
     }
 
     // ============================================================================================
-    // 验收 4：进入二级页（新页 w -> 0，下层页 0 -> -w/3，零首帧硬切闪烁）
+    // 验收 4：进入二级页（新页 w -> 0，列表保持原位，零首帧硬切闪烁）
     // ============================================================================================
 
     @Test
@@ -640,16 +611,15 @@ class SinglePaneWeChatTransitionTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun enterSecondaryPage_listToThread_slidesNewPageInFromRightAndUnderlayLeft() {
+    fun enterSecondaryPage_listToThread_slidesNewPageInOverStationaryList() {
         val harness = MultiPaneTestHarness()
         composeRule.setContent { harness.RenderRoot() }
         composeRule.waitForIdle()
 
         val rootWidth = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width
-        val listItemRestX = composeRule.onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().positionInRoot.x
+        val listItemRestX = listItemX()
 
         val observedTopXs = mutableListOf<Float>()
-        val observedUnderlayDeltas = mutableListOf<Float>()
 
         composeRule.mainClock.autoAdvance = false
         try {
@@ -667,10 +637,7 @@ class SinglePaneWeChatTransitionTest {
                 if (backNodes.isNotEmpty()) {
                     observedTopXs += backNodes.first().positionInRoot.x
                 }
-                val listNodes = composeRule.onAllNodesWithText("测试帖子标题 1002").fetchSemanticsNodes()
-                if (listNodes.isNotEmpty()) {
-                    observedUnderlayDeltas += listNodes.first().positionInRoot.x - listItemRestX
-                }
+                assertEquals("过渡期间列表应保持原位", listItemRestX, listItemX(), 0f)
                 composeRule.assertGlassSurfaceCountAtMost(HiGlassTokens.MaxGlassSurfacesOnScreen)
             }
         } finally {
@@ -684,10 +651,6 @@ class SinglePaneWeChatTransitionTest {
         assertTrue(
             "进入推进若干帧时新页位移应落在 (0, w) 之间，observed=$observedTopDeltas",
             observedTopDeltas.any { it > 10f && it < rootWidth - 10f },
-        )
-        assertTrue(
-            "进入推进若干帧时下层页位移应落在 (-w/3, 0) 之间，observed=$observedUnderlayDeltas",
-            observedUnderlayDeltas.any { it < -10f && it > -rootWidth / 3f - 2f },
         )
         assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
         composeRule.onNodeWithText("测试帖子标题 1002").assertDoesNotExist()
@@ -1410,7 +1373,7 @@ class SinglePaneWeChatTransitionTest {
                 runOnIdle { requireNotNull(dispatcher).onBackPressed() }
                 mainClock.advanceTimeByFrame()
                 val listFrame1Left = onNodeWithText("测试帖子标题 1002").fetchSemanticsNode().boundsInRoot.left
-                assertEquals("减少动效返回首帧必须直接到位，无视差位移", listRestLeft, listFrame1Left, 0.5f)
+                assertEquals("减少动效返回首帧必须直接到位", listRestLeft, listFrame1Left, 0.5f)
                 assertTrue(
                     "减少动效返回首帧退场详情应已卸载",
                     onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("返回"))).fetchSemanticsNodes().isEmpty(),

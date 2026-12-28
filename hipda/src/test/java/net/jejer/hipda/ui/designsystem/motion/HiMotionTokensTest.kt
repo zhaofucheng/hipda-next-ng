@@ -3,6 +3,7 @@ package net.jejer.hipda.ui.designsystem.motion
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TargetBasedAnimation
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.material3.MotionScheme
@@ -149,24 +150,25 @@ class HiMotionTokensTest {
 
     @Test
     fun pageMotion_standardTravelIsContinuousAt60And120Hz() {
-        val spec = HiMotion.motionScheme.slowSpatialSpec<Float>().vectorize(Float.VectorConverter)
-        val start = AnimationVector1D(0f)
-        val end = AnimationVector1D(1f)
-        val velocity = AnimationVector1D(0f)
-        val duration = spec.getDurationNanos(start, end, velocity)
+        val standard = HiMotion.spatialSlow<Float>()
+        assertSpring(HiMotion.pageSlide, standard.dampingRatio, standard.stiffness)
         for (hz in listOf(60, 120)) {
-            var previous = 0f
-            var largestStep = 0f
-            var frame = 0
-            do {
-                val nanos = ++frame * 1_000_000_000L / hz
-                val progress = if (nanos >= duration) 1f else spec.getValueFromNanos(nanos, start, end, velocity).value.coerceIn(0f, 1f)
-                check(progress >= previous) { "$hz Hz 第 $frame 帧发生倒退" }
-                largestStep = maxOf(largestStep, progress - previous)
-                previous = progress
-            } while (nanos < duration)
-            println("$hz Hz maxStep=$largestStep frames=$frame")
-            check(largestStep < 7.8f / hz) { "$hz Hz 单帧位移 $largestStep" }
+            // 归一化位移，包含完整退场、手势松开和刚进帖就返回的短行程。
+            for (start in listOf(0f, 0.5f, 0.9f, 0.97f)) {
+                val animation = TargetBasedAnimation(HiMotion.pageSlide, Float.VectorConverter, start, 1f)
+                var previous = start
+                var frame = 0
+                while (previous < 1f) {
+                    val nanos = ++frame * 1_000_000_000L / hz
+                    val progress = animation.getValueFromNanos(nanos).coerceIn(0f, 1f)
+                    val step = progress - previous
+                    check(step >= 0f && step < 7.8f / hz) { "$hz Hz 起点 $start 第 $frame 帧位移 $step" }
+                    if (progress == 1f) {
+                        check(step < 0.001f) { "$hz Hz 起点 $start 末帧跳动 $step" }
+                    }
+                    previous = progress
+                }
+            }
         }
     }
 

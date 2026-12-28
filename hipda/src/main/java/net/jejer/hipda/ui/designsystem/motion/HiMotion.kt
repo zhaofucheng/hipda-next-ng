@@ -203,6 +203,10 @@ object HiMotion {
         repeatMode = RepeatMode.Reverse,
     )
 
-    /** 整页进退和 Material 组件直接使用标准方案，带自定义精度的控件仍使用上方的类型化令牌。 */
+    // 单栏以屏宽比例动画。沿用标准慢速位移，只收紧结束阈值，避免中途返回时跳过最后一段路程。
+    internal const val pageProgressThreshold = 0.001f
+    internal val pageSlide = spatialSlow(visibilityThreshold = pageProgressThreshold)
+
+    /** Material 组件和分栏切帖共用标准方案。 */
     val motionScheme: MotionScheme = MotionScheme.standard()
 }

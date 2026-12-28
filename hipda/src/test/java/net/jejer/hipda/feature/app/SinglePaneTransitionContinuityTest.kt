@@ -54,7 +54,7 @@ import org.robolectric.annotation.Config
 /**
  * U35 验收：单栏返回/进入动画的结束帧连续性（0.6.3「滑动返回时屏幕闪一下」）。
  *
- * 与 `SinglePaneWeChatTransitionTest` / `SinglePaneSwipeBackTest` 的几何断言分开建类：这里断言的是
+ * 与 `SinglePaneTransitionTest` / `SinglePaneSwipeBackTest` 的几何断言分开建类：这里断言的是
  * **逐帧连续性**——退场页位移单调不减、提交等待帧不闪回旧页、可交互层玻璃不翻转、根玻璃源与
  * 修饰符链拓扑在过渡与静止之间不变，以及每帧的玻璃预算。
  *
@@ -202,7 +202,7 @@ class SinglePaneTransitionContinuityTest {
         composeRule.waitForIdle()
     }
 
-    /** 跟手到 [progress]（与系统预测性返回手势同一条通道；松手初速度由 `SinglePaneWeChatTransitionTest` 的控制器用例覆盖）。 */
+    /** 跟手到 [progress]（与系统预测性返回手势同一条通道；松手初速度由 `SinglePaneTransitionTest` 的控制器用例覆盖）。 */
     private fun scrubTo(fixture: BareContainerFixture, progress: Float, rootWidth: Float) {
         val dispatcher = requireNotNull(fixture.dispatcher)
         dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
@@ -1018,7 +1018,7 @@ class SinglePaneTransitionContinuityTest {
     }
 
     // ============================================================================================
-    // 验收 1e（Entering）：进入过渡帧与静止帧的修饰符链结构不变（新页由顶页变下层页也不换链）
+    // 验收 1e（Entering）：进入过渡帧与静止帧的修饰符链结构不变（新页从滑动到静止也不换链）
     // ============================================================================================
 
     @Test

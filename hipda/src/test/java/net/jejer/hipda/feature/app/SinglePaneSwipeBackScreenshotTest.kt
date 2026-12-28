@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +19,7 @@ import net.jejer.hipda.ui.designsystem.captureHiSnapshot
 import net.jejer.hipda.ui.designsystem.glass.GlassEnvironmentState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassTokens
 import net.jejer.hipda.ui.designsystem.glass.assertGlassSurfaceCountAtMost
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -64,7 +67,15 @@ class SinglePaneSwipeBackScreenshotTest {
         composeRule.waitForIdle()
 
         val rootWidth = composeRule.onRoot().fetchSemanticsNode().boundsInRoot.width
-        val listItemRestX = composeRule.onNodeWithText("入手一台二手便携墨水屏做随身书单记录，聊聊一周感受").fetchSemanticsNode().positionInRoot.x
+        val listItem = composeRule.onNodeWithText("入手一台二手便携墨水屏做随身书单记录，聊聊一周感受")
+        val rest = listItem.fetchSemanticsNode().positionInRoot
+        // 比较未打开的第二条帖子，覆盖从屏幕左边缘到正文边界的整条像素，防止局部投影或整体变暗。
+        fun exposedPixels(): IntArray {
+            val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            val width = bitmap.width / 2
+            return IntArray(width).also { bitmap.getPixels(it, 0, width, 0, rest.y.toInt() + 1, width, 1) }
+        }
+        val originalPixels = exposedPixels()
 
         composeRule.onNodeWithText("折腾折叠屏客户端：三栏阅读与实时液态玻璃深度体验").performClick()
         composeRule.waitForIdle()
@@ -78,11 +89,11 @@ class SinglePaneSwipeBackScreenshotTest {
         composeRule.waitForIdle()
 
         val backHalf = composeRule.onNodeWithContentDescription("返回").fetchSemanticsNode().boundsInRoot
-        val listItemHalfX = composeRule.onNodeWithText("入手一台二手便携墨水屏做随身书单记录，聊聊一周感受").fetchSemanticsNode().positionInRoot.x
         assertEquals("进度 0.5 截图必须保持 1.0 无缩放", 1.0f, backHalf.width / backRest.width, 0.005f)
         assertEquals("进度 0.5 截图当前页应 1:1 右移半屏", rootWidth * 0.5f, backHalf.left - backRest.left, 1.5f)
-        assertEquals("进度 0.5 截图下层页应位于 -w/6 视差位", -rootWidth / 6f, listItemHalfX - listItemRestX, 1.5f)
-        composeRule.onNodeWithText("入手一台二手便携墨水屏做随身书单记录，聊聊一周感受").assertIsDisplayed()
+        assertEquals("跟手时列表保持原位", rest, listItem.fetchSemanticsNode().positionInRoot)
+        assertArrayEquals("露出的列表亮度和正文边界应与原列表一致", originalPixels, exposedPixels())
+        listItem.assertIsDisplayed()
         composeRule.assertGlassSurfaceCountAtMost(HiGlassTokens.MaxGlassSurfacesOnScreen)
         composeRule.onRoot().captureHiSnapshot(name)
     }
