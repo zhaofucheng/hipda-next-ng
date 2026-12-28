@@ -92,6 +92,15 @@ class OkHttpAttachmentDownloader(
                         ?: extractUrlPathFileName(safeUrl)
                     val safeName = sanitizeAttachmentFileName(rawCandidate, contentType)
                     val effectiveMime = resolveAttachmentMimeType(contentType, safeName)
+                    // 论坛可能以 HTTP 200 返回登录或错误页。APK 和 ZIP 的文件头应为 ZIP 签名。
+                    val archive = safeName.endsWith(".apk", true) || safeName.endsWith(".zip", true) ||
+                        effectiveMime == "application/vnd.android.package-archive" || effectiveMime == "application/zip"
+                    if (archive) {
+                        val source = body.source()
+                        if (!source.request(4L) || source.peek().readInt() !in ZIP_SIGNATURES) {
+                            return@withContext AttachmentDownloadResult.Failed
+                        }
+                    }
                     val saved = saver.save(safeName, effectiveMime) { output ->
                         var totalRead = 0L
                         body.byteStream().use { input ->
@@ -133,6 +142,7 @@ class OkHttpAttachmentDownloader(
     }
 
     companion object {
+        private val ZIP_SIGNATURES = setOf(0x504b0304, 0x504b0506, 0x504b0708)
         private const val STREAM_BUFFER_BYTES = 8192
     }
 }

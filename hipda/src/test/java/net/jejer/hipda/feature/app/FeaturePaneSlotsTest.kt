@@ -588,6 +588,24 @@ class FeaturePaneSlotsTest {
     }
 
     @Test
+    fun nextAppStateSaver_retainsTitleColorsAcrossNestedProfilesAndIgnoresLegacyName() {
+        val state = NextAppState(
+            selectedThread = ThreadNavArgs("20001", "根帖子", titleColor = "#112233"),
+            detailDrilldownStack = listOf(
+                DetailDrilldownEntry.UserProfile("42", "alice"),
+                DetailDrilldownEntry.Thread(ThreadNavArgs("20002", "另一帖", titleColor = "red")),
+            ),
+        )
+        val saved = with(NextAppStateSaver) { SaverScope { true }.save(state) } as List<*>
+        assertEquals(20, saved.size)
+        assertEquals(state, NextAppStateSaver.restore(saved))
+        val oldState = saved.toMutableList().apply { this[17] = "legacy-user" }
+        val restored = requireNotNull(NextAppStateSaver.restore(oldState))
+        assertNull(restored.selectedThread?.titleColor)
+        assertNull(restored.visibleThread?.titleColor)
+    }
+
+    @Test
     fun nextAppStateSaver_roundTripsSmsConversationSettingsGroupAndDrilldownStack() {
         val scope = SaverScope { true }
         val original = NextAppState(

@@ -29,6 +29,8 @@ sealed interface DetailDrilldownEntry {
 
     @Immutable
     data class Thread(val args: ThreadNavArgs) : DetailDrilldownEntry
+
+    data object ManageForums : DetailDrilldownEntry
 }
 
 /** 新版应用单一导航与阅读状态源（供单栏、图标轨、铰链双栏与三栏共享，无合成跨形态路由）。 */
@@ -74,6 +76,7 @@ data class NextAppState(
         get() = when (val top = detailDrilldownStack.lastOrNull()) {
             null -> selectedThread
             is DetailDrilldownEntry.Thread -> top.args
+            DetailDrilldownEntry.ManageForums,
             is DetailDrilldownEntry.UserProfile,
             is DetailDrilldownEntry.SmsConversation,
             -> null
@@ -171,6 +174,7 @@ fun applyDetailThreadDrilldown(
 
 private fun mergeThreadNavArgs(existing: ThreadNavArgs, incoming: ThreadNavArgs): ThreadNavArgs = incoming.copy(
     title = incoming.title.ifBlank { existing.title },
+    titleColor = incoming.titleColor ?: existing.titleColor,
     fid = if (incoming.fid > 0) incoming.fid else existing.fid,
     forumName = incoming.forumName?.takeIf { it.isNotBlank() } ?: existing.forumName,
     author = incoming.author?.takeIf { it.isNotBlank() } ?: existing.author,
@@ -203,12 +207,16 @@ val NextAppStateSaver: Saver<NextAppState, Any> = listSaver(
                         e.uid,
                         e.username,
                     )
+                    DetailDrilldownEntry.ManageForums -> listOf("forums", "manage", "")
                     is DetailDrilldownEntry.SmsConversation -> listOf("s", e.args.uid, "")
                     is DetailDrilldownEntry.Thread -> listOf("t", e.args.tid, e.args.title)
                 }
             },
             sms?.uid,
-            null,
+            // Slot 17 used to be a legacy SMS name. Only accept a list here, never that string.
+            listOf(t?.titleColor.orEmpty()) + s.detailDrilldownStack.map {
+                (it as? DetailDrilldownEntry.Thread)?.args?.titleColor.orEmpty()
+            },
             s.selectedSettingsGroup.name,
             s.isSettingsDetailOpen,
         )
@@ -219,17 +227,20 @@ val NextAppStateSaver: Saver<NextAppState, Any> = listSaver(
         val smsUid = r.getOrNull(16) as? String
         @Suppress("UNCHECKED_CAST")
         val rawDrilldown = (r.getOrNull(15) as? List<String>).orEmpty()
+        val titleColors = r.getOrNull(17) as? List<*>
+        fun titleColor(index: Int) = (titleColors?.getOrNull(index) as? String)?.takeIf { it.isNotBlank() }
         val drilldown = if (r.size < 20) {
             rawDrilldown.chunked(2).mapNotNull { p ->
                 p.getOrNull(0)?.takeIf { it.isNotEmpty() }?.let { DetailDrilldownEntry.UserProfile(it, p.getOrNull(1).orEmpty()) }
             }
         } else {
-            rawDrilldown.chunked(3).mapNotNull { p ->
-                val id = p.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            rawDrilldown.chunked(3).mapIndexedNotNull { index, p ->
+                val id = p.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
                 val name = p.getOrNull(2).orEmpty()
                 val rawTag = p.getOrNull(0)
                 when {
-                    rawTag == "t" -> DetailDrilldownEntry.Thread(ThreadNavArgs(id, name))
+                    rawTag == "t" -> DetailDrilldownEntry.Thread(ThreadNavArgs(id, name, titleColor = titleColor(index + 1)))
+                    rawTag == "forums" -> DetailDrilldownEntry.ManageForums
                     rawTag == "s" -> DetailDrilldownEntry.SmsConversation(SmsConversationArgs(id, ""))
                     rawTag == "u" -> DetailDrilldownEntry.UserProfile(id, name)
                     rawTag == "ut" -> DetailDrilldownEntry.UserProfile(id, name, openThreadsTab = true)
@@ -250,7 +261,7 @@ val NextAppStateSaver: Saver<NextAppState, Any> = listSaver(
             isFullScreenReading = (r.getOrNull(7) as? Boolean) ?: false,
             defaultForumFid = (r.getOrNull(8) as? Int) ?: NextAppState.DEFAULT_FORUM_FID,
             selectedThread = tid?.let {
-                ThreadNavArgs(it, (r.getOrNull(10) as? String).orEmpty(), (r.getOrNull(11) as? Int) ?: 0, r.getOrNull(12) as? String, r.getOrNull(13) as? String, r.getOrNull(14) as? String)
+                ThreadNavArgs(it, (r.getOrNull(10) as? String).orEmpty(), (r.getOrNull(11) as? Int) ?: 0, r.getOrNull(12) as? String, r.getOrNull(13) as? String, r.getOrNull(14) as? String, titleColor = titleColor(0))
             },
             selectedSmsConversation = smsUid?.let { SmsConversationArgs(it, "") },
             selectedSettingsGroup = (r.getOrNull(18) as? String)?.let { runCatching { SettingsGroup.valueOf(it) }.getOrNull() } ?: SettingsGroup.Appearance,

@@ -41,6 +41,32 @@ class MultiPaneBackStackTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun shortcuts_preserveForumAndThreadAcrossManageReorderAndUpdateFeedback() {
+        val vm = NextAppHostViewModel()
+        vm.syncDefaultForum(listOf(6, 2, 7))
+        val root = ThreadNavArgs("11111", "彩色标题", titleColor = "#336699")
+        vm.openThread(root)
+        vm.openManageForums()
+        vm.openManageForums()
+        vm.syncDefaultForum(listOf(2, 6, 7))
+        assertEquals(ForumListSource.Forum(6), vm.state.value.activeForumSource)
+        assertEquals(listOf(DetailDrilldownEntry.ManageForums), vm.state.value.detailDrilldownStack)
+        vm.handleBack(ShellPaneLayoutMode.SinglePane)
+        assertEquals(root.titleColor, vm.state.value.visibleThread?.titleColor)
+        val update = ThreadNavArgs("3482118", openFirstFloor = true)
+        vm.openThreadInDetail(update)
+        vm.openThreadInDetail(update)
+        assertEquals(1, vm.state.value.detailDrilldownStack.size)
+        assertTrue(vm.state.value.visibleThread!!.openFirstFloor)
+        vm.handleBack(ShellPaneLayoutMode.SinglePane)
+        assertEquals(root.tid, vm.state.value.visibleThread?.tid)
+        vm.syncDefaultForum(listOf(7, 2))
+        assertEquals(ForumListSource.Forum(7), vm.state.value.activeForumSource)
+        vm.syncDefaultForum(emptyList())
+        assertEquals(ForumListSource.Forum(NextAppState.DEFAULT_FORUM_FID), vm.state.value.activeForumSource)
+    }
+
+    @Test
     fun pureBackPriority_fiveForumsAndFiveThreads_firstBackClearsDetail_secondBackPassesToSystem() {
         val vm = NextAppHostViewModel()
         listOf(6, 7, 59, 12, 6).forEach { fid -> vm.selectSidebarEntry(ShellSidebarEntry.Forum(fid)) }

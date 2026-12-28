@@ -559,15 +559,18 @@ class ForumSidebarSwitchTest {
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
         assertEquals(ForumListSource.TodayNew, harness.hostViewModel.state.value.activeForumSource)
 
-        // 点击浮层「版块」分区头右侧 +（管理版块）：自动关闭浮层并进入设置「论坛与发帖」
+        // 点击浮层「版块」分区头右侧 +（管理版块）：自动关闭浮层并直达管理页
         onNodeWithContentDescription("展开侧栏，7 条未读").performClick()
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarManageForumsButton).performClick()
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
-        assertEquals(ShellDestination.Mine, harness.hostViewModel.state.value.selectedDestination)
-        assertEquals(SettingsGroup.ForumAndPost, harness.hostViewModel.state.value.selectedSettingsGroup)
-        assertTrue(harness.hostViewModel.state.value.isSettingsDetailOpen)
+        assertEquals(ShellDestination.Forum, harness.hostViewModel.state.value.selectedDestination)
+        assertEquals(net.jejer.hipda.feature.app.DetailDrilldownEntry.ManageForums, harness.hostViewModel.state.value.detailDrilldownStack.single())
+        onNodeWithContentDescription("返回").performClick()
+        waitForIdle()
+        assertTrue(harness.hostViewModel.state.value.detailDrilldownStack.isEmpty())
+        assertEquals(ForumListSource.TodayNew, harness.hostViewModel.state.value.activeForumSource)
     }
 
     @Test

@@ -40,7 +40,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -422,23 +421,28 @@ class FloorActionsAndDetailWiringTest {
             }
             composeRule.waitForIdle()
 
-            // (a) 未被警告的 1 楼无点击语义，也无“查看警告记录”无障碍描述
-            val normalFloor1Node = composeRule.onNodeWithText("1楼").fetchSemanticsNode()
-            assertFalse("isWarned == false 的楼号不得有点击语义", SemanticsActions.OnClick in normalFloor1Node.config)
-            assertEquals(0, composeRule.onAllNodesWithContentDescription("1楼，查看警告记录").fetchSemanticsNodes().size)
+            val normalBadge = composeRule.onNodeWithText("1楼")
+                .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            assertEquals("楼层操作", normalBadge.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+            normalBadge.performClick()
+            composeRule.onNodeWithText("第 1 楼 · 楼主甲").assertIsDisplayed()
+            composeRule.onNodeWithText("查看警告记录").assertDoesNotExist()
+            composeRule.runOnIdle { requireNotNull(hostBackDispatcher).onBackPressed() }
+            composeRule.waitForIdle()
+            assertEquals(0, hostBackCount)
 
             composeRule.runOnIdle { vm.jumpToFloor("5003", "2602293") }
             composeRule.waitForIdle()
 
             // 被警告的 3 楼具有警示点击语义与 ≥ 48×48dp 热区
-            val warnedBadge = composeRule.onNodeWithContentDescription("3楼，查看警告记录")
+            val warnedBadge = composeRule.onNodeWithContentDescription("3楼，已被警告")
                 .assertIsDisplayed()
                 .assertWidthIsAtLeast(48.dp)
                 .assertHeightIsAtLeast(48.dp)
             val badgeTop = warnedBadge.fetchSemanticsNode().boundsInRoot.top
-            assertTrue("isWarned == true 的楼号必须具备点击语义", SemanticsActions.OnClick in warnedBadge.fetchSemanticsNode().config)
+            assertEquals("楼层操作", warnedBadge.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
 
-            // (b) 模拟 GBK 编码 viewwarning HTML 响应，点按 3 楼警告角标 -> 精确展示标题、每条记录与 moreconf 说明
+            // 楼号只打开菜单，选择查看警告记录后才加载对应用户的记录。
             val warningHtml = """
                 <html><body>
                 <h3 class="float_ctrl"><em>用户警告记录</em><span><a href="javascript:;" class="float_close">关闭</a></span></h3>
@@ -455,7 +459,10 @@ class FloorActionsAndDetailWiringTest {
             """.trimIndent()
             server.enqueue(gbkHtmlResponse(warningHtml))
 
-            warnedBadge.performClick()
+            warnedBadge.performTouchInput { click() }
+            composeRule.onNodeWithText("第 3 楼 · 被警告坛友").assertIsDisplayed()
+            assertEquals(0, server.requestCount)
+            composeRule.onNodeWithText("查看警告记录").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
             awaitWallCondition(5_000L, { "req=${server.requestCount}" }) {
                 server.requestCount >= 1 &&
                     composeRule.onAllNodesWithText("用户警告记录").fetchSemanticsNodes().isNotEmpty()
@@ -464,6 +471,7 @@ class FloorActionsAndDetailWiringTest {
 
             val req1 = server.takeRequest()
             assertEquals("/forum/misc.php?action=viewwarning&tid=2602293&uid=4003", req1.target)
+            composeRule.onNodeWithText("第 3 楼 · 被警告坛友").assertDoesNotExist()
             composeRule.onNodeWithText("用户警告记录").assertIsDisplayed()
             composeRule.onNodeWithText("版主甲 2026-11-20 10:00 人身攻击").assertIsDisplayed()
             composeRule.onNodeWithText("版主乙 2026-11-24 18:30 恶意灌水").assertIsDisplayed()
@@ -480,7 +488,8 @@ class FloorActionsAndDetailWiringTest {
             server.enqueue(MockResponse.Builder().code(500).body("Server Error").build())
             server.enqueue(gbkHtmlResponse(warningHtml))
 
-            warnedBadge.performClick()
+            composeRule.onNodeWithText("3 楼被警告内容").performTouchInput { longClick() }
+            composeRule.onNodeWithText("查看警告记录").assertIsDisplayed().performClick()
             awaitWallCondition(5_000L, { "req=${server.requestCount}" }) {
                 server.requestCount >= 2 &&
                     composeRule.onAllNodesWithText("加载失败").fetchSemanticsNodes().isNotEmpty()

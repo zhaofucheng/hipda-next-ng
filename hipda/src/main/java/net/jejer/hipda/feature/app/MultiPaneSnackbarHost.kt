@@ -40,11 +40,16 @@ internal data class PaneSnackbarVisuals(
     override val withDismissAction: Boolean,
     override val duration: SnackbarDuration,
     val target: PaneSnackbarTarget,
+    val timeoutMillis: Long? = null,
 ) : SnackbarVisuals
 
 /** 多栏分区对齐的 [PaneSnackbarController] 实现，保持带按钮时有限时长 `SnackbarDuration.Long`（闭合 R-E0 B2）。 */
 @Stable
 class MultiPaneSnackbarController(val hostState: SnackbarHostState) : PaneSnackbarController {
+    internal suspend fun showQuickTip(message: String) {
+        hostState.showSnackbar(PaneSnackbarVisuals(message, null, false, SnackbarDuration.Short, PaneSnackbarTarget.ContentArea, 2_800L))
+    }
+
     override suspend fun show(message: String, target: PaneSnackbarTarget, actionLabel: String?, onAction: (() -> Unit)?) =
         show(message, target, actionLabel, if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short, onAction)
 
@@ -149,7 +154,7 @@ fun MultiPaneSnackbarHost(
                 .width(region.widthDp)
                 .fillMaxHeight(),
         ) {
-            HiSnackbarHost(hostState = hostState, bottomClearance = region.bottomClearanceDp)
+            HiSnackbarHost(hostState = hostState, bottomClearance = region.bottomClearanceDp, timeoutMillis = currentVisuals?.timeoutMillis)
         }
     }
 }

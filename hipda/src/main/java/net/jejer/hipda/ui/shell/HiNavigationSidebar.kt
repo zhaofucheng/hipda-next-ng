@@ -132,6 +132,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.feedback.ForumResponseIndicator
 import net.jejer.hipda.data.pin.PinnedThreadEntry
 import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.settings.ForumSwitchStyle
@@ -192,6 +193,7 @@ val LocalSidebarThemeToggle = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** 侧边栏顶栏调色盘快捷弹窗回调，由 `NextAppRoot` 注入；为空时不展示（保持单测零侵入）。 */
 val LocalSidebarPaletteOpener = staticCompositionLocalOf<(() -> Unit)?> { null }
+val LocalSidebarNetworkOpener = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** 侧边栏顶栏屏幕方向快捷循环切换控制器（当前模式 + 点击切换下一模式回调），由 `NextAppRoot` 注入。 */
 val LocalSidebarOrientationControl = staticCompositionLocalOf<Pair<ScreenOrientationMode, () -> Unit>?> { null }
@@ -503,17 +505,16 @@ internal fun HiNavigationSidebarModalOverlay(
                     isTraversalGroup = true
                     paneTitle = sidebarPaneTitle
                 }
-            val outerPaletteOpener = LocalSidebarPaletteOpener.current
-            val modalPaletteOpener = if (outerPaletteOpener != null) {
-                {
-                    onDismiss()
-                    outerPaletteOpener()
-                }
-            } else {
-                null
+            fun afterDismiss(action: (() -> Unit)?): (() -> Unit)? = action?.let {
+                { onDismiss(); it() }
             }
+            val modalPaletteOpener = afterDismiss(LocalSidebarPaletteOpener.current)
+            val modalNetworkOpener = afterDismiss(LocalSidebarNetworkOpener.current)
             val drawerContent: @Composable () -> Unit = {
-                CompositionLocalProvider(LocalSidebarPaletteOpener provides modalPaletteOpener) {
+                CompositionLocalProvider(
+                    LocalSidebarPaletteOpener provides modalPaletteOpener,
+                    LocalSidebarNetworkOpener provides modalNetworkOpener,
+                ) {
                     SidebarColumnBody(
                         state = state,
                         expanded = true,
@@ -1365,6 +1366,17 @@ private fun SidebarQuickToggleChip(
     }
 }
 
+/** Selected NG icons use the preset itself. Labels keep the legible foreground on the tinted row. */
+@Composable
+internal fun sidebarIconTint(selected: Boolean): Color {
+    val colors = MaterialTheme.colorScheme
+    return when {
+        !selected -> colors.onSurfaceVariant
+        HiTheme.state.isNgClassic -> colors.primary
+        else -> colors.onSecondaryContainer
+    }
+}
+
 @Composable
 private fun SidebarNavigationRow(
     label: String,
@@ -1379,7 +1391,7 @@ private fun SidebarNavigationRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val accessibleDesc = if (unreadCount > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unreadCount) else label
-    val iconColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
+    val iconColor = sidebarIconTint(selected)
     val textColor = if (selected) cs.onSecondaryContainer else cs.onSurface
 
     if (expanded) {
@@ -1445,7 +1457,7 @@ private fun SidebarMineGroupItem(
             Icon(
                 imageVector = if (childSelected) Icons.Rounded.Person else Icons.Outlined.Person,
                 contentDescription = null,
-                tint = if (childSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                tint = sidebarIconTint(childSelected),
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -1473,7 +1485,7 @@ private fun SidebarMineGroupItem(
             Icon(
                 imageVector = if (headerSelected) Icons.Rounded.Person else Icons.Outlined.Person,
                 contentDescription = null,
-                tint = if (headerSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                tint = sidebarIconTint(headerSelected),
                 modifier = Modifier.size(22.dp),
             )
             Text(
@@ -1488,7 +1500,7 @@ private fun SidebarMineGroupItem(
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                tint = if (headerSelected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                tint = sidebarIconTint(headerSelected),
                 modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
             )
         }
@@ -1545,6 +1557,11 @@ private fun SidebarForumsHeader(onManageForumsClick: () -> Unit) {
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
+        LocalSidebarNetworkOpener.current?.let { open ->
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                ForumResponseIndicator(onClick = open)
+            }
+        }
         Box(
             modifier = Modifier
                 .size(SidebarSlotSize)
@@ -1588,7 +1605,7 @@ private fun SidebarExpandedForumRow(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val iconColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
+    val iconColor = sidebarIconTint(selected)
     SidebarExpandedPillRow(
         tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(forum.fid)),
         selected = selected,
@@ -1620,8 +1637,7 @@ private fun SidebarCollapsedForumItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val contentTint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant
+    val contentTint = sidebarIconTint(selected)
     SidebarCollapsedSlot(
         tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(forum.fid)),
         tooltip = forum.fullName,

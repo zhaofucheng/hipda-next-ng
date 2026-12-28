@@ -62,6 +62,9 @@ data class ThreadNavArgs(
     /** 发送成功后的定位优先于旧进度。仅用于当次导航，不持久化正文或账号信息。 */
     val replyAuthorUid: String? = null,
     val targetPage: Int? = null,
+    val titleColor: String? = null,
+    /** 本次明确要求打开未筛选的首楼，优先于历史阅读位置。 */
+    val openFirstFloor: Boolean = false,
 )
 
 @Immutable
@@ -89,6 +92,7 @@ data class ForumChromeSpec(
     val externalGlassState: HiGlassState? = null,
     val onOpenSidebar: (() -> Unit)? = null,
     val sidebarUnreadCount: Int = 0,
+    val allowListPrefetch: Boolean = true,
 )
 
 /** 窄屏侧边栏模式根页面顶栏菜单入口与未读数（供论坛、消息、搜索、我的四个根页共享）。 */

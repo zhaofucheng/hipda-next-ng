@@ -696,6 +696,40 @@ class SinglePaneWeChatTransitionTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun sidebarNetwork_openAndDismissKeepsForumAndScroll() {
+        val harness = MultiPaneTestHarness()
+        val renderer = settingsRenderer(harness)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalViewModelStoreOwner provides harness.parentOwner) {
+                NextAppRoot(
+                    settingsFlow = harness.settingsRepo.settings,
+                    currentAccountFlow = harness.authRepo.currentAccount,
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
+                    imageLoader = OfflineTestImageLoader,
+                    settingsProfilePaneRenderer = renderer,
+                    hostViewModel = harness.hostViewModel,
+                    forumViewModel = harness.forumViewModel,
+                )
+            }
+        }
+        scrollFirstListBy(800f)
+        scrollFirstListBy(-350f) // Reveal the collapsed toolbar without returning to the top.
+        val before = readFirstListScroll()
+        assertTrue(before > 0f)
+        val source = harness.hostViewModel.state.value.activeForumSource
+        composeRule.onNodeWithContentDescription("展开侧栏", substring = true).performClick()
+        composeRule.onNodeWithContentDescription("论坛响应，暂无数据").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("连接方式").assertIsDisplayed()
+        composeRule.onNodeWithText("全部测速").assertExists()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("全部测速").assertDoesNotExist()
+        assertEquals(source, harness.hostViewModel.state.value.activeForumSource)
+        assertEquals(before, readFirstListScroll(), 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun feedback_aboutOpensQuickReplyWithoutLoadingThread_thenNavigatesToReceiptAndBack() {
         val harness = MultiPaneTestHarness()
         val auth = FakeQuickReplyAuthRepository(requireNotNull(harness.authRepo.currentAccount.value).copy(uid = "19"))
@@ -750,7 +784,7 @@ class SinglePaneWeChatTransitionTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun previewAuthor_avatarOpensProfileWithoutEnteringThread_backRestoresList() {
+    fun previewAuthor_avatarOpensProfileWithoutEnteringThread_backRestoresPreviewThenList() {
         val harness = MultiPaneTestHarness()
         lateinit var dispatcher: OnBackPressedDispatcher
         composeRule.setContent {
@@ -772,11 +806,21 @@ class SinglePaneWeChatTransitionTest {
         val profile = state.detailDrilldownStack.single() as DetailDrilldownEntry.UserProfile
         assertEquals("6", profile.uid)
         assertEquals("作者6", profile.username)
+        composeRule.runOnIdle { harness.hostViewModel.openThreadInDetail(ThreadNavArgs("1008", "其他帖子")) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("只看楼主").assertDoesNotExist()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(profile, harness.hostViewModel.state.value.detailDrilldownStack.single())
+        composeRule.onNodeWithText("只看楼主").assertDoesNotExist()
         composeRule.runOnIdle { dispatcher.onBackPressed() }
         composeRule.waitForIdle()
         assertTrue(harness.hostViewModel.state.value.detailDrilldownStack.isEmpty())
-        assertEquals(scrollBefore, readFirstListScroll(), 1f)
+        composeRule.onNodeWithText("只看楼主").assertIsDisplayed()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("只看楼主").assertDoesNotExist()
+        assertEquals(scrollBefore, readFirstListScroll(), 1f)
     }
 
     @Test

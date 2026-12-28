@@ -1,5 +1,6 @@
 package net.jejer.hipda.data.message
 
+import android.os.SystemClock
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -10,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -27,11 +29,13 @@ import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeAbandonedException
 import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.PromptCounts
 import net.jejer.hipda.parser.message.NotifyParser
+import net.jejer.hipda.parser.message.SmsListPage
 import net.jejer.hipda.parser.message.SmsParser
 
 @Singleton
@@ -42,6 +46,7 @@ class DefaultNotifyRepository internal constructor(
     private val readStateStore: NotifyReadStateStore,
     private val nowMs: () -> Long,
     private val scope: CoroutineScope,
+    snapshotClockMs: () -> Long = nowMs,
 ) : NotifyRepository {
 
     @Inject
@@ -57,6 +62,7 @@ class DefaultNotifyRepository internal constructor(
         authRepository = authRepository,
         readStateStore = readStateStore,
         nowMs = System::currentTimeMillis,
+        snapshotClockMs = SystemClock::elapsedRealtime,
         scope = scope,
     )
 
@@ -70,9 +76,10 @@ class DefaultNotifyRepository internal constructor(
         val loadedEntries: List<NotifyEntry> = emptyList(),
         val lastServerNotifyCount: Int = 0,
         val suppressedServerNotifyCount: Int = 0,
-        val unreadSmsUids: Set<String> = emptySet(),
+        val smsSummaries: Map<String, String> = emptyMap(),
         val smsUnreadCount: Int = 0,
     ) {
+        val unreadSmsUids get() = smsSummaries.keys
         val effectiveServerNotifyCount: Int
             get() = (lastServerNotifyCount - suppressedServerNotifyCount).coerceAtLeast(0)
 
@@ -82,6 +89,28 @@ class DefaultNotifyRepository internal constructor(
 
     private val stateLock = Any()
     private val storeMutex = Mutex()
+    private val liveSettings = settingsRepository.settings as? StateFlow<AppSettings>
+    private var server = liveSettings?.value?.forumServer?.trim()
+    private var epoch = authRepository.sessionEpoch
+    private val smsPages = UnreadPageCache<SmsListPage>(stateLock, scope, snapshotClockMs)
+    private val notifyPages = UnreadPageCache<NotifyFeed>(stateLock, scope, snapshotClockMs)
+    private val generation = MutableStateFlow(0L)
+    private val pill = UnreadPillTracker()
+    private var notifyRevision = 0L
+    override val unreadPillBatch = pill.batch
+    override val unreadGeneration: StateFlow<Long>
+        get() {
+            syncAccountChangeIfNeeded()
+            return generation
+        }
+
+    override fun onUnreadBatchOpened(batchId: Long, sms: Boolean, notify: Boolean) {
+        synchronized(stateLock) {
+            syncAccountChangeIfNeeded()
+            pill.opened(batchId, sms, notify)
+        }
+    }
+
     private var state: InternalState = InternalState(
         activeOwnerUid = authRepository.currentAccount.value?.uid,
     )
@@ -90,6 +119,7 @@ class DefaultNotifyRepository internal constructor(
     override val smsUnreadCount: StateFlow<Int> = _smsUnreadCount.asStateFlow()
 
     override fun canBackfillSmsPreview(accountUid: String, peerUid: String): Boolean = synchronized(stateLock) {
+        syncAccountChangeIfNeeded()
         state.activeOwnerUid == accountUid && state.smsUnreadCount <= state.unreadSmsUids.size &&
             peerUid !in state.unreadSmsUids
     }
@@ -102,20 +132,33 @@ class DefaultNotifyRepository internal constructor(
 
     init {
         scope.launch {
-            authRepository.currentAccount
-                .map { it?.uid }
-                .distinctUntilChanged()
-                .conflate()
-                .collect {
-                    onAccountObserved()
-                }
+            combine(
+                authRepository.currentAccount,
+                authRepository.authState,
+                settingsRepository.settings.map { it.forumServer.trim() }.distinctUntilChanged(),
+            ) { _, _, _ -> Unit }.conflate().collect { ensureAccountSynchronized() }
         }
     }
 
-    override suspend fun getNotifications(
-        priority: AccessPriority,
-    ): MessageResult<NotifyFeed> {
+    override suspend fun getNotifications(priority: AccessPriority) =
+        loadNotifications(priority, reuseSnapshot = false)
+
+    override suspend fun getUnreadNotifications(priority: AccessPriority) =
+        loadNotifications(priority, reuseSnapshot = priority != AccessPriority.UserExplicit)
+
+    private suspend fun loadNotifications(priority: AccessPriority, reuseSnapshot: Boolean): MessageResult<NotifyFeed> {
         val (startUid, startGen) = ensureAccountSynchronized()
+        val result = notifyPages.load(reuseSnapshot) { version ->
+            fetchNotifications(priority, startUid, startGen, version)
+        }
+        if (!isGenerationCurrent(startGen)) return MessageResult.AuthRequired()
+        return result
+    }
+
+    private suspend fun fetchNotifications(
+        priority: AccessPriority, startUid: String?, startGen: Long, version: Long,
+    ): MessageResult<NotifyFeed> {
+        if (!isGenerationCurrent(startGen)) return MessageResult.AuthRequired()
         val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(settingsRepository.settings.first().forumServer)
         val response = try {
             forumHttpClient.getHtml(
@@ -140,7 +183,7 @@ class DefaultNotifyRepository internal constructor(
             return MessageResult.AuthRequired(null)
         }
 
-        val keyedItems = page.items.map { item -> NotifyEntry.computeKey(item) to item }
+        val keyedItems = page.items.map { item -> NotifyEntry.computeKey(item) to item }.distinctBy { it.first }
         val effectiveOwnerUid = currentUid ?: page.meta.session.uid
 
         return storeMutex.withLock {
@@ -149,7 +192,11 @@ class DefaultNotifyRepository internal constructor(
                 return@withLock MessageResult.AuthRequired(null)
             }
 
+            if (!notifyPages.isCurrent(version)) return@withLock MessageResult.Error("提醒已更新，请重试")
             val expectedServerNewCount = synchronized(stateLock) { state.effectiveServerNotifyCount }
+            if (keyedItems.isEmpty() && synchronized(stateLock) { state.notifyUnreadCount > 0 }) {
+                return@withLock MessageResult.Error("未获取到未读提醒")
+            }
             val persisted = if (!effectiveOwnerUid.isNullOrBlank()) {
                 try {
                     readStateStore.syncLoadedFeedWithNewFlags(
@@ -166,7 +213,7 @@ class DefaultNotifyRepository internal constructor(
                     val mergedReadSet = mergedRead.toSet()
                     AccountNotifyReadState(
                         readKeys = mergedRead,
-                        unreadKeys = keyedItems.map { it.first }
+                        unreadKeys = (keyedItems.map { it.first } + currentUnread)
                             .distinct()
                             .filterNot { it in mergedReadSet },
                     )
@@ -189,7 +236,7 @@ class DefaultNotifyRepository internal constructor(
             }
 
             val committed = synchronized(stateLock) {
-                if (state.accountGeneration != currentGen) {
+                if (!isGenerationCurrent(currentGen) || !notifyPages.isCurrent(version)) {
                     false
                 } else {
                     updateStateLocked(
@@ -245,6 +292,7 @@ class DefaultNotifyRepository internal constructor(
 
                 synchronized(stateLock) {
                     if (state.accountGeneration != gen) return@synchronized
+                    notifyPages.invalidate()
                     val wasUnread = trimmedKey in state.localUnreadKeys ||
                         (trimmedKey !in state.readKeys && state.loadedEntries.any { it.key == trimmedKey && !it.isRead })
                     val newReadKeys = persisted?.readKeys?.toSet() ?: (state.readKeys + trimmedKey)
@@ -301,6 +349,7 @@ class DefaultNotifyRepository internal constructor(
 
                 synchronized(stateLock) {
                     if (state.accountGeneration != gen) return@synchronized
+                    notifyPages.invalidate()
                     val newReadKeys = persisted?.readKeys?.toSet() ?: (state.readKeys + knownKeys)
                     val newEntries = state.loadedEntries.map { entry ->
                         if (entry.isRead) entry else entry.copy(isRead = true)
@@ -318,91 +367,98 @@ class DefaultNotifyRepository internal constructor(
         }
     }
 
-    override suspend fun pollUnreadCounts(
-        priority: AccessPriority,
-    ): NotificationPollResult {
-        val (startUid, startGen) = ensureAccountSynchronized()
+    override suspend fun pollUnreadCounts(priority: AccessPriority): NotificationPollResult {
+        // Explicit polls refresh the snapshot. The sheet can also join a silent poll already in progress.
+        val (owner, gen) = ensureAccountSynchronized()
+        return when (val result = loadUnreadSms(priority, owner, gen, poll = true)) {
+            is MessageResult.Success -> synchronized(stateLock) {
+                if (!isGenerationCurrent(gen)) return NotificationPollResult.AuthRequired()
+                NotificationPollResult.Success(
+                    UnreadSnapshot(
+                        smsUnreadCount = state.smsUnreadCount,
+                        notifyUnreadCount = state.notifyUnreadCount,
+                        latestUnreadSms = result.data.items.singleOrNull()?.takeIf { state.smsUnreadCount == 1 },
+                        promptCounts = result.data.meta.promptCounts,
+                        generation = gen,
+                    ),
+                )
+            }
+            MessageResult.ChallengeAbandoned -> NotificationPollResult.ChallengeAbandoned
+            is MessageResult.AuthRequired -> NotificationPollResult.AuthRequired(result.reason)
+            is MessageResult.ChallengeRequired -> NotificationPollResult.Failed("安全验证未完成")
+            is MessageResult.Error -> NotificationPollResult.Failed(result.message, result.cause)
+        }
+    }
+
+    override suspend fun getUnreadSmsPage(priority: AccessPriority): MessageResult<SmsListPage> {
+        val (owner, gen) = ensureAccountSynchronized()
+        return loadUnreadSms(priority, owner, gen, poll = false)
+    }
+
+    private suspend fun loadUnreadSms(
+        priority: AccessPriority, owner: String?, gen: Long, poll: Boolean,
+    ): MessageResult<SmsListPage> {
+        val result = smsPages.load(reuseSnapshot = !poll && priority != AccessPriority.UserExplicit) { version ->
+            fetchUnreadSms(priority, owner, gen, version, poll)
+        }
+        if (!isGenerationCurrent(gen)) return MessageResult.AuthRequired()
+        return result
+    }
+
+    private suspend fun fetchUnreadSms(
+        priority: AccessPriority, owner: String?, gen: Long, version: Long, poll: Boolean,
+    ): MessageResult<SmsListPage> {
+        if (!isGenerationCurrent(gen)) return MessageResult.AuthRequired()
+        val (notifyVersion, initialSmsCount) = synchronized(stateLock) { notifyRevision to state.smsUnreadCount }
         val response = try {
-            forumHttpClient.getHtml(
-                relativePath = NEW_PM_PATH,
-                priority = priority,
-                requireAuth = true,
-            )
+            forumHttpClient.getHtml(relativePath = NEW_PM_PATH, priority = priority, requireAuth = true)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: ChallengeAbandonedException) {
-            return NotificationPollResult.ChallengeAbandoned
-        } catch (e: AuthRequiredException) {
-            val failedRelogin = e.reloginResult as? SilentReloginResult.Failed
-            if (failedRelogin?.reason == SilentReloginFailureReason.CHALLENGE_ABANDONED) {
-                return NotificationPollResult.ChallengeAbandoned
-            }
-            return NotificationPollResult.AuthRequired(reason = e.reason)
-        } catch (e: ChallengeIncompleteException) {
-            return NotificationPollResult.Failed(message = e.message ?: "安全验证未完成", cause = e)
-        } catch (e: ChallengeRejectedException) {
-            return NotificationPollResult.Failed(message = e.message ?: "安全验证未通过", cause = e)
-        } catch (e: ForumHttpException) {
-            return NotificationPollResult.Failed(message = e.message ?: "轮询提醒失败", cause = e)
-        } catch (e: IOException) {
-            return NotificationPollResult.Failed(message = e.message ?: "网络请求失败", cause = e)
+        } catch (e: Exception) {
+            return mapExceptionToMessageResult(e)
         }
-
-        val smsPage = SmsParser.parseSmsList(response.parsedDocumentOrParse())
-        val smsError = smsPage.meta.errorMessage
-        if (!smsPage.hasContainer && !smsError.isNullOrBlank()) {
-            return NotificationPollResult.Failed(message = smsError)
-        }
-        val unreadSmsItems = smsPage.items
-        val smsCount = unreadSmsItems.size
-        val unreadSmsUids = unreadSmsItems.mapNotNull { it.uid.trim().ifEmpty { null } }.toSet()
-        val latestUnreadSms = unreadSmsItems.singleOrNull()
-        val promptCounts = smsPage.meta.promptCounts
-
+        val doc = response.parsedDocumentOrParse()
+        val page = SmsParser.parseSmsList(doc)
         val (currentUid, currentGen) = ensureAccountSynchronized()
-        if (currentUid == null || !isInFlightResponseValid(startUid, startGen, currentUid, currentGen, smsPage.meta.session.uid)) {
-            return NotificationPollResult.AuthRequired(null)
+        if (currentUid == null || !isInFlightResponseValid(owner, gen, currentUid, currentGen, page.meta.session.uid)) {
+            return MessageResult.AuthRequired()
         }
+        page.meta.errorMessage?.takeIf { it.isNotBlank() }?.let { return MessageResult.Error(it) }
+        val prompts = page.meta.promptCounts
+        val items = page.items.distinctBy { it.uid.trim() }.map { if (it.isNew) it else it.copy(isNew = true) }
+        if ((!page.hasContainer && doc.selectFirst(".nodata") == null) ||
+            (items.isEmpty() && (prompts.pm > 0 || doc.selectFirst("ul.pm_list li") != null)) ||
+            items.any { it.uid.isBlank() }
+        ) return MessageResult.Error("未获取到完整的未读短消息列表")
 
-        if (promptCounts.notifyTotal == 0 && currentUid.isNotBlank()) {
-            val needsClear = synchronized(stateLock) { state.suppressedServerNotifyCount > 0 }
-            if (needsClear) {
-                try {
-                    storeMutex.withLock {
-                        if (isGenerationCurrent(currentGen)) {
-                            readStateStore.clearSuppressedServerCount(currentUid)
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: IOException) {
-                    // Best-effort persistence cleanup; proceed with updated in-memory snapshot.
-                }
+        val hasNotifyPrompt = doc.hasNotificationPrompts()
+        val clearSuppression = synchronized(stateLock) {
+            if (!isGenerationCurrent(gen)) return MessageResult.AuthRequired()
+            if (!smsPages.isCurrent(version)) return MessageResult.Error("短消息已更新，请重试")
+            // Opening the sheet is not a read receipt. Only a poll can confirm an empty inbox.
+            if ((!poll && items.isEmpty() && state.smsUnreadCount > 0) ||
+                (state.smsUnreadCount > initialSmsCount && state.smsUnreadCount > maxOf(items.size, prompts.pm))
+            ) return MessageResult.Error("短消息已更新，请重试")
+            // A PM header must never undo a concurrent notice load or mark-read action.
+            val useHeader = poll && hasNotifyPrompt && notifyRevision == notifyVersion
+            val serverCount = if (useHeader) prompts.notifyTotal.coerceAtLeast(0) else state.lastServerNotifyCount
+            val clear = useHeader && serverCount == 0 && state.suppressedServerNotifyCount > 0
+            val summaries = items.associate { item ->
+                val uid = item.uid.trim()
+                uid to item.summary.trim().ifBlank { state.smsSummaries[uid].orEmpty() }
             }
-        }
-
-        val snapshot = synchronized(stateLock) {
-            if (state.accountGeneration != currentGen) {
-                return NotificationPollResult.AuthRequired(null)
-            }
-            val serverNotify = promptCounts.notifyTotal.coerceAtLeast(0)
-            val nextSuppressed = if (serverNotify == 0) 0 else state.suppressedServerNotifyCount
-            val nextState = state.copy(
-                activeOwnerUid = state.activeOwnerUid ?: currentUid,
-                unreadSmsUids = unreadSmsUids,
-                smsUnreadCount = smsCount,
-                lastServerNotifyCount = serverNotify,
-                suppressedServerNotifyCount = nextSuppressed,
+            updateStateLocked(
+                state.copy(
+                    smsSummaries = summaries,
+                    smsUnreadCount = maxOf(items.size, prompts.pm),
+                    lastServerNotifyCount = serverCount,
+                    suppressedServerNotifyCount = if (clear) 0 else state.suppressedServerNotifyCount,
+                ),
             )
-            updateStateLocked(nextState)
-            UnreadSnapshot(
-                smsUnreadCount = nextState.smsUnreadCount,
-                notifyUnreadCount = nextState.notifyUnreadCount,
-                latestUnreadSms = latestUnreadSms,
-                promptCounts = promptCounts,
-            )
+            clear
         }
-        return NotificationPollResult.Success(snapshot)
+        if (clearSuppression) clearSuppressedServerCountSafely(currentUid, gen)
+        return MessageResult.Success(page.copy(items = items))
     }
 
     override fun updateFromPageMeta(promptCounts: PromptCounts) {
@@ -422,6 +478,7 @@ class DefaultNotifyRepository internal constructor(
             } else {
                 state.smsUnreadCount
             }
+            if (nextSmsCount != state.smsUnreadCount) smsPages.dropSnapshot()
             updateStateLocked(
                 state.copy(
                     lastServerNotifyCount = serverNotify,
@@ -459,6 +516,23 @@ class DefaultNotifyRepository internal constructor(
         }
     }
 
+    override fun mergeSmsList(page: SmsListPage): SmsListPage = synchronized(stateLock) {
+        syncAccountChangeIfNeeded()
+        val summaries = state.smsSummaries.toMutableMap()
+        val rows = page.items.map { item ->
+            val uid = item.uid.trim()
+            if (uid.isBlank() || (!item.isNew && uid !in summaries)) return@map item
+            if (item.isNew) summaries[uid] = item.summary.trim().ifBlank { summaries[uid].orEmpty() }
+            if (item.isNew) item else item.copy(isNew = true)
+        }
+        val count = maxOf(state.smsUnreadCount, summaries.size, page.meta.promptCounts.pm)
+        if (count != state.smsUnreadCount || summaries != state.smsSummaries) {
+            smsPages.invalidate()
+            updateStateLocked(state.copy(smsSummaries = summaries, smsUnreadCount = count))
+        }
+        page.copy(items = rows)
+    }
+
     override fun updateSmsUnreadState(unreadConversationUids: Set<String>, unreadCount: Int) {
         syncAccountChangeIfNeeded()
         synchronized(stateLock) {
@@ -467,9 +541,10 @@ class DefaultNotifyRepository internal constructor(
                 .mapNotNull { it.trim().ifEmpty { null } }
                 .toSet()
             val resolvedCount = maxOf(normalizedUids.size, unreadCount.coerceAtLeast(0))
+            if (normalizedUids != state.unreadSmsUids || resolvedCount != state.smsUnreadCount) smsPages.invalidate()
             updateStateLocked(
                 state.copy(
-                    unreadSmsUids = normalizedUids,
+                    smsSummaries = normalizedUids.associateWith { state.smsSummaries[it].orEmpty() },
                     smsUnreadCount = resolvedCount,
                 ),
             )
@@ -482,6 +557,7 @@ class DefaultNotifyRepository internal constructor(
         syncAccountChangeIfNeeded()
         var clearWatermarkTarget: Pair<String, Long>? = null
         synchronized(stateLock) {
+            smsPages.invalidate()
             val currentUids = state.unreadSmsUids
             when {
                 trimmedUid in currentUids -> {
@@ -493,13 +569,13 @@ class DefaultNotifyRepository internal constructor(
                     }
                     updateStateLocked(
                         state.copy(
-                            unreadSmsUids = remaining,
+                            smsSummaries = state.smsSummaries - trimmedUid,
                             smsUnreadCount = nextCount,
                         ),
                     )
                 }
 
-                hadUnreadMessages && state.smsUnreadCount > 0 -> {
+                hadUnreadMessages && state.smsUnreadCount > currentUids.size -> {
                     updateStateLocked(
                         state.copy(smsUnreadCount = (state.smsUnreadCount - 1).coerceAtLeast(0)),
                     )
@@ -528,6 +604,7 @@ class DefaultNotifyRepository internal constructor(
 
     override suspend fun consumeNotificationAlertIfChanged(snapshot: UnreadSnapshot): Boolean {
         val (ownerUid, gen) = ensureAccountSynchronized()
+        if (snapshot.generation != null && snapshot.generation != gen) return false
         val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
         if (effectiveUid.isNullOrBlank()) return true
         val (smsUidsKey, notifyKeysKey) = synchronized(stateLock) {
@@ -586,15 +663,9 @@ class DefaultNotifyRepository internal constructor(
         }
     }
 
-    private suspend fun onAccountObserved() {
-        val (targetUid, gen, needsHydration) = syncActiveAccountLocked()
-        if (needsHydration && targetUid != null) {
-            hydrateAccount(targetUid, gen)
-        }
-    }
-
     private suspend fun ensureAccountSynchronized(): Pair<String?, Long> {
-        val (targetUid, gen, needsHydration) = syncActiveAccountLocked()
+        val currentServer = (liveSettings?.value ?: settingsRepository.settings.first()).forumServer.trim()
+        val (targetUid, gen, needsHydration) = syncActiveAccountLocked(currentServer)
         if (needsHydration && targetUid != null) {
             hydrateAccount(targetUid, gen)
         }
@@ -615,18 +686,23 @@ class DefaultNotifyRepository internal constructor(
      *   `activeOwnerUid = A` without discarding cold-start state and schedules persistence
      *   hydration for `A`.
      */
-    private fun syncActiveAccountLocked(): Triple<String?, Long, Boolean> =
+    private fun syncActiveAccountLocked(observedServer: String? = null): Triple<String?, Long, Boolean> =
         synchronized(stateLock) {
             val newUid = authRepository.currentAccount.value?.uid
             val previousUid = state.activeOwnerUid
+            val newServer = liveSettings?.value?.forumServer?.trim() ?: observedServer ?: server
+            val newEpoch = authRepository.sessionEpoch
+            val sessionChanged = (server != null && server != newServer) || epoch != newEpoch
+            server = newServer
+            epoch = newEpoch
             when {
-                previousUid == newUid -> Triple(
+                !sessionChanged && previousUid == newUid -> Triple(
                     newUid,
                     state.accountGeneration,
                     newUid != null && state.hydratedOwnerUid != newUid,
                 )
 
-                previousUid == null && newUid != null && !state.hasSignedOut -> {
+                !sessionChanged && previousUid == null && newUid != null && !state.hasSignedOut -> {
                     // Cold-start hydration before AuthRepository finishes initial credential load.
                     updateStateLocked(
                         state.copy(
@@ -638,7 +714,8 @@ class DefaultNotifyRepository internal constructor(
                 }
 
                 else -> {
-                    // Explicit logout (A -> null), post-logout login (null -> B), or switch (A -> B).
+                    smsPages.invalidate()
+                    notifyPages.invalidate()
                     val nextGen = state.accountGeneration + 1L
                     updateStateLocked(
                         InternalState(
@@ -709,11 +786,22 @@ class DefaultNotifyRepository internal constructor(
     }
 
     private fun isGenerationCurrent(expectedGen: Long): Boolean = synchronized(stateLock) {
-        state.accountGeneration == expectedGen
+        syncActiveAccountLocked().second == expectedGen
     }
 
     private fun updateStateLocked(next: InternalState) {
+        if (next.notifyUnreadCount != state.notifyUnreadCount || next.localUnreadKeys != state.localUnreadKeys ||
+            next.lastServerNotifyCount != state.lastServerNotifyCount || next.suppressedServerNotifyCount != state.suppressedServerNotifyCount
+        ) {
+            notifyRevision++
+            notifyPages.dropSnapshot()
+        }
         state = next
+        generation.value = next.accountGeneration
+        pill.update(
+            next.activeOwnerUid, next.accountGeneration, next.smsUnreadCount, next.notifyUnreadCount,
+            next.smsSummaries, next.localUnreadKeys,
+        )
         _smsUnreadCount.value = next.smsUnreadCount
         _notifyUnreadCount.value = next.notifyUnreadCount
         _notifications.value = next.loadedEntries
@@ -724,6 +812,9 @@ class DefaultNotifyRepository internal constructor(
         private const val NEW_PM_PATH = "pm.php?filter=newpm"
     }
 }
+
+internal fun org.jsoup.nodes.Document.hasNotificationPrompts(): Boolean =
+    selectFirst("#prompt_threads, #prompt_friend, #prompt_systempm") != null
 
 internal fun <T> mapExceptionToMessageResult(e: Exception): MessageResult<T> = when (e) {
     is ChallengeAbandonedException -> MessageResult.ChallengeAbandoned

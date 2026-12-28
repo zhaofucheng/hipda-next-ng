@@ -716,6 +716,15 @@ object ThreadDetailParser {
                 builder.markInlineSpace(TextFormat.PLAIN)
                 inheritedFormat
             }
+            "iframe", "embed" -> {
+                // Keep only the link to the known player. Never render HTML supplied by a post.
+                val src = (node as Element).attr("src").trim()
+                val url = if (src.startsWith("//")) "https:$src" else src
+                if (url.startsWith("https://player.bilibili.com/player.html?", ignoreCase = true)) {
+                    builder.addSpan(InlineSpan.Link(url, url))
+                }
+                null
+            }
             "script", "#data" -> {
                 processVideoScriptNode(node, builder)
                 null

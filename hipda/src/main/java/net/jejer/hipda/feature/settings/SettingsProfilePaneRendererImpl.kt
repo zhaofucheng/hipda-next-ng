@@ -95,14 +95,7 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
     ) = SettingsGroupsPane(selectedGroup, isSidebar, showBack, onBack, onSelectGroup, contentPadding, listState, account = account, accountAvatarUrl = accountAvatarUrl, onAccountClick = onAccountClick)
 
     @Composable
-    override fun SettingsDetailContent(
-        group: SettingsGroup,
-        showBack: Boolean,
-        onBack: (() -> Unit)?,
-        externalLinkOpener: ExternalLinkOpener,
-        onOpenLogin: () -> Unit,
-        contentPadding: PaddingValues,
-    ) {
+    private fun settingsViewModel(): SettingsViewModel {
         val settingsFactory = remember(appContext, settingsRepository, notificationScheduler, notificationPoster, imageLoader, forumClient) {
             viewModelFactory {
                 initializer {
@@ -114,10 +107,29 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
                 }
             }
         }
+        return viewModel(factory = settingsFactory)
+    }
+
+    @Composable
+    override fun ManageForumsContent(onBack: () -> Unit, contentPadding: PaddingValues) {
+        val vm = settingsViewModel()
+        val ui by vm.uiState.collectAsStateWithLifecycle()
+        ManageForumsScreen(ui.settings.followedForums, vm::addFollowedForum, vm::removeFollowedForum, vm::moveFollowedForum, onBack, contentPadding)
+    }
+
+    @Composable
+    override fun SettingsDetailContent(
+        group: SettingsGroup,
+        showBack: Boolean,
+        onBack: (() -> Unit)?,
+        externalLinkOpener: ExternalLinkOpener,
+        onOpenLogin: () -> Unit,
+        contentPadding: PaddingValues,
+    ) {
+        val settingsVm = settingsViewModel()
         val blacklistFactory = remember(authRepository, blacklistRepository) {
             viewModelFactory { initializer { BlacklistViewModel(authRepository, blacklistRepository) } }
         }
-        val settingsVm: SettingsViewModel = viewModel(factory = settingsFactory)
         val settingsState by settingsVm.uiState.collectAsStateWithLifecycle()
         val opener = remember(appContext) { AndroidSystemNotificationSettingsOpener(appContext) }
         val updateState by updateController.state.collectAsStateWithLifecycle()

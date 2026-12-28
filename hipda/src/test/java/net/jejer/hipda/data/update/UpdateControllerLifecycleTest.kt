@@ -96,7 +96,7 @@ class UpdateControllerLifecycleTest {
     private fun forwardingClient(): OkHttpClient = createForwardingClient(server).also { clients += it }
 
     // -------------------------------------------------------------------------
-    // 验收 1：24h 节流（含 0L 初始假时钟、失败计入冷却、时钟回拨过期）
+    // 验收 1：自动检查成功 24h、失败 15min，时钟回拨过期
     // -------------------------------------------------------------------------
 
     @Test
@@ -109,8 +109,8 @@ class UpdateControllerLifecycleTest {
         val controller = createTestController(context, client, scope, clockMs = fakeClock)
 
         controller.autoCheckOnLaunch()
-        awaitCondition { server.requestCount == 1 }
-        delay(50L)
+        val prefs = context.getSharedPreferences(DefaultUpdateController.PREFS_NAME, Application.MODE_PRIVATE)
+        awaitCondition { prefs.getBoolean("auto_check_succeeded", false) }
 
         fakeClock.set(DefaultUpdateController.AUTO_CHECK_INTERVAL_MS - 1L)
         repeat(5) { controller.autoCheckOnLaunch() }
@@ -125,27 +125,51 @@ class UpdateControllerLifecycleTest {
     }
 
     @Test
-    fun autoCheck_http500Consumes24hThrottle_andClockRollbackExpiresThrottle() = runBlocking {
-        val fakeClock = AtomicLong(10_000_000L)
+    fun autoCheck_failureIsSilent_throttlesFor15MinutesAcrossRestarts_andClockRollbackExpiresThrottle() = runBlocking {
+        val start = 10_000_000L
+        val clock = AtomicLong(start)
+        val prefs = context.getSharedPreferences(DefaultUpdateController.PREFS_NAME, Application.MODE_PRIVATE)
         val client = forwardingClient()
-        server.enqueue(MockResponse.Builder().code(500).body("boom").build())
-        server.enqueue(jsonResponse(manifestJsonString(versionCode = TEST_NEXT_VC)))
+        repeat(2) { server.enqueue(jsonResponse("boom", 500)) }
+        server.enqueue(jsonResponse(manifestJsonString(versionCode = TEST_CURRENT_VC)))
+        server.enqueue(jsonResponse(manifestJsonString()))
 
-        val controller = createTestController(context, client, scope, clockMs = fakeClock)
+        val first = createTestController(context, client, scope, clock)
+        first.autoCheckOnLaunch()
+        awaitCondition { prefs.getLong("last_auto_check_at_ms", -1L) == start }
+        assertEquals(2, server.requestCount)
+        assertEquals(UpdateState.Idle, first.state.value)
+
+        val controller = createTestController(context, client, scope, clock)
+        clock.set(start + 15 * 60_000L - 1)
         controller.autoCheckOnLaunch()
-        awaitCondition { server.requestCount == 1 }
-        delay(60L)
+        delay(80L)
+        assertEquals(2, server.requestCount)
+
+        clock.incrementAndGet()
+        controller.autoCheckOnLaunch()
+        awaitCondition { prefs.getBoolean("auto_check_succeeded", false) }
+        assertEquals(3, server.requestCount)
         assertEquals(UpdateState.Idle, controller.state.value)
 
-        fakeClock.set(10_000_000L + 60_000L)
-        controller.autoCheckOnLaunch()
-        delay(60L)
-        assertEquals("首次失败（500）后 24h 内仍应只发 1 次请求", 1, server.requestCount)
+        clock.set(start - 1)
+        val rollback = createTestController(context, client, scope, clock)
+        rollback.autoCheckOnLaunch()
+        awaitCondition { rollback.state.value is UpdateState.Available }
+        assertEquals(4, server.requestCount)
+    }
 
-        fakeClock.set(5_000_000L)
+    @Test
+    fun manualCheck_bypassesFailedAutoCooldown() = runBlocking {
+        val prefs = context.getSharedPreferences(DefaultUpdateController.PREFS_NAME, Application.MODE_PRIVATE)
+        repeat(2) { server.enqueue(jsonResponse("missing", 404)) }
+        server.enqueue(jsonResponse(manifestJsonString()))
+        val controller = createTestController(context, forwardingClient(), scope)
         controller.autoCheckOnLaunch()
+        awaitCondition { prefs.contains("last_auto_check_at_ms") }
+        controller.checkNow()
         awaitCondition { controller.state.value is UpdateState.Available }
-        assertEquals(2, server.requestCount)
+        assertEquals(3, server.requestCount)
     }
 
     // -------------------------------------------------------------------------
@@ -451,11 +475,11 @@ class UpdateControllerLifecycleTest {
         server.enqueue(
             MockResponse.Builder()
                 .code(200)
-                .addHeader("Content-Length", expected.size.toString())
-                .body(Buffer().write(ByteArray(4096) { 3 }))
+                .chunkedBody(Buffer().write(ByteArray(4096) { 3 }), 1024)
                 .onResponseBody(SocketEffect.CloseSocket())
                 .build(),
         )
+        repeat(2) { server.enqueue(jsonResponse("temporary failure", 503)) }
 
         val controller = createTestController(context, client, scope)
         controller.checkNow()
@@ -464,7 +488,8 @@ class UpdateControllerLifecycleTest {
         awaitCondition { controller.state.value is UpdateState.Failed }
 
         assertEquals(UpdateFailure.Download, (controller.state.value as UpdateState.Failed).failure)
-        assertTrue("断网后不得留残留文件", updatesDir.listFiles().orEmpty().isEmpty())
+        assertEquals("缺少强 ETag 时最多两次完整重试", 4, server.requestCount)
+        assertTrue("无强 ETag 的断点必须清除", updatesDir.listFiles().orEmpty().isEmpty())
     }
 
     @Test
@@ -619,7 +644,7 @@ class UpdateControllerLifecycleTest {
         val apkBytes = "rb2-failed-retry-apk".toByteArray()
         val manifest = manifestJsonString(versionCode = TEST_NEXT_VC, sha256 = sha256Hex(apkBytes), size = apkBytes.size.toLong())
         server.enqueue(jsonResponse(manifest))
-        server.enqueue(MockResponse.Builder().code(500).body("transient").build())
+        repeat(3) { server.enqueue(MockResponse.Builder().code(500).body("transient").build()) }
         server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(apkBytes)).build())
 
         val controller = createTestController(context, forwardingClient(), scope)
@@ -646,7 +671,7 @@ class UpdateControllerLifecycleTest {
     @Test
     fun stateCallback_syncCheckNowFromUpToDateAndFailedCheck_succeeds() = runBlocking {
         server.enqueue(jsonResponse(manifestJsonString(versionCode = TEST_CURRENT_VC)))
-        server.enqueue(MockResponse.Builder().code(500).body("err").build())
+        repeat(2) { server.enqueue(MockResponse.Builder().code(500).body("err").build()) }
         server.enqueue(jsonResponse(manifestJsonString(versionCode = TEST_NEXT_VC)))
 
         val controller = createTestController(context, forwardingClient(), scope)
@@ -667,7 +692,7 @@ class UpdateControllerLifecycleTest {
             assertTrue(triggeredUpToDate.get())
             assertTrue(triggeredFailed.get())
             assertEquals(TEST_NEXT_VC, (controller.state.value as UpdateState.Available).manifest.versionCode)
-            assertEquals(3, server.requestCount)
+            assertEquals(4, server.requestCount)
         } finally {
             collector.cancel()
         }

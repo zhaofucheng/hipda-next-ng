@@ -368,6 +368,12 @@ class ThreadDetailViewModel(
             val isNewNavEvent = args.navSeq != 0L && args.navSeq != boundNavSeq
             if (isNewNavEvent) pendingReplyNavigation = null
             when {
+                isNewNavEvent && args.openFirstFloor -> {
+                    boundNavSeq = args.navSeq
+                    boundTargetPid = null
+                    boundOpenLastPage = false
+                    openFirstFloor()
+                }
                 isNewNavEvent && args.replyAuthorUid != null -> {
                     boundTargetPid = incomingPid
                     boundOpenLastPage = false
@@ -425,7 +431,7 @@ class ThreadDetailViewModel(
         val initialFavorited = favoriteRepository?.isFavorite(args.tid) == true
         val initialAttention = favoriteRepository?.isAttention(args.tid) == true
         val isRestoredInitialBind = !isRebind && args.navSeq == 0L
-        val canUsePage1Cache = !isRestoredInitialBind && args.replyAuthorUid == null && incomingPid == null && !args.openLastPage && !args.authorOnly
+        val canUsePage1Cache = !isRestoredInitialBind && !args.openFirstFloor && args.replyAuthorUid == null && incomingPid == null && !args.openLastPage && !args.authorOnly
         val cachedPage1 = if (canUsePage1Cache) {
             threadDetailRepository.peekCachedPage1(args.tid, args.listFingerprint)
         } else {
@@ -529,7 +535,9 @@ class ThreadDetailViewModel(
                 blacklistDisplayMode = prev.blacklistDisplayMode,
             )
         }
-        if (!isRestoredInitialBind && args.replyAuthorUid != null) {
+        if (!isRestoredInitialBind && args.openFirstFloor) {
+            openFirstFloor()
+        } else if (!isRestoredInitialBind && args.replyAuthorUid != null) {
             openSubmittedReply(args)
         } else if (!isRestoredInitialBind && incomingPid != null) {
             loadByPostIdInternal(incomingPid)
@@ -562,6 +570,16 @@ class ThreadDetailViewModel(
                 }
             }
         }
+    }
+
+    // 更新入口要看到楼主刚发布的附件，不能命中旧预读或恢复到末页。
+    private fun openFirstFloor() {
+        bindJob?.cancel()
+        bindJob = null
+        preFilterAnchor = null
+        boundListFingerprint = null
+        threadDetailRepository.invalidatePrefetchCache(metaState.value.tid)
+        loadInternal(1, ThreadDetailFilterUi.All, AccessPriority.UserBlocking, scrollToTop = true, bypassCache = true)
     }
 
     private fun restoreReadingPosition(saved: ReadingPositionEntity) {

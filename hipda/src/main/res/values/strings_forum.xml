@@ -29,6 +29,7 @@
     <string name="forum_sticky_collapsed">已收起</string>
     <string name="forum_sticky_expanded">已展开</string>
     <string name="forum_badge_sticky">置顶</string>
+    <string name="forum_badge_new_thread">新帖</string>
     <string name="forum_today">今天</string>
     <string name="forum_badge_poll">投票</string>
     <string name="forum_time_yesterday">昨天</string>

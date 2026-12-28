@@ -150,6 +150,7 @@ data class UnreadSnapshot(
     val notifyUnreadCount: Int,
     val latestUnreadSms: SmsConversationItem? = null,
     val promptCounts: PromptCounts = PromptCounts(),
+    internal val generation: Long? = null,
 )
 
 /**

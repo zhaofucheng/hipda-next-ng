@@ -26,6 +26,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.feature.common.SmsConversationArgs
@@ -91,8 +92,8 @@ class SinglePaneTransitionContinuityTest {
     ).fetchSemanticsNodes()
 
     /**
-     * 顶栏玻璃节点：静止态屏幕顶部只有一块玻璃。论坛顶栏（标题行 + 标签行）比帖子/短消息顶栏高，
-     * 过渡期间两块顶栏玻璃的 y 都是 0，按静止态量到的高度区分（容器裁剪只影响宽度，不影响高度）。
+     * 侧栏模式下列表和正文顶栏等高，退场时两块顶栏都应维持实时玻璃。
+     * 标签模式下列表更高，按静止态高度识别。
      */
     private fun topGlassNodesAtHeight(height: Float): List<SemanticsNode> =
         glassNodes().filter { it.boundsInRoot.top == 0f && kotlin.math.abs(it.boundsInRoot.height - height) < 0.5f }
@@ -817,8 +818,14 @@ class SinglePaneTransitionContinuityTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun backToForum_forumTopBarGlassStaysLiveFromFirstFrameToIdle() {
-        val harness = MultiPaneTestHarness()
+    fun backToForum_forumTopBarGlassStaysLiveFromFirstFrameToIdle() = checkForumGlass(ForumSwitchStyle.SIDEBAR)
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun backToForum_tabsKeepListGlassAndStayWithinBudget() = checkForumGlass(ForumSwitchStyle.TABS)
+
+    private fun checkForumGlass(style: ForumSwitchStyle) {
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = style))
         var dispatcher: OnBackPressedDispatcher? = null
         composeRule.setContent {
             dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -842,8 +849,9 @@ class SinglePaneTransitionContinuityTest {
                 frames += "$frame:${forumTopBar.map { it.config[HiGlassBlurActive] }}"
                 assertTrue("第 $frame 帧论坛顶栏玻璃必须实时模糊（逐帧=$frames）", forumTopBar.all { it.config[HiGlassBlurActive] })
                 assertFrameGlassBudget("返回论坛第 $frame 帧")
-                if (!exitingThreadPageMounted()) break
+                if (backButtonNodes(visibleOnly = false).isEmpty()) break
             }
+            assertTrue("应覆盖多帧实际退场，逐帧=$frames", frames.size > 1)
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
@@ -863,15 +871,17 @@ class SinglePaneTransitionContinuityTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun backToMessagesRoot_rootLayerBackdropStaysMountedFromFirstFrame() {
-        val harness = MultiPaneTestHarness()
+        // Only tab navigation has a bottom glass bar sampling this placeholder message list.
+        val harness = MultiPaneTestHarness(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         var dispatcher: OnBackPressedDispatcher? = null
         composeRule.setContent {
             dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             harness.RenderRoot()
         }
         composeRule.waitForIdle()
-        composeRule.runOnIdle { harness.hostViewModel.selectDestination(ShellDestination.Messages) }
+        composeRule.runOnIdle { harness.hostViewModel.openMessagesDestination(smsUnreadCount = 1, notifyUnreadCount = 0) }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("暂无短消息").assertExists()
         val rootIdleBackdrops = glassAudit().layerBackdropCount
         assertTrue("消息根页静止态应挂载 ≥1 个 LayerBackdrop（实际 $rootIdleBackdrops）", rootIdleBackdrops >= 1)
         composeRule.runOnIdle { harness.hostViewModel.openSmsConversation(SmsConversationArgs(uid = "88", username = "老友")) }

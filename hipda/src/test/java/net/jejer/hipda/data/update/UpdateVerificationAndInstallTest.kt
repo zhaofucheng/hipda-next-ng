@@ -453,7 +453,7 @@ class UpdateVerificationAndInstallTest {
         )
         assertEquals(UpdateFailure.Install, (c3.state.value as UpdateState.Failed).failure)
 
-        // 4. STATUS_FAILURE_STORAGE -> Failed(Install)
+        // 4. STATUS_FAILURE_STORAGE -> Failed(Storage)
         val (c4, sid4) = prepareCommittedController()
         deliverInstallBroadcast(
             context,
@@ -462,7 +462,7 @@ class UpdateVerificationAndInstallTest {
                 .putExtra(PackageInstaller.EXTRA_SESSION_ID, sid4)
                 .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_STORAGE),
         )
-        assertEquals(UpdateFailure.Install, (c4.state.value as UpdateState.Failed).failure)
+        assertEquals(UpdateFailure.Storage, (c4.state.value as UpdateState.Failed).failure)
     }
 
     // V-3 回归（原样拷自 verify/UPD-1-probes @ eeb2a58）

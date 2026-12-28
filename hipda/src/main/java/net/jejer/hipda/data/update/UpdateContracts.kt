@@ -15,14 +15,21 @@ data class UpdateManifest(
     val minSdk: Int = 26,
 )
 
-enum class UpdateFailure { Check, Download, Verification, Install }
+enum class UpdateFailure { Check, Download, Storage, Verification, Install }
 
 sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
     data object UpToDate : UpdateState
+    data class Incompatible(val manifest: UpdateManifest) : UpdateState
     data class Available(val manifest: UpdateManifest) : UpdateState
-    data class Downloading(val manifest: UpdateManifest, val downloadedBytes: Long, val totalBytes: Long) : UpdateState
+    data class Downloading(
+        val manifest: UpdateManifest,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val retry: Int = 0,
+        val resumed: Boolean = false,
+    ) : UpdateState
     data class NeedsInstallPermission(val manifest: UpdateManifest) : UpdateState
     data class ConfirmInstall(val manifest: UpdateManifest, val confirmIntent: Intent) : UpdateState
     data class Installing(val manifest: UpdateManifest) : UpdateState

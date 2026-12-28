@@ -107,6 +107,10 @@ fun MessagesListScreen(
     val coroutineScope = rememberCoroutineScope()
     val instantSwitch = HiTheme.state.eInkMode || HiTheme.isReducedMotion
     val targetPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0
+    val loadedBatch = if (activeEntry == ShellSidebarEntry.Sms) uiState.sms.loadedBatchId else uiState.notify.loadedBatchId
+    LaunchedEffect(viewModel, activeEntry, loadedBatch, pagerState.settledPage) {
+        if (loadedBatch != null && pagerState.settledPage == targetPage) viewModel.onTabDisplayed(activeEntry, loadedBatch)
+    }
     var lastReportedPage by remember { mutableStateOf(targetPage) }
     LaunchedEffect(targetPage) {
         lastReportedPage = targetPage

@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -105,6 +106,7 @@ class UpdateNetworkAndClientTest {
         val client = UpdateModule.provideUpdateOkHttpClient().also { clients += it }
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)
+        assertFalse(client.retryOnConnectionFailure)
         assertEquals(CookieJar.NO_COOKIES, client.cookieJar)
         assertEquals(15_000, client.connectTimeoutMillis)
         assertEquals(30_000, client.readTimeoutMillis)
@@ -227,6 +229,17 @@ class UpdateNetworkAndClientTest {
     fun whitelist_rejectsManifestApkUrlBackslashDifferentialWithZeroApkRequests() =
         assertManifestBadApkUrlRejected("https://github.com\\@evil.example/hipda.apk")
 
+    @Test
+    fun whitelist_apiHostCannotBeUsedForApkOrRedirects() = runBlocking {
+        val apiUrl = "https://api.github.com/repos/zhaofucheng/hipda-next-ng/releases/latest"
+        assertDirectUrlRejected(apiUrl)
+        server.enqueue(redirectResponse(apiUrl))
+        val controller = createTestController(context, forwardingClient(), scope)
+        controller.checkNow()
+        awaitCondition { controller.state.value == UpdateState.Failed(null, UpdateFailure.Check) }
+        assertEquals(1, server.requestCount)
+    }
+
     // S1 回归：相对重定向 query 中含 "://" 或 "@"" 不应被误拒
     @Test
     fun whitelist_allowsRelativeRedirectWithSchemeDelimiterInQuery() = runBlocking {
@@ -314,6 +327,76 @@ class UpdateNetworkAndClientTest {
         assertTrue(origins.contains("https://release-assets.githubusercontent.com:443/assets/hipda-NG-next-v1.0.apk"))
     }
 
+    private val releaseBase = "https://github.com/zhaofucheng/hipda-next-ng/releases/download/v1.8.1"
+    private val releaseApk = "$releaseBase/HiPDA-NG-Plus-v1.8.1.apk"
+    private val releaseHash = sha256Hex("apk".toByteArray())
+    private val metadata = """<!-- hipda-update:{"versionCode":$TEST_NEXT_VC,"minSdk":24,"sha256":"$releaseHash","size":3} -->"""
+
+    private fun releaseJson(body: String = "更新说明\n\n$metadata") = """
+        {"tag_name":"v1.8.1","draft":false,"prerelease":false,"body":${JsonPrimitive(body)},
+         "assets":[
+           {"id":1,"name":"HiPDA-NG-Plus-v1.8.1.apk","size":3,"digest":"sha256:$releaseHash","browser_download_url":"$releaseApk"},
+           {"id":2,"name":"update.json","size":512,"browser_download_url":"$releaseBase/update.json"}
+         ]}
+    """.trimIndent()
+
+    @Test
+    fun fallback_readsReleaseMetadataWithoutDownloadingAnyAsset() = runBlocking {
+        server.enqueue(jsonResponse("unavailable", 503))
+        server.enqueue(jsonResponse(releaseJson()))
+        val manifest = UpdateNetwork.fetchManifest(forwardingClient())
+        assertEquals(UpdateManifest(TEST_NEXT_VC, "1.8.1", releaseApk, releaseHash, 3L, "更新说明", 24), manifest)
+        assertEquals(2, server.requestCount)
+        assertEquals("github.com", server.takeRequest().headers["X-Orig-Host"])
+        val api = server.takeRequest()
+        assertEquals("api.github.com", api.headers["X-Orig-Host"])
+        assertEquals("/repos/zhaofucheng/hipda-next-ng/releases/latest", api.url.encodedPath)
+        assertEquals("application/vnd.github+json", api.headers["Accept"])
+        assertEquals(null, api.headers["Cookie"])
+    }
+
+    @Test
+    fun fallback_oldRelease_usesOnlyOfficialAssetIdAndFollowsValidatedDownloadRedirect() = runBlocking {
+        server.enqueue(jsonResponse("<html>not a manifest</html>"))
+        server.enqueue(jsonResponse(releaseJson("旧版说明")))
+        server.enqueue(redirectResponse("https://release-assets.githubusercontent.com/download/update.json"))
+        server.enqueue(jsonResponse(manifestJsonString(versionName = "1.8.1", apkUrl = releaseApk, sha256 = releaseHash, size = 3L)))
+        val manifest = UpdateNetwork.fetchManifest(forwardingClient())
+        assertEquals(TEST_NEXT_VC, manifest.versionCode)
+        assertEquals(releaseApk, manifest.apkUrl)
+        assertEquals(4, server.requestCount)
+        repeat(2) { server.takeRequest() }
+        val asset = server.takeRequest()
+        assertEquals("api.github.com", asset.headers["X-Orig-Host"])
+        assertEquals("/repos/zhaofucheng/hipda-next-ng/releases/assets/2", asset.url.encodedPath)
+        assertEquals("application/octet-stream", asset.headers["Accept"])
+        assertEquals("release-assets.githubusercontent.com", server.takeRequest().headers["X-Orig-Host"])
+    }
+
+    @Test
+    fun fallback_rejectsUntrustedOrInconsistentAssetsAndInvalidMetadata() = runBlocking {
+        val client = forwardingClient()
+        val badResponses = listOf(
+            releaseJson().replace("\"draft\":false", "\"draft\":true"),
+            releaseJson().replace("\"prerelease\":false", "\"prerelease\":true"),
+            releaseJson().replace(releaseApk, "https://github.com/other/repo/other.apk"),
+            releaseJson().replace("sha256:$releaseHash", "sha256:${"0".repeat(64)}"),
+            releaseJson().replace("\"size\":3", "\"size\":4"),
+            releaseJson(metadata.replace("\"minSdk\":24", "\"minSdk\":0")),
+            releaseJson("$metadata\n$metadata"),
+            releaseJson("<!-- hipda-update:broken -->"),
+            releaseJson("旧版说明").replace("$releaseBase/update.json", "https://evil.example/update.json"),
+        )
+        badResponses.forEach { payload ->
+            server.enqueue(jsonResponse("not found", 404))
+            server.enqueue(jsonResponse(payload))
+            val controller = createTestController(context, client, scope)
+            controller.checkNow()
+            awaitCondition { controller.state.value == UpdateState.Failed(null, UpdateFailure.Check) }
+        }
+        assertEquals(badResponses.size * 2, server.requestCount)
+    }
+
     // -------------------------------------------------------------------------
     // 验收 10c：清单解析（未知字段、64 KiB 上限、字段边界、minSdk、versionCode）
     // -------------------------------------------------------------------------
@@ -379,13 +462,14 @@ class UpdateNetworkAndClientTest {
     }
 
     @Test
-    fun manifestParsing_higherMinSdkOrNonNewerVersion_isUpToDateOnManualAndIdleOnAuto() = runBlocking {
+    fun manifestParsing_distinguishesIncompatibleFromUpToDate_andKeepsAutoSilent() = runBlocking {
         val client = forwardingClient()
         // 1. minSdk=35 > Build.VERSION.SDK_INT (34)
         server.enqueue(jsonResponse(manifestJsonString(versionCode = TEST_NEXT_VC, minSdk = 35)))
         val manualMinSdkController = createTestController(context, client, scope)
         manualMinSdkController.checkNow()
-        awaitCondition { manualMinSdkController.state.value == UpdateState.UpToDate }
+        awaitCondition { manualMinSdkController.state.value is UpdateState.Incompatible }
+        assertEquals(35, (manualMinSdkController.state.value as UpdateState.Incompatible).manifest.minSdk)
 
         server.enqueue(jsonResponse(manifestJsonString(versionCode = TEST_NEXT_VC, minSdk = 35)))
         val autoMinSdkController = createTestController(context, client, scope)

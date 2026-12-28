@@ -32,6 +32,19 @@ class VideoLinkParserTest {
     }
 
     @Test
+    fun bilibili_playerKeepsExplicitCidAheadOfPartAndDiscardsTracking() {
+        val src = "https://player.bilibili.com/player.html?bvid=$bv&cid=12345678901&p=2&t=9&share=abc"
+        val embed = requireNotNull(VideoLinkParser.parse(src)?.embedUrl).toHttpUrl()
+        assertEquals("12345678901", embed.queryParameter("cid"))
+        assertNull(embed.queryParameter("p"))
+        assertEquals("9", embed.queryParameter("t"))
+        assertEquals(setOf("bvid", "cid", "t", "autoplay", "danmaku"), embed.queryParameterNames)
+        val invalid = requireNotNull(VideoLinkParser.parse(src.replace("12345678901", "-1"))?.embedUrl).toHttpUrl()
+        assertNull(invalid.queryParameter("cid"))
+        assertEquals("2", invalid.queryParameter("p"))
+    }
+
+    @Test
     fun bilibili_rejectsMalformedIdsAndDropsInvalidOffsets() {
         for (query in listOf("bvid=bad", "bvid=$bv%26x", "aid=0", "aid=1abc", "aid=-1")) {
             assertNull(VideoLinkParser.parse("https://player.bilibili.com/player.html?$query"))
@@ -48,7 +61,7 @@ class VideoLinkParserTest {
     }
 
     @Test
-    fun bilibili_shortBangumiAndRoomAreExternalOnly() {
+    fun bilibili_unresolvedLinksNeverGoDirectlyToWebView() {
         for (url in listOf(
             "https://b23.tv/abc?share_source=copy",
             "https://www.bilibili.com/bangumi/play/ep123?t=40",
@@ -59,12 +72,16 @@ class VideoLinkParserTest {
             val video = requireNotNull(VideoLinkParser.parse(url))
             assertEquals(VideoPlatform.BILIBILI, video.platform)
             assertFalse(video.supportsInlinePlay)
+            assertEquals(if (url.startsWith("https://b23.tv/")) "abc" else null, video.shortCode)
             assertNull(video.appDeepLink)
             assertEquals(url, video.originalUrl)
         }
         assertNull(VideoLinkParser.parse("https://www.bilibili.com/bangumi/play/epabc"))
         assertNull(VideoLinkParser.parse("https://live.bilibili.com/"))
         assertNull(VideoLinkParser.parse("https://b23.tv.example.org/abc"))
+        assertNull(VideoLinkParser.parse("https://b23.tv:8443/abc"))
+        assertNull(VideoLinkParser.parse("https://b23.tv/abc/redirect"))
+        assertNull(VideoLinkParser.parse("https://b23.tv/%2Fabc"))
     }
 
     @Test

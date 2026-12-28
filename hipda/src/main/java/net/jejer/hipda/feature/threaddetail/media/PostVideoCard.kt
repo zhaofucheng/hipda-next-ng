@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -103,6 +104,7 @@ data class ParsedVideoLink(
     val directVideoUrl: String? = null,
     val coverUrl: String? = null,
     val appDeepLink: String? = null,
+    val shortCode: String? = null,
 ) {
     val supportsInlinePlay: Boolean
         get() = embedUrl != null || directVideoUrl != null
@@ -142,7 +144,7 @@ class ActiveInlineVideoController {
 val LocalActiveInlineVideoController = staticCompositionLocalOf { ActiveInlineVideoController() }
 
 /**
- * 点击支持内嵌的视频后才创建 WebView。短链、番剧和直播优先交给客户端，失败时回退原链接。
+ * 点击后才解析短链和创建播放器。番剧、直播和不支持内嵌的内容可从原链接打开。
  */
 @Composable
 fun PostVideoCard(
@@ -157,7 +159,8 @@ fun PostVideoCard(
     val eInkMode = themeState.eInkMode
     val context = LocalContext.current
     val controller = LocalActiveInlineVideoController.current
-    val expanded = video.supportsInlinePlay && controller.activeKey == slotKey
+    val canPlay = video.supportsInlinePlay || video.shortCode != null
+    val expanded = canPlay && controller.activeKey == slotKey
 
     DisposableEffect(controller, slotKey) {
         onDispose {
@@ -188,7 +191,7 @@ fun PostVideoCard(
         }
         Surface(
             onClick = {
-                if (video.supportsInlinePlay) {
+                if (canPlay) {
                     controller.play(slotKey)
                 } else {
                     openNativeOrWeb()
@@ -274,7 +277,7 @@ fun PostVideoCard(
                 ) {
                     Text(
                         text = stringResource(
-                            if (video.supportsInlinePlay) R.string.thread_video_play_inline
+                            if (canPlay) R.string.thread_video_play_inline
                             else R.string.thread_video_open_external,
                         ),
                         style = MaterialTheme.typography.labelMedium,
@@ -288,9 +291,16 @@ fun PostVideoCard(
         return
     }
 
-    // 原地播放展开态（16:9 圆角窗口 + 顶部工具条 + 单例 WebView 复用支持横竖屏全屏不断播）
-    val player = rememberInlineVideoPlayer(video, onFallbackOpenUrl) { controller.stop(slotKey) }
-    val failed = player.loadState == VideoLoadState.Failed
+    // null 表示短链仍在解析。失败时保留原链接，避免把未知页面直接交给播放器。
+    val target = if (video.shortCode == null) video else {
+        var resolved by remember(video) { mutableStateOf<ParsedVideoLink?>(null) }
+        LaunchedEffect(video) { resolved = BilibiliShortLink.resolve(video) ?: video }
+        resolved
+    }
+    val player = target?.takeIf { it.supportsInlinePlay }?.let {
+        rememberInlineVideoPlayer(it, onFallbackOpenUrl) { controller.stop(slotKey) }
+    }
+    val failed = target != null && (player == null || player.loadState == VideoLoadState.Failed)
     val playerCardBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
     Surface(
         shape = HiShapeTokens.Medium,
@@ -325,7 +335,7 @@ fun PostVideoCard(
                             .clickable(role = Role.Button, onClick = openNativeOrWeb)
                             .padding(horizontal = 6.dp, vertical = 6.dp),
                     )
-                    IconButton(
+                    if (player != null) IconButton(
                         onClick = player::enterFullscreen,
                         modifier = Modifier.size(36.dp),
                     ) {
@@ -355,10 +365,10 @@ fun PostVideoCard(
                 VideoFailurePanel(video, openNativeOrWeb)
             } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
-                    key(player) {
+                    if (player != null) key(player) {
                         AndroidView(factory = { player.inlineHost }, modifier = Modifier.fillMaxSize())
                     }
-                    if (player.loadState == VideoLoadState.Loading) {
+                    if (player == null || player.loadState == VideoLoadState.Loading) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp), color = Color.White)
                     }
                 }
@@ -395,6 +405,14 @@ private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
             }) { Text(copyLabel) }
         }
     }
+}
+
+/** Only the YouTube embed needs an Android client identity. Never send a forum address. */
+internal fun WebView.loadEmbed(video: ParsedVideoLink) {
+    val url = video.embedUrl ?: return
+    if (video.platform == VideoPlatform.YOUTUBE) {
+        loadUrl(url, mapOf("Referer" to "https://${context.packageName}/"))
+    } else loadUrl(url)
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -437,7 +455,7 @@ private fun rememberInlineVideoPlayer(
             if (direct != null) {
                 loadDataWithBaseURL(DIRECT_VIDEO_BASE, directVideoHtml(direct), "text/html", "UTF-8", null)
             } else {
-                video.embedUrl?.let { loadUrl(it) }
+                loadEmbed(video)
             }
         }
         inlineHost.addView(webView)
@@ -445,6 +463,11 @@ private fun rememberInlineVideoPlayer(
     }
 
     if (player.loadState == VideoLoadState.Failed) return player
+    // Do not leave an endless spinner when a WebView never delivers its terminal callback.
+    if (player.loadState == VideoLoadState.Loading) LaunchedEffect(player) {
+        kotlinx.coroutines.delay(20_000L)
+        if (player.loadState == VideoLoadState.Loading) player.markFailed()
+    }
     DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
             if (!player.isReleased) {

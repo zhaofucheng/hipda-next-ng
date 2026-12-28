@@ -9,8 +9,6 @@ import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
@@ -25,11 +23,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.serialization.SerializationException
+import kotlinx.coroutines.withTimeoutOrNull
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.di.UpdateHttpClient
-import okhttp3.Call
 import okhttp3.OkHttpClient
 
 @Singleton
@@ -47,9 +44,9 @@ class DefaultUpdateController internal constructor(
         @ApplicationScope scope: CoroutineScope,
     ) : this(context, httpClient, System::currentTimeMillis, scope)
 
-    private class Task(val call: AtomicReference<Call?> = AtomicReference()) {
+    private class Task {
         lateinit var job: Job
-        fun cancel() { job.cancel(); call.getAndSet(null)?.cancel() }
+        fun cancel() = job.cancel()
     }
 
     private val lock = Any()
@@ -57,7 +54,7 @@ class DefaultUpdateController internal constructor(
     override val state: StateFlow<UpdateState> = _state.asStateFlow()
 
     private val updatesDir: File get() = File(context.cacheDir, UPDATES_DIR_NAME)
-    private val downloadSeq = AtomicLong(0L)
+    private val downloads by lazy { ApkDownloads(updatesDir, clockMs) }
     private var autoTask: Task? = null
     private var manualTask: Task? = null
     private var workTask: Task? = null
@@ -75,18 +72,25 @@ class DefaultUpdateController internal constructor(
             autoTask = launchTask { task ->
                 try {
                     val now = clockMs()
-                    val last = prefs().takeIf { it.contains(KEY_LAST_AUTO_CHECK_AT_MS) }?.getLong(KEY_LAST_AUTO_CHECK_AT_MS, 0L)
-                    if (last != null && now >= last && (now - last) < AUTO_CHECK_INTERVAL_MS) return@launchTask
-                    prefs().edit(commit = true) { putLong(KEY_LAST_AUTO_CHECK_AT_MS, now) }
-                    val manifest = fetchManifestOrNull(task.call) ?: return@launchTask
-                    if (!isNewerCompatible(manifest)) return@launchTask
+                    val prefs = prefs()
+                    val last = prefs.takeIf { it.contains(KEY_LAST_AUTO_CHECK_AT_MS) }?.getLong(KEY_LAST_AUTO_CHECK_AT_MS, 0L)
+                    val interval = if (prefs.getBoolean(KEY_AUTO_CHECK_SUCCEEDED, false)) AUTO_CHECK_INTERVAL_MS else AUTO_FAILURE_INTERVAL_MS
+                    if (last != null && now >= last && now - last < interval) return@launchTask
+                    val manifest = fetchManifestOrNull()
+                    currentCoroutineContext().ensureActive()
+                    if (synchronized(lock) { autoTask !== task }) return@launchTask
+                    prefs.edit(commit = true) {
+                        putLong(KEY_LAST_AUTO_CHECK_AT_MS, clockMs())
+                        putBoolean(KEY_AUTO_CHECK_SUCCEEDED, manifest != null)
+                    }
+                    val available = checkResult(manifest) as? UpdateState.Available ?: return@launchTask
                     synchronized(lock) { ignoreWriteJob }?.join()
-                    val ignored = prefs().getInt(KEY_IGNORED_VERSION_CODE, 0)
+                    val ignored = prefs.getInt(KEY_IGNORED_VERSION_CODE, 0)
                     val active = currentCoroutineContext().isActive
                     synchronized(lock) {
-                        if (active && autoTask === task && _state.value == UpdateState.Idle && manifest.versionCode != ignored) {
+                        if (active && autoTask === task && _state.value == UpdateState.Idle && available.manifest.versionCode != ignored) {
                             autoTask = null
-                            _state.value = UpdateState.Available(manifest)
+                            _state.value = available
                         }
                     }
                 } finally {
@@ -103,15 +107,9 @@ class DefaultUpdateController internal constructor(
                 _state.value is UpdateState.ConfirmInstall || _state.value is UpdateState.Installing || manualTask?.job?.isActive == true
             ) return
             autoToCancel = autoTask.also { autoTask = null }
-            _state.value = UpdateState.Checking
             manualTask = launchTask { task ->
                 try {
-                    val manifest = fetchManifestOrNull(task.call)
-                    val next = when {
-                        manifest == null -> UpdateState.Failed(null, UpdateFailure.Check)
-                        isNewerCompatible(manifest) -> UpdateState.Available(manifest)
-                        else -> UpdateState.UpToDate
-                    }
+                    val next = checkResult(fetchManifestOrNull())
                     val active = currentCoroutineContext().isActive
                     synchronized(lock) {
                         if (active && manualTask === task && _state.value == UpdateState.Checking) {
@@ -123,6 +121,7 @@ class DefaultUpdateController internal constructor(
                     synchronized(lock) { if (manualTask === task) manualTask = null }
                 }
             }
+            _state.value = UpdateState.Checking
         }
         autoToCancel?.cancel()
     }
@@ -137,8 +136,8 @@ class DefaultUpdateController internal constructor(
             } ?: return
             if (workTask?.job?.isActive == true) return
             autoToCancel = autoTask.also { autoTask = null }
-            _state.value = UpdateState.Downloading(manifest, 0L, manifest.size)
             workTask = launchWorkTask { task -> stageAndInstall(manifest, task, allowDownload = true) }
+            _state.value = UpdateState.Downloading(manifest, 0L, manifest.size)
         }
         autoToCancel?.cancel()
     }
@@ -216,6 +215,7 @@ class DefaultUpdateController internal constructor(
                 }
                 PackageInstaller.STATUS_SUCCESS -> clearActiveSessionLocked()
                 PackageInstaller.STATUS_FAILURE_ABORTED -> { clearActiveSessionLocked(); _state.value = UpdateState.Idle }
+                PackageInstaller.STATUS_FAILURE_STORAGE -> { clearActiveSessionLocked(); _state.value = UpdateState.Failed(manifest, UpdateFailure.Storage) }
                 else -> { clearActiveSessionLocked(); _state.value = UpdateState.Failed(manifest, UpdateFailure.Install) }
             }
         }
@@ -231,21 +231,36 @@ class DefaultUpdateController internal constructor(
                 verifyApkArchive(context, finalFile, manifest)
             if (!cachedValid) {
                 if (!allowDownload) throw UpdateVerificationException("Cached APK verification failed")
-                if (isActiveWork(task)) finalFile.delete()
-                val tmpPart = File(updatesDir, "${manifest.versionCode}-${downloadSeq.incrementAndGet()}.apk.part")
-                UpdateNetwork.downloadApkToPart(httpClient, manifest, tmpPart, task.call) { downloaded ->
-                    synchronized(lock) { if (workTask === task && _state.value is UpdateState.Downloading) _state.value = UpdateState.Downloading(manifest, downloaded, manifest.size) }
+                currentCoroutineContext().ensureActive()
+                synchronized(lock) {
+                    if (workTask !== task) throw CancellationException()
+                    if (finalFile.exists()) finalFile.delete()
                 }
-                if (!isActiveWork(task)) { tmpPart.delete(); throw CancellationException() }
-                if (finalFile.exists()) finalFile.delete()
-                if (!tmpPart.renameTo(finalFile)) { tmpPart.delete(); throw IOException("Failed to rename APK") }
+                val tmpPart = downloads.download(httpClient, manifest) { progress ->
+                    synchronized(lock) {
+                        if (workTask === task && _state.value is UpdateState.Downloading) _state.value = progress
+                    }
+                }
+                synchronized(lock) {
+                    if (workTask !== task || !task.job.isActive) {
+                        tmpPart.delete()
+                        throw CancellationException()
+                    }
+                    if (!tmpPart.renameTo(finalFile)) {
+                        tmpPart.delete()
+                        throw UpdateStorageException(IOException("Failed to rename APK"))
+                    }
+                }
                 if (!verifyApkArchive(context, finalFile, manifest)) throw UpdateVerificationException("APK verification failed")
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: UpdateVerificationException) {
-            if (isActiveWork(task)) finalFile.delete()
+            synchronized(lock) { if (workTask === task) finalFile.delete() }
             finishWorkWithState(task, UpdateState.Failed(manifest, UpdateFailure.Verification))
+            return
+        } catch (_: UpdateStorageException) {
+            finishWorkWithState(task, UpdateState.Failed(manifest, UpdateFailure.Storage))
             return
         } catch (_: IOException) {
             finishWorkWithState(task, UpdateState.Failed(manifest, if (allowDownload) UpdateFailure.Download else UpdateFailure.Verification))
@@ -313,7 +328,7 @@ class DefaultUpdateController internal constructor(
             if (onlyDismissible) {
                 when (_state.value) {
                     is UpdateState.NeedsInstallPermission -> Unit
-                    is UpdateState.Available, is UpdateState.UpToDate, is UpdateState.Failed -> { _state.value = UpdateState.Idle; return }
+                    is UpdateState.Available, is UpdateState.UpToDate, is UpdateState.Incompatible, is UpdateState.Failed -> { _state.value = UpdateState.Idle; return }
                     else -> return
                 }
             }
@@ -327,10 +342,17 @@ class DefaultUpdateController internal constructor(
         if (sessionToAbandon != null) abandonSessionBestEffort(sessionToAbandon)
     }
 
-    private suspend fun fetchManifestOrNull(activeCall: AtomicReference<Call?>): UpdateManifest? = try {
-        UpdateNetwork.fetchManifest(httpClient, activeCall)
-    } catch (e: Exception) {
-        if (e is IOException || e is SerializationException || e is IllegalArgumentException) null else throw e
+    private suspend fun fetchManifestOrNull(): UpdateManifest? {
+        val manifest = try {
+            // Bound the whole check, including redirects and the legacy Releases asset.
+            withTimeoutOrNull(15_000L) { UpdateNetwork.fetchManifest(httpClient) } ?: return null
+        } catch (e: Exception) {
+            if (e is IOException || e is IllegalArgumentException) return null else throw e
+        }
+        cleanupJob.join()
+        currentCoroutineContext().ensureActive()
+        downloads.prune(manifest)
+        return manifest
     }
 
     private fun launchTask(block: suspend (Task) -> Unit): Task = Task().apply {
@@ -341,8 +363,6 @@ class DefaultUpdateController internal constructor(
     private fun launchWorkTask(block: suspend (Task) -> Unit): Task = launchTask { task ->
         try { block(task) } finally { synchronized(lock) { if (workTask === task) workTask = null } }
     }
-
-    private fun isActiveWork(task: Task): Boolean = synchronized(lock) { workTask === task }
 
     private fun finishWorkWithState(task: Task, nextState: UpdateState) = synchronized(lock) {
         if (workTask === task) { workTask = null; _state.value = nextState }
@@ -367,16 +387,15 @@ class DefaultUpdateController internal constructor(
         installRecoveryJob = null
     }
 
-    private fun isNewerCompatible(manifest: UpdateManifest): Boolean =
-        manifest.versionCode > BuildConfig.VERSION_CODE && Build.VERSION.SDK_INT >= manifest.minSdk
+    private fun checkResult(manifest: UpdateManifest?): UpdateState = when {
+        manifest == null -> UpdateState.Failed(null, UpdateFailure.Check)
+        manifest.versionCode <= BuildConfig.VERSION_CODE -> UpdateState.UpToDate
+        Build.VERSION.SDK_INT < manifest.minSdk -> UpdateState.Incompatible(manifest)
+        else -> UpdateState.Available(manifest)
+    }
 
     private fun performStartupCleanup() {
-        runCatching {
-            updatesDir.takeIf { it.isDirectory }?.listFiles().orEmpty().forEach { file ->
-                val staleApk = file.name.endsWith(".apk") && (file.name.removeSuffix(".apk").toIntOrNull()?.let { it <= BuildConfig.VERSION_CODE } == true)
-                if (file.name.endsWith(".part") || staleApk) file.delete()
-            }
-        }
+        runCatching { downloads.prune() }
         runCatching {
             context.packageManager.packageInstaller.mySessions
                 .filter { Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !it.isSealed }
@@ -387,9 +406,11 @@ class DefaultUpdateController internal constructor(
     companion object {
         internal const val PREFS_NAME: String = "hipda_next_update"
         internal const val AUTO_CHECK_INTERVAL_MS: Long = 24L * 60L * 60L * 1000L
+        internal const val AUTO_FAILURE_INTERVAL_MS: Long = 15L * 60L * 1000L
         internal const val UPDATES_DIR_NAME: String = "updates"
         private const val INSTALLING_RECOVERY_CHECK_DELAY_MS: Long = 90_000L
         private const val KEY_LAST_AUTO_CHECK_AT_MS: String = "last_auto_check_at_ms"
+        private const val KEY_AUTO_CHECK_SUCCEEDED = "auto_check_succeeded"
         private const val KEY_IGNORED_VERSION_CODE: String = "ignored_version_code"
         private const val INVALID_SESSION_ID: Int = -1
     }

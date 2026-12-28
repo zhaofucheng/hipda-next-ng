@@ -370,7 +370,7 @@ class SettingsViewModelAndScreenTest {
         // 3. 网络与 DNS（含 S1 校验拦截 ?query/#fragment/userinfo）
         currentGroup = SettingsGroup.NetworkAndDns
         waitForIdle()
-        onNodeWithText("论坛服务器").performClick()
+        onNodeWithText("论坛服务器").performScrollTo().performClick()
         waitForIdle()
         onNode(hasSetTextAction()).performTextReplacement("https://user:pass@bbs.example.com?q=1#h")
         onNodeWithText("确定").performClick()
@@ -506,7 +506,7 @@ class SettingsViewModelAndScreenTest {
         // 2. 切至网络与 DNS -> 打开“论坛服务器”对话框输入未提交草稿 -> 模拟旋转保存与恢复
         group = SettingsGroup.NetworkAndDns
         waitForIdle()
-        onNodeWithText("论坛服务器").performClick()
+        onNodeWithText("论坛服务器").performScrollTo().performClick()
         waitForIdle()
         val draftUrl = "https://draft-rotated.example.com"
         onNode(hasSetTextAction()).performTextReplacement(draftUrl)

@@ -54,6 +54,7 @@ fun HiSnackbarHost(
     hostState: SnackbarHostState,
     bottomClearance: Dp,
     modifier: Modifier = Modifier,
+    timeoutMillis: Long? = null,
     snackbar: @Composable (SnackbarData) -> Unit = { data -> HiSnackbar(snackbarData = data) },
 ) {
     val currentSnackbarData = hostState.currentSnackbarData
@@ -63,6 +64,7 @@ fun HiSnackbarHost(
         if (currentSnackbarData != null) {
             delay(
                 currentSnackbarData.visuals.duration.toTimeoutMillis(
+                    timeoutMillis = timeoutMillis,
                     hasAction = currentSnackbarData.visuals.actionLabel != null,
                     hasDismissIcon = currentSnackbarData.visuals.withDismissAction,
                     accessibilityManager = accessibilityManager,
@@ -144,11 +146,12 @@ fun HiSnackbar(
 }
 
 private fun SnackbarDuration.toTimeoutMillis(
+    timeoutMillis: Long?,
     hasAction: Boolean,
     hasDismissIcon: Boolean,
     accessibilityManager: AccessibilityManager?,
 ): Long {
-    val original = when (this) {
+    val original = timeoutMillis ?: when (this) {
         SnackbarDuration.Indefinite -> Long.MAX_VALUE
         SnackbarDuration.Long -> SNACKBAR_LONG_TIMEOUT_MS
         SnackbarDuration.Short -> SNACKBAR_SHORT_TIMEOUT_MS

@@ -351,6 +351,7 @@ internal fun SearchScreenContent(
                                         fid = item.fid ?: 0,
                                         forumName = item.forumName,
                                         author = item.author,
+                                        titleColor = item.titleColor,
                                         targetPid = item.pid,
                                         highlightQuery = trimmedHighlightQuery,
                                     ),
@@ -365,6 +366,7 @@ internal fun SearchScreenContent(
                                 fid = item.fid ?: 0,
                                 forumName = item.forumName,
                                 author = item.author,
+                                titleColor = item.titleColor,
                                 targetPid = item.pid?.takeIf(String::isNotBlank),
                                 highlightQuery = trimmedHighlightQuery,
                             )

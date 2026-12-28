@@ -44,7 +44,9 @@ import androidx.lifecycle.compose.currentStateAsState
 import coil3.memory.MemoryCache
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -85,6 +87,7 @@ import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.ui.shell.ShellContentScope
 
+private const val NEW_THREAD_PULSE_PERIOD_MS = 700L
 private const val FORUM_PREFETCH_THRESHOLD: Int = 4
 private const val THREAD_PREFETCH_IDLE_DELAY_MS: Long = 200L
 private const val THREAD_PREFETCH_INTERVAL_MS: Long = 80L
@@ -131,6 +134,24 @@ private class ForumRows(items: List<ThreadListItem>, collapsed: Boolean) {
         threads.getOrNull(info.index - firstThreadIndex)?.takeIf { it.tid == info.key }
 }
 
+/** 一批只用一个帧时钟。滚动复用行、收起胶囊和阅读部分帖子均不重置进度。 */
+@Composable
+internal fun rememberNewThreadPulse(viewModel: ForumViewModel, batch: ForumRefreshBatch?): FloatState? {
+    if (batch == null || batch.newTids.isEmpty()) return null
+    // 主题已将墨水屏、应用关闭动画及系统减动效统一为零倍率。
+    val scale = HiTheme.motionDurationScale.scaleFactor
+    val pulse = remember(viewModel, batch.id, scale) { mutableFloatStateOf(0f) }
+    LaunchedEffect(pulse) {
+        if (!viewModel.claimNewThreadPulse(batch.id) || scale <= 0f) return@LaunchedEffect
+        val start = withFrameMillis { it }
+        do {
+            val cycles = withFrameMillis { it - start } / (NEW_THREAD_PULSE_PERIOD_MS * scale)
+            pulse.floatValue = if (cycles >= 2f) 0f else (0.5 - 0.5 * cos(2 * PI * cycles)).toFloat()
+        } while (cycles < 2f)
+    }
+    return pulse
+}
+
 private data class ForumPrefetchTick(
     val state: ForumUiState,
     val pos: Pair<Int, Int>,
@@ -162,6 +183,7 @@ fun ForumPane(
     viewModel: ForumViewModel = viewModel(),
     topBarScrollState: ForumTopBarScrollState = rememberForumTopBarScrollState(collapsible = LocalAutoHideTopBarOnScroll.current),
     reselectCommands: Flow<ForumReselectCommand> = emptyFlow(),
+    allowListPrefetch: Boolean = true,
 ) {
     // 横滑手势和滚动监听的生命周期可能跨越模式切换。
     val barState by rememberUpdatedState(topBarScrollState.forCurrentMode())
@@ -174,7 +196,8 @@ fun ForumPane(
         }
     }
     var handledScrollResetToken by rememberSaveable { mutableLongStateOf(0L) }
-    val sourceMatched = uiState.source == source
+    val authGen = viewModel.authGeneration.collectAsStateWithLifecycle().value
+    val sourceMatched = uiState.source == source && uiState.sessionGeneration == authGen
     LaunchedEffect(sourceMatched, uiState.scrollResetToken, uiState.refreshOnForumSwitch) {
         if (!sourceMatched) return@LaunchedEffect
         if (!uiState.refreshOnForumSwitch || uiState.scrollResetToken == 0L) {
@@ -211,7 +234,6 @@ fun ForumPane(
     val threadPrefetchConfig = LocalThreadPrefetchConfig.current
     val previewDigests by threadPrefetchConfig.previewDigestsFlow.collectAsStateWithLifecycle()
     val previewExpanded = threadPrefetchConfig.previewExpanded
-    val authGen = viewModel.authGeneration.collectAsStateWithLifecycle().value
     val revealedDigestTids = remember(source, previewExpanded, authGen) { HashSet<String>() }
     var digestTipJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val digestTipExpandedMsg = stringResource(R.string.forum_digest_tip_expanded)
@@ -219,10 +241,11 @@ fun ForumPane(
     val digestTipCollapsedMsg = stringResource(R.string.forum_digest_tip_collapsed)
     val imageQuality = LocalPostImageQuality.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val canPrefetch = threadPrefetchConfig.enabled && imageQuality != PostImageQuality.CLICK_TO_LOAD &&
+    val latestAllowListPrefetch by rememberUpdatedState(allowListPrefetch)
+    val canPrefetch = allowListPrefetch && sourceMatched && threadPrefetchConfig.enabled && imageQuality != PostImageQuality.CLICK_TO_LOAD &&
         lifecycle.isAtLeast(Lifecycle.State.STARTED) && !LocalImageViewerVisible.current
     val thumbLoader = if (canPrefetch && !previewExpanded) currentHiImageLoader() else null
-    var lastInteractedTid by remember(source) { mutableStateOf<String?>(null) }
+    var lastInteractedTid by remember(source, authGen) { mutableStateOf<String?>(null) }
     val rows = remember(uiState.items, uiState.stickyCollapsed) { ForumRows(uiState.items, uiState.stickyCollapsed) }
     val latestRows by rememberUpdatedState(rows)
     val latestUiState by rememberUpdatedState(uiState)
@@ -231,9 +254,17 @@ fun ForumPane(
     val latestSelectedTid by rememberUpdatedState(selectedTid)
     val latestInteractedTid by rememberUpdatedState(lastInteractedTid)
     val latestHeaderTitle by rememberUpdatedState(headerTitle)
-    LaunchedEffect(source, listState, canPrefetch, imageQuality, thumbLoader, threadPrefetchConfig.onPrefetchThread) {
+    LaunchedEffect(source, listState, authGen, canPrefetch, imageQuality, thumbLoader, threadPrefetchConfig.onPrefetchThread) {
+        fun syncTargets(candidates: List<String>) {
+            // 详情接手前也要保护刚点按的请求。仓库只取消未被前台认领的任务。
+            threadPrefetchConfig.onSyncPrefetchTargets(buildSet {
+                addAll(candidates)
+                latestSelectedTid?.let(::add)
+                latestInteractedTid?.let(::add)
+            })
+        }
         if (!canPrefetch) {
-            threadPrefetchConfig.onSyncPrefetchTargets(emptySet())
+            syncTargets(emptyList())
             return@LaunchedEffect
         }
         snapshotFlow {
@@ -257,22 +288,13 @@ fun ForumPane(
             }
             scrolling to candidateIds
         }.collectLatest { (scrolling, candidateIds) ->
-            val currentSelected = latestSelectedTid
-            val currentInteracted = latestInteractedTid
-            val targetSet = candidateIds.toSet()
-            // 取消滑出视口的预取，保留当前选中和刚点按或长按的帖子。
-            val protectedTargets = buildSet(targetSet.size + 2) {
-                addAll(targetSet)
-                currentSelected?.let(::add)
-                currentInteracted?.let(::add)
-            }
-            threadPrefetchConfig.onSyncPrefetchTargets(protectedTargets)
+            syncTargets(candidateIds)
             if (scrolling || candidateIds.isEmpty()) return@collectLatest
             delay(THREAD_PREFETCH_IDLE_DELAY_MS)
             val metered = ImageLoadingPolicy.isMeteredNetwork(context)
             if (ImageLoadingPolicy.resolveForNetwork(context, metered) == ImageLoadMode.ClickToLoad) return@collectLatest
             val s = latestUiState
-            if (s.source != source || s.isLoading || s.isRefreshing || s.error != null || s.items.isEmpty()) return@collectLatest
+            if (!viewModel.isCurrentSession(s) || s.source != source || s.isLoading || s.isRefreshing || s.error != null || s.items.isEmpty()) return@collectLatest
             val itemByTid = listState.layoutInfo.visibleItemsInfo.mapNotNull(latestRows::threadAt).associateBy { it.tid }
             val candidates = candidateIds.mapNotNull { itemByTid[it] }
             if (candidates.isEmpty()) return@collectLatest
@@ -288,7 +310,7 @@ fun ForumPane(
                     val fingerprint = threadListFingerprint(item)
                     launch {
                         val outcome = semaphore.withPermit {
-                            if (aborted.get()) return@launch
+                            if (aborted.get() || !latestAllowListPrefetch || !viewModel.isCurrentSession(s)) return@launch
                             threadPrefetchConfig.onPrefetchThread(item.tid, forumName, fingerprint)
                         }
                         if (outcome == ThreadPrefetchOutcome.AbortBatch) aborted.set(true)
@@ -302,7 +324,7 @@ fun ForumPane(
                             (imageQuality == PostImageQuality.THUMB_ONLY || !thumbLoader.hasCachedOriginal(image.viewerUrl))
                         ) {
                             // 首页请求或磁盘检查期间可能换网，也可能有其他帖子要求中止本批预取。
-                            if (aborted.get() || ImageLoadingPolicy.isMeteredNetwork(context)) return@launch
+                            if (aborted.get() || !latestAllowListPrefetch || !viewModel.isCurrentSession(s) || ImageLoadingPolicy.isMeteredNetwork(context)) return@launch
                             // 不占用首页预加载的信号量。collectLatest 在滚动或切换版块时取消尚未完成的图片。
                             thumbLoader.execute(previewThumbRequest(context, url))
                         }
@@ -436,7 +458,7 @@ fun ForumPane(
                         icon = Icons.AutoMirrored.Outlined.List,
                     )
                 }
-                else -> key(source) {
+                else -> key(source, authGen) {
                     val pullState = rememberPullToRefreshState()
                     // 自动刷新用顶栏已有的进度提示，避免下拉指示器遮住刚切入的首行。
                     val pullRefreshing = uiState.isRefreshing && !uiState.isSwitchRefresh
@@ -449,6 +471,8 @@ fun ForumPane(
                         var pausedAnchor: Pair<Int, Int>? = null
                         var lastTriggeredCount: Int? = null
                         snapshotFlow {
+                            // 过渡中不观察布局，恢复后沿用上一次触底记录，避免相同页再次触发。
+                            if (!latestAllowListPrefetch) return@snapshotFlow null
                             ForumPrefetchTick(
                                 state = latestUiState,
                                 pos = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset,
@@ -457,7 +481,8 @@ fun ForumPane(
                                 } == true,
                                 canScrollForward = listState.canScrollForward,
                             )
-                        }.collect { (s, pos, nearBottom, canScrollForward) ->
+                        }.collect { tick ->
+                            val (s, pos, nearBottom, canScrollForward) = tick ?: return@collect
                             if (!s.autoLoadMorePaused) {
                                 pausedAnchor = null
                             } else {
@@ -501,6 +526,8 @@ fun ForumPane(
                         val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowAvailableWidth, allowAvatarLayout = themeState.showAvatars, order = themeState.threadListOrder)
                         val preview = onPreviewThread.takeIf { threadPrefetchConfig.longPressAction == ThreadLongPressAction.PREVIEW }
                         val longPressLabelRes = if (preview != null) R.string.forum_peek_preview_action else R.string.common_action_open_last_page
+                        val newThreadPulse = rememberNewThreadPulse(viewModel, uiState.refreshBatch)
+                        val newTids = uiState.refreshBatch?.newTids.orEmpty()
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
@@ -515,13 +542,16 @@ fun ForumPane(
                             }
                             itemsIndexed(items = rows.threads, key = { _, item -> item.tid }) { index, item ->
                                 val rowModifier = if (latestReducedMotion) Modifier else Modifier.animateItem(
-                                    HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()),
+                                    fadeInSpec = null,
+                                    placementSpec = HiMotion.spatialDefault(),
+                                    fadeOutSpec = null,
                                 )
                                 Column(rowModifier) {
                                     val fid = (uiState.source as? ForumListSource.Forum)?.fid ?: 0
                                     val navArgs = ThreadNavArgs(
                                         tid = item.tid,
                                         title = item.summary.title,
+                                        titleColor = item.summary.titleColor,
                                         fid = fid,
                                         forumName = if (fid > 0) headerTitle else item.summary.typeName,
                                         author = item.summary.author,
@@ -544,6 +574,7 @@ fun ForumPane(
                                     }
                                     ThreadListRow(
                                         item = item,
+                                        newThreadPulse = if (item.tid in newTids) newThreadPulse else null,
                                         timeMode = uiState.threadListTime,
                                         firstPostTime = digest?.firstPostTime,
                                         rowIndex = index,
@@ -553,17 +584,21 @@ fun ForumPane(
                                         todayLabel = todayLabel,
                                         availableWidth = rowAvailableWidth,
                                         onClick = {
+                                            if (!viewModel.isCurrentSession(uiState)) return@ThreadListRow
                                             lastInteractedTid = item.tid
+                                            viewModel.onThreadOpened(item.tid)
                                             onOpenThread(navArgs)
                                         },
                                         onLongClickLabelRes = longPressLabelRes,
                                         isPrefetched = isPrefetched,
                                         previewDigest = visibleDigest,
                                         onLongClick = {
+                                            if (!viewModel.isCurrentSession(uiState)) return@ThreadListRow
                                             lastInteractedTid = item.tid
                                             if (preview != null) {
                                                 preview(navArgs, item)
                                             } else {
+                                                viewModel.onThreadOpened(item.tid)
                                                 onOpenThread(navArgs.copy(openLastPage = true))
                                             }
                                         },
@@ -607,18 +642,18 @@ fun ForumPane(
         }
 
         val upToDateLabel = stringResource(R.string.forum_refresh_up_to_date)
-        val refreshFeedback = if (sourceMatched) uiState.refreshFeedback else null
+        val batch = uiState.refreshBatch?.takeIf { sourceMatched && it.showFeedback }
+        val dismissFeedback = { viewModel.dismissNewThreadsPill(batch?.id) }
         NewThreadsPill(
             count = if (sourceMatched) uiState.newThreadsCount else 0,
             onClick = {
-                viewModel.dismissNewThreadsPill()
-                viewModel.dismissRefreshFeedback()
+                dismissFeedback()
                 scrollToTop()
             },
-            onDismissCount = viewModel::dismissNewThreadsPill,
-            statusMessage = if (refreshFeedback != null && refreshFeedback.newCount == 0) upToDateLabel else null,
-            statusToken = refreshFeedback?.id ?: 0L,
-            onDismissStatus = viewModel::dismissRefreshFeedback,
+            onDismissCount = dismissFeedback,
+            statusMessage = if (batch != null && batch.newTids.isEmpty()) upToDateLabel else null,
+            statusToken = batch?.id ?: 0L,
+            onDismissStatus = dismissFeedback,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topBarExpandedHeight + 8.dp)

@@ -34,6 +34,7 @@ abstract class UpdateModule {
             .readTimeout(30L, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
             .cookieJar(CookieJar.NO_COOKIES)
             .addInterceptor { chain ->
                 chain.proceed(chain.request().newBuilder().header("User-Agent", UPDATE_USER_AGENT).build())

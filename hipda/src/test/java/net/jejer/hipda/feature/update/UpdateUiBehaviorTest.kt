@@ -182,6 +182,15 @@ class UpdateUiBehaviorTest {
         onNodeWithText("正在下载…").assertIsDisplayed()
         onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.4f, 0f..1f))).assertIsDisplayed()
         onNodeWithText("4 MB / 10 MB").assertIsDisplayed()
+        onNodeWithText("40%").assertIsDisplayed()
+        controller.mutableState.value = UpdateState.Downloading(sampleManifest, downloaded, total, retry = 1)
+        waitForIdle()
+        onNodeWithText("正在自动重试（1/2）…").assertIsDisplayed()
+        controller.mutableState.value = UpdateState.Downloading(sampleManifest, downloaded, total, resumed = true)
+        waitForIdle()
+        onNodeWithText("正在继续下载…").assertIsDisplayed()
+        controller.mutableState.value = UpdateState.Downloading(sampleManifest, downloaded, total)
+        waitForIdle()
 
         // 点弹窗外部不关闭，不调 cancel 也不调 dismiss
         val dialog = ShadowDialog.getLatestDialog() as ComponentDialog
@@ -222,7 +231,8 @@ class UpdateUiBehaviorTest {
         }
         waitForIdle()
 
-        // 1. Download 失败：标题「下载失败」、无正文
+        // 1. Download 失败：没有反馈路由时保留 GitHub 与重试入口
+        onNodeWithText("前往反馈帖").assertDoesNotExist()
         onNodeWithText("下载失败").assertIsDisplayed()
         onNodeWithText("下载的文件不完整或来源不符，已删除。").assertDoesNotExist()
         onNodeWithText("重试").performClick()
@@ -262,6 +272,39 @@ class UpdateUiBehaviorTest {
     }
 
     @Test
+    fun checkAndDownloadFailures_shareFeedback_dismissBeforeNavigation_andRetryCorrectOperation() = withAnimatorDurationScale(0f) {
+        val controller = FakeUpdateController(UpdateState.Failed(null, UpdateFailure.Check))
+        val feedback = mutableListOf<Int>()
+        val urls = mutableListOf<String>()
+        setContent {
+            HiTheme {
+                UpdateDialogHost(controller, ExternalLinkOpener { urls += it; true }, onOpenFeedback = {
+                    feedback += controller.dismissCalls
+                })
+            }
+        }
+        waitForIdle()
+        onNodeWithText("检查更新失败").assertIsDisplayed()
+        onNodeWithText("重试").performClick()
+        onNodeWithText("前往反馈帖").assertIsDisplayed().performClick()
+        assertEquals(1, controller.checkNowCalls)
+        assertEquals(0, controller.startUpdateCalls)
+        controller.mutableState.value = UpdateState.Failed(sampleManifest, UpdateFailure.Download)
+        waitForIdle()
+        onNodeWithText("重试").performClick()
+        onNodeWithText("前往反馈帖").assertIsDisplayed().performClick()
+        assertEquals(listOf(1, 2), feedback)
+        assertEquals(1, controller.startUpdateCalls)
+        assertTrue(urls.isEmpty())
+        onNodeWithText("前往 GitHub 下载").performClick()
+        assertEquals(listOf(GITHUB_RELEASES_LATEST_URL), urls)
+        controller.mutableState.value = UpdateState.Failed(sampleManifest, UpdateFailure.Storage)
+        waitForIdle()
+        onNodeWithText("无法保存安装包").assertIsDisplayed()
+        onNodeWithText("请检查可用存储空间，清理后重试。").assertIsDisplayed()
+    }
+
+    @Test
     fun nonDialogStates_neverShowDialog() = withAnimatorDurationScale(0f) {
         val controller = FakeUpdateController(UpdateState.Idle)
         setContent {
@@ -277,7 +320,7 @@ class UpdateUiBehaviorTest {
             UpdateState.Checking,
             UpdateState.UpToDate,
             UpdateState.Installing(sampleManifest),
-            UpdateState.Failed(null, UpdateFailure.Check),
+            UpdateState.Incompatible(sampleManifest),
         )
         for (s in silentStates) {
             controller.mutableState.value = s
@@ -287,11 +330,11 @@ class UpdateUiBehaviorTest {
     }
 
     // -------------------------------------------------------------------------
-    // 验收 1（设置行五态）+ SettingsProfilePaneRendererImpl 真实 DI 接线
+    // 验收 1（设置行状态）+ SettingsProfilePaneRendererImpl 真实 DI 接线
     // -------------------------------------------------------------------------
 
     @Test
-    fun settingsAboutRow_rendersFiveStatesAndClickability_viaRendererImpl() = withAnimatorDurationScale(0f) {
+    fun settingsAboutRow_rendersCheckStatesAndClickability_viaRendererImpl() = withAnimatorDurationScale(0f) {
         val controller = FakeUpdateController(UpdateState.Idle)
         val app = ApplicationProvider.getApplicationContext<Application>()
         val settingsRepo = FakeSettingsRepository(AppSettings())
@@ -356,6 +399,11 @@ class UpdateUiBehaviorTest {
         onNodeWithText("检查失败，请稍后再试").assertIsDisplayed()
         onNodeWithText("检查更新").assertHasClickAction().performClick()
         assertEquals(4, controller.checkNowCalls)
+
+        controller.mutableState.value = UpdateState.Incompatible(sampleManifest)
+        waitForIdle()
+        onNodeWithText("新版本不支持当前系统").assertIsDisplayed()
+        onNodeWithText("检查更新").assertHasClickAction()
     }
 
     // -------------------------------------------------------------------------

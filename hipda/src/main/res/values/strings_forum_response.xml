@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="forum_response_title">论坛响应</string>
+    <string name="forum_response_open">打开网络设置</string>
+    <string name="forum_response_description">论坛响应，%1$s</string>
+    <string name="forum_response_ms">%1$d ms</string>
+    <string name="forum_response_seconds">%1$.1f s</string>
+    <string name="forum_response_value">%1$d 毫秒</string>
+    <string name="forum_response_graded">%1$s %2$s</string>
+    <string name="forum_response_good">良好</string>
+    <string name="forum_response_fair">一般</string>
+    <string name="forum_response_slow">较慢</string>
+    <string name="forum_response_idle">暂无数据</string>
+    <string name="forum_response_idle_short">网络设置</string>
+    <string name="forum_response_idle_hint">浏览版块或打开帖子后显示，无需手动测速。</string>
+    <string name="forum_response_proxy">暂停统计</string>
+    <string name="forum_response_proxy_hint">使用 VPN 或代理时暂停统计。</string>
+    <string name="forum_response_failed">连接异常</string>
+    <string name="forum_response_failed_hint">近 2 分钟内连续两次访问论坛失败。</string>
+    <string name="forum_response_summary">近 2 分钟内最近 %1$d 次访问的中位数，最多统计 5 次。计时到收到响应头为止，不含正文下载。</string>
+</resources>

@@ -8,6 +8,8 @@ import net.jejer.hipda.data.auth.SilentReloginResult
 import net.jejer.hipda.data.network.access.ChallengeAbandonedException
 import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
+import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.normalizeForumServer
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 
@@ -130,7 +132,11 @@ data class ThreadListLoadState(
     val isLoadingMore: Boolean = false,
     val error: ThreadListError? = null,
     val stopReason: ThreadListBackfillStopReason? = null,
+    val forumServer: String? = null,
 )
+
+internal val AppSettings.threadListServer: String
+    get() = normalizeForumServer(forumServer) ?: AppSettings.DEFAULT_FORUM_SERVER
 
 internal fun mapThreadListIoException(exception: IOException): ThreadListError = when (exception) {
     is AuthRequiredException -> ThreadListError.AuthRequired(

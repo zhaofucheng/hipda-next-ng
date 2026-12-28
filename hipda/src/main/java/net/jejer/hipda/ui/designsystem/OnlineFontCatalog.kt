@@ -13,7 +13,6 @@ import java.net.URLEncoder
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -28,7 +27,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -41,12 +39,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import net.jejer.hipda.data.network.HttpClientModule
 import net.jejer.hipda.data.network.OnlineFontHttpClient
+import net.jejer.hipda.data.network.useResponse
 import net.jejer.hipda.di.ApplicationScope
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 
 /** 在线字体分类筛选枚举。 */
 enum class FontCategory(val label: String) {
@@ -266,7 +262,7 @@ class OnlineFontManager internal constructor(
             owner.ensureActive()
             val request = Request.Builder().url(url).get().build()
             lastResult = try {
-                useResponse(request) { response ->
+                httpClient.useResponse(request) { response ->
                     if (!response.isSuccessful) return@useResponse CustomFontImportResult.Failed
                     val body = response.body
                     val expectedSize = body.contentLength().takeIf { it > 0L } ?: item.sizeBytes.coerceAtLeast(1L)
@@ -298,20 +294,6 @@ class OnlineFontManager internal constructor(
         return lastResult
     }
 
-    // 读完响应体才恢复协程，取消既能中断连接也能中断阻塞中的读取。
-    private suspend fun <T> useResponse(request: Request, read: (Response) -> T): T =
-        suspendCancellableCoroutine { continuation ->
-            val call = httpClient.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
-
-                override fun onResponse(call: Call, response: Response) {
-                    continuation.resumeWith(runCatching { response.use(read) })
-                }
-            })
-        }
-
     private suspend fun fetchFirstSuccess(urls: List<String>): String? {
         for (url in urls) {
             currentCoroutineContext().ensureActive()
@@ -321,7 +303,7 @@ class OnlineFontManager internal constructor(
                 .get()
                 .build()
             val body = try {
-                useResponse(req) { resp ->
+                httpClient.useResponse(req) { resp ->
                     if (resp.isSuccessful) resp.body.string() else null
                 }
             } catch (_: IOException) {

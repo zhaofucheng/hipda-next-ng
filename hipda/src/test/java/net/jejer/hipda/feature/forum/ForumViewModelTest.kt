@@ -502,6 +502,87 @@ class ForumViewModelTest {
     }
 
     @Test
+    fun serverSwitch_masksCachedRowsAndBatchAndReloadsEvenWithSwitchRefreshDisabled() = runTest {
+        val settings = TestSettingsRepository(AppSettings(refreshOnForumSwitch = false))
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val repo = TestThreadListRepository { query ->
+            when (++calls) {
+                1 -> successBatch(query, listOf(summary("1", "旧站原帖")))
+                2 -> successBatch(query, listOf(summary("2", "旧站新增"), summary("1", "旧站原帖")))
+                3 -> {
+                    gate.await()
+                    ThreadListError.NetworkError("offline")
+                }
+                else -> successBatch(query, listOf(summary("2", "新站同号")))
+            }
+        }
+        val vm = ForumViewModel(repo, TestSearchRepository(), settings, TestAuthRepository(), idleGateway())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(setOf("2"), vm.uiState.value.refreshBatch?.newTids)
+        val generation = vm.authGeneration.value
+        settings.setForumServer("https://alternate.example/")
+        advanceUntilIdle()
+        assertEquals(generation + 1, vm.authGeneration.value)
+        assertEquals(3, calls)
+        assertTrue(vm.uiState.value.items.isEmpty() && vm.uiState.value.isLoading)
+        assertFalse(vm.uiState.value.hasMore)
+        assertNull(vm.uiState.value.refreshBatch)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.error)
+        assertTrue(vm.uiState.value.items.isEmpty())
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals("新站同号", vm.uiState.value.items.single().summary.title)
+        assertNull(vm.uiState.value.refreshBatch)
+        assertEquals(4, calls)
+    }
+
+    @Test
+    fun todayNew_serverSwitchCancelsAppendAndDiscardsOldSearchIdAndSameTid() = runTest {
+        val settings = TestSettingsRepository()
+        val calls = mutableListOf<Pair<Int, String?>>()
+        val append = CompletableDeferred<Unit>()
+        val fresh = CompletableDeferred<Unit>()
+        val search = TestSearchRepository { page, searchId ->
+            calls += page to searchId
+            val old = settings.settingsFlow.value.forumServer == AppSettings.DEFAULT_FORUM_SERVER
+            if (old && page > 1) append.await()
+            if (!old && page == 1) fresh.await()
+            val item = SearchItem("$page", null, if (old) "旧站" else "新站", null, "甲", "1", null, "刚刚", "讨论")
+            SearchResult.Success(page, false, SearchPage(if (old) "old" else "fresh", 2, listOf(item), emptyMeta()))
+        }
+        val vm = ForumViewModel(TestThreadListRepository(), search, settings, TestAuthRepository(), idleGateway())
+        val observed = mutableListOf<ForumUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect { observed += it } }
+        vm.bindSource(ForumListSource.TodayNew)
+        advanceUntilIdle()
+        vm.loadMore()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isLoadingMore)
+        settings.setForumServer("https://alternate.example")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.items.isEmpty() && vm.uiState.value.isLoading)
+        assertFalse(vm.uiState.value.hasMore || vm.uiState.value.isLoadingMore)
+        fresh.complete(Unit)
+        append.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("新站", vm.uiState.value.items.single().summary.title)
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(1 to null, 2 to "old", 1 to null, 2 to "fresh"), calls)
+        assertEquals(listOf("新站", "新站"), vm.uiState.value.items.map { it.summary.title })
+        assertTrue(observed.filter { it.forumServer == "https://alternate.example" }.all { state ->
+            state.items.none { it.summary.title == "旧站" }
+        })
+        assertNull(vm.uiState.value.refreshBatch)
+    }
+
+    @Test
     fun cachedSwitch_keepsOnlyTargetRowsDuringRefresh_andIgnoresRepeatedGestures() = runTest {
         val gate = CompletableDeferred<Unit>()
         var visits = 0
@@ -761,6 +842,84 @@ class ForumViewModelTest {
         assertTrue("今日新帖下切换排序不得改写版块 2 持久化设置", settingsRepo.settingsFlow.value.isSortByPostTime(2))
 
         collector.cancel()
+    }
+
+    @Test
+    fun refreshBatch_excludesStickyVisitedDuplicatesAndThreadsBelowAnchor() {
+        fun row(tid: String, sticky: Boolean = false, visited: Boolean = false) =
+            ThreadListItem(summary(tid, tid, sticky), isVisited = visited)
+        val previous = listOf(row("1", sticky = true), row("10"), row("9"))
+        val updated = listOf(row("2", sticky = true), row("9"), row("13", visited = true), row("12"), row("12"), row("10"), row("8"))
+        assertTrue(topNewThreadTids(emptyList(), updated).isEmpty())
+        assertEquals(setOf("12"), topNewThreadTids(previous, updated))
+    }
+
+    @Test
+    fun refreshBatch_failureAndPaginationKeepMarks_historyAndNextSuccessConsumeThem() = runTest {
+        var calls = 0
+        val repo = TestThreadListRepository { query ->
+            when (++calls) {
+                1 -> successBatch(query, listOf(summary("1", "原帖")))
+                3 -> ThreadListError.NetworkError("offline")
+                else -> successBatch(query, listOf(summary("3", "新帖甲"), summary("2", "新帖乙"), summary("1", "原帖")))
+            }
+        }
+        val vm = ForumViewModel(repo, TestSearchRepository(), TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        vm.refresh()
+        advanceUntilIdle()
+        val batch = requireNotNull(vm.uiState.value.refreshBatch)
+        assertEquals(setOf("3", "2"), batch.newTids)
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(1, repo.loadMoreQueries.size)
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(batch, vm.uiState.value.refreshBatch)
+        repo.setVisited("3", true)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.newThreadsCount)
+        repo.setVisited("3", false)
+        advanceUntilIdle()
+        assertEquals(setOf("2"), vm.uiState.value.refreshBatch?.newTids)
+        vm.refresh()
+        advanceUntilIdle()
+        vm.dismissNewThreadsPill(batch.id)
+        advanceUntilIdle()
+        val latest = requireNotNull(vm.uiState.value.refreshBatch)
+        assertTrue(latest.showFeedback && latest.newTids.isEmpty())
+    }
+
+    @Test
+    fun todayNew_usesSameRefreshBatchAndKeepsItUntilReadOrNextSuccessfulRefresh() = runTest {
+        var calls = 0
+        val search = TestSearchRepository { page, _ ->
+            if (++calls == 3) return@TestSearchRepository SearchError.NetworkError("offline")
+            val tids = if (calls == 1) listOf("1") else listOf("3", "3", "2", "1")
+            val items = tids.map { SearchItem(it, null, "帖子$it", null, "甲", "1", null, "刚刚", "Discovery") }
+            SearchResult.Success(page, false, SearchPage("sid", 1, items, emptyMeta()))
+        }
+        val vm = ForumViewModel(TestThreadListRepository(), search, TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        vm.bindSource(ForumListSource.TodayNew)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.refreshBatch)
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(listOf("3", "2", "1"), vm.uiState.value.items.map { it.tid })
+        assertEquals(2, vm.uiState.value.newThreadsCount)
+        vm.dismissNewThreadsPill()
+        vm.onThreadOpened("2")
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.newThreadsCount)
+        assertEquals(setOf("3"), vm.uiState.value.refreshBatch?.newTids)
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(setOf("3"), vm.uiState.value.refreshBatch?.newTids)
+        vm.refresh()
+        advanceUntilIdle()
+        assertTrue(requireNotNull(vm.uiState.value.refreshBatch).newTids.isEmpty())
     }
 
     /** 验收 4：下拉刷新按 tid 原地 diff（兼容置顶帖），仅顶部新增帖子显示「有 N 条新帖」，点清除归零，失败发一次性事件。 */
@@ -1056,6 +1215,12 @@ class ForumViewModelTest {
         private val states = LinkedHashMap<ThreadListQuery, MutableStateFlow<ThreadListLoadState>>()
 
         private fun stateFor(q: ThreadListQuery) = states.getOrPut(q) { MutableStateFlow(ThreadListLoadState(query = q)) }
+
+        fun setVisited(tid: String, visited: Boolean) {
+            stateFor(refreshQueries.last()).update { load ->
+                load.copy(items = load.items.map { if (it.tid == tid) it.copy(isVisited = visited) else it })
+            }
+        }
 
         override suspend fun loadPage(query: ThreadListQuery, startPage: Int, existingTids: Set<String>, minVisibleItems: Int, maxAutoBackfillPages: Int, priority: AccessPriority) =
             refresh(query, minVisibleItems, maxAutoBackfillPages, priority)

@@ -3,12 +3,27 @@ package net.jejer.hipda.data.message
 import kotlinx.coroutines.flow.StateFlow
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.parser.common.PromptCounts
+import net.jejer.hipda.parser.message.SmsListPage
 
 /**
  * Repository for forum notifications, local per-item / mark-all read persistence, strictly
  * separated SMS vs notification unread badge streams, and `D9` background unread polling.
  */
 interface NotifyRepository {
+
+    val unreadPillBatch: StateFlow<UnreadPillBatch?>? get() = null
+
+    /** Only acknowledge sections that were actually displayed, never a newer batch. */
+    fun onUnreadBatchOpened(batchId: Long, sms: Boolean = true, notify: Boolean = true) {}
+
+    /** Changes when the active owner, forum or login session changes. */
+    val unreadGeneration: StateFlow<Long>? get() = null
+
+    /** Shared newpm request for the poller and the quick sheet, if supported. */
+    suspend fun getUnreadSmsPage(priority: AccessPriority): MessageResult<SmsListPage>? = null
+
+    suspend fun getUnreadNotifications(priority: AccessPriority): MessageResult<NotifyFeed> =
+        getNotifications(priority)
 
     /** Unread private message count (strictly separate from [notifyUnreadCount]). */
     val smsUnreadCount: StateFlow<Int>
@@ -48,6 +63,13 @@ interface NotifyRepository {
      * local unread notifications.
      */
     fun updateFromPageMeta(promptCounts: PromptCounts)
+
+    /** A privatepm page can omit both the red icon and peers outside its first page. */
+    fun mergeSmsList(page: SmsListPage): SmsListPage {
+        val unread = page.items.filter { it.isNew }.map { it.uid }.toSet()
+        updateSmsUnreadState(unread, maxOf(unread.size, page.meta.promptCounts.pm))
+        return page
+    }
 
     /** Syncs unread SMS conversation UIDs and count observed from `pm.php` list loads. */
     fun updateSmsUnreadState(

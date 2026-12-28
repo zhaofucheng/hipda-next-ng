@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
@@ -13,6 +14,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.LocalDensity
@@ -58,6 +60,7 @@ import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.FeatureScreenshotQualifiers
 import net.jejer.hipda.feature.common.LocalAutoHideTopBarOnScroll
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
 import net.jejer.hipda.parser.common.PromptCounts
@@ -67,6 +70,7 @@ import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiFontSizeStep
+import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import okhttp3.OkHttpClient
@@ -209,6 +213,12 @@ class ThreadDetailFullTitleTest {
         assertEquals(0f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
         assertEquals(1, composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes().size)
 
+        // Only trailing padding remains under the toolbar. The text has already left the viewport.
+        composeRule.runOnIdle { listState.requestScrollToItem(0, initialTitleItem.size - 1) }
+        composeRule.waitForIdle()
+        assertEquals("正文仅剩留白时顶栏必须接过标题", 1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
+        assertEquals(1, composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes().size)
+
         // ① 滚到标题半露（isScrolledState == true 且 offset + size > 0）：顶栏标题仍透明，点按顶栏标题区回 (0, 0)
         val halfOffset = initialTitleItem.size / 2
         composeRule.runOnIdle { listState.requestScrollToItem(index = 0, scrollOffset = halfOffset) }
@@ -253,6 +263,61 @@ class ThreadDetailFullTitleTest {
     }
 
     @Test
+    fun titleColorFollowsHeaderHandoff_updatesOnSameThread_andFallsBackForInvalidColors() {
+        val title = "高亮标题交接"
+        val vm = ThreadDetailViewModel(FullTitleTestRepository(title, totalPages = 1), createIdleGateway())
+        val listState = LazyListState()
+        val raw = mutableStateOf<String?>("#8b0000")
+        val mode = mutableStateOf(HiThemeMode.LIGHT)
+        var fallback = Color.Unspecified
+        var bodyBackground = Color.Unspecified
+        var barBackground = Color.Unspecified
+        composeRule.setContent {
+            HiTheme(themeMode = mode.value) {
+                val cs = MaterialTheme.colorScheme
+                fallback = cs.primary
+                bodyBackground = cs.background
+                barBackground = if (HiTheme.state.isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "3811", title = title, titleColor = raw.value),
+                    chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {},
+                    onOpenLogin = {},
+                    listState = listState,
+                    viewModel = vm,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(Color(0xFF8B0000), visibleTitleColor(title))
+        composeRule.runOnIdle { raw.value = "#ffff00" }
+        composeRule.waitForIdle()
+        assertEquals(TextColorContrastAdjuster.adjustForBackground(Color.Yellow, bodyBackground), visibleTitleColor(title))
+        // 首楼恰好贴顶时正文标题仍在列表的顶部留白内，只允许顶栏继续提供标题语义。
+        composeRule.runOnIdle { listState.requestScrollToItem(1) }
+        composeRule.waitForIdle()
+        assertEquals(1f, findTopBarTitleAlpha(title), 0.001f)
+        assertEquals(TextColorContrastAdjuster.adjustForBackground(Color.Yellow, barBackground), visibleTitleColor(title))
+        composeRule.runOnIdle {
+            mode.value = HiThemeMode.DARK
+            raw.value = "rgb(0, 0, 128)"
+        }
+        composeRule.waitForIdle()
+        val darkColor = visibleTitleColor(title)
+        assertTrue(TextColorContrastAdjuster.wcagContrastRatio(darkColor, barBackground) >= 4.5f)
+        assertEquals(TextColorContrastAdjuster.adjustForBackground(Color(0xFF000080), barBackground), darkColor)
+        composeRule.runOnIdle { raw.value = "not-a-color" }
+        composeRule.waitForIdle()
+        assertEquals(TextColorContrastAdjuster.adjustForBackground(fallback, barBackground), visibleTitleColor(title))
+        composeRule.runOnIdle {
+            raw.value = null
+            listState.requestScrollToItem(0)
+        }
+        composeRule.waitForIdle()
+        assertEquals(TextColorContrastAdjuster.adjustForBackground(fallback, bodyBackground), visibleTitleColor(title))
+    }
+
+    @Test
     fun eInkTopBar_titleStaysVisibleAcrossHeaderBoundary_andRestoresOnModeChange() {
         val eInk = mutableStateOf(false)
         val listState = showTopBarThread(eInk, autoHide = mutableStateOf(false))
@@ -263,13 +328,15 @@ class ThreadDetailFullTitleTest {
         }
         val header = listState.layoutInfo.visibleItemsInfo.first { it.key == EXPECTED_TITLE_KEY }
         val titles = composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes()
-        assertEquals("墨水屏保留完整正文标题和单行顶栏标题", 2, titles.size)
+        assertEquals("墨水屏常显顶栏，正文标题可见时只朗读一次", 1, titles.size)
+        assertEquals(Color.Black, visibleTitleColor(LONG_TITLE_88_CHARS))
         composeRule.runOnIdle { listState.requestScrollToItem(0, header.size / 2) }
         composeRule.waitForIdle()
         assertEquals(1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
         composeRule.runOnIdle { listState.requestScrollToItem(5) }
         composeRule.waitForIdle()
         assertEquals(5, listState.firstVisibleItemIndex)
+        assertEquals(Color.Black, visibleTitleColor(LONG_TITLE_88_CHARS))
         composeRule.onNodeWithText(LONG_TITLE_88_CHARS).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(0, listState.firstVisibleItemIndex)
@@ -755,7 +822,7 @@ class ThreadDetailFullTitleTest {
             HiTheme(themeMode = HiThemeMode.LIGHT, eInkMode = eInk.value, motionDurationScale = reducedMotion) {
                 CompositionLocalProvider(LocalAutoHideTopBarOnScroll provides autoHide.value) {
                     ThreadDetailPane(
-                        args = ThreadNavArgs(tid = "3810", title = LONG_TITLE_88_CHARS, fid = 2),
+                        args = ThreadNavArgs(tid = "3810", title = LONG_TITLE_88_CHARS, fid = 2, titleColor = "#8b0000"),
                         chromeSpec = DetailChromeSpec(showBack = true),
                         onBack = {},
                         onOpenLogin = {},
@@ -767,6 +834,14 @@ class ThreadDetailFullTitleTest {
         }
         composeRule.waitForIdle()
         return listState
+    }
+
+    private fun visibleTitleColor(title: String): Color {
+        val node = composeRule.onNodeWithText(title).assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(SemanticsProperties.Heading in node.config)
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        return layouts.single().layoutInput.style.color
     }
 
     private fun findTopBarTitleAlpha(expectedTitle: String): Float {

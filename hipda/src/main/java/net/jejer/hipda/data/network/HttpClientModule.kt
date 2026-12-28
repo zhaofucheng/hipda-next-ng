@@ -102,13 +102,13 @@ object HttpClientModule {
         ).also { client ->
             var active = ForumNetworkConfig(initial ?: AppSettings())
             val lock = Any()
-            fun resetRoutes() {
-                ForumDoh.reset(active, networkPause(context))
+            fun resetRoutes(networkChanged: Boolean) {
+                ForumDoh.reset(active, networkPause(context), networkChanged)
                 transportInterceptor.smartDohDns.clearCache()
                 client.connectionPool.evictAll()
             }
             ForumDoh.reset(active, networkPause(context))
-            observeNetworkChanges(context) { synchronized(lock) { resetRoutes() } }
+            observeNetworkChanges(context) { synchronized(lock) { resetRoutes(networkChanged = true) } }
             // Only effective changes invalidate routes. Leave in-flight uploads and media caches alone.
             scope.launch {
                 settingsRepository.settings.map { settings ->
@@ -120,7 +120,7 @@ object HttpClientModule {
                         }
                         if (next != active) {
                             active = next
-                            resetRoutes()
+                            resetRoutes(networkChanged = false)
                         }
                         startup?.countDown()
                     }

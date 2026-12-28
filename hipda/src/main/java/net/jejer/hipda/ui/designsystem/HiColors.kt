@@ -385,11 +385,15 @@ fun hiColorSchemeFromSeed(
         !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
             // 经典模式让列表、导航和 Material 控件共用色板原色。实色上的前景单独按对比度选取。
             val ngPrimary = seedColor.copy(alpha = 1f)
+            val selection = ngPrimary.copy(alpha = 0.14f).compositeOver(HiNgClassicTokens.WindowBackground)
             base.toLightBackground(HiLightBackground.NG_CLASSIC).copy(
                 primary = ngPrimary,
                 onPrimary = ngPrimary.contrastingContent(),
-                primaryContainer = seedColor.copy(alpha = 0.14f).compositeOver(Color.White),
+                primaryContainer = selection,
                 onPrimaryContainer = p(20f),
+                // Navigation uses secondaryContainer. Do not introduce a second accent in NG.
+                secondaryContainer = selection,
+                onSecondaryContainer = p(20f),
                 surfaceTint = ngPrimary,
             )
         }

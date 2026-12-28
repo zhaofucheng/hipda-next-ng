@@ -10,10 +10,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.compositeOver
@@ -69,6 +72,7 @@ import net.jejer.hipda.data.search.SearchResult
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThreadListTime
+import net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome
 import net.jejer.hipda.data.threadlist.ThreadListBackfillStopReason
 import net.jejer.hipda.data.threadlist.ThreadListBatchResult
 import net.jejer.hipda.data.threadlist.ThreadListError
@@ -101,6 +105,9 @@ import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -753,6 +760,63 @@ class ForumListBehaviorTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun singlePaneTransition_blocksPrefetchAndAutoPagination_thenResumesOnceAndProtectsOpenThread() {
+        val harness = UiHarness(initialItemCount = 1)
+        var allowed by mutableStateOf(false)
+        var selected by mutableStateOf<String?>(null)
+        val requests = mutableListOf<String>()
+        var targets = emptySet<String>()
+        val config = ThreadPrefetchConfig(
+            enabled = true,
+            previewExpanded = true,
+            onSyncPrefetchTargets = { targets = it },
+            onPrefetchThread = { tid, _, _ ->
+                requests += tid
+                ThreadPrefetchOutcome.Prefetched
+            },
+        )
+        composeRule.setContent {
+            HiTheme(showAvatars = false) {
+                CompositionLocalProvider(LocalThreadPrefetchConfig provides config) {
+                    ForumPane(
+                        source = ForumListSource.Forum(2),
+                        chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = false),
+                        selectedTid = selected, onSelectSource = {}, onOpenLogin = {},
+                        onOpenThread = { args ->
+                            selected = args.tid
+                            allowed = false
+                        },
+                        viewModel = harness.viewModel,
+                        allowListPrefetch = allowed,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("论坛列表测试帖 1").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.runOnIdle {
+            assertTrue(requests.isEmpty())
+            assertEquals(0, harness.loadMoreCalls.get())
+            allowed = true
+        }
+        composeRule.onNodeWithText("第二页续载帖子 1").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.runOnIdle {
+            assertEquals(1, harness.loadMoreCalls.get())
+            assertEquals(listOf("1001", "2001"), requests.sorted())
+        }
+        composeRule.onNodeWithText("论坛列表测试帖 1").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(800)
+        composeRule.runOnIdle {
+            assertEquals(setOf("1001"), targets)
+            assertEquals(2, requests.size)
+            assertEquals(1, harness.refreshQueries.size)
+        }
+    }
+
+    @Test
     fun listTime_switchesBothSourcesWithoutRefreshingOrChangingSort() {
         val today = SearchItem("88", null, "测试新帖", null, "新帖作者", "7", null, "2026-11-25", "讨论",
             replyCount = 2, viewCount = 30, lastPostTime = "今天 12:18")
@@ -971,6 +1035,196 @@ class ForumListBehaviorTest {
         assertEquals(2, opened.size)
         assertTrue("长按帖子列表项必须触发 openLastPage=true", opened.last().openLastPage)
         assertEquals("1001", opened.last().tid)
+    }
+
+    // 手动时钟在动画结束后没有待处理帧。先通知快照变更并完成重组，再从动画首帧计时。
+    private fun applyPulseChange(change: () -> Unit) {
+        composeRule.runOnIdle {
+            change()
+            Snapshot.sendApplyNotifications()
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+    }
+
+    @Test
+    fun newThreadPulse_twoBreathsPerBatch_dismissAndReadKeepPhase_returnDoesNotReplay() {
+        val vm = UiHarness().viewModel
+        val scale = object : MotionDurationScale { override val scaleFactor = 1f }
+        var batch by mutableStateOf(ForumRefreshBatch(1L, setOf("1", "2")))
+        var mounted by mutableStateOf(true)
+        var pulse: FloatState? = null
+        val clock = composeRule.mainClock
+        clock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                HiTheme(motionDurationScale = scale) {
+                    pulse = if (mounted) rememberNewThreadPulse(vm, batch) else null
+                }
+            }
+            clock.advanceTimeBy(352)
+            val shared = requireNotNull(pulse)
+            assertTrue("第一轮峰值", shared.floatValue > 0.9f)
+            applyPulseChange { batch = batch.copy(showFeedback = false, newTids = setOf("2")) }
+            clock.advanceTimeBy(336)
+            assertSame(shared, pulse)
+            assertTrue("两次呼吸之间恢复原样", shared.floatValue < 0.1f)
+            clock.advanceTimeBy(352)
+            assertTrue("第二轮峰值", shared.floatValue > 0.9f)
+            clock.advanceTimeBy(400)
+            assertEquals(0f, shared.floatValue, 0f)
+            clock.advanceTimeBy(352)
+            assertEquals("两轮后静止", 0f, shared.floatValue, 0f)
+
+            applyPulseChange { mounted = false }
+            assertNull("列表已卸载", pulse)
+            applyPulseChange { mounted = true }
+            val remounted = requireNotNull(pulse)
+            assertNotSame(shared, remounted)
+            clock.advanceTimeBy(352)
+            assertEquals("返回同一批次不能重新呼吸", 0f, remounted.floatValue, 0f)
+
+            applyPulseChange { batch = ForumRefreshBatch(2L, setOf("3")) }
+            val next = requireNotNull(pulse)
+            assertNotSame("新批次必须有独立的进度", remounted, next)
+            clock.advanceTimeByFrame() // 新批动画首帧 t=0
+            clock.advanceTimeBy(352)
+            assertTrue("下一批第一轮峰值", next.floatValue > 0.9f)
+            clock.advanceTimeBy(352)
+            assertTrue("下一批两轮之间恢复原样", next.floatValue < 0.1f)
+            clock.advanceTimeBy(352)
+            assertTrue("下一批第二轮峰值", next.floatValue > 0.9f)
+            clock.advanceTimeBy(352)
+            assertEquals("下一批两轮后静止", 0f, next.floatValue, 0f)
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun newThreadPulse_eInkAndReducedMotion_stayMarkedWithoutPlayingLater() {
+        val vm = UiHarness().viewModel
+        val scale = object : MotionDurationScale { override val scaleFactor = 1f }
+        var eInk by mutableStateOf(true)
+        var animations by mutableStateOf(true)
+        var batch by mutableStateOf(ForumRefreshBatch(1L, setOf("1")))
+        var pulse: FloatState? = null
+        val clock = composeRule.mainClock
+        clock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                HiTheme(eInkMode = eInk, animationsEnabled = animations, motionDurationScale = scale) {
+                    pulse = rememberNewThreadPulse(vm, batch)
+                }
+            }
+            clock.advanceTimeBy(352)
+            assertEquals("墨水屏", 0f, requireNotNull(pulse).floatValue, 0f)
+            applyPulseChange { eInk = false }
+            clock.advanceTimeBy(352)
+            assertEquals("退出墨水屏后不补播", 0f, requireNotNull(pulse).floatValue, 0f)
+            applyPulseChange {
+                animations = false
+                batch = ForumRefreshBatch(2L, setOf("2"))
+            }
+            clock.advanceTimeBy(352)
+            assertEquals("关闭动效", 0f, requireNotNull(pulse).floatValue, 0f)
+            applyPulseChange { animations = true }
+            clock.advanceTimeBy(352)
+            assertEquals("重新开启动效后不补播", 0f, requireNotNull(pulse).floatValue, 0f)
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun newThreadMarkers_sharePhaseAndStayStillAfterScrollingBack() {
+        val harness = UiHarness(totalBatches = 1)
+        val scale = object : MotionDurationScale { override val scaleFactor = 1f }
+        lateinit var list: LazyListState
+        composeRule.setContent {
+            HiTheme(motionDurationScale = scale, threadListZebra = false, showAvatars = false) {
+                list = rememberLazyListState()
+                ForumPane(
+                    source = ForumListSource.Forum(2),
+                    chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = false),
+                    selectedTid = null, onSelectSource = {}, onOpenLogin = {}, onOpenThread = {},
+                    listState = list, viewModel = harness.viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val clock = composeRule.mainClock
+        fun markerColor(): Int {
+            val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            val x = (8 * composeRule.density.density).roundToInt()
+            val colors = (1..2).map { i ->
+                val row = composeRule.onNodeWithText("最新到来的帖子 $i").fetchSemanticsNode().boundsInRoot
+                val y = row.center.y.roundToInt()
+                val center = bitmap.getPixel(x, y)
+                assertNotEquals("圆点必须始终可见", bitmap.getPixel(1, y), center)
+                center
+            }
+            assertEquals("两行共用同一呼吸进度", colors.first(), colors.last())
+            return colors.first()
+        }
+        clock.autoAdvance = false
+        try {
+            composeRule.runOnIdle {
+                harness.prependNewThreadsOnNextRefresh(2)
+                harness.viewModel.refresh()
+            }
+            clock.advanceTimeBy(96)
+            composeRule.runOnIdle { list.requestScrollToItem(0) }
+            clock.advanceTimeBy(960)
+            val peak = markerColor()
+            clock.advanceTimeBy(480)
+            val resting = markerColor()
+            assertNotEquals(peak, resting)
+            composeRule.runOnIdle { list.requestScrollToItem(15) }
+            clock.advanceTimeBy(96)
+            composeRule.runOnIdle {
+                assertTrue(list.firstVisibleItemIndex >= 15)
+                list.requestScrollToItem(0)
+            }
+            clock.advanceTimeBy(352)
+            assertEquals("滚动复用行不能重播呼吸", resting, markerColor())
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun newThreadMarker_survivesPillAndPeek_clearsOnlyOnOpen_andForwardsTitleColor() {
+        val harness = UiHarness()
+        val opened = mutableListOf<ThreadNavArgs>()
+        val previews = mutableListOf<ThreadNavArgs>()
+        composeRule.setContent {
+            HiTheme(HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                ForumPane(
+                    source = ForumListSource.Forum(2),
+                    chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = false),
+                    selectedTid = null, onSelectSource = {}, onOpenThread = opened::add, onOpenLogin = {},
+                    onPreviewThread = { args, _ -> previews.add(args) },
+                    viewModel = harness.viewModel,
+                )
+            }
+        }
+        composeRule.runOnIdle {
+            harness.prependNewThreadsOnNextRefresh(1)
+            harness.viewModel.refresh()
+        }
+        composeRule.onNodeWithText("有 1 条新帖").performClick()
+        val marker = composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "新帖"))
+        marker.assertIsDisplayed().performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals("#3377cc", previews.single().titleColor)
+        assertTrue(opened.isEmpty())
+        marker.assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(previews.single(), opened.single())
+        marker.assertDoesNotExist()
     }
 
     /** 验收 3：BalancedForumTabRow 少项等分居中、多项横向滑动，且所有标签与管理版块触控区 >= 48dp。 */
@@ -1312,7 +1566,7 @@ class ForumListBehaviorTest {
                 }
                 if (pendingNewThreads > 0) {
                     val added = (1..pendingNewThreads).map { i ->
-                        sampleSummary((9000 + i).toString(), "最新到来的帖子 $i")
+                        sampleSummary((9000 + i).toString(), "最新到来的帖子 $i").copy(titleColor = "#3377cc")
                     }
                     currentRaw = added + currentRaw
                     pendingNewThreads = 0

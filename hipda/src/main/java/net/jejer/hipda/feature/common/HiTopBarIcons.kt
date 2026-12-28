@@ -12,6 +12,15 @@ import androidx.compose.ui.unit.dp
  * 轻量 24dp 自定义矢量图标集合（模块仅依赖 `material-icons-core`）。
  */
 object HiTopBarIcons {
+    val FilterList: ImageVector by lazy {
+        ImageVector.Builder("HiTopBar.FilterList", 24.dp, 24.dp, 24f, 24f).apply {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 6f); horizontalLineTo(20f)
+                moveTo(7f, 12f); horizontalLineTo(17f)
+                moveTo(10f, 18f); horizontalLineTo(14f)
+            }
+        }.build()
+    }
 
     /** `Aa` 字号与排版图标。 */
     val TypographyAa: ImageVector by lazy {

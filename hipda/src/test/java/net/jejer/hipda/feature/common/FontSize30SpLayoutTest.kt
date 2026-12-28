@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -208,7 +209,7 @@ class FontSize30SpLayoutTest {
             postStatus = null,
             signature = null,
             poll = null,
-            blocks = listOf(ContentBlock.Text(listOf(InlineSpan.Plain("正文使用 30sp 适老化大字号渲染，确保多行换行自然且不与楼层头重叠。")))),
+            blocks = listOf(ContentBlock.Text(listOf(InlineSpan.Plain("正文使用最大字号 适老化大字号渲染，确保多行换行自然且不与楼层头重叠。")))),
         )
         setContent {
             CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
@@ -220,7 +221,9 @@ class FontSize30SpLayoutTest {
                         listState = listState,
                         onOpenImageViewer = {},
                         onAuthorClick = { _, _ -> },
-                        onWarningClick = {},
+                        onOpenMenu = {},
+                        onToggleAuthorOnly = {},
+                        onReplyClick = {},
                         modifier = Modifier.testTag("floor_card"),
                     )
                 }
@@ -228,29 +231,41 @@ class FontSize30SpLayoutTest {
         }
         waitForIdle()
 
+        onNode(SemanticsMatcher("切换为完整时间") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == "显示完整时间"
+        }).performClick()
+        waitForIdle()
         val cardBounds = onNodeWithTag("floor_card").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val authorZone = onNodeWithContentDescription("veteran_long_username_2026，楼主，2026-11-30 21:45").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val warnZone = onNodeWithContentDescription("128楼，查看警告记录").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue("作者区热区高度应 >= 48dp", with(density) { authorZone.height.toDp() } >= 48.dp)
-        assertTrue("警告角标热区宽应 >= 48dp", with(density) { warnZone.width.toDp() } >= 48.dp)
-        assertTrue("警告角标热区高应 >= 48dp", with(density) { warnZone.height.toDp() } >= 48.dp)
+        val targets = listOf(
+            "作者" to onNodeWithContentDescription("veteran_long_username_2026，2026-11-30 21:45"),
+            "楼主" to onNodeWithText("楼主"),
+            "回复" to onNodeWithContentDescription("回复第 128 楼"),
+            "警告楼号" to onNodeWithContentDescription("128楼，已被警告"),
+        ).map { (label, target) ->
+            val bounds = target.assertIsDisplayed().assertHasClickAction()
+                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+            assertContainedIn(label, bounds, cardBounds)
+            label to bounds
+        }
+        targets.zipWithNext { (left, leftBounds), (right, rightBounds) ->
+            assertNoHorizontalOverlap(left, leftBounds, right, rightBounds)
+        }
 
         val authorText = onNodeWithText("veteran_long_username_2026", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val opText = onNodeWithText("楼主", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val timeText = onNodeWithText("2026-11-30 21:45", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val floorText = onNodeWithText("128楼", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
-        val bodyText = onNodeWithText("正文使用 30sp", substring = true, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        val bodyText = onNodeWithText("正文使用最大字号", substring = true, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
 
         listOf("作者" to authorText, "楼主" to opText, "时间" to timeText, "楼层号" to floorText, "正文" to bodyText).forEach { (label, node) ->
             val layout = getTextLayoutResult(node)
             assertRenderedLinesUnclipped(label, node, layout)
             assertContainedIn(label, node.boundsInRoot, cardBounds)
         }
-        assertEquals("正文应使用 30sp", 30.sp, getTextLayoutResult(bodyText).layoutInput.style.fontSize)
+        assertEquals("正文应使用设置允许的最大字号", AppSettings.MAX_BODY_FONT_SIZE_SP.sp, getTextLayoutResult(bodyText).layoutInput.style.fontSize)
         assertNoHorizontalOverlap("作者名", authorText.boundsInRoot, "楼主角标", opText.boundsInRoot)
-        assertNoHorizontalOverlap("作者点击区", authorZone, "警告角标", warnZone)
         assertTrue("作者行与时间行不得纵向重叠", authorText.boundsInRoot.bottom <= timeText.boundsInRoot.top + 1f)
-        assertTrue("楼层头与正文不得纵向重叠", authorZone.bottom <= bodyText.boundsInRoot.top + 1f)
+        assertTrue("楼层头与正文不得纵向重叠", targets.all { it.second.bottom <= bodyText.boundsInRoot.top + 1f })
     }
 
     // ---- 3. 引用块（411dp & 340dp） ----
@@ -983,7 +998,7 @@ class FontSize30SpLayoutTest {
         val accountRowBounds = onNodeWithTag(HiShellTestTags.SidebarAccountRow).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val accountText = onNodeWithText("HiPDA_User", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val accountLayout = getTextLayoutResult(accountText)
-        assertEquals("侧栏账号行 titleSmall 必须封顶 16sp", 16.sp, accountLayout.layoutInput.style.fontSize)
+        assertEquals("侧栏账号行 titleMedium 必须封顶 18sp", 18.sp, accountLayout.layoutInput.style.fontSize)
         assertRenderedLinesUnclipped("侧栏账号行", accountText, accountLayout)
         assertTrue(
             "侧栏账号行文字行高必须落在 48dp 行高内",
@@ -1116,7 +1131,7 @@ class FontSize30SpLayoutTest {
         val accountRowBounds = onNodeWithTag(HiShellTestTags.SidebarAccountRow).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val accountText = onNodeWithText("HiPDA_User", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val accountLayout = getTextLayoutResult(accountText)
-        assertEquals("侧栏浮层账号行 titleSmall 必须封顶 16sp", 16.sp, accountLayout.layoutInput.style.fontSize)
+        assertEquals("侧栏浮层账号行 titleMedium 必须封顶 18sp", 18.sp, accountLayout.layoutInput.style.fontSize)
         assertRenderedLinesUnclipped("侧栏浮层账号行", accountText, accountLayout)
         assertTrue(
             "侧栏浮层账号行文字行高必须落在 48dp 行高内",

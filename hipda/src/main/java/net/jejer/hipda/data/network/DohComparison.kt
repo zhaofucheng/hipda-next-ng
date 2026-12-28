@@ -34,7 +34,9 @@ internal enum class DohError { DNS, TLS, TIMEOUT, CONNECTION, CHANGED, CANCELLED
 internal const val DOH_ROUNDS = 2
 
 internal data class DohMeasurement(val millis: List<Long> = emptyList(), val error: DohError? = null) {
-    val passed: Boolean get() = millis.size == DOH_ROUNDS && error == null
+    val interrupted: Boolean get() = error == DohError.CHANGED || error == DohError.CANCELLED
+    val passed: Boolean get() = !interrupted && millis.isNotEmpty()
+    val averageMs: Double? get() = if (passed) millis.average() else null
 }
 
 // Null represents the normal connection policy. Sample it only once per batch, like each provider.
@@ -56,14 +58,16 @@ internal suspend fun compareDohRoutes(
                 if (!active()) return@withPermit
                 val attempt = try {
                     measure(route)
-                } catch (e: CancellationException) {
-                    throw e
+                } catch (_: CancellationException) {
+                    ensureActive()
+                    DohMeasurement(error = DohError.CANCELLED)
                 } catch (_: Exception) {
                     DohMeasurement(error = DohError.CONNECTION)
                 }
                 times += attempt.millis
                 error = attempt.error ?: error
-                if (error == DohError.CHANGED || error == DohError.CANCELLED) {
+                if (attempt.interrupted) {
+                    ensureActive()
                     if (active()) onResult(route, DohMeasurement(error = error))
                     return@withPermit
                 }

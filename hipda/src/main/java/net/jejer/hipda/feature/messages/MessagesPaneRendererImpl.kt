@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,6 +41,8 @@ class MessagesPaneRendererImpl @Inject constructor(
         authRepository: AuthRepository,
         siteAccessGateway: SiteAccessGateway,
     ) : this(smsRepository, notifyRepository, authRepository, siteAccessGateway, Optional.empty())
+
+    override val unreadPillBatch get() = notifyRepository.unreadPillBatch
 
     @Composable
     override fun ListContent(
@@ -98,7 +100,12 @@ class MessagesPaneRendererImpl @Inject constructor(
         onAllNotificationsMarkedRead: () -> Unit,
     ) {
         val account by authRepository.currentAccount.collectAsStateWithLifecycle()
-        key(account?.uid) {
+        val generation = notifyRepository.unreadGeneration?.collectAsStateWithLifecycle()?.value
+        val initialOwner = remember { account?.uid }
+        val initialGeneration = remember { generation }
+        if (initialOwner == null || initialOwner != account?.uid || initialGeneration != generation) {
+            LaunchedEffect(Unit) { onDismiss() }
+        } else {
             UnreadQuickSheetOverlay(
                 accountUid = account?.uid,
                 smsRepository = smsRepository,

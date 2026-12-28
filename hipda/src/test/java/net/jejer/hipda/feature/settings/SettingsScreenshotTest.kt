@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
@@ -215,7 +216,7 @@ class SettingsScreenshotTest {
                 )
             }
         }
-        onNodeWithText("论坛服务器").performClick()
+        onNodeWithText("论坛服务器").performScrollTo().performClick()
         val field = onNode(hasSetTextAction())
         field.performTextReplacement("example.invalid")
         onNodeWithText("确定").performClick()

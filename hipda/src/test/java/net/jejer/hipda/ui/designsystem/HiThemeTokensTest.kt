@@ -25,6 +25,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import net.jejer.hipda.ui.shell.sidebarIconTint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -299,6 +300,33 @@ class HiThemeTokensTest {
         assertEquals(Color(0xFF33B6EA), classic.primary)
         assertEquals(Color.Black, classic.onPrimary)
         assertEquals(classic.primary, systemBar)
+    }
+
+    @Test
+    fun ngClassic_navigationUsesSelectedPresetWithoutTintingLabelsOrInk() {
+        val selected = androidx.compose.runtime.mutableStateOf(HiColorPresets.Brand)
+        val ink = androidx.compose.runtime.mutableStateOf(false)
+        lateinit var colors: ColorScheme
+        var icon = Color.Unspecified
+        var idle = Color.Unspecified
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = selected.value.toSeed(), eInkMode = ink.value) {
+                colors = MaterialTheme.colorScheme
+                icon = sidebarIconTint(true)
+                idle = sidebarIconTint(false)
+            }
+        }
+        for (preset in listOf(HiColorPresets.Brand, HiColorPresets.Red, HiColorPresets.Brand)) {
+            composeRule.runOnIdle { selected.value = preset }
+            composeRule.waitForIdle()
+            assertEquals(preset.color, icon)
+            assertEquals(colors.onSurfaceVariant, idle)
+            assertEquals(colors.primaryContainer, colors.secondaryContainer)
+            assertEquals(colors.onPrimaryContainer, colors.onSecondaryContainer)
+        }
+        composeRule.runOnIdle { ink.value = true }
+        composeRule.waitForIdle()
+        assertEquals(Color.Black, icon)
     }
 
     @Test

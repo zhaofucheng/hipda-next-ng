@@ -99,6 +99,7 @@ jobs:
             "$RUNNER_TEMP/notes.md" \
             "$GITHUB_REPOSITORY" > update.json
           cat update.json
+          python3 scripts/release/make-release-notes.py update.json "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release.md"
 
       - name: Create GitHub Release
         env:
@@ -107,4 +108,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$APK" update.json \
             --repo "$GITHUB_REPOSITORY" \
             --title "HiPDA NG+ $GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/notes.md"
+            --notes-file "$RUNNER_TEMP/release.md"

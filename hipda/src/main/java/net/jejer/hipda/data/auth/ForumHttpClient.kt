@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.AuthCookieWriteGuard
+import net.jejer.hipda.data.network.ForumResponseVisit
 import net.jejer.hipda.data.network.ReturnRedirect
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.SiteAccessGateway
@@ -45,19 +46,27 @@ class ForumHttpClient(
         priority: AccessPriority = AccessPriority.UserBlocking,
         requireAuth: Boolean = false,
         isUnauthenticated: (ForumHtmlResponse) -> Boolean = DEFAULT_UNAUTHENTICATED_PREDICATE,
-    ): ForumHtmlResponse = executeWithAuthRetry(
-        relativePath = relativePath,
-        priority = priority,
-        requireAuth = requireAuth,
-        isUnauthenticated = isUnauthenticated,
-        buildRequest = { url ->
-            Request.Builder()
-                .url(url)
-                .tag(AccessPriority::class.java, priority)
-                .get()
-                .build()
-        },
-    )
+    ): ForumHtmlResponse {
+        val visit = ForumResponseVisit.begin(relativePath, priority)
+        val response = executeWithAuthRetry(
+            relativePath = relativePath,
+            priority = priority,
+            requireAuth = requireAuth,
+            isUnauthenticated = isUnauthenticated,
+            buildRequest = { url ->
+                Request.Builder()
+                    .url(url)
+                    .tag(AccessPriority::class.java, priority)
+                    .tag(ForumResponseVisit::class.java, visit)
+                    .get()
+                    .build()
+            },
+        )
+        if (visit != null && response.meta.errorMessage == null && response.html.isNotBlank() &&
+            (response.meta.session.isLoggedIn || !response.isLoginRedirectOrFormPage())
+        ) visit.finish()
+        return response
+    }
 
     /**
      * Performs a GBK-encoded form POST request to `{forumServer}/forum/{relativePath}`.
