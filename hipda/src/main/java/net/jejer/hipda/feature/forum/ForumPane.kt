@@ -528,9 +528,26 @@ fun ForumPane(
                         val longPressLabelRes = if (preview != null) R.string.forum_peek_preview_action else R.string.common_action_open_last_page
                         val newThreadPulse = rememberNewThreadPulse(viewModel, uiState.refreshBatch)
                         val newTids = uiState.refreshBatch?.newTids.orEmpty()
+                        val floatingConfig = LocalFloatingRefreshConfig.current
+                        val swipePagingActive = floatingConfig.isSwipePagingActive(themeState.eInkMode)
+                        val instantPaging = HiTheme.isReducedMotion
+                        val swipePagingModifier = Modifier.hiSwipePaging(
+                            enabled = swipePagingActive,
+                            canScrollBackward = { listState.canScrollBackward },
+                            onPageUp = { coroutineScope.launch { listState.pageByViewport(down = false, instant = instantPaging) } },
+                            onPageDown = {
+                                if (!listState.canScrollForward && uiState.hasMore && !uiState.isLoadingMore) {
+                                    viewModel.loadMore()
+                                } else {
+                                    coroutineScope.launch { listState.pageByViewport(down = true, instant = instantPaging) }
+                                }
+                            },
+                            onPullRefresh = { viewModel.refreshIfIdle() },
+                        )
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
+                            userScrollEnabled = !swipePagingActive,
+                            modifier = Modifier.fillMaxSize().then(swipePagingModifier).background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
                             contentPadding = listContentPadding,
                         ) {
                             if (rows.stickyCount > 0 && source is ForumListSource.Forum) {

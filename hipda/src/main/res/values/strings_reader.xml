@@ -41,6 +41,10 @@
     <string name="later_settings_cd">待读设置</string>
     <string name="later_auto_remove_title">重新进入后自动移出</string>
     <string name="later_auto_remove_summary">从待读打开或重新进入帖子时，自动将其移出稍后待读</string>
+    <string name="later_finish_prompt_title">已读到最新回复</string>
+    <string name="later_finish_prompt_body">这篇帖子还在「稍后待读」中，是否顺手移出？</string>
+    <string name="later_finish_prompt_remove">移出待读</string>
+    <string name="later_finish_prompt_keep">保留</string>
     <string name="later_color_title">悬浮图标颜色</string>
     <string name="later_color_theme">跟随主题</string>
     <string name="later_color_ocean">海蓝</string>

@@ -23,6 +23,7 @@ import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.SwipePagingMode
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.settings.ThreadListLayout
 import net.jejer.hipda.data.settings.ThreadListOrder
@@ -118,6 +119,7 @@ class SettingsViewModel(
     fun setAutoHideTopBarOnScroll(enabled: Boolean) = persist { settingsRepository.setAutoHideTopBarOnScroll(enabled) }
     fun setFloatingControls(scale: Int, transparency: Int) = persist { settingsRepository.setFloatingControls(scale, transparency) }
     fun setFloatingPagingEnabled(enabled: Boolean) = persist { settingsRepository.setFloatingPagingEnabled(enabled) }
+    fun setSwipePagingMode(mode: SwipePagingMode) = persist { settingsRepository.setSwipePagingMode(mode) }
     fun setVolumeKeyPagingEnabled(enabled: Boolean) = persist { settingsRepository.setVolumeKeyPagingEnabled(enabled) }
     fun setThreadLongPressAction(action: ThreadLongPressAction) = persist { settingsRepository.setThreadLongPressAction(action) }
     fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = persist { settingsRepository.setHapticFeedbackLevel(level) }

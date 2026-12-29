@@ -313,6 +313,50 @@ class LoginViewModelTest {
         assertTrue(vm.uiState.value.generalErrorArgs.isEmpty())
     }
 
+    @Test
+    fun submit_tracksLockoutAndConnectionWarningsResetsOnSuccessAndRetriesAfterResetCooldown() =
+        runTest(testDispatcher) {
+            val repo = FakeAuthRepository()
+            val vm = LoginViewModel(repo, createIdleGateway(this))
+            vm.onUsernameChange("alice")
+            vm.onPasswordChange("wrong")
+
+            repo.nextLoginResult = LoginResult.InvalidCredentials("登录失败，您还可以尝试 4 次", remainingAttempts = 4)
+            vm.submit()
+            advanceUntilIdle()
+            assertEquals(4, vm.uiState.value.remainingAttempts)
+            assertEquals(1, vm.uiState.value.consecutiveCredentialFailures)
+            assertFalse(vm.uiState.value.showLockoutWarning)
+
+            repo.nextLoginResult = LoginResult.InvalidCredentials("登录失败，您还可以尝试 2 次", remainingAttempts = 2)
+            vm.submit()
+            advanceUntilIdle()
+            assertEquals(2, vm.uiState.value.remainingAttempts)
+            assertEquals(2, vm.uiState.value.consecutiveCredentialFailures)
+            assertTrue(vm.uiState.value.showLockoutWarning)
+
+            repo.nextLoginResult = LoginResult.NetworkError("timeout", IOException("boom"))
+            vm.submit()
+            advanceUntilIdle()
+            assertEquals(1, vm.uiState.value.consecutiveConnectionFailures)
+            assertEquals(2, vm.uiState.value.consecutiveCredentialFailures)
+            assertFalse(vm.uiState.value.showConnectionHelp)
+
+            vm.resetCooldownAndRetry()
+            advanceUntilIdle()
+            assertEquals(2, vm.uiState.value.consecutiveConnectionFailures)
+            assertTrue(vm.uiState.value.showConnectionHelp)
+
+            repo.nextLoginResult = LoginResult.Success(sampleAccount("alice"))
+            vm.submit()
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.remainingAttempts)
+            assertEquals(0, vm.uiState.value.consecutiveCredentialFailures)
+            assertEquals(0, vm.uiState.value.consecutiveConnectionFailures)
+            assertFalse(vm.uiState.value.showLockoutWarning)
+            assertFalse(vm.uiState.value.showConnectionHelp)
+        }
+
     private fun createIdleGateway(scope: TestScope): SiteAccessGateway = SiteAccessGateway(
         client = OkHttpClient(),
         detector = ChallengeDetector(),

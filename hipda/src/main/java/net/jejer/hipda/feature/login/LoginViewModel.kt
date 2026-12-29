@@ -57,8 +57,13 @@ data class LoginUiState(
     val challengeFailure: ChallengeFailureKind? = null,
     val focusRequest: LoginFocusRequest? = null,
     val loginSuccessEventId: Long = 0L,
+    val remainingAttempts: Int? = null,
+    val consecutiveCredentialFailures: Int = 0,
+    val consecutiveConnectionFailures: Int = 0,
 ) {
     val showSecurityAnswer: Boolean get() = securityQuestionId != SavedAccount.NO_SECURITY_QUESTION
+    val showLockoutWarning: Boolean get() = consecutiveCredentialFailures >= 2 || (remainingAttempts != null && remainingAttempts <= 2)
+    val showConnectionHelp: Boolean get() = consecutiveConnectionFailures >= 2
     @get:StringRes val generalErrorRes: Int? get() = generalError?.messageRes
     val generalErrorArgs: List<Any> get() = generalError?.formatArgs.orEmpty()
 
@@ -66,7 +71,9 @@ data class LoginUiState(
         "LoginUiState(username=$username, password=***, securityQuestionId=$securityQuestionId, " +
             "securityAnswer=***, isSubmitting=$isSubmitting, " +
             "fieldError=$fieldError, generalErrorRes=$generalErrorRes, challengeState=$challengeState, " +
-            "challengeFailure=$challengeFailure, focusRequest=$focusRequest, loginSuccessEventId=$loginSuccessEventId)"
+            "challengeFailure=$challengeFailure, focusRequest=$focusRequest, loginSuccessEventId=$loginSuccessEventId, " +
+            "remainingAttempts=$remainingAttempts, consecutiveCredentialFailures=$consecutiveCredentialFailures, " +
+            "consecutiveConnectionFailures=$consecutiveConnectionFailures)"
 }
 
 /** 登录 ViewModel（净化安全提问载荷、保留失败输入、精确路由出错字段焦点）。 */
@@ -157,6 +164,11 @@ class LoginViewModel @Inject constructor(
         cur.transform().copy(fieldError = if (clearCred) null else cur.fieldError, generalError = null)
     }
 
+    fun resetCooldownAndRetry() {
+        siteAccessGateway.resetCooldownForUserRetry()
+        submit()
+    }
+
     private fun handleLoginResult(result: LoginResult) = when (result) {
         is LoginResult.Success -> _uiState.update {
             it.copy(
@@ -166,6 +178,9 @@ class LoginViewModel @Inject constructor(
                 fieldError = null,
                 generalError = null,
                 challengeFailure = null,
+                remainingAttempts = null,
+                consecutiveCredentialFailures = 0,
+                consecutiveConnectionFailures = 0,
                 loginSuccessEventId = eventIdGen.incrementAndGet(),
             )
         }
@@ -176,16 +191,35 @@ class LoginViewModel @Inject constructor(
                 USERNAME_ERROR_KEYWORDS.any { it in result.message } -> LoginField.Username
                 else -> LoginField.Password
             }
+            _uiState.update { cur ->
+                cur.copy(
+                    remainingAttempts = result.remainingAttempts,
+                    consecutiveCredentialFailures = cur.consecutiveCredentialFailures + 1,
+                    consecutiveConnectionFailures = 0,
+                )
+            }
             reportFieldError(field, if (isSecErr) R.string.common_error_login_security_answer else R.string.common_error_login_credentials)
         }
-        is LoginResult.ChallengeRequired -> _uiState.update {
-            it.copy(isSubmitting = false, challengeFailure = if (result.rejected) ChallengeFailureKind.Rejected else ChallengeFailureKind.Incomplete)
+        is LoginResult.ChallengeRequired -> _uiState.update { cur ->
+            cur.copy(
+                isSubmitting = false,
+                challengeFailure = if (result.rejected) ChallengeFailureKind.Rejected else ChallengeFailureKind.Incomplete,
+                consecutiveConnectionFailures = cur.consecutiveConnectionFailures + 1,
+            )
         }
-        is LoginResult.NetworkError -> _uiState.update {
-            it.copy(isSubmitting = false, generalError = UiError(R.string.login_error_network))
+        is LoginResult.NetworkError -> _uiState.update { cur ->
+            cur.copy(
+                isSubmitting = false,
+                generalError = UiError(R.string.login_error_network),
+                consecutiveConnectionFailures = cur.consecutiveConnectionFailures + 1,
+            )
         }
-        is LoginResult.Failure -> _uiState.update {
-            it.copy(isSubmitting = false, generalError = UiErrorMapper.mapLoginResult(result) ?: UiError(R.string.login_error_failed))
+        is LoginResult.Failure -> _uiState.update { cur ->
+            cur.copy(
+                isSubmitting = false,
+                generalError = UiErrorMapper.mapLoginResult(result) ?: UiError(R.string.login_error_failed),
+                consecutiveConnectionFailures = cur.consecutiveConnectionFailures + 1,
+            )
         }
     }
 

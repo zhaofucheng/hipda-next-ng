@@ -53,6 +53,7 @@ import net.jejer.hipda.feature.common.HiThemeSettingsAdapter
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.contrastingContent
@@ -81,6 +82,7 @@ internal fun SidebarThemePaletteDialog(
     isDynamicColorSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
 ) {
     val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
     val effectiveSeedId = HiThemeSettingsAdapter.selectedPresetId(settings.themeSeed, isDynamicColorSupported)
     val isWallpaperActive = effectiveSeedId == null
 
@@ -90,9 +92,10 @@ internal fun SidebarThemePaletteDialog(
     ) {
         Surface(
             shape = HiShapeTokens.Large,
-            color = cs.surfaceContainerHigh,
-            tonalElevation = 6.dp,
-            shadowElevation = 8.dp,
+            color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+            border = if (eInkMode) androidx.compose.foundation.BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+            tonalElevation = if (eInkMode) 0.dp else 6.dp,
+            shadowElevation = if (eInkMode) 0.dp else 8.dp,
             modifier = Modifier
                 .padding(horizontal = 20.dp, vertical = 24.dp)
                 .widthIn(min = 280.dp, max = 400.dp)
@@ -307,13 +310,14 @@ private fun ThemeModeTile(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
     val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         shape = HiShapeTokens.Small,
         color = containerColor,
         contentColor = contentColor,
-        shadowElevation = if (selected) 3.dp else 1.dp,
+        shadowElevation = if (eInkMode) 0.dp else if (selected) 3.dp else 1.dp,
         border = if (selected) {
             androidx.compose.foundation.BorderStroke(1.5.dp, cs.primary)
         } else {

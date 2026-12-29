@@ -12,6 +12,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import net.jejer.hipda.data.settings.SettingsResetMigration
 
 /**
  * 按 `versionCode` 持久化记录最近已确认版本，对齐旧版 `UpdateHelper.java:166-167`：
@@ -23,6 +24,12 @@ interface ReleaseNotesPromptStore {
 
     /** 持久化写入当前 `versionCode`，保证全新安装静默落盘且同版本后续冷启动不再弹出。 */
     suspend fun setLastSeenVersionCode(versionCode: Int)
+
+    /** 是否存在待向用户展示的一次性设置初始化提示（v1.9 升级首启）。 */
+    suspend fun hasPendingSettingsResetNotice(): Boolean = false
+
+    /** 清除一次性设置初始化提示标记。 */
+    suspend fun clearPendingSettingsResetNotice() = Unit
 }
 
 @Singleton
@@ -43,6 +50,16 @@ class SharedPrefsReleaseNotesPromptStore internal constructor(
     override suspend fun setLastSeenVersionCode(versionCode: Int) {
         withContext(ioDispatcher) {
             prefs().edit(commit = true) { putInt(KEY_LAST_SEEN_VERSION_CODE, versionCode) }
+        }
+    }
+
+    override suspend fun hasPendingSettingsResetNotice(): Boolean = withContext(ioDispatcher) {
+        SettingsResetMigration.hasPendingNotice(context)
+    }
+
+    override suspend fun clearPendingSettingsResetNotice() {
+        withContext(ioDispatcher) {
+            SettingsResetMigration.clearPendingNotice(context)
         }
     }
 

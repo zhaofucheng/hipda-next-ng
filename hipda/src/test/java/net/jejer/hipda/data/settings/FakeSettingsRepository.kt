@@ -134,6 +134,9 @@ open class FakeSettingsRepository(
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) =
         state.update { it.copy(floatingPagingEnabled = enabled) }
 
+    override suspend fun setSwipePagingMode(mode: SwipePagingMode) =
+        state.update { it.copy(swipePagingMode = mode) }
+
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) =
         state.update { it.copy(volumeKeyPagingEnabled = enabled) }
 

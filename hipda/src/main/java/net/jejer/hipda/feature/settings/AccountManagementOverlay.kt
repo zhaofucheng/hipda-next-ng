@@ -31,7 +31,9 @@ import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.LoginResult
 import net.jejer.hipda.feature.common.*
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
@@ -262,9 +264,16 @@ fun AccountManagementContent(
     }
 
     if (isModalCard) {
+        val eInkMode = HiTheme.state.eInkMode
         Box(modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(cs.scrim.copy(alpha = ACCOUNT_SCRIM_ALPHA)).clickable(remember { MutableInteractionSource() }, null, enabled = !uiState.isBusy, onClick = onDismiss))
-            Surface(Modifier.align(Alignment.Center).hiFullscreenOverlaySafePadding(includeTop = true, includeBottomNav = true).padding(24.dp).widthIn(max = ACCOUNT_MAX_WIDTH).fillMaxWidth().semantics { paneTitle = title; isTraversalGroup = true }, shape = HiShapeTokens.Large, color = cs.surfaceContainerHigh, shadowElevation = 6.dp) {
+            Box(Modifier.fillMaxSize().background(if (eInkMode) Color.Transparent else cs.scrim.copy(alpha = ACCOUNT_SCRIM_ALPHA)).clickable(remember { MutableInteractionSource() }, null, enabled = !uiState.isBusy, onClick = onDismiss))
+            Surface(
+                Modifier.align(Alignment.Center).hiFullscreenOverlaySafePadding(includeTop = true, includeBottomNav = true).padding(24.dp).widthIn(max = ACCOUNT_MAX_WIDTH).fillMaxWidth().semantics { paneTitle = title; isTraversalGroup = true },
+                shape = HiShapeTokens.Large,
+                color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+                border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+                shadowElevation = if (eInkMode) 0.dp else 6.dp,
+            ) {
                 panel(Modifier.fillMaxWidth())
             }
         }

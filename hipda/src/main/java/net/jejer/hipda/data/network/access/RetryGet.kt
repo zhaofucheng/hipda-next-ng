@@ -6,7 +6,6 @@ import javax.net.ssl.SSLException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
-import net.jejer.hipda.data.network.DirectConnectConfig
 import okhttp3.Request
 import okhttp3.Response
 
@@ -14,7 +13,7 @@ import okhttp3.Response
 internal suspend fun retryGet(
     request: Request,
     timeout: Duration,
-    enabled: Boolean = DirectConnectConfig.enabled,
+    enabled: Boolean = true,
     execute: suspend (Duration) -> Response,
 ): Response {
     if (!enabled || request.method != "GET" || request.tag(AccessPriority::class.java) == AccessPriority.BackgroundSilent) {

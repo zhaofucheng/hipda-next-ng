@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.threaddetail.interact
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,7 +26,9 @@ import net.jejer.hipda.feature.common.UiErrorAction
 import net.jejer.hipda.feature.threaddetail.FloorDeleteDialogState
 import net.jejer.hipda.feature.threaddetail.FloorDeleteError
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
@@ -46,11 +49,15 @@ fun FloorDeleteConfirmDialog(
     val title = stringResource(R.string.thread_detail_delete_confirm_title)
     val errorMsg = resolveDeleteErrorMessage(LocalContext.current, state.error)
 
+    val eInkMode = HiTheme.state.eInkMode
     Box(modifier = modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(cs.scrim.copy(alpha = 0.40f)).clickable(remember { MutableInteractionSource() }, null, enabled = !state.isDeleting, onClick = onDismiss))
+        Box(Modifier.fillMaxSize().background(if (eInkMode) androidx.compose.ui.graphics.Color.Transparent else cs.scrim.copy(alpha = 0.40f)).clickable(remember { MutableInteractionSource() }, null, enabled = !state.isDeleting, onClick = onDismiss))
         Surface(
             modifier = Modifier.align(Alignment.Center).systemBarsPadding().padding(24.dp).widthIn(max = 420.dp).fillMaxWidth().pointerInput(Unit) {}.semantics { paneTitle = title; isTraversalGroup = true },
-            shape = HiShapeTokens.Large, color = cs.surfaceContainerHigh, shadowElevation = 6.dp,
+            shape = HiShapeTokens.Large,
+            color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+            border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+            shadowElevation = if (eInkMode) 0.dp else 6.dp,
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, modifier = Modifier.semantics { heading() })

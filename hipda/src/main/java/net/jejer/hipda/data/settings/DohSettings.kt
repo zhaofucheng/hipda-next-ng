@@ -22,12 +22,13 @@ data class DohServer(
     companion object {
         internal val cloudflare = DohServer("Cloudflare", "https://1.1.1.1/dns-query")
         internal val ali = DohServer("Alibaba", "https://dns.alidns.com/dns-query")
+        internal val dnspod = DohServer("DNSPod", "https://doh.pub/dns-query")
         private val google = DohServer("Google", "https://dns.google/dns-query")
         // Only these endpoints existed before selections explicitly distinguished presets from custom profiles.
         internal val legacyPresets = listOf(ali, cloudflare, google)
         val presets = listOf(
             ali,
-            DohServer("DNSPod", "https://doh.pub/dns-query"),
+            dnspod,
             cloudflare,
             DohServer("Quad9", "https://dns.quad9.net/dns-query"),
             DohServer("Canadian Shield", "https://private.canadianshield.cira.ca/dns-query"),

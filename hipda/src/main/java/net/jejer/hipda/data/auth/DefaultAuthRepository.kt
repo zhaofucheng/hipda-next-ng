@@ -44,6 +44,7 @@ import net.jejer.hipda.data.network.cookie.isIpAddress
 import net.jejer.hipda.data.network.cookie.matchesHost
 import net.jejer.hipda.data.network.decodeBody
 import net.jejer.hipda.data.network.gbkFormBody
+import net.jejer.hipda.data.network.networkHealthAdvisor
 import net.jejer.hipda.data.network.webview.EPOCH_HTTP_DATE
 import net.jejer.hipda.data.network.webview.WebViewCookieAccess
 import net.jejer.hipda.data.network.webview.WebViewCookieDispatcher
@@ -183,6 +184,9 @@ class DefaultAuthRepository internal constructor(
     private var inFlightForegroundRelogin: ActiveRelogin? = null
     private var inFlightBackgroundRelogin: ActiveRelogin? = null
     private var rejectedCredentialKey: Pair<String, String>? = null
+    private var consecutiveReloginTransientFailures: Int = 0
+    private var lastReloginTransientFailureMs: Long = Long.MIN_VALUE
+    private var reloginBackoffUntilMs: Long = Long.MIN_VALUE
 
     @Volatile
     private var currentSessionEpoch: Long = 0L
@@ -309,6 +313,12 @@ class DefaultAuthRepository internal constructor(
                                 lastLoginAt = clock(),
                             )
                             commitLoggedInAccount(saved, markCommitted)
+                            synchronized(stateLock) {
+                                consecutiveReloginTransientFailures = 0
+                                lastReloginTransientFailureMs = Long.MIN_VALUE
+                                reloginBackoffUntilMs = Long.MIN_VALUE
+                            }
+                            networkHealthAdvisor.recordAuthRecovered()
                             LoginResult.Success(account = saved, message = raw.message)
                         }
 
@@ -513,6 +523,14 @@ class DefaultAuthRepository internal constructor(
                 return@synchronized null
             }
 
+            val now = clock()
+            if (reloginBackoffUntilMs > now) {
+                immediateResult = SilentReloginResult.Failed(
+                    reason = SilentReloginFailureReason.NETWORK_ERROR,
+                    message = "自动重登连续失败，已暂停 30 秒",
+                )
+                return@synchronized null
+            }
             if (priority == AccessPriority.BackgroundSilent) {
                 // BackgroundSilent abandons immediately if any challenge or cooldown is active,
                 // WITHOUT mutating global authState (neither setting SessionExpired nor
@@ -836,6 +854,10 @@ class DefaultAuthRepository internal constructor(
                     is SilentReloginResult.Recovered -> {
                         currentSessionEpoch++
                         rejectedCredentialKey = null
+                        consecutiveReloginTransientFailures = 0
+                        lastReloginTransientFailureMs = Long.MIN_VALUE
+                        reloginBackoffUntilMs = Long.MIN_VALUE
+                        networkHealthAdvisor.recordAuthRecovered()
                         if (inFlightForegroundRelogin == null) {
                             runtimeOverlay = RuntimeOverlay.Normal
                             recomputeStateFlowsLocked()
@@ -865,6 +887,25 @@ class DefaultAuthRepository internal constructor(
                         } else {
                             if (rawOutcome.reason == SilentReloginFailureReason.INVALID_CREDENTIALS) {
                                 rejectedCredentialKey = flight.account.uid to flight.account.passwordMd5
+                            } else if (
+                                rawOutcome.reason == SilentReloginFailureReason.NETWORK_ERROR ||
+                                rawOutcome.reason == SilentReloginFailureReason.SERVER_ERROR
+                            ) {
+                                val now = clock()
+                                val withinWindow = lastReloginTransientFailureMs != Long.MIN_VALUE &&
+                                    (now - lastReloginTransientFailureMs) <= 120_000L
+                                consecutiveReloginTransientFailures = if (withinWindow) {
+                                    consecutiveReloginTransientFailures + 1
+                                } else {
+                                    1
+                                }
+                                lastReloginTransientFailureMs = now
+                                if (consecutiveReloginTransientFailures >= 3) {
+                                    val count = consecutiveReloginTransientFailures
+                                    consecutiveReloginTransientFailures = 0
+                                    reloginBackoffUntilMs = now + 30_000L
+                                    networkHealthAdvisor.recordAuthStormFailure(count)
+                                }
                             }
                             if (inFlightForegroundRelogin == null) {
                                 runtimeOverlay = RuntimeOverlay.SessionExpired(

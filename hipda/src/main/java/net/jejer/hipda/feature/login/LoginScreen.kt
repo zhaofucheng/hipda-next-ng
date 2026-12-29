@@ -2,6 +2,7 @@ package net.jejer.hipda.feature.login
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,13 +41,16 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.asString
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiFilledTextField
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.feedback.HiIconSwitch
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.*
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
+import net.jejer.hipda.ui.shell.LocalSidebarNetworkOpener
 
 private val LOGIN_MODAL_WIDTH_BREAKPOINT = 600.dp
 private val LOGIN_MODAL_HEIGHT_BREAKPOINT = 480.dp
@@ -76,6 +80,7 @@ fun LoginScreen(
         onSecurityQuestionSelected = viewModel::onSecurityQuestionSelected,
         onSecurityAnswerChange = viewModel::onSecurityAnswerChange,
         onSubmit = viewModel::submit,
+        onResetCooldownAndRetry = viewModel::resetCooldownAndRetry,
         onDismiss = onDismiss,
         onConsumeFocusRequest = viewModel::consumeFocusRequest,
         modifier = modifier,
@@ -93,9 +98,11 @@ fun LoginScreenContent(
     onDismiss: () -> Unit,
     onConsumeFocusRequest: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onResetCooldownAndRetry: () -> Unit = onSubmit,
 ) {
     val windowSize = LocalWindowInfo.current.containerDpSize
     val isModalCard = windowSize.width >= LOGIN_MODAL_WIDTH_BREAKPOINT && windowSize.height >= LOGIN_MODAL_HEIGHT_BREAKPOINT
+    val eInkMode = HiTheme.state.eInkMode
     val title = stringResource(R.string.login_title)
     BackHandler(onBack = onDismiss)
 
@@ -107,6 +114,7 @@ fun LoginScreenContent(
             onSecurityQuestionSelected = onSecurityQuestionSelected,
             onSecurityAnswerChange = onSecurityAnswerChange,
             onSubmit = onSubmit,
+            onResetCooldownAndRetry = onResetCooldownAndRetry,
             onConsumeFocusRequest = onConsumeFocusRequest,
             inModal = isModalCard,
             compact = windowSize.height < LOGIN_MODAL_HEIGHT_BREAKPOINT,
@@ -119,7 +127,7 @@ fun LoginScreenContent(
             val scrimInteraction = remember { MutableInteractionSource() }
             Box(
                 Modifier.fillMaxSize()
-                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = LOGIN_SCRIM_ALPHA))
+                    .background(if (eInkMode) Color.Transparent else MaterialTheme.colorScheme.scrim.copy(alpha = LOGIN_SCRIM_ALPHA))
                     .clickable(scrimInteraction, indication = null, enabled = !uiState.isSubmitting, onClick = onDismiss),
             )
             Surface(
@@ -127,8 +135,9 @@ fun LoginScreenContent(
                     .widthIn(max = LOGIN_MAX_WIDTH).fillMaxWidth()
                     .semantics { paneTitle = title; isTraversalGroup = true },
                 shape = HiShapeTokens.Large,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 6.dp,
+                color = if (eInkMode) HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+                shadowElevation = if (eInkMode) 0.dp else 6.dp,
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     LoginTopBar(title, isModalCard = true, onDismiss = onDismiss)
@@ -198,12 +207,15 @@ private fun LoginFormBody(
     onSecurityQuestionSelected: (Int) -> Unit,
     onSecurityAnswerChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onResetCooldownAndRetry: () -> Unit,
     onConsumeFocusRequest: (Long) -> Unit,
     inModal: Boolean,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
+    val openNetworkSettings = LocalSidebarNetworkOpener.current
     val usernameFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
     val questionFocus = remember { FocusRequester() }
@@ -313,8 +325,17 @@ private fun LoginFormBody(
             Text(
                 text = err.asString(),
                 style = MaterialTheme.typography.bodyMedium,
-                color = cs.error,
+                color = if (eInkMode) HiEInkTokens.InkBlack else cs.error,
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
+        uiState.remainingAttempts?.let { left ->
+            Text(
+                text = stringResource(R.string.login_remaining_attempts_hint, left),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (eInkMode) HiEInkTokens.InkBlack else cs.error,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -333,6 +354,60 @@ private fun LoginFormBody(
                 HiLoadingSpinner(Modifier.size(20.dp), strokeWidth = 2.dp, color = cs.onPrimary, trackColor = cs.onPrimary.copy(alpha = 0.28f))
             } else {
                 Text(stringResource(R.string.login_action_submit))
+            }
+        }
+
+        if (uiState.showLockoutWarning) {
+            Surface(
+                shape = HiShapeTokens.Medium,
+                color = if (eInkMode) HiEInkTokens.PaperWhite else cs.errorContainer.copy(alpha = 0.55f),
+                border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.login_lockout_warning_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (eInkMode) HiEInkTokens.InkBlack else cs.onErrorContainer,
+                    )
+                    Text(
+                        text = stringResource(R.string.login_lockout_warning_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (eInkMode) HiEInkTokens.InkBlack else cs.onErrorContainer,
+                    )
+                }
+            }
+        }
+
+        if (uiState.showConnectionHelp) {
+            Surface(
+                shape = HiShapeTokens.Medium,
+                color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow,
+                border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else BorderStroke(0.5.dp, cs.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.login_connection_help_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.login_connection_help_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (openNetworkSettings != null) {
+                            TextButton(onClick = openNetworkSettings) {
+                                Text(stringResource(R.string.login_action_check_network))
+                            }
+                        }
+                        TextButton(onClick = onResetCooldownAndRetry, enabled = !uiState.isSubmitting) {
+                            Text(stringResource(R.string.login_action_reset_retry))
+                        }
+                    }
+                }
             }
         }
 

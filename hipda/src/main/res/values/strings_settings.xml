@@ -26,7 +26,7 @@
     <string name="settings_nav_bar_tinted_title">导航栏着色</string>
     <string name="settings_nav_bar_tinted_summary">让状态栏和底部导航栏跟随主题色。墨水屏模式下不着色</string>
     <string name="settings_eink_mode_title">墨水屏模式</string>
-    <string name="settings_eink_mode_summary">白底高对比度，关闭毛玻璃和动画。阅读时固定顶栏、底部导航和帖内工具栏</string>
+    <string name="settings_eink_mode_summary">白底高对比度，关闭毛玻璃和动画，固定顶栏与工具栏，并默认支持上下滑动整屏翻页</string>
     <string name="settings_show_avatars_title">显示用户头像</string>
     <string name="settings_show_avatars_summary">关闭后，论坛列表、帖子和消息中不再显示用户头像</string>
     <string name="settings_screen_orientation_title">屏幕方向</string>
@@ -192,7 +192,7 @@
     <string name="settings_connection_system">跟随系统</string>
     <string name="settings_connection_smart_summary">根据连接情况调整 IPv4 和 IPv6 地址的顺序。使用 VPN 或代理时跟随系统</string>
     <string name="settings_connection_ipv4_summary">有 IPv4 地址时只用 IPv4，否则仍可用 IPv6。使用 VPN 或代理时跟随系统</string>
-    <string name="settings_connection_system_summary">直接使用系统的域名解析结果，保留原有的地址顺序</string>
+    <string name="settings_connection_system_summary">推荐默认，直接使用系统的域名解析与连接策略，兼容代理与私人 DNS</string>
     <string name="settings_doh_title">加密 DNS（DoH）</string>
     <string name="settings_doh_default">默认策略</string>
     <string name="settings_doh_default_detail">按连接方式解析</string>
@@ -289,6 +289,11 @@
     <string name="settings_section_forums_posting">版块与发帖</string>
     <string name="settings_section_users_filtering">用户与过滤</string>
     <string name="settings_floating_buttons_style_title">悬浮按钮大小与透明度</string>
+    <string name="settings_swipe_paging_title">滑动翻屏</string>
+    <string name="settings_swipe_paging_off">关闭</string>
+    <string name="settings_swipe_paging_eink">仅墨水屏</string>
+    <string name="settings_swipe_paging_always">始终开启</string>
+    <string name="settings_swipe_paging_summary">上下滑动正文或列表时按整屏翻页，减少墨水屏残影；在列表顶部大幅下拉仍可刷新</string>
     <string name="settings_later_auto_remove_title">稍后待读：进帖后自动移出</string>
     <string name="settings_later_auto_remove_summary">打开待读帖子时自动移出；悬浮图标配色与排位可在待读浮窗内调整</string>
     <string name="settings_section_connection">连接策略</string>
@@ -312,8 +317,11 @@
     <string name="settings_about_feedback_summary">回复将公开显示，请勿填写个人隐私</string>
     <string name="settings_about_view_feedback">查看原帖</string>
     <string name="settings_about_guides">操作图解</string>
-    <string name="settings_about_guides_summary">查看图文上手指南（GitHub）</string>
+    <string name="settings_about_guides_summary">查看四张高清图文上手指南</string>
     <string name="settings_about_release_page">发布页</string>
+    <string name="settings_about_release_page_summary">查看全部正式版本与安装包（GitHub）</string>
+    <string name="settings_reset_notice_title">v1.9 已完成设置初始化</string>
+    <string name="settings_reset_notice_body">为解决旧版本累计的设置冲突与状态脱节，本次升级已将全部应用设置重置为推荐默认值（连接方式默认「跟随系统」）。你的账号登录、用户备注、稍后待读列表、浏览记录与草稿均已完整保留，可随时在「设置」中按需调整。</string>
     <string name="settings_about_release_notes">更新记录</string>
     <string name="settings_about_license">开源许可</string>
     <string name="settings_support">支持开发</string>

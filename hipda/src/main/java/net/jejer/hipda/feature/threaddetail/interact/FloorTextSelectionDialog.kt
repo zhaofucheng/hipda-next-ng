@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.threaddetail.interact
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.parser.threaddetail.PostFloor
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 
@@ -45,6 +47,7 @@ internal fun FloorModalDialogScaffold(
             Modifier.fillMaxSize().background(cs.scrim.copy(alpha = MODAL_SCRIM_ALPHA))
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
         )
+        val eInkMode = HiTheme.state.eInkMode
         Surface(
             modifier = Modifier
                 .align(Alignment.Center).systemBarsPadding().padding(24.dp)
@@ -52,8 +55,9 @@ internal fun FloorModalDialogScaffold(
                 .pointerInput(Unit) {}
                 .semantics { paneTitle = title; isTraversalGroup = true },
             shape = HiShapeTokens.Large,
-            color = cs.surfaceContainerHigh,
-            shadowElevation = 6.dp,
+            color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+            border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+            shadowElevation = if (eInkMode) 0.dp else 6.dp,
         ) {
             Column(Modifier.fillMaxWidth()) {
                 Text(

@@ -233,7 +233,7 @@ class SmartDohDns internal constructor(
                 isDirectConnectEnabled = { DirectConnectConfig.enabled },
                 isVpnOrProxyActive = {
                     val pause = networkPause(appContext)
-                    pause == DohPause.PROXY || pause == DohPause.IPV6_ONLY ||
+                    pause == DohPause.PROXY || pause == DohPause.PRIVATE_DNS || pause == DohPause.IPV6_ONLY ||
                         (pause != null && ForumDoh.route?.config?.selected != null)
                 },
                 forumRoute = { ForumDoh.route },
@@ -291,10 +291,14 @@ class SmartDohDns internal constructor(
             .bootstrapDnsHosts(bootstrap.map(InetAddress::getByName))
             .build()
 
+        private val cachedDohResolvers: List<Dns> by lazy {
+            DOH_ENDPOINTS.map { (endpoint, ips) -> resolver(endpoint, *ips) }
+        }
+
         private fun queryDefaultDohEndpoints(hostname: String): DohResult? {
-            for ((endpoint, ips) in DOH_ENDPOINTS) {
+            for (doh in cachedDohResolvers) {
                 val addresses = try {
-                    resolver(endpoint, *ips).lookup(hostname).filterNot(::isPoisonedDirectIp)
+                    doh.lookup(hostname).filterNot(::isPoisonedDirectIp)
                 } catch (_: IOException) { continue }
                 if (addresses.isNotEmpty()) return DohResult(addresses, MIN_CACHE_TTL_SECONDS)
             }
@@ -303,7 +307,8 @@ class SmartDohDns internal constructor(
 
         private val DOH_ENDPOINTS = listOf(
             DohServer.ali.url to arrayOf("223.5.5.5", "223.6.6.6"),
-            DohServer.cloudflare.url to arrayOf(DohServer.cloudflare.host),
+            DohServer.dnspod.url to arrayOf("119.29.29.29"),
+            DohServer.cloudflare.url to arrayOf("1.1.1.1", "1.0.0.1"),
         )
     }
 }

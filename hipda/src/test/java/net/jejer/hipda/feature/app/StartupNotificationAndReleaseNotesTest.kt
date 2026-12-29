@@ -44,6 +44,7 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.data.update.UpdateController
+import net.jejer.hipda.data.user.UserRemarkStore
 import net.jejer.hipda.feature.common.FeatureScreenshotQualifiers
 import net.jejer.hipda.feature.forum.ForumViewModel
 import net.jejer.hipda.feature.threaddetail.ThreadDetailViewModel
@@ -185,6 +186,7 @@ class StartupNotificationAndReleaseNotesTest {
                 NotificationScheduler::class.java,
                 ReleaseNotesPromptStore::class.java,
                 UpdateController::class.java,
+                UserRemarkStore::class.java,
             ),
             injectCtor!!.parameterTypes.toList(),
         )
@@ -334,6 +336,45 @@ class StartupNotificationAndReleaseNotesTest {
     }
 
     @Test
+    fun nextAppRoot_pendingSettingsResetNotice_displaysBannerAndClearsOnDismiss() = withAnimatorDurationScale(0f) {
+        val promptStore = InMemoryReleaseNotesPromptStore(initialVersionCode = 1081, pendingResetNotice = true)
+        val harness = MultiPaneTestHarness()
+        val scheduler = RecordingStartupNotificationScheduler(harness.settingsRepo)
+        val hostVm = NextAppHostViewModel(
+            settingsRepository = harness.settingsRepo,
+            threadDetailRepository = harness.threadDetailRepo,
+            notificationScheduler = scheduler,
+            releaseNotesPromptStore = promptStore,
+            currentVersionCode = 1090,
+        )
+        setContent {
+            val owner = remember(hostVm) { ownerFor(hostVm, harness) }
+            DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+                NextAppRoot(
+                    settingsFlow = harness.settingsRepo.settings,
+                    currentAccountFlow = harness.authRepo.currentAccount,
+                    smsUnreadCountFlow = harness.smsUnread,
+                    notifyUnreadCountFlow = harness.notifyUnread,
+                    hostViewModel = hostVm,
+                    forumViewModel = harness.forumViewModel,
+                )
+            }
+        }
+        waitUntil(timeoutMillis = 3_000L) {
+            onAllNodes(hasText("v1.9 已完成设置初始化", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(hostVm.showSettingsResetNotice.value)
+        onNodeWithText("更新记录").assertIsDisplayed()
+        onNodeWithText("v1.9 已完成设置初始化").assertIsDisplayed()
+        onNodeWithText("关闭").performClick()
+        waitForIdle()
+        assertFalse(hostVm.showSettingsResetNotice.value)
+        assertFalse(promptStore.pendingResetNotice)
+        assertEquals(1090, promptStore.lastSeenVersionCode)
+    }
+
+    @Test
     fun defaultTestHarness_withoutPromptStore_neverShowsReleaseNotesDialog() = withAnimatorDurationScale(0f) {
         val harness = MultiPaneTestHarness()
         setContent { harness.RenderRoot() }
@@ -360,11 +401,18 @@ class StartupNotificationAndReleaseNotesTest {
         }
     }
 
-    private class InMemoryReleaseNotesPromptStore(initialVersionCode: Int) : ReleaseNotesPromptStore {
+    private class InMemoryReleaseNotesPromptStore(
+        initialVersionCode: Int,
+        var pendingResetNotice: Boolean = false,
+    ) : ReleaseNotesPromptStore {
         var lastSeenVersionCode: Int = initialVersionCode
         override suspend fun getLastSeenVersionCode(): Int = lastSeenVersionCode
         override suspend fun setLastSeenVersionCode(versionCode: Int) {
             lastSeenVersionCode = versionCode
+        }
+        override suspend fun hasPendingSettingsResetNotice(): Boolean = pendingResetNotice
+        override suspend fun clearPendingSettingsResetNotice() {
+            pendingResetNotice = false
         }
     }
 

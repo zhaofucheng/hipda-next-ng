@@ -268,7 +268,7 @@ class DataStoreSettingsRepositoryTest {
         val repo = DataStoreSettingsRepository(store)
         val previous = net.jejer.hipda.data.network.DirectConnectConfig.mode
         try {
-            assertEquals(DirectConnectMode.IPV4_ONLY, repo.settings.first().directConnectMode)
+            assertEquals(DirectConnectMode.SYSTEM, repo.settings.first().directConnectMode)
             store.edit { it[SettingsPreferenceKeys.AUTO_DIRECT_CONNECT_ENABLED] = true }
             assertEquals(DirectConnectMode.SMART, repo.settings.first().directConnectMode)
             repo.setDoh(selectedDoh, AppSettings.DEFAULT_FORUM_SERVER)
@@ -713,5 +713,16 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(0.72f, midRight.floatingRefreshXRatio, 0.001f)
         assertEquals(0.65f, midRight.floatingRefreshYRatio, 0.001f)
         assertTrue(midRight.floatingRefreshOnRight)
+    }
+
+    @Test
+    fun swipePagingMode_defaultsToEInkOnlyAndPersistsAllValues() = runTest {
+        val dataStore = createDataStore(newSettingsFile(), backgroundScope)
+        val repository: SettingsRepository = DataStoreSettingsRepository(dataStore)
+        assertEquals(SwipePagingMode.EINK_ONLY, repository.settings.first().swipePagingMode)
+        repository.setSwipePagingMode(SwipePagingMode.ALWAYS)
+        assertEquals(SwipePagingMode.ALWAYS, repository.settings.first().swipePagingMode)
+        repository.setSwipePagingMode(SwipePagingMode.OFF)
+        assertEquals(SwipePagingMode.OFF, repository.settings.first().swipePagingMode)
     }
 }

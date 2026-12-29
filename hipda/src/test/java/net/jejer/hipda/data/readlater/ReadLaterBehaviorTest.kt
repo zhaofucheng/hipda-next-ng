@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import net.jejer.hipda.data.threaddetail.ReadLaterThreadSnapshot
 import net.jejer.hipda.feature.app.ReadLaterActions
+import net.jejer.hipda.feature.app.ReadLaterFinishPromptCard
 import net.jejer.hipda.feature.app.ReadLaterFloatingCard
 import net.jejer.hipda.feature.app.computeReadLaterNewReplies
 import net.jejer.hipda.feature.common.PaneSnackbarController
@@ -287,5 +288,25 @@ class ReadLaterBehaviorTest {
         assertFalse("yRatio should be persisted", savedY.isNaN())
         assertTrue("Expected free interior xRatio away from left/right edges, got $savedX", savedX in 0.12f..0.88f)
         assertTrue("Expected updated yRatio below initial 0.2, got $savedY", savedY > 0.28f)
+    }
+
+    @Test
+    fun finishPromptCard_rendersAndInvokesRemoveAndKeepCallbacks() {
+        var removed = 0
+        var kept = 0
+        compose.setContent {
+            HiTheme {
+                ReadLaterFinishPromptCard(
+                    onRemove = { removed++ },
+                    onKeep = { kept++ },
+                )
+            }
+        }
+        compose.onNodeWithText("已读到最新回复").assertIsDisplayed()
+        compose.onNodeWithText("这篇帖子还在「稍后待读」中，是否顺手移出？").assertIsDisplayed()
+        compose.onNodeWithText("保留").performClick()
+        compose.onNodeWithText("移出待读").performClick()
+        assertEquals(1, kept)
+        assertEquals(1, removed)
     }
 }

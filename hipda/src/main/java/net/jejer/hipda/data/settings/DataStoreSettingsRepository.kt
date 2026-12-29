@@ -68,6 +68,7 @@ internal object SettingsPreferenceKeys {
     val FLOATING_SCALE = intPreferencesKey("floating_control_scale")
     val FLOATING_TRANSPARENCY = intPreferencesKey("floating_control_transparency")
     val FLOATING_PAGING_ENABLED = booleanPreferencesKey("floating_paging_enabled")
+    val SWIPE_PAGING_MODE = stringPreferencesKey("swipe_paging_mode")
     val VOLUME_KEY_PAGING_ENABLED = booleanPreferencesKey("volume_key_paging_enabled")
     val THREAD_LONG_PRESS_ACTION = stringPreferencesKey("thread_long_press_action")
     val HAPTIC_FEEDBACK_LEVEL = stringPreferencesKey("haptic_feedback_level")
@@ -257,6 +258,9 @@ class DataStoreSettingsRepository(
 
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED, enabled)
+
+    override suspend fun setSwipePagingMode(mode: SwipePagingMode) =
+        setPreference(SettingsPreferenceKeys.SWIPE_PAGING_MODE, mode.name)
 
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED, enabled)
@@ -513,6 +517,11 @@ class DataStoreSettingsRepository(
         floatingControlScalePercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_SCALE) ?: 100).coerceIn(80, 120),
         floatingControlTransparencyPercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_TRANSPARENCY) ?: 50).coerceIn(0, 80),
         floatingPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED) ?: false,
+        swipePagingMode = parseEnumOrDefault(
+            raw = prefs.safeString(SettingsPreferenceKeys.SWIPE_PAGING_MODE),
+            entries = SwipePagingMode.entries,
+            default = SwipePagingMode.EINK_ONLY,
+        ),
         volumeKeyPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED) ?: false,
         threadLongPressAction = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LONG_PRESS_ACTION),

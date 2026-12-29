@@ -8,9 +8,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
+import kotlin.math.abs
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,6 +69,7 @@ import kotlin.math.roundToInt
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.SwipePagingMode
 import net.jejer.hipda.feature.app.MainActivity
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -88,11 +94,16 @@ data class FloatingRefreshConfig(
     val enabled: Boolean = false,
     val pagingEnabled: Boolean = false,
     val volumeKeyPagingEnabled: Boolean = false,
+    val swipePagingMode: SwipePagingMode = SwipePagingMode.EINK_ONLY,
     val xRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_X_RATIO,
     val yRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
     val onDockChanged: (xRatio: Float, yRatio: Float) -> Unit = { _, _ -> },
 ) {
     val onRight: Boolean get() = xRatio >= 0.5f
+
+    fun isSwipePagingActive(eInkMode: Boolean): Boolean =
+        swipePagingMode == SwipePagingMode.ALWAYS ||
+            (swipePagingMode == SwipePagingMode.EINK_ONLY && eInkMode)
 }
 
 val LocalFloatingRefreshConfig = staticCompositionLocalOf { FloatingRefreshConfig() }
@@ -124,6 +135,70 @@ suspend fun LazyListState.pageByViewport(down: Boolean, instant: Boolean) {
         scrollBy(delta)
     } else {
         animateScrollBy(delta, HiMotion.spatialFast())
+    }
+}
+
+/**
+ * 竖向整屏滑动翻页手势（墨水屏默认开启，普通屏也可选用）：
+ * - 横滑（|dx| ≥ |dy|）立即放行，绝不干扰标签行切版块、整屏右滑返回、侧栏抽屉与代码块横滚；
+ * - 未超过 touchSlop 的点击/长按不消费，链接、图片与楼层菜单正常响应；
+ * - 顶部大幅下拉（≥ 96dp）支持刷新列表，其余竖向滑动抬手后按整屏上/下翻页，杜绝墨水屏跟手微滑残影。
+ */
+@Composable
+fun Modifier.hiSwipePaging(
+    enabled: Boolean,
+    canScrollBackward: () -> Boolean,
+    onPageUp: () -> Unit,
+    onPageDown: () -> Unit,
+    onPullRefresh: (() -> Unit)? = null,
+): Modifier {
+    if (!enabled) return this
+    val density = LocalDensity.current
+    val latestCanBack by rememberUpdatedState(canScrollBackward)
+    val latestPageUp by rememberUpdatedState(onPageUp)
+    val latestPageDown by rememberUpdatedState(onPageDown)
+    val latestRefresh by rememberUpdatedState(onPullRefresh)
+    val minSwipePx = with(density) { 40.dp.toPx() }
+    val minRefreshPx = with(density) { 96.dp.toPx() }
+    return this.pointerInput(enabled, minSwipePx, minRefreshPx) {
+        val touchSlop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var decided = false
+            var totalDx = 0f
+            var totalDy = 0f
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (decided) {
+                        change.consume()
+                        when {
+                            totalDy <= -minSwipePx -> latestPageDown()
+                            totalDy >= minRefreshPx && !latestCanBack() && latestRefresh != null -> latestRefresh?.invoke()
+                            totalDy >= minSwipePx -> latestPageUp()
+                        }
+                    }
+                    break
+                }
+                if (!decided && change.isConsumed) break
+                val delta = change.positionChange()
+                totalDx += delta.x
+                totalDy += delta.y
+                if (!decided) {
+                    if (abs(totalDx) >= touchSlop && abs(totalDx) >= abs(totalDy)) {
+                        // Horizontal gesture (swipe tabs / back / drawer / code scroll) owns this stream.
+                        break
+                    }
+                    if (abs(totalDy) >= touchSlop && abs(totalDy) > abs(totalDx)) {
+                        decided = true
+                        change.consume()
+                    }
+                } else {
+                    change.consume()
+                }
+            }
+        }
     }
 }
 

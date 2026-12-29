@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
@@ -105,14 +106,20 @@ fun HiUnreadPulsePill(
                 stringResource(R.string.messages_unread_pill_label, totalUnread)
         }
         val icon = if (smsUnreadCount > 0) Icons.Rounded.Email else Icons.Rounded.Notifications
-        val surfaceBg = cs.surfaceContainerHigh.copy(
-            alpha = when {
-                themeState.pureBlack -> 0.92f
-                themeState.darkTheme -> 0.84f
-                else -> 0.88f
-            },
-        )
-        val borderColor = hiFloatingBorderColor(cs, themeState)
+        val eInkMode = themeState.eInkMode
+        val surfaceBg = when {
+            eInkMode -> HiEInkTokens.PaperWhite
+            else -> cs.surfaceContainerHigh.copy(
+                alpha = when {
+                    themeState.pureBlack -> 0.92f
+                    themeState.darkTheme -> 0.84f
+                    else -> 0.88f
+                },
+            )
+        }
+        val borderColor = if (eInkMode) HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState)
+        val iconTint = if (eInkMode) HiEInkTokens.InkBlack else cs.primary
+        val dotColor = if (eInkMode) HiEInkTokens.InkBlack else cs.error
 
         HiCappedFontScale {
             val canQuickMarkAll = notifyUnreadCount > 0
@@ -122,7 +129,7 @@ fun HiUnreadPulsePill(
                     .hiPressScale(interaction)
                     .clip(HiShapeTokens.Full)
                     .background(surfaceBg, HiShapeTokens.Full)
-                    .border(0.75.dp, borderColor, HiShapeTokens.Full)
+                    .border(if (eInkMode) 1.dp else 0.75.dp, borderColor, HiShapeTokens.Full)
                     .combinedClickable(
                         interactionSource = interaction,
                         indication = hiListItemPressIndication(),
@@ -142,7 +149,7 @@ fun HiUnreadPulsePill(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = cs.primary,
+                        tint = iconTint,
                         modifier = Modifier
                             .size(18.dp)
                             .graphicsLayer {
@@ -156,7 +163,7 @@ fun HiUnreadPulsePill(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = cs.onSurface,
+                    color = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -165,7 +172,7 @@ fun HiUnreadPulsePill(
                         .size(7.dp)
                         .graphicsLayer { alpha = 1f - 0.45f * intensity() }
                         .clip(CircleShape)
-                        .background(cs.error),
+                        .background(dotColor),
                 )
             }
         }

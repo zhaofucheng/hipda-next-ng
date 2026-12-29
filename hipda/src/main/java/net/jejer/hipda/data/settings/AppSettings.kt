@@ -77,7 +77,7 @@ enum class DirectConnectMode {
     SMART, IPV4_ONLY, SYSTEM;
 
     companion object {
-        val Default = IPV4_ONLY
+        val Default = SYSTEM
 
         fun fromLegacy(enabled: Boolean?): DirectConnectMode = when (enabled) {
             true -> SMART
@@ -85,6 +85,13 @@ enum class DirectConnectMode {
             null -> Default
         }
     }
+}
+
+/** 上下滑动整屏翻页模式（墨水屏默认开启，普通屏也可选用）。 */
+enum class SwipePagingMode {
+    OFF,
+    EINK_ONLY,
+    ALWAYS,
 }
 
 enum class PostImageQuality {
@@ -171,6 +178,7 @@ data class AppSettings(
     val floatingControlScalePercent: Int = 100,
     val floatingControlTransparencyPercent: Int = 50,
     val floatingPagingEnabled: Boolean = false,
+    val swipePagingMode: SwipePagingMode = SwipePagingMode.EINK_ONLY,
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
     val hapticFeedbackLevel: HapticFeedbackLevel = HapticFeedbackLevel.STANDARD,

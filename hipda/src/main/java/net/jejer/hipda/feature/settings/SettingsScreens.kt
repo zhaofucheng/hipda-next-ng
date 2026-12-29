@@ -650,6 +650,17 @@ private fun LazyListScope.readingAndInteractionItems(
                 settings.volumeKeyPagingEnabled,
                 vm::setVolumeKeyPagingEnabled,
             )
+            SegmentedSettingBlock(
+                title = stringResource(R.string.settings_swipe_paging_title),
+                options = listOf(
+                    SwipePagingMode.OFF to stringResource(R.string.settings_swipe_paging_off),
+                    SwipePagingMode.EINK_ONLY to stringResource(R.string.settings_swipe_paging_eink),
+                    SwipePagingMode.ALWAYS to stringResource(R.string.settings_swipe_paging_always),
+                ),
+                selected = settings.swipePagingMode,
+                onSelect = vm::setSwipePagingMode,
+                summary = stringResource(R.string.settings_swipe_paging_summary),
+            )
             val context = LocalContext.current
             val autoRemoveReadLater by ReadLaterStore.autoRemoveOnOpen.collectAsStateWithLifecycle()
             SwitchSettingRow(
@@ -1086,7 +1097,7 @@ private fun LazyListScope.aboutItems(
             onClick = onOpenGuides,
         )
     }
-    item("release_page") { ClickableSettingRow(stringResource(R.string.settings_about_release_page), null, showChevron = true, onClick = onOpenReleasePage) }
+    item("release_page") { ClickableSettingRow(stringResource(R.string.settings_about_release_page), stringResource(R.string.settings_about_release_page_summary), showChevron = true, onClick = onOpenReleasePage) }
     item("release_notes") { ClickableSettingRow(stringResource(R.string.settings_about_release_notes), null, showChevron = true) { onOpenDocument(AboutAssetDocument.ReleaseNotes) } }
     item("feedback") {
         val actions = LocalFeedbackActions.current
