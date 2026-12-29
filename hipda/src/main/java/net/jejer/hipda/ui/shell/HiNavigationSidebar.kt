@@ -133,14 +133,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.feedback.ForumResponseIndicator
-import net.jejer.hipda.data.pin.PinnedThreadEntry
-import net.jejer.hipda.data.pin.PinnedThreadsStore
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.feature.common.AccountAvatarImage
 import net.jejer.hipda.feature.common.HiTopBarIcons
-import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -185,9 +182,6 @@ private val SidebarCollapseVectorIcon: ImageVector by lazy {
     }.build()
 }
 
-/** 侧边栏点击「本地固定」帖子时的打开回调，由 `NextAppRoot` 注入；为空时不展示固定区（保持单测零侵入）。 */
-val LocalPinnedThreadOpener = staticCompositionLocalOf<((ThreadNavArgs) -> Unit)?> { null }
-
 /** 侧边栏顶栏日/月快捷切换深浅色主题回调，由 `NextAppRoot` 注入；为空时不展示（保持单测零侵入）。 */
 val LocalSidebarThemeToggle = staticCompositionLocalOf<(() -> Unit)?> { null }
 
@@ -215,6 +209,7 @@ data class SidebarQuickTogglesState(
     val onEInkModeChange: (Boolean) -> Unit,
     val onCycleHapticFeedback: () -> Unit,
     val onToggleLandscapeThreePane: () -> Unit,
+    val showLandscapeToggle: Boolean = true,
     val onForumSwitchStyleChange: (ForumSwitchStyle) -> Unit = {},
 )
 
@@ -535,7 +530,6 @@ internal fun HiNavigationSidebarModalOverlay(
                             onDismiss()
                             onManageForumsClick()
                         },
-                        onPinnedOpened = onDismiss,
                         translucentChrome = true,
                         modifier = Modifier.windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets.only(WindowInsetsSides.Start)),
                     )
@@ -583,7 +577,6 @@ private fun SidebarColumnBody(
     onAccountClick: () -> Unit,
     onManageForumsClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onPinnedOpened: (() -> Unit)? = null,
     translucentChrome: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -608,8 +601,6 @@ private fun SidebarColumnBody(
         onSelectEntry(target)
     }
     val collapsedDisplays = remember(forums) { resolveCollapsedForumDisplays(forums) }
-    val pinnedOpener = LocalPinnedThreadOpener.current
-    val pinnedThreads = PinnedThreadsStore.entries.collectAsState().value
 
     Column(modifier = modifier.fillMaxSize()) {
         // 顶部固定区（48dp，与中/右栏顶栏水平对齐；静止无底线，滚动后渐变 surfaceContainer + 0.5dp 底线）
@@ -730,44 +721,6 @@ private fun SidebarColumnBody(
                             forum = forum,
                             selected = state.selectedEntry == ShellSidebarEntry.Forum(forum.fid),
                             onClick = { selectForum(ShellSidebarEntry.Forum(forum.fid)) },
-                        )
-                    }
-                }
-                if (pinnedOpener != null && pinnedThreads.isNotEmpty()) {
-                    item(key = "pinned_divider") {
-                        val themeState = HiTheme.state
-                        Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                thickness = hiListDividerThickness(themeState),
-                                color = hiListDividerColor(cs, themeState),
-                            )
-                        }
-                    }
-                    item(key = "pinned_header") {
-                        Text(
-                            text = stringResource(R.string.shell_sidebar_pinned_title),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        )
-                    }
-                    items(items = pinnedThreads, key = { "pinned_${it.tid}" }) { pinned ->
-                        SidebarPinnedThreadRow(
-                            entry = pinned,
-                            onOpen = {
-                                onPinnedOpened?.invoke()
-                                pinnedOpener(
-                                    ThreadNavArgs(
-                                        tid = pinned.tid,
-                                        title = pinned.title,
-                                        fid = pinned.fid,
-                                        forumName = pinned.forumName,
-                                        author = pinned.author,
-                                    ),
-                                )
-                            },
-                            onUnpin = { PinnedThreadsStore.unpin(pinned.tid) },
                         )
                     }
                 }
@@ -998,7 +951,7 @@ private fun SidebarThemeQuickRow() {
                         modifier = Modifier.weight(1f),
                     )
                 }
-                if (quickToggles != null) {
+                if (quickToggles?.showLandscapeToggle == true) {
                     val threePaneInteraction = remember { MutableInteractionSource() }
                     val threePaneActive = quickToggles.landscapeCompactThreePane
                     val threePaneLabel = stringResource(R.string.shell_sidebar_toggle_landscape_three_pane)
@@ -1817,53 +1770,4 @@ internal fun SidebarUnreadBadge(
     modifier: Modifier = Modifier,
 ) {
     HiCountBadge(count = count, modifier = modifier, compact = compact)
-}
-
-@Composable
-private fun SidebarPinnedThreadRow(
-    entry: PinnedThreadEntry,
-    onOpen: () -> Unit,
-    onUnpin: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val rowInteraction = remember { MutableInteractionSource() }
-    val unpinInteraction = remember { MutableInteractionSource() }
-    val haptics = rememberHiHaptics(HapticAction.OPEN_THREAD)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-            .clip(HiShapeTokens.Medium)
-            .clickable(rowInteraction, LocalIndication.current, role = Role.Button) {
-                haptics.tap()
-                onOpen()
-            }
-            .heightIn(min = 48.dp)
-            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = entry.title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = cs.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(HiShapeTokens.Full)
-                .clickable(unpinInteraction, LocalIndication.current, role = Role.Button, onClick = onUnpin),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = stringResource(R.string.shell_sidebar_unpin_cd),
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
 }

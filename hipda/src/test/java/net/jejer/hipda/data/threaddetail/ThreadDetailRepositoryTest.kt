@@ -812,6 +812,7 @@ class ThreadDetailRepositoryTest {
         val gateNextGet = java.util.concurrent.atomic.AtomicBoolean(false)
 
         val serializedCheckingDao = object : ReadingPositionDao {
+            override fun observeByTids(tids: List<String>) = readingPositionDao.observeByTids(tids)
             override suspend fun get(tid: String): ReadingPositionEntity? {
                 val active = inFlight.incrementAndGet()
                 maxConcurrent.accumulateAndGet(active, Math::max)
@@ -1035,7 +1036,7 @@ class ThreadDetailRepositoryTest {
         assertEquals("/forum/viewthread.php?tid=50001&page=1", refreshGet.target)
 
         // 2. Multi-choice poll with unsorted + duplicate options -> deduplicated, lexicographically sorted pollanswers[]
-        //    Tests 302 redirect directly to viewthread.php?tid=50002 (page 1)
+        //    302 后仅 GET 本帖首页核对，不跟随未知跳转。
         server.enqueue(
             MockResponse.Builder()
                 .code(302)
@@ -1091,29 +1092,16 @@ class ThreadDetailRepositoryTest {
         )
         val redirectedGet = server.takeRequest()
         assertEquals("GET", redirectedGet.method)
-        assertEquals("/forum/viewthread.php?tid=50002", redirectedGet.target)
-        // Did not issue a redundant second GET because 302 already landed on logged-in page 1
+        assertEquals("/forum/viewthread.php?tid=50002&page=1", redirectedGet.target)
+        // Only a single canonical GET follows the POST.
         assertEquals(4, server.requestCount)
 
-        // 3. 302 redirect landing on page 2 -> automatically fetches page 1 so poll is refreshed
+        // 3. A redirect to page 2 is ignored. Only the canonical first page may confirm the vote.
         server.enqueue(
             MockResponse.Builder()
                 .code(302)
                 .addHeader("Location", "/forum/viewthread.php?tid=50003&page=2")
                 .build(),
-        )
-        server.enqueue(
-            gbkHtmlResponse(
-                syntheticThreadPageHtml(
-                    tidInDom = "50003",
-                    fid = 2,
-                    forumName = "Discovery",
-                    title = "多页投票帖",
-                    page = 2,
-                    lastPage = 2,
-                    floors = listOf(SyntheticFloor(pid = "51051", floor = 51, uid = "999", author = "R", text = "第二页")),
-                ),
-            ),
         )
         server.enqueue(
             gbkHtmlResponse(
@@ -1139,7 +1127,6 @@ class ThreadDetailRepositoryTest {
         assertEquals(1, (redirectPage2Res as PollVoteResult.Success).refreshedPage.page)
         assertEquals("100.00% (1)", redirectPage2Res.poll?.options?.single()?.ratesText)
         server.takeRequest() // POST
-        server.takeRequest() // 302 GET page 2
         assertEquals("/forum/viewthread.php?tid=50003&page=1", server.takeRequest().target)
     }
 
@@ -1167,6 +1154,25 @@ class ThreadDetailRepositoryTest {
         val unauth = repo.submitPollVote(2, "50001", "fh", listOf("1"), maxChoices = 1)
         assertTrue("Expected AuthRequired when signed out, got $unauth", unauth is ThreadDetailError.AuthRequired)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun submitPollVote_ambiguousPermissionOnlyConfirmsWhenVoterIsIdentified() = runBlocking {
+        val repo = createRepository()
+        for (accepted in listOf(true, false)) {
+            server.enqueue(gbkXmlResponse("""<?xml version="1.0"?><root><![CDATA[当前用户无权查看投票结果]]></root>"""))
+            server.enqueue(gbkHtmlResponse(syntheticPollThreadHtml(
+                tid = "50001", fid = 2, page = 1, title = "调查", maxChoices = 1,
+                options = listOf(SyntheticPollOpt(id = null, text = "手机", rates = "100.00% (1)")),
+                footer = if (accepted) "您已参与投票" else "投票已经关闭",
+            )))
+            val result = repo.submitPollVote(2, "50001", "token", listOf("501"), maxChoices = 1)
+            if (accepted) assertTrue(result is PollVoteResult.Success)
+            else assertEquals(PollVoteResult.NeedsRefresh(false), result)
+            assertEquals("POST", server.takeRequest().method)
+            assertEquals("GET", server.takeRequest().method)
+        }
+        assertEquals(4, server.requestCount)
     }
 
     @Test
@@ -1367,7 +1373,7 @@ class ThreadDetailRepositoryTest {
         assertTrue("Expected Success, got $jsForwardRes", jsForwardRes is PollVoteResult.Success)
         assertEquals("100.00% (1)", (jsForwardRes as PollVoteResult.Success).poll?.options?.single()?.ratesText)
 
-        // 2. Vote succeeds via XML, but page 1 refresh hits HTTP 503 -> returns NetworkError
+        // 2. Vote succeeds via XML, but page 1 refresh hits HTTP 503 -> do not offer another POST
         server.enqueue(
             gbkXmlResponse(
                 """<?xml version="1.0" encoding="gbk"?><root><![CDATA[非常感谢，您的投票已经提交]]></root>""",
@@ -1375,8 +1381,7 @@ class ThreadDetailRepositoryTest {
         )
         server.enqueue(MockResponse.Builder().code(503).body("Unavailable").build())
         val refreshErr = repo.submitPollVote(2, "50005", "fh_err", listOf("902"), maxChoices = 1)
-        assertTrue("Expected NetworkError from refresh, got $refreshErr", refreshErr is ThreadDetailError.NetworkError)
-        assertEquals(503, (refreshErr as ThreadDetailError.NetworkError).statusCode)
+        assertEquals(PollVoteResult.NeedsRefresh(true), refreshErr)
 
         // 3. Error XML containing delayed redirect script must STILL be classified as SiteError, not success
         server.enqueue(
@@ -1685,15 +1690,16 @@ class ThreadDetailRepositoryTest {
         assertTrue((htmlErr as ThreadDetailError.SiteError).message.contains("正在跳转"))
         assertEquals(1, server.requestCount)
 
-        // 2. AJAX XML with polite/redirect phrase only (no explicit vote-submitted confirmation) -> SiteError, 0 refresh
+        // 2. 礼貌用语不足以确认投票，回查没有投票模块时仍不确认。
         server.enqueue(
             gbkXmlResponse(
                 """<?xml version="1.0" encoding="gbk"?><root><![CDATA[非常感谢您的参与，请稍候，正在跳转，现在将转入主题页面]]></root>""",
             ),
         )
+        server.enqueue(gbkHtmlResponse(loggedInPageHtml("<div>已关闭</div>")))
         val politeXmlErr = repo.submitPollVote(2, "50010", "fh_s2_2", listOf("101"), maxChoices = 1)
-        assertTrue("Expected SiteError for polite/redirect-only XML, got $politeXmlErr", politeXmlErr is ThreadDetailError.SiteError)
-        assertEquals(2, server.requestCount)
+        assertEquals(PollVoteResult.NeedsRefresh(false), politeXmlErr)
+        assertEquals(3, server.requestCount)
 
         // 3. AJAX XML with error marker + redirect text -> SiteError, 0 refresh
         server.enqueue(
@@ -1703,7 +1709,7 @@ class ThreadDetailRepositoryTest {
         )
         val negatedXmlErr = repo.submitPollVote(2, "50010", "fh_s2_3", listOf("101"), maxChoices = 1)
         assertTrue("Expected SiteError when failure phrase negates submission, got $negatedXmlErr", negatedXmlErr is ThreadDetailError.SiteError)
-        assertEquals(3, server.requestCount)
+        assertEquals(4, server.requestCount)
     }
 
     @Test

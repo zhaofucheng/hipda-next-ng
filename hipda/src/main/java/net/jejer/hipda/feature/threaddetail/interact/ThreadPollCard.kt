@@ -62,6 +62,7 @@ fun ThreadPollCard(
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
     val maxChoices = poll.maxChoices.coerceAtLeast(1)
+    val waiting = error?.messageRes == R.string.poll_refresh_needed || error?.messageRes == R.string.poll_unconfirmed
     val canSubmitVote = !poll.formhash.isNullOrBlank() && poll.options.any { !it.optionId.isNullOrBlank() }
     val selectionKey = remember(poll.formhash, poll.options.size, maxChoices) { "${poll.formhash.orEmpty()}:${poll.options.size}:$maxChoices" }
     var selectedIds by rememberSaveable(selectionKey) { mutableStateOf(emptyList<String>()) }
@@ -97,7 +98,7 @@ fun ThreadPollCard(
                         selected = selected,
                         enabled = showSelector && !isSubmitting && !atLimit,
                         onToggle = {
-                            if (optionId == null || isSubmitting) return@PollOptionRow
+                            if (optionId == null || isSubmitting || waiting) return@PollOptionRow
                             onClearError()
                             selectedIds = if (!poll.isMultipleChoice) {
                                 listOf(optionId)
@@ -123,13 +124,13 @@ fun ThreadPollCard(
                         PollLoginPromptRow(onOpenLogin)
                     } else {
                         Surface(Modifier.fillMaxWidth(), shape = HiShapeTokens.Small, color = cs.errorContainer, contentColor = cs.onErrorContainer) {
-                            Text(stringResource(error.messageRes), style = MaterialTheme.typography.bodyMedium, color = cs.onErrorContainer, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                            Text(error.details?.takeIf { error.messageRes == R.string.poll_failure && it.isNotBlank() } ?: stringResource(error.messageRes), style = MaterialTheme.typography.bodyMedium, color = cs.onErrorContainer, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                         }
                     }
                 }
                 val submitInteraction = remember { MutableInteractionSource() }
                 val submittingDesc = stringResource(R.string.thread_detail_poll_submitting)
-                val canSubmit = selectedIds.isNotEmpty() && !isSubmitting
+                val canSubmit = selectedIds.isNotEmpty() && !isSubmitting && !waiting
                 Box(
                     Modifier.align(Alignment.End).hiPressScale(submitInteraction)
                         .clickable(submitInteraction, indication = null, enabled = canSubmit, role = Role.Button) { onSubmitVote(selectedIds) }

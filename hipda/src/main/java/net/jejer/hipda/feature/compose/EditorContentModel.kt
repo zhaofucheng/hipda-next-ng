@@ -5,7 +5,77 @@ import androidx.compose.runtime.Immutable
 import net.jejer.hipda.feature.compose.emoji.previousEmojiOrGraphemeOffset
 
 internal enum class BBCode(val tag: String) {
-    Bold("b"), Strike("s"), Quote("quote"), Code("code"), Link("url"),
+    Bold("b"), Strike("s"), Quote("quote"), Code("code"), Link("url"), Italic("i"), Underline("u"), Hide("hide"),
+}
+
+internal fun activeBbsRanges(text: String, selectionStart: Int, selectionEnd: Int): List<BbsRange> {
+    val start = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+    val end = maxOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+    return bbsRanges(text).filter {
+        (start >= it.contentStart && end <= it.contentEnd) ||
+            (start < end && start == it.start && end == it.end)
+    }
+}
+
+internal fun activeBbsTagParams(text: String, selectionStart: Int, selectionEnd: Int): Map<String, String?> {
+    val result = LinkedHashMap<String, String?>()
+    // 内层标签覆盖外层同名标签参数，使颜色与字号高亮准确反映光标处效果。
+    activeBbsRanges(text, selectionStart, selectionEnd)
+        .sortedBy { it.contentEnd - it.contentStart }
+        .forEach { range -> result.putIfAbsent(range.tag, range.parameter) }
+    return result
+}
+
+internal fun applyBbsTagToText(
+    text: String,
+    selectionStart: Int,
+    selectionEnd: Int,
+    tag: String,
+    parameter: String? = null,
+    label: String? = null,
+    removeOnly: Boolean = false,
+): Triple<String, Int, Int> {
+    val sRaw = selectionStart.coerceIn(0, text.length)
+    val eRaw = selectionEnd.coerceIn(0, text.length)
+    val start = minOf(sRaw, eRaw)
+    val end = maxOf(sRaw, eRaw)
+    val range = activeBbsRanges(text, start, end)
+        .filter { it.tag == tag }
+        .minByOrNull { it.contentEnd - it.contentStart }
+    val opening = if (parameter == null) "[$tag]" else "[$tag=$parameter]"
+    val closing = "[/$tag]"
+    if (range != null) {
+        val remove = removeOnly || parameter == null || (range.parameter == parameter && label == null)
+        val content = label ?: text.substring(range.contentStart, range.contentEnd)
+        val newOpening = if (remove) "" else opening
+        val replacement = newOpening + content + if (remove) "" else closing
+        val nextText = text.replaceRange(range.start, range.end, replacement)
+        return if (start == range.start && end == range.end) {
+            val innerStart = range.start + newOpening.length
+            Triple(nextText, innerStart, innerStart + content.length)
+        } else {
+            fun translate(index: Int) = range.start + newOpening.length + (index - range.contentStart).coerceIn(0, content.length)
+            Triple(nextText, translate(sRaw), translate(eRaw))
+        }
+    }
+    if (removeOnly) return Triple(text, sRaw, eRaw)
+    val inner = label ?: text.substring(start, end)
+    val pair = opening + inner + closing
+    val nextText = text.replaceRange(start, end, pair)
+    return when {
+        label != null -> {
+            val caret = start + pair.length
+            Triple(nextText, caret, caret)
+        }
+        start == end -> {
+            val caret = start + opening.length
+            Triple(nextText, caret, caret)
+        }
+        else -> {
+            val innerStart = start + opening.length
+            Triple(nextText, innerStart, innerStart + inner.length)
+        }
+    }
 }
 
 /** 编辑器正文块模型：文本块与可视化缩略图块严格交替，UI 永不暴露 `[attachimg]` 原始标签。 */
@@ -111,14 +181,21 @@ data class EditorBodyDocument(
         return updateTextBlock(cur.id, cur.text.substring(0, start) + snippet + cur.text.substring(end), cursor, cursor)
     }
 
-    internal fun wrapSelection(format: BBCode): EditorBodyDocument {
-        val block = blocks[activeTextBlockIndex()] as EditorBodyBlock.Text
-        val start = minOf(activeSelectionStart, activeSelectionEnd).coerceIn(0, block.text.length)
-        val end = maxOf(activeSelectionStart, activeSelectionEnd).coerceIn(0, block.text.length)
-        val opening = "[${format.tag}]"
-        val pair = opening + block.text.substring(start, end) + "[/${format.tag}]"
-        val cursor = start + if (start == end) opening.length else pair.length
-        return updateTextBlock(block.id, block.text.replaceRange(start, end, pair), cursor, cursor)
+    internal fun wrapSelection(format: BBCode) = applyTag(format.tag)
+
+    internal fun activeText() = blocks[activeTextBlockIndex()] as EditorBodyBlock.Text
+
+    internal fun activeTagParams(): Map<String, String?> =
+        activeBbsTagParams(activeText().text, activeSelectionStart, activeSelectionEnd)
+
+    internal fun activeTags(): Set<String> = activeTagParams().keys
+
+    internal fun applyTag(tag: String, parameter: String? = null, label: String? = null, removeOnly: Boolean = false): EditorBodyDocument {
+        val block = activeText()
+        val (nextText, nextStart, nextEnd) = applyBbsTagToText(
+            block.text, activeSelectionStart, activeSelectionEnd, tag, parameter, label, removeOnly,
+        )
+        return updateTextBlock(block.id, nextText, nextStart, nextEnd)
     }
 
     fun backspaceAtCursor(): EditorBodyDocument {

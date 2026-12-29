@@ -53,6 +53,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class FullEditorViewModelTest {
+    @Test
+    fun nestedTagsPasteAndCodePreviewPreserveTheDraft() {
+        val raw = "[table][b][i]中文[/i][/b][/table]"
+        val at = raw.indexOf("文")
+        val doc = EditorBodyDocument.parse(raw, at, at)
+        assertEquals(setOf("b", "i"), doc.activeTags())
+        assertEquals("[table][b]中文[/b][/table]", doc.wrapSelection(BBCode.Italic).serialize())
+        assertEquals(raw, doc.serialize())
+        val paste = requireNotNull(suggestPaste(EditorBodyBlock.Text("t0", ""), "**粗体**", 6))
+        assertEquals("[b]粗体[/b]", paste.replacement)
+        assertEquals(listOf(net.jejer.hipda.parser.threaddetail.ContentBlock.Code("[b]x[/b]")), previewBlocks("[code][b]x[/b][/code]"))
+        assertTrue(bbsRanges("[i]未关闭").isEmpty())
+    }
+
 
     @Test
     fun bbcode_wrapsReverseSelection_andPlacesEmptyCaretInsideEveryPair() {
@@ -60,7 +74,10 @@ class FullEditorViewModelTest {
             val tag = format.tag
             val selected = EditorBodyDocument.parse("前中后", 2, 1).wrapSelection(format)
             assertEquals("前[$tag]中[/$tag]后", selected.serialize())
-            assertEquals(selected.serialize().length - 1, selected.activeSelectionStart)
+            // Non-empty selection stays selected INSIDE the newly added tags so users can stack styles.
+            val expectedInnerStart = "前[$tag]".length
+            assertEquals(expectedInnerStart, selected.activeSelectionStart)
+            assertEquals(expectedInnerStart + 1, selected.activeSelectionEnd)
             val before = EditorBodyDocument.parse("前文\n[attachimg]123[/attachimg]\n后文").selectTextBlockByOrdinal(1, 1, 1)
             val after = before.wrapSelection(format)
             assertEquals("前文\n[attachimg]123[/attachimg]\n后[$tag][/$tag]文", after.serialize())
@@ -68,6 +85,37 @@ class FullEditorViewModelTest {
             assertEquals(after.activeSelectionStart, after.activeSelectionEnd)
             assertEquals(before.insertedImageIds(), after.insertedImageIds())
         }
+    }
+
+    @Test
+    fun bbsFormatting_resilientStack_stackedStyles_scale_andEmojiPreview() {
+        // Stray inner [i] must not wipe valid outer [b]...[/b].
+        val resilient = bbsRanges("[b]外层[i]未闭合[/b]")
+        assertEquals(1, resilient.size)
+        assertEquals("b", resilient.single().tag)
+
+        // Stacking Bold + Color + Size preserves inner selection cleanly.
+        val stacked = EditorBodyDocument.parse("hello", 0, 5)
+            .wrapSelection(BBCode.Bold)
+            .applyTag("color", "#C62828")
+            .applyTag("size", "5")
+        assertEquals("[b][color=#C62828][size=5]hello[/size][/color][/b]", stacked.serialize())
+        assertEquals(
+            mapOf("b" to null, "color" to "#C62828", "size" to "5"),
+            stacked.activeTagParams(),
+        )
+
+        // Font scale single source of truth.
+        assertEquals(0.86f, bbsRelativeFontScale("2"), 0.001f)
+        assertEquals(1.0f, bbsRelativeFontScale("3"), 0.001f)
+        assertEquals(1.22f, bbsRelativeFontScale("4"), 0.001f)
+        assertEquals(1.48f, bbsRelativeFontScale("5"), 0.001f)
+
+        // Preview tokenizes forum emojis and emits Notice block for [hide].
+        val blocks = previewBlocks("你好:)[hide]秘密内容[/hide]")
+        val firstText = blocks[0] as net.jejer.hipda.parser.threaddetail.ContentBlock.Text
+        assertTrue(firstText.spans.any { it is net.jejer.hipda.parser.threaddetail.InlineSpan.Emoji && it.normalizedKey == "default_smile" })
+        assertTrue(blocks[1] is net.jejer.hipda.parser.threaddetail.ContentBlock.Notice)
     }
 
     private val testDispatcher = StandardTestDispatcher()

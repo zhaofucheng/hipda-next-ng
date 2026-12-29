@@ -138,13 +138,23 @@ class StartupSettingsSnapshotTest {
     fun legacySnapshot_ignoresResidualDohAndPreservesDirectConnectMigration() {
         prefs.edit().putString(
             "snapshot_v15",
-            """{"autoDirectConnectEnabled":false,"doh":{"selectedUrl":"${DohServer.presets.first().url}"}}""",
+            """{"autoDirectConnectEnabled":false,"floatingRefreshOnRight":false,"floatingRefreshYRatio":0.06,"doh":{"selectedUrl":"${DohServer.presets.first().url}"}}""",
         ).apply()
         val cold = StartupSettingsSnapshotStore(context).read()
         assertEquals(DohSettings(), cold.doh)
         assertFalse(cold.dohPending)
         assertEquals(DirectConnectMode.SYSTEM, cold.directConnectMode)
         assertEquals(DirectConnectMode.SYSTEM, DirectConnectConfig.mode)
+        assertFalse(cold.floatingRefreshOnRight)
+        assertEquals(0f, cold.floatingRefreshXRatio, 0.001f)
+        assertEquals(0.06f, cold.floatingRefreshYRatio, 0.001f)
+
+        StartupSettingsSnapshotStore(context).write(
+            AppSettings(floatingRefreshOnRight = false, floatingRefreshXRatio = 0.35f, floatingRefreshYRatio = 0.45f),
+        )
+        val restored = StartupSettingsSnapshotStore(context).read()
+        assertEquals(0.35f, restored.floatingRefreshXRatio, 0.001f)
+        assertEquals(0.45f, restored.floatingRefreshYRatio, 0.001f)
     }
 
     @Test

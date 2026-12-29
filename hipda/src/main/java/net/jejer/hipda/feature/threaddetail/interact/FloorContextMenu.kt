@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.interact
 
+import net.jejer.hipda.feature.common.LocalRemarks
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -180,6 +181,10 @@ fun FloorContextMenuOverlay(
                         }
                     }
                     if (hasProfile) {
+                        LocalRemarks.current?.let { remarks ->
+                            val label = if (activeFloor.uid in remarks.items) R.string.remark_change else R.string.remark_set
+                            FloorMenuActionRow(stringResource(label)) { onDismiss(); remarks.edit(activeFloor.uid, activeFloor.author) }
+                        }
                         FloorMenuActionRow(stringResource(R.string.thread_detail_menu_user_only)) { onDismiss(); onFilterByUser(activeFloor) }
                         if (activeFloor.isWarned && onViewWarning != null) {
                             FloorMenuActionRow(stringResource(R.string.thread_detail_menu_view_warning)) {

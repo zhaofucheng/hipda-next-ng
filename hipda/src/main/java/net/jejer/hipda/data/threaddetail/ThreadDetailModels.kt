@@ -108,6 +108,8 @@ sealed interface ThreadDetailLoadResult {
 
 /** Result of submitting a first-floor poll vote and refreshing page 1 with updated poll counts. */
 sealed interface PollVoteResult {
+    data class NeedsRefresh(val accepted: Boolean) : PollVoteResult
+
     data class Success(
         val refreshedPage: ThreadDetailPage,
         val poll: ThreadPoll?,

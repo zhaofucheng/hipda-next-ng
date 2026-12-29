@@ -336,13 +336,16 @@ class HiTopBarScrollToTopTest {
             assertFalse("展开后 collapseOffsetPx 应归零", barState.collapseOffsetPx > 0f)
             assertEquals("展开回零后应再次隐藏回到顶部", 0, onAllNodes(hasScrollToTopLabel).fetchSemanticsNodes().size)
 
+            val longPressTop = SemanticsMatcher("长按帖子标题回顶") {
+                it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "回到顶部"
+            }
             // 2. 帖子详情顶栏：顶部无语义，滚动后出现
             mode = 1
             waitForIdle()
-            assertEquals("帖子详情顶栏未滚动时不得暴露回到顶部", 0, onAllNodes(hasScrollToTopLabel).fetchSemanticsNodes().size)
+            assertEquals("帖子详情顶栏未滚动时不得暴露回到顶部", 0, onAllNodes(longPressTop).fetchSemanticsNodes().size)
             detailScrolledState.value = true
             waitForIdle()
-            assertEquals("帖子详情顶栏滚动后应暴露回到顶部", 1, onAllNodes(hasScrollToTopLabel).fetchSemanticsNodes().size)
+            assertEquals("帖子详情顶栏滚动后应暴露回到顶部", 1, onAllNodes(longPressTop).fetchSemanticsNodes().size)
 
             // 3. 搜索页顶栏：顶部无语义，滚动后出现
             mode = 2

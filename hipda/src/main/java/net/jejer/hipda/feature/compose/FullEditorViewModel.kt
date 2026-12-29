@@ -31,8 +31,8 @@ sealed interface FullEditorMode {
     @Immutable data class NewThread(val initialFid: Int? = null) : FullEditorMode
     @Immutable sealed interface Reply : FullEditorMode { val tid: String; val fid: Int; val threadAuthor: String? }
     @Immutable data class ReplyThread(override val tid: String, override val fid: Int = 0, override val threadAuthor: String? = null) : Reply
-    @Immutable data class ReplyPost(override val tid: String, override val fid: Int = 0, val targetPid: String, val targetAuthor: String? = null, val targetFloor: Int? = null, override val threadAuthor: String? = null) : Reply
-    @Immutable data class QuotePost(override val tid: String, override val fid: Int = 0, val targetPid: String, val targetAuthor: String? = null, val targetFloor: Int? = null, override val threadAuthor: String? = null, val quoteRestoredFromDraft: Boolean = false) : Reply
+    @Immutable data class ReplyPost(override val tid: String, override val fid: Int = 0, val targetPid: String, val targetAuthor: String? = null, val targetFloor: Int? = null, override val threadAuthor: String? = null, val targetExcerpt: String? = null) : Reply
+    @Immutable data class QuotePost(override val tid: String, override val fid: Int = 0, val targetPid: String, val targetAuthor: String? = null, val targetFloor: Int? = null, override val threadAuthor: String? = null, val quoteRestoredFromDraft: Boolean = false, val targetExcerpt: String? = null) : Reply
     @Immutable data class EditPost(val fid: Int, val tid: String, val pid: String, val page: Int = 1, val isFirstFloor: Boolean = false, val floorNumber: Int? = null, val author: String? = null) : FullEditorMode
 }
 
@@ -46,8 +46,8 @@ sealed interface FullEditorRequest {
             val quote = quotePid?.trim()?.takeIf { it.isNotEmpty() }
             val reply = replyPid?.trim()?.takeIf { it.isNotEmpty() }
             when {
-                quote != null -> FullEditorMode.QuotePost(id, fid, quote, quoteAuthor, quoteFloor, threadAuthor, quoteRestoredFromDraft)
-                reply != null -> FullEditorMode.ReplyPost(id, fid, reply, quoteAuthor, quoteFloor, threadAuthor)
+                quote != null -> FullEditorMode.QuotePost(id, fid, quote, quoteAuthor, quoteFloor, threadAuthor, quoteRestoredFromDraft, targetExcerpt)
+                reply != null -> FullEditorMode.ReplyPost(id, fid, reply, quoteAuthor, quoteFloor, threadAuthor, targetExcerpt)
                 else -> FullEditorMode.ReplyThread(id, fid, threadAuthor)
             }
         }
@@ -383,6 +383,11 @@ class FullEditorViewModel internal constructor(
         if (next == cur.body) cur else cur.copy(body = next)
     }
 
+    internal fun applyTag(tag: String, parameter: String? = null, label: String? = null, removeOnly: Boolean = false) =
+        updateBodyAndBump(true) { it.applyTag(tag, parameter, label, removeOnly) }
+
+    internal fun applyPaste(change: PasteChange) = updateBodyAndBump(true, change::apply)
+
     internal fun onFormat(format: BBCode) = updateBodyAndBump(true) { it.wrapSelection(format) }
     fun onInsertEmoji(code: String) = updateBodyAndBump(true) { it.insertTextAtCursor(code) }
     fun onBackspace() = updateBodyAndBump(false) { it.backspaceAtCursor() }
@@ -512,6 +517,7 @@ class FullEditorViewModel internal constructor(
             is FullEditorMode.Reply -> FullEditorRequest.Reply(
                 FullEditorHandoff(
                     mode.tid, mode.fid, body, body.length, body.length,
+                    targetExcerpt = quote?.targetExcerpt ?: reply?.targetExcerpt,
                     quotePid = quote?.targetPid, replyPid = reply?.targetPid, threadAuthor = mode.threadAuthor,
                     quoteAuthor = quote?.targetAuthor ?: reply?.targetAuthor, quoteFloor = quote?.targetFloor ?: reply?.targetFloor,
                     hadPersistedDraft = true, showDraftRestoredBanner = true,

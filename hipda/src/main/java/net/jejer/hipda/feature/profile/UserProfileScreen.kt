@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.profile
 
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -216,6 +217,8 @@ private fun ProfileFixedHeader(
     val notSetMsg = stringResource(R.string.profile_avatar_not_set)
     val avatarDesc = stringResource(R.string.profile_avatar_content_desc)
     val refreshAvatarLabel = stringResource(R.string.profile_action_refresh_avatar)
+    val remarks = LocalRemarks.current
+    val note = remarks?.items?.get(uiState.uid)
     var avatarReloadNonce by remember(safeAvatar) { mutableIntStateOf(0) }
     var lastAvatarPainter by remember(safeAvatar) { mutableStateOf<Painter?>(null) }
     val avatarInt = remember { MutableInteractionSource() }
@@ -279,19 +282,27 @@ private fun ProfileFixedHeader(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(displayName, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(note?.remark ?: displayName, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (uiState.isOnline) Surface(shape = HiShapeTokens.Full, color = cs.primaryContainer) { Text(stringResource(R.string.profile_status_online), style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
                 }
+                if (note != null) Text("原名  $displayName", style = MaterialTheme.typography.bodyMedium)
                 Text((listOf(stringResource(R.string.profile_uid_format, uiState.uid)) + uiState.headerStats).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val smsInt = remember { MutableInteractionSource() }
-            FilledTonalButton(onOpenSms, Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).hiPressScale(smsInt), shape = HiShapeTokens.Small, interactionSource = smsInt) { Text(stringResource(R.string.profile_action_sms), maxLines = 1) }
+            FilledTonalButton(onOpenSms, Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).hiPressScale(smsInt), contentPadding = PaddingValues(horizontal = 4.dp), shape = HiShapeTokens.Small, interactionSource = smsInt) { Text(stringResource(R.string.profile_action_sms), maxLines = 1) }
+            if (remarks != null && DiscuzUrlHelper.isValidId(uiState.uid)) {
+                FilledTonalButton(
+                    { remarks.edit(uiState.uid, uiState.displayUsername) },
+                    Modifier.defaultMinSize(minHeight = 48.dp), contentPadding = PaddingValues(horizontal = 10.dp),
+                ) { Text(stringResource(R.string.remark_short), maxLines = 1) }
+            }
             val blInt = remember { MutableInteractionSource() }
             FilledTonalButton(
                 onToggleBlacklist,
                 Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).hiPressScale(blInt),
+                contentPadding = PaddingValues(horizontal = 10.dp),
                 enabled = !uiState.isBlacklistMutating && uiState.displayUsername.isNotBlank(),
                 shape = HiShapeTokens.Full,
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = cs.surfaceContainerHigh, contentColor = cs.onSurface),

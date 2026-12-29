@@ -163,6 +163,17 @@ interface SettingsProfilePaneRenderer {
     )
 
     @Composable
+    fun SettingsDetailContent(
+        group: SettingsGroup,
+        showBack: Boolean,
+        onBack: (() -> Unit)?,
+        externalLinkOpener: ExternalLinkOpener,
+        onOpenLogin: () -> Unit,
+        contentPadding: PaddingValues,
+        onOpenUserProfile: ((uid: String, username: String) -> Unit)?,
+    ) = SettingsDetailContent(group, showBack, onBack, externalLinkOpener, onOpenLogin, contentPadding)
+
+    @Composable
     fun UserProfileContent(
         uid: String,
         username: String,
@@ -298,6 +309,12 @@ data class ReadingTypographyController(
     val onSelectLineSpacing: (LineSpacing) -> Unit = {},
     val onSetLineHeightMultiplier: (Float) -> Unit = {},
     val onSelectReadingFont: (String) -> Unit = {},
+    val floatingStyle: ReaderButtons = ReaderButtons(),
+    val onSetFloatingControls: (Int, Int) -> Unit = { _, _ -> },
+    val floatingRefreshEnabled: Boolean? = null,
+    val floatingPagingEnabled: Boolean? = null,
+    val onToggleFloatingRefresh: ((Boolean) -> Unit)? = null,
+    val onToggleFloatingPaging: ((Boolean) -> Unit)? = null,
     val onResetDefaults: () -> Unit = {},
 )
 

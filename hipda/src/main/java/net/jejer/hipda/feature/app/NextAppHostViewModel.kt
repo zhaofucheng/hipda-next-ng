@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.data.user.UserRemarkStore
 import android.content.Intent
 import android.os.SystemClock
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
@@ -84,6 +85,7 @@ class NextAppHostViewModel internal constructor(
     private val currentVersionCode: Int,
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     internal val updateController: UpdateController? = null,
+    internal val remarks: UserRemarkStore? = null,
 ) : ViewModel() {
 
     @Inject
@@ -93,6 +95,7 @@ class NextAppHostViewModel internal constructor(
         notificationScheduler: NotificationScheduler,
         releaseNotesPromptStore: ReleaseNotesPromptStore,
         updateController: UpdateController,
+        remarks: UserRemarkStore,
     ) : this(
         settingsRepository = settingsRepository,
         threadDetailRepository = threadDetailRepository,
@@ -100,6 +103,7 @@ class NextAppHostViewModel internal constructor(
         releaseNotesPromptStore = releaseNotesPromptStore,
         currentVersionCode = BuildConfig.VERSION_CODE,
         updateController = updateController,
+        remarks = remarks,
     )
 
     constructor(
@@ -826,6 +830,21 @@ class NextAppHostViewModel internal constructor(
         }
     }
 
+    internal fun readingPositions(tids: List<String>) = threadDetailRepository?.readingPositions(tids)
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    internal fun readReplyCounts(tids: List<String>) = threadDetailRepository?.readReplyCounts(tids)
+        ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+
+    internal suspend fun refreshReadLaterSnapshot(
+        tid: String,
+        savedPage: Int,
+        forumName: String?,
+    ): net.jejer.hipda.data.threaddetail.ReadLaterRefreshResult {
+        val repo = threadDetailRepository ?: return net.jejer.hipda.data.threaddetail.ReadLaterRefreshResult.Skip
+        return withContext(Dispatchers.IO) { repo.refreshReadLaterSnapshot(tid, savedPage, forumName) }
+    }
+
     /** 轻量后台预取单帖首页纯 HTML（在 IO 线程执行、不记历史、按三态结果区分单帖跳过与整批中止）。 */
     suspend fun prefetchThread(tid: String, forumName: String?, listFingerprint: String? = null): net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome {
         val repo = threadDetailRepository ?: return net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome.SkipSingle
@@ -863,6 +882,10 @@ class NextAppHostViewModel internal constructor(
 
     val previewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>>
         get() = threadDetailRepository?.previewDigests ?: EmptyPreviewDigestsFlow
+
+    fun persistFloatingControls(scale: Int, transparency: Int) {
+        viewModelScope.launch { settingsRepository?.setFloatingControls(scale, transparency) }
+    }
 
     fun persistFontStep(step: Int) {
         val repo = settingsRepository ?: return
@@ -974,10 +997,10 @@ class NextAppHostViewModel internal constructor(
         viewModelScope.launch { repo.setHapticFeedbackLevel(level) }
     }
 
-    fun persistFloatingRefreshDock(onRight: Boolean, yRatio: Float) {
+    fun persistFloatingRefreshDock(xRatio: Float, yRatio: Float) {
         val repo = settingsRepository ?: return
         viewModelScope.launch {
-            repo.setFloatingRefreshDock(onRight, yRatio)
+            repo.setFloatingRefreshDock(xRatio, yRatio)
         }
     }
 

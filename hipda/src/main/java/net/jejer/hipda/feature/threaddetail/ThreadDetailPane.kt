@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
+import net.jejer.hipda.feature.threaddetail.interact.extractFloorPlainText
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -56,8 +57,10 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.network.access.ChallengeState
-import net.jejer.hipda.data.pin.PinnedThreadEntry
-import net.jejer.hipda.data.pin.PinnedThreadsStore
+import net.jejer.hipda.data.readlater.ReadLaterEntry
+import net.jejer.hipda.data.readlater.ReadLaterStore
+import net.jejer.hipda.feature.app.LocalReadLater
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.*
@@ -102,7 +105,6 @@ import net.jejer.hipda.ui.designsystem.motion.hiSlideInVertically
 import net.jejer.hipda.ui.designsystem.motion.hiSlideOutVertically
 import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
-import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
 import net.jejer.hipda.ui.shell.rememberScrollHideBarController
 
 private enum class DetailBodySlot { CHALLENGE, PENDING, SKELETON, ERROR, EMPTY, CONTENT }
@@ -587,11 +589,12 @@ fun ThreadDetailPane(
     var quickReplyOccupiedBottomDp by remember(args.tid) { mutableStateOf(0.dp) }
     var shouldLiftListForQuickReply by remember(args.tid) { mutableStateOf(false) }
     var showTypographySheet by remember(args.tid) { mutableStateOf(false) }
+    val search = remember(args.tid, uiState.currentUserUid, uiState.forumServer) { ThreadSearch() }
     var showExportSheet by remember(args.tid) { mutableStateOf(false) }
     val inlineVideoController = remember(args.tid) { ActiveInlineVideoController() }
     val readingTypographyController = LocalReadingTypographyController.current
     val isQuickReplyOpen = activeReplyTarget != null
-    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || showExportSheet ||
+    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || showExportSheet || search.open ||
         activeMenuFloor != null || activeSelectionFloor != null || activeWarningFloor != null || uiState.deleteDialog != null
     DisposableEffect(onInlineOverlayStateChanged, args.tid, hasInlineOverlay) {
         onInlineOverlayStateChanged?.invoke(args.tid, hasInlineOverlay)
@@ -852,7 +855,9 @@ fun ThreadDetailPane(
     val shareTopicPrefix = stringResource(R.string.thread_detail_share_topic_prefix)
     val shareReplyPrefix = stringResource(R.string.thread_detail_share_reply_prefix)
     val bottomInset = contentPadding.calculateBottomPadding()
-    val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance
+    val buttons = readingTypographyController?.floatingStyle ?: ReaderButtons()
+    val buttonHeight = ThreadBottomToolbarHeight * buttons.scale
+    val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance + (buttonHeight - ThreadBottomToolbarHeight)
     val effectiveListBottomClearance = if (isQuickReplyOpen && shouldLiftListForQuickReply) {
         maxOf(fixedBottomClearance, quickReplyOccupiedBottomDp)
     } else {
@@ -863,7 +868,7 @@ fun ThreadDetailPane(
     val floatingShadowElevation = HiTheme.glass.floatingShadowElevation
     SideEffect {
         toolbarScrollController.syncMaxOffset(
-            if (toolbarMounted && !eInkMode) with(density) { (ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
+            if (toolbarMounted && !eInkMode) with(density) { (buttonHeight + ThreadBottomToolbarBottomGap + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
         )
     }
     LaunchedEffect(toolbarScrollController, toolbarForceVisibleState, eInkMode) {
@@ -889,9 +894,9 @@ fun ThreadDetailPane(
         topBarScrollController.show()
     }
     val latestDensity by rememberUpdatedState(density)
-    DisposableEffect(onToolbarClearanceProviderChanged, args.tid, toolbarScrollController) {
+    DisposableEffect(onToolbarClearanceProviderChanged, args.tid, toolbarScrollController, buttonHeight) {
         onToolbarClearanceProviderChanged?.invoke(args.tid) {
-            toolbarScrollController.visibleToolbarClearanceDp(latestDensity)
+            toolbarScrollController.visibleToolbarClearanceDp(latestDensity, buttonHeight)
         }
         onDispose { onToolbarClearanceProviderChanged?.invoke(args.tid, null) }
     }
@@ -994,6 +999,7 @@ fun ThreadDetailPane(
                 mode = QuickReplyMode.ReplyPost,
                 targetPid = floor.postId,
                 targetAuthor = floor.author,
+                targetExcerpt = extractFloorPlainText(floor).take(120),
                 targetFloor = floor.floor,
                 threadAuthor = snap.threadAuthorName ?: args.author,
             ),
@@ -1050,7 +1056,9 @@ fun ThreadDetailPane(
                         val threadImageGallery = remember(uiState.floors) { extractThreadGalleryItems(uiState.floors) }
                         val imageRequests = rememberThreadImageRequests(args.tid, listState, uiState.floors, threadImageGallery)
                         val jumpToImageFloor = remember(viewModel) { viewModel::jumpToFloorNumber }
-                        val highlightKeywords = remember(args.highlightQuery) { parseSearchHighlightKeywords(args.highlightQuery) }
+                        val highlightKeywords = remember(args.highlightQuery, search.query) {
+                            if (search.query.isNotEmpty()) listOf(search.query) else parseSearchHighlightKeywords(args.highlightQuery)
+                        }
                         CompositionLocalProvider(
                             LocalAboveViewportHeightCompensationAuthority provides scrollCompensationAuthority,
                             LocalThreadImageGallery provides threadImageGallery,
@@ -1169,11 +1177,18 @@ fun ThreadDetailPane(
                 }
             }
             val currentTid = uiState.tid.ifBlank { args.tid }
-            val canPin = LocalPinnedThreadOpener.current != null
-            val pinnedEntries by PinnedThreadsStore.entries.collectAsStateWithLifecycle()
-            val isThreadPinned = remember(pinnedEntries, currentTid) { pinnedEntries.any { it.tid == currentTid } }
-            val pinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_pinned)
-            val unpinnedSnackbarMsg = stringResource(R.string.thread_detail_snackbar_unpinned)
+            val later = LocalReadLater.current
+            val savedThreads by ReadLaterStore.entries.collectAsStateWithLifecycle()
+            val saved = savedThreads.any { it.tid == currentTid }
+            LaunchedEffect(currentTid, args.navSeq) {
+                if (ReadLaterStore.autoRemoveOnOpen.value && currentTid.isNotBlank() && ReadLaterStore.contains(currentTid)) {
+                    ReadLaterStore.remove(currentTid)
+                }
+            }
+            val resolvedFid = uiState.fid.takeIf { it > 0 } ?: args.fid
+            val resolvedForumName = args.forumName?.takeIf { it.isNotBlank() }
+                ?: resolvedFid.takeIf { it > 0 }?.let { ForumMetadataRegistry.resolve(it).fullName }
+            val entry = ReadLaterEntry(currentTid, resolvedTitle, resolvedFid, resolvedForumName, uiState.threadAuthorName ?: args.author)
 
             val latestVisiblePage by rememberUpdatedState(visiblePage)
             val hasFloors = uiState.floors.isNotEmpty()
@@ -1185,8 +1200,7 @@ fun ThreadDetailPane(
                 uiState.isFavorited,
                 uiState.isAttention,
                 uiState.isLoading,
-                canPin,
-                isThreadPinned,
+                later, entry, saved, search,
                 readingTypographyController,
                 currentTid,
                 resolvedTitle,
@@ -1205,30 +1219,21 @@ fun ThreadDetailPane(
                     showAuthorOnlyAction = showAuthorOnlyAction,
                     isFavorited = uiState.isFavorited,
                     isAttention = uiState.isAttention,
-                    isPinned = isThreadPinned,
+                    inReadLater = saved,
                     isRefreshing = uiState.isLoading,
                     onToggleAuthorOnly = onToggleAuthorOnly,
                     onToggleFavorite = viewModel::toggleFavorite,
-                    onTogglePin = if (canPin) {
+                    onSaveAndExit = later?.takeIf { hasFloors || saved }?.let { actions ->
                         {
-                            val snap = latestUiState
-                            val nowPinned = PinnedThreadsStore.toggle(
-                                PinnedThreadEntry(
-                                    tid = currentTid,
-                                    title = latestResolvedTitle,
-                                    fid = snap.fid.takeIf { it > 0 } ?: args.fid,
-                                    forumName = args.forumName,
-                                    author = snap.threadAuthorName ?: args.author,
-                                ),
-                            )
-                            coroutineScope.launch {
-                                snackbarController.show(
-                                    if (nowPinned) pinnedSnackbarMsg else unpinnedSnackbarMsg,
-                                    target = PaneSnackbarTarget.DetailPane,
-                                )
+                            if (saved) {
+                                actions.remove(currentTid)
+                            } else if (actions.save(entry)) {
+                                viewModel.flushReadingPosition()
+                                latestOnBack()
                             }
                         }
-                    } else null,
+                    },
+                    onSearchThread = if (hasFloors) ({ search.open = true }) else null,
                     onExportThread = if (hasFloors) {
                         {
                             isJumpBarExpanded = false
@@ -1300,6 +1305,7 @@ fun ThreadDetailPane(
             // 严格兄弟节点 3：底部高透楼层导航胶囊 + 圆形快捷回复按钮（快速回复面板展开或 suppressBottomGlass == true 时整块卸载 HiGlassRegion）
             if (!effectiveSuppressBottomGlass && bodySlot == DetailBodySlot.CONTENT) {
                 ThreadBottomToolbar(
+                    buttons = buttons,
                     page = visiblePage,
                     lastPage = uiState.lastPage,
                     glassState = detailGlassState,
@@ -1333,6 +1339,7 @@ fun ThreadDetailPane(
                 derivedStateOf { toolbarScrollController.hiddenFraction < 0.5f }
             }
             HiFloatingRefreshButton(
+                buttons = buttons,
                 isRefreshing = uiState.isLoading,
                 onRefresh = refreshCurrentPageAnchored,
                 visible = !autoHideRefresh || refreshVisible,
@@ -1356,6 +1363,7 @@ fun ThreadDetailPane(
                             mode = QuickReplyMode.QuotePost,
                             targetPid = floor.postId,
                             targetAuthor = floor.author,
+                            targetExcerpt = extractFloorPlainText(floor).take(120),
                             targetFloor = floor.floor,
                             threadAuthor = uiState.threadAuthorName ?: args.author,
                         ),
@@ -1467,6 +1475,7 @@ fun ThreadDetailPane(
                     onDismiss = { showTypographySheet = false },
                 )
             }
+            ThreadSearchOverlay(search, viewModel, bottomInset, hasInlineOverlay && !search.open)
             if (showExportSheet) {
                 val loadedRawFloors = remember(uiState.floors) { uiState.floors.map { it.floor } }
                 ThreadExportSheet(

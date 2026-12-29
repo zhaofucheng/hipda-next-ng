@@ -66,8 +66,6 @@
     <string name="thread_detail_page_capsule_description_jumpable">第 %1$d / %2$d 页，点按展开跳页</string>
     <string name="thread_detail_more_attention">关注</string>
     <string name="thread_detail_more_unattention">取消关注</string>
-    <string name="thread_detail_more_pin">本地固定帖子</string>
-    <string name="thread_detail_more_unpin">取消本地固定</string>
     <string name="thread_detail_more_typography">字号与排版</string>
     <string name="thread_detail_more_export">导出帖子 (PDF / MD)</string>
     <string name="thread_detail_more_copy_link">复制链接</string>
@@ -91,8 +89,6 @@
     <string name="thread_detail_snackbar_unfavorited">已取消收藏</string>
     <string name="thread_detail_snackbar_attention_added">已关注</string>
     <string name="thread_detail_snackbar_attention_removed">已取消关注</string>
-    <string name="thread_detail_snackbar_pinned">已固定到本地列表</string>
-    <string name="thread_detail_snackbar_unpinned">已取消本地固定</string>
     <string name="thread_detail_snackbar_link_copied">链接已复制</string>
     <string name="thread_detail_refresh_new_replies">+%1$d 条新回复</string>
     <string name="thread_detail_refresh_has_later_pages">后面有新回复</string>

@@ -1,5 +1,9 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
+import net.jejer.hipda.feature.common.ReaderButtonPanel
+import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
+import net.jejer.hipda.feature.common.ReaderButtons
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -53,6 +57,7 @@ import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.feedback.ForumResponseIndicator
 import net.jejer.hipda.data.account.SavedAccount
+import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.settings.*
 import net.jejer.hipda.data.update.UpdateFailure
 import net.jejer.hipda.data.update.UpdateState
@@ -73,10 +78,11 @@ import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.ui.shell.ForumVectorIcons
 
 internal const val FEEDBACK_THREAD_TID = "3482118"
+internal const val GITHUB_GUIDES_URL = "https://github.com/zhaofucheng/hipda-next-ng/blob/main/docs/guides/README.md"
 internal class FeedbackActions(val reply: () -> Unit, val viewThread: () -> Unit)
 internal val LocalFeedbackActions = staticCompositionLocalOf<FeedbackActions?> { null }
 
-private enum class SettingsSubPage { ManageForums, Blacklist }
+private enum class SettingsSubPage { ManageForums, Blacklist, Remarks }
 private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, Support, ErrorLogs }
 
 /** 纯色设置顶栏（委托设计系统统一 [HiSolidTopBar]，零毛玻璃，静止无底线、滚动后 0.5dp 底线淡入）。 */
@@ -184,33 +190,25 @@ fun SettingsGroupsPane(
 }
 
 @Composable
-private fun SettingsAccountEntryRow(
-    account: SavedAccount?,
+internal fun UserAvatarCircle(
     avatarUrl: String?,
-    highlightSelected: Boolean,
-    onClick: () -> Unit,
+    displayName: String,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 32.dp,
+    fallbackIcon: ImageVector = Icons.Rounded.Person,
 ) {
     val cs = MaterialTheme.colorScheme
-    val username = account?.username?.trim()?.takeIf { it.isNotEmpty() }
-    val displayName = username ?: stringResource(R.string.shell_sidebar_login)
-    val initial = username?.take(1)?.uppercase()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (highlightSelected) 8.dp else 0.dp, vertical = 2.dp)
-            .clip(if (highlightSelected) HiShapeTokens.Medium else HiShapeTokens.Small)
-            .defaultMinSize(minHeight = 56.dp)
-            .clickable(remember { MutableInteractionSource() }, hiListItemPressIndication(), role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val trimmed = displayName.trim().takeIf { it.isNotEmpty() }
+    val initial = trimmed?.take(1)?.uppercase()
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(HiShapeTokens.Full)
+            .background(if (trimmed != null) cs.primaryContainer else cs.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(HiShapeTokens.Full)
-                .background(if (username != null) cs.primaryContainer else cs.surfaceContainerHigh)
-                .clearAndSetSemantics {},
+            modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
             contentAlignment = Alignment.Center,
         ) {
             if (!initial.isNullOrEmpty()) {
@@ -222,10 +220,39 @@ private fun SettingsAccountEntryRow(
                     softWrap = false,
                 )
             } else {
-                Icon(Icons.Rounded.Person, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                Icon(fallbackIcon, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(size * 0.6f))
             }
-            AccountAvatarImage(avatarUrl = if (username != null) avatarUrl else null, size = 32.dp)
+            AccountAvatarImage(avatarUrl = if (trimmed != null) avatarUrl else null, size = size)
         }
+    }
+}
+
+@Composable
+private fun SettingsAccountEntryRow(
+    account: SavedAccount?,
+    avatarUrl: String?,
+    highlightSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val username = account?.username?.trim()?.takeIf { it.isNotEmpty() }
+    val displayName = username ?: stringResource(R.string.shell_sidebar_login)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (highlightSelected) 8.dp else 0.dp, vertical = 2.dp)
+            .clip(if (highlightSelected) HiShapeTokens.Medium else HiShapeTokens.Small)
+            .defaultMinSize(minHeight = 56.dp)
+            .clickable(remember { MutableInteractionSource() }, hiListItemPressIndication(), role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        UserAvatarCircle(
+            avatarUrl = if (username != null) avatarUrl else null,
+            displayName = username.orEmpty(),
+            size = 32.dp,
+        )
         Text(
             text = displayName,
             style = MaterialTheme.typography.titleMedium,
@@ -253,6 +280,7 @@ fun SettingsDetailPane(
     appVersionName: String = BuildConfig.VERSION_NAME,
     updateState: UpdateState = UpdateState.Idle,
     onCheckForUpdates: () -> Unit = {},
+    onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -260,6 +288,16 @@ fun SettingsDetailPane(
     BackHandler(enabled = subPage != null) { subPage = null }
     when (subPage) {
         SettingsSubPage.ManageForums -> { ManageForumsScreen(uiState.settings.followedForums, viewModel::addFollowedForum, viewModel::removeFollowedForum, viewModel::moveFollowedForum, { subPage = null }, contentPadding, modifier); return }
+        SettingsSubPage.Remarks -> {
+            RemarksScreen(
+                back = { subPage = null },
+                padding = contentPadding,
+                modifier = modifier,
+                forumServer = uiState.settings.forumServer,
+                onOpenUserProfile = onOpenUserProfile,
+            )
+            return
+        }
         SettingsSubPage.Blacklist -> { blacklistContent({ subPage = null }, contentPadding); return }
         null -> Unit
     }
@@ -378,6 +416,11 @@ fun SettingsDetailPane(
                         isDynamicColorSupported = isDynamicColorSupported,
                         vm = viewModel,
                     )
+                    SettingsGroup.PageLayout -> pageLayoutItems(
+                        settings = uiState.settings,
+                        vm = viewModel,
+                        autoSwitchedLandscapeForThreePane = uiState.autoSwitchedLandscapeForThreePane,
+                    )
                     SettingsGroup.Typography -> typographyItems(
                         settings = uiState.settings,
                         vm = viewModel,
@@ -390,6 +433,7 @@ fun SettingsDetailPane(
                         uiState.settings, viewModel,
                         onOpenManageForums = { subPage = SettingsSubPage.ManageForums },
                         onOpenBlacklist = { subPage = SettingsSubPage.Blacklist },
+                        onOpenRemarks = { subPage = SettingsSubPage.Remarks },
                         onEditTailText = { activeDialog = SettingsDialogKind.TailText },
                         onEditTailUrl = { activeDialog = SettingsDialogKind.TailUrl },
                     )
@@ -408,12 +452,14 @@ fun SettingsDetailPane(
                         val settings = uiState.settings
                         Column {
                             ForumResponseIndicator()
+                            SettingsSectionHeader(stringResource(R.string.settings_section_connection), showTopDivider = false)
                             ConnectionSettings(settings, viewModel)
                             SettingsSectionHeader(stringResource(R.string.settings_doh_title), showTopDivider = true)
                             val saveError = stringResource(R.string.settings_doh_write_failed)
                             DohSettingsBlock(settings, onChange = { value ->
                                 viewModel.setDoh(value, settings.forumServer) { showContentSnackbar(saveError) }
                             })
+                            SettingsSectionHeader(stringResource(R.string.settings_section_site_address), showTopDivider = true)
                             ClickableSettingRow(
                                 stringResource(R.string.settings_forum_server_title), settings.forumServer,
                                 summaryMaxLines = 2, showChevron = true,
@@ -429,6 +475,9 @@ fun SettingsDetailPane(
                         appVersionName = appVersionName,
                         updateState = updateState,
                         onCheckForUpdates = onCheckForUpdates,
+                        onOpenGuides = {
+                            if (!externalLinkOpener.open(GITHUB_GUIDES_URL)) showContentSnackbar(releasePageNoBrowserMsg)
+                        },
                         onOpenReleasePage = {
                             if (!externalLinkOpener.open(GITHUB_RELEASES_LATEST_URL)) showContentSnackbar(releasePageNoBrowserMsg)
                         },
@@ -550,7 +599,12 @@ private fun LazyListScope.appearanceItems(
                 summary = stringResource(R.string.settings_thread_list_layout_summary),
             )
             if (!isEffectivePureBlack && !settings.eInkModeEnabled) {
-                SwitchSettingRow(stringResource(R.string.settings_thread_list_zebra_title), null, settings.threadListZebra, vm::setThreadListZebra)
+                SwitchSettingRow(
+                    stringResource(R.string.settings_thread_list_zebra_title),
+                    stringResource(R.string.settings_thread_list_zebra_summary),
+                    settings.threadListZebra,
+                    vm::setThreadListZebra,
+                )
             }
             SwitchSettingRow(
                 stringResource(R.string.settings_show_avatars_title),
@@ -581,11 +635,28 @@ private fun LazyListScope.readingAndInteractionItems(
                 settings.floatingPagingEnabled,
                 vm::setFloatingPagingEnabled,
             )
+            var showButtons by remember { mutableStateOf(false) }
+            ClickableSettingRow(
+                stringResource(R.string.settings_floating_buttons_style_title), stringResource(R.string.reader_button_summary, settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+                showChevron = true, onClick = { showButtons = true },
+            )
+            if (showButtons) {
+                val controller = LocalReadingTypographyController.current ?: rememberSettingsTypographyController(settings, vm)
+                ReadingTypographySheet(controller, onDismiss = { showButtons = false }, startWithButtons = true)
+            }
             SwitchSettingRow(
                 stringResource(R.string.settings_volume_key_paging_title),
                 stringResource(R.string.settings_volume_key_paging_summary),
                 settings.volumeKeyPagingEnabled,
                 vm::setVolumeKeyPagingEnabled,
+            )
+            val context = LocalContext.current
+            val autoRemoveReadLater by ReadLaterStore.autoRemoveOnOpen.collectAsStateWithLifecycle()
+            SwitchSettingRow(
+                stringResource(R.string.settings_later_auto_remove_title),
+                stringResource(R.string.settings_later_auto_remove_summary),
+                autoRemoveReadLater,
+                onCheckedChange = { ReadLaterStore.setAutoRemoveOnOpen(context, it) },
             )
 
             SettingsSectionHeader(stringResource(R.string.settings_section_nav_gestures), showTopDivider = true)
@@ -612,22 +683,6 @@ private fun LazyListScope.readingAndInteractionItems(
                 vm::setRefreshOnForumSwitch,
             )
             SegmentedSettingBlock(
-                stringResource(R.string.settings_screen_orientation_title),
-                listOf(
-                    ScreenOrientationMode.AUTO to stringResource(R.string.shell_sidebar_orientation_auto),
-                    ScreenOrientationMode.PORTRAIT to stringResource(R.string.shell_sidebar_orientation_portrait),
-                    ScreenOrientationMode.LANDSCAPE to stringResource(R.string.shell_sidebar_orientation_landscape),
-                ),
-                settings.screenOrientation,
-                vm::setScreenOrientation,
-            )
-            SwitchSettingRow(
-                stringResource(R.string.settings_landscape_three_pane_title),
-                stringResource(R.string.settings_landscape_three_pane_summary),
-                settings.landscapeCompactThreePane,
-                vm::setLandscapeCompactThreePane,
-            )
-            SegmentedSettingBlock(
                 stringResource(R.string.settings_thread_long_press_title),
                 listOf(
                     ThreadLongPressAction.PREVIEW to stringResource(R.string.forum_peek_preview_action),
@@ -635,6 +690,7 @@ private fun LazyListScope.readingAndInteractionItems(
                 ),
                 settings.threadLongPressAction,
                 vm::setThreadLongPressAction,
+                summary = stringResource(R.string.settings_thread_long_press_summary),
             )
             SwitchSettingRow(stringResource(R.string.settings_swipe_back_title), stringResource(R.string.settings_swipe_back_summary), settings.swipeBackEnabled, vm::setSwipeBackEnabled)
 
@@ -720,14 +776,25 @@ private fun LazyListScope.forumAndPostItems(
     vm: SettingsViewModel,
     onOpenManageForums: () -> Unit,
     onOpenBlacklist: () -> Unit,
+    onOpenRemarks: () -> Unit,
     onEditTailText: () -> Unit,
     onEditTailUrl: () -> Unit,
 ) {
+    item("section_forums_posting") {
+        SettingsSectionHeader(stringResource(R.string.settings_section_forums_posting), showTopDivider = false)
+    }
     item("manage_forums") {
         val summary = remember(settings.followedForums) { ForumMetadataRegistry.resolveAll(settings.followedForums).joinToString("、") { it.fullName } }
         ClickableSettingRow(stringResource(R.string.settings_manage_forums_title), summary.ifBlank { null }, summaryMaxLines = 2, showChevron = true, onClick = onOpenManageForums)
     }
-    item("show_sticky") { SwitchSettingRow(stringResource(R.string.settings_show_sticky_title), null, settings.showStickyThreads, vm::setShowStickyThreads) }
+    item("show_sticky") {
+        SwitchSettingRow(
+            stringResource(R.string.settings_show_sticky_title),
+            stringResource(R.string.settings_show_sticky_summary),
+            settings.showStickyThreads,
+            vm::setShowStickyThreads,
+        )
+    }
     item("tail") {
         Column(Modifier.fillMaxWidth()) {
             SwitchSettingRow(stringResource(R.string.settings_tail_title), stringResource(R.string.settings_tail_summary), settings.tailEnabled, vm::setTailEnabled)
@@ -745,9 +812,27 @@ private fun LazyListScope.forumAndPostItems(
             }
         }
     }
+    item("section_users_filtering") {
+        SettingsSectionHeader(stringResource(R.string.settings_section_users_filtering), showTopDivider = true)
+    }
+    item("remarks") {
+        LocalRemarks.current?.let { remarks ->
+            ClickableSettingRow(
+                stringResource(R.string.remark_title),
+                stringResource(R.string.remark_row_summary, remarks.items.size),
+                showChevron = true,
+                onClick = onOpenRemarks,
+            )
+        }
+    }
     item("blacklist") {
         Column(Modifier.fillMaxWidth()) {
-            ClickableSettingRow(stringResource(R.string.settings_blacklist_title), null, showChevron = true, onClick = onOpenBlacklist)
+            ClickableSettingRow(
+                stringResource(R.string.settings_blacklist_title),
+                stringResource(R.string.settings_blacklist_summary),
+                showChevron = true,
+                onClick = onOpenBlacklist,
+            )
             BlacklistModeSetting(settings.blacklistDisplayMode, vm::setBlacklistDisplayMode)
         }
     }
@@ -904,7 +989,7 @@ private fun LazyListScope.imageAndStorageItems(
     }
     item("image_cache_limit") { ClickableSettingRow(stringResource(R.string.settings_image_cache_limit_title), formatCacheLimitMb(uiState.settings.imageCacheLimitMb), onClick = onPickCacheLimit) }
     cacheClearRow("clear_image_cache", R.string.settings_clear_image_cache_title, uiState.isClearingImageCache, { stringResource(R.string.settings_cache_used, formatCacheSizeBytes(uiState.imageCacheSizeBytes)) }, onClearImageCache)
-    cacheClearRow("clear_web_cache", R.string.settings_clear_web_cache_title, uiState.isClearingWebCache, { null }, onClearWebCache)
+    cacheClearRow("clear_web_cache", R.string.settings_clear_web_cache_title, uiState.isClearingWebCache, { stringResource(R.string.settings_clear_web_cache_summary) }, onClearWebCache)
 }
 
 @Composable
@@ -957,6 +1042,7 @@ private fun LazyListScope.aboutItems(
     appVersionName: String,
     updateState: UpdateState,
     onCheckForUpdates: () -> Unit,
+    onOpenGuides: () -> Unit,
     onOpenReleasePage: () -> Unit,
     onOpenDocument: (AboutAssetDocument) -> Unit,
     onSupport: () -> Unit,
@@ -990,6 +1076,14 @@ private fun LazyListScope.aboutItems(
             enabled = !checking,
             trailing = if (checking) ({ HiLoadingSpinner(Modifier.size(20.dp), strokeWidth = 2.dp) }) else null,
             onClick = onCheckForUpdates,
+        )
+    }
+    item("guides") {
+        ClickableSettingRow(
+            title = stringResource(R.string.settings_about_guides),
+            summary = stringResource(R.string.settings_about_guides_summary),
+            showChevron = true,
+            onClick = onOpenGuides,
         )
     }
     item("release_page") { ClickableSettingRow(stringResource(R.string.settings_about_release_page), null, showChevron = true, onClick = onOpenReleasePage) }
@@ -1032,7 +1126,7 @@ private fun LazyListScope.aboutItems(
 }
 
 @Composable
-private fun <T> SegmentedSettingBlock(
+internal fun <T> SegmentedSettingBlock(
     title: String,
     options: List<Pair<T, String>>,
     selected: T,
@@ -1270,7 +1364,7 @@ private fun AppIconSelectorBlock() {
 }
 
 @Composable
-private fun SettingsSectionHeader(title: String, showTopDivider: Boolean) {
+internal fun SettingsSectionHeader(title: String, showTopDivider: Boolean) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
         if (showTopDivider) {
@@ -1291,48 +1385,65 @@ private fun SettingsSectionHeader(title: String, showTopDivider: Boolean) {
     }
 }
 
+@Composable
+private fun rememberSettingsTypographyController(
+    settings: AppSettings,
+    vm: SettingsViewModel,
+): ReadingTypographyController = remember(
+    settings.fontStep,
+    settings.titleFontSizeSp,
+    settings.bodyFontSizeSp,
+    settings.floatingControlScalePercent,
+    settings.floatingControlTransparencyPercent,
+    settings.floatingRefreshEnabled,
+    settings.floatingPagingEnabled,
+    settings.linkTitleBodyFontSize,
+    settings.lineSpacing,
+    settings.lineHeightMultiplier,
+    settings.readingFontId,
+    vm,
+) {
+    ReadingTypographyController(
+        fontStep = settings.fontStep,
+        titleFontSizeSp = settings.titleFontSizeSp,
+        bodyFontSizeSp = settings.bodyFontSizeSp,
+        linkTitleBodyFontSize = settings.linkTitleBodyFontSize,
+        lineSpacing = settings.lineSpacing,
+        lineHeightMultiplier = settings.lineHeightMultiplier,
+        readingFontId = settings.readingFontId,
+        floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+        onSetFloatingControls = vm::setFloatingControls,
+        floatingRefreshEnabled = settings.floatingRefreshEnabled,
+        floatingPagingEnabled = settings.floatingPagingEnabled,
+        onToggleFloatingRefresh = vm::setFloatingRefreshEnabled,
+        onToggleFloatingPaging = vm::setFloatingPagingEnabled,
+        onSelectFontStep = vm::setFontStep,
+        onSetTitleFontSizeSp = vm::setTitleFontSizeSp,
+        onSetBodyFontSizeSp = vm::setBodyFontSizeSp,
+        onSetLinkTitleBodyFontSize = vm::setLinkTitleBodyFontSize,
+        onSelectLineSpacing = vm::setLineSpacing,
+        onSetLineHeightMultiplier = vm::setLineHeightMultiplier,
+        onSelectReadingFont = vm::setReadingFontId,
+        onResetDefaults = vm::resetTypographyDefaults,
+    )
+}
+
 private fun LazyListScope.typographyItems(
     settings: AppSettings,
     vm: SettingsViewModel,
 ) {
     item("typography_panel") {
-        val controller = remember(
-            settings.fontStep,
-            settings.titleFontSizeSp,
-            settings.bodyFontSizeSp,
-            settings.linkTitleBodyFontSize,
-            settings.lineSpacing,
-            settings.lineHeightMultiplier,
-            settings.readingFontId,
-            vm,
-        ) {
-            ReadingTypographyController(
-                fontStep = settings.fontStep,
-                titleFontSizeSp = settings.titleFontSizeSp,
-                bodyFontSizeSp = settings.bodyFontSizeSp,
-                linkTitleBodyFontSize = settings.linkTitleBodyFontSize,
-                lineSpacing = settings.lineSpacing,
-                lineHeightMultiplier = settings.lineHeightMultiplier,
-                readingFontId = settings.readingFontId,
-                onSelectFontStep = vm::setFontStep,
-                onSetTitleFontSizeSp = vm::setTitleFontSizeSp,
-                onSetBodyFontSizeSp = vm::setBodyFontSizeSp,
-                onSetLinkTitleBodyFontSize = vm::setLinkTitleBodyFontSize,
-                onSelectLineSpacing = vm::setLineSpacing,
-                onSetLineHeightMultiplier = vm::setLineHeightMultiplier,
-                onSelectReadingFont = vm::setReadingFontId,
-                onResetDefaults = vm::resetTypographyDefaults,
-            )
-        }
+        val controller = rememberSettingsTypographyController(settings, vm)
         TypographyControlsPanel(
             controller = controller,
             showPreviewCanvas = true,
         )
+        ReaderButtonPanel(controller, compact = false)
     }
 }
 
 @Composable
-private fun SwitchSettingRow(
+internal fun SwitchSettingRow(
     title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit, vibrate: Boolean = true,
 ) {
     val haptics = rememberHiHaptics()
@@ -1538,6 +1649,7 @@ private fun TextInputDialog(
 internal fun settingsGroupTitle(group: SettingsGroup): String = stringResource(
     when (group) {
         SettingsGroup.Appearance -> R.string.settings_group_appearance
+        SettingsGroup.PageLayout -> R.string.settings_group_page_layout
         SettingsGroup.Typography -> R.string.settings_group_typography
         SettingsGroup.ReadingAndInteraction -> R.string.settings_group_reading_interaction
         SettingsGroup.ForumAndPost -> R.string.settings_group_forum_post
@@ -1550,6 +1662,7 @@ internal fun settingsGroupTitle(group: SettingsGroup): String = stringResource(
 
 private fun settingsGroupIcon(group: SettingsGroup): ImageVector = when (group) {
     SettingsGroup.Appearance -> Icons.Rounded.Settings
+    SettingsGroup.PageLayout -> PageLayoutGroupIcon
     SettingsGroup.Typography -> HiTopBarIcons.TypographyAa
     SettingsGroup.ReadingAndInteraction -> Icons.Rounded.Edit
     SettingsGroup.ForumAndPost -> Icons.AutoMirrored.Rounded.List

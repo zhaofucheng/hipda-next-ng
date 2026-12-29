@@ -125,17 +125,19 @@ val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
             s.selectedFid ?: -1, s.selectedTypeId, s.subject, s.serializedBody, s.selectionStart, s.selectionEnd,
             s.uploadedImageIds, s.hadPersistedDraft, s.showDraftRestoredBanner, s.activeTextBlockOrdinal,
             s.editOriginalSubject.orEmpty(), s.editOriginalSubject != null, s.editOriginalTypeId, s.editOriginalSerializedBody, s.editOriginalImageIds, s.ownerUid.orEmpty(), s.isFeedback,
+            ((s.mode as? FullEditorMode.ReplyPost)?.targetExcerpt ?: (s.mode as? FullEditorMode.QuotePost)?.targetExcerpt).orEmpty(),
         )
     },
     restore = { r ->
         if (r.size < 16) FullEditorSavedState() else {
             val tid = r[1] as String; val fid = r[2] as Int; val pid = r[3] as String
             val author = (r[4] as String).ifEmpty { null }; val floor = (r[5] as Int).takeIf { it > 0 }; val op = (r[6] as String).ifEmpty { null }
+            val excerpt = (r.getOrNull(24) as? String)?.ifBlank { null }
             val mode = when (r[0] as String) {
                 "reply" -> FullEditorMode.ReplyThread(tid, fid, op)
-                "reply_post" -> FullEditorMode.ReplyPost(tid, fid, pid, author, floor, op)
-                "quote" -> FullEditorMode.QuotePost(tid, fid, pid, author, floor, op)
-                "quote_draft" -> FullEditorMode.QuotePost(tid, fid, pid, author, floor, op, quoteRestoredFromDraft = true)
+                "reply_post" -> FullEditorMode.ReplyPost(tid, fid, pid, author, floor, op, targetExcerpt = excerpt)
+                "quote" -> FullEditorMode.QuotePost(tid, fid, pid, author, floor, op, targetExcerpt = excerpt)
+                "quote_draft" -> FullEditorMode.QuotePost(tid, fid, pid, author, floor, op, quoteRestoredFromDraft = true, targetExcerpt = excerpt)
                 "edit" -> {
                     val parts = op.orEmpty().split(':')
                     FullEditorMode.EditPost(fid.coerceAtLeast(0), tid, pid, parts.getOrNull(0)?.toIntOrNull()?.coerceAtLeast(1) ?: 1, parts.getOrNull(1) == "1", floor, author)

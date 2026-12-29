@@ -1,5 +1,8 @@
 package net.jejer.hipda.feature.threaddetail
 
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -1294,6 +1297,11 @@ class ThreadDetailViewModel(
         metaState.update { it.copy(isPollSubmitting = true, pollError = null) }
         pollJob = viewModelScope.launch {
             when (val res = threadDetailRepository.submitPollVote(fid, tid, formhash, distinctIds, maxChoices)) {
+                is PollVoteResult.NeedsRefresh -> {
+                    if (generation != sessionGeneration) return@launch
+                    val message = if (res.accepted) R.string.poll_refresh_needed else R.string.poll_unconfirmed
+                    metaState.update { it.copy(isPollSubmitting = false, pollError = UiError(message)) }
+                }
                 is PollVoteResult.Success -> {
                     if (generation != sessionGeneration) return@launch
                     metaState.update { state ->
@@ -1318,6 +1326,8 @@ class ThreadDetailViewModel(
                     val mapped = UiErrorMapper.map(res)
                     val uiError = if (res is ThreadDetailError.AuthRequired) {
                         UiError(R.string.thread_detail_login_to_operate, mapped.details, UiErrorAction.Login)
+                    } else if (res is ThreadDetailError.SiteError) {
+                        UiError(R.string.poll_failure, res.message.trim().take(200))
                     } else {
                         mapped
                     }
@@ -1717,7 +1727,7 @@ class ThreadDetailViewModel(
                 title = res.title.ifBlank { it.title }, threadAuthorId = opUid ?: it.threadAuthorId, threadAuthorName = opName ?: it.threadAuthorName,
                 page = resolvedPage, requestedPage = resolvedPage, lastLoadedPage = resolvedPage,
                 firstLoadedPage = if (keepEarlier) it.firstLoadedPage else resolvedPage,
-                lastPage = resolvedLastPage, filter = resolvedFilter, rawFloors = visibleFloors,
+                lastPage = resolvedLastPage, filter = resolvedFilter, rawFloors = visibleFloors, pollError = null,
                 isLoading = false, isPrepending = false, isAppending = false, isAuthRequired = false,
                 error = null, prependError = null, appendError = null, challengeFailure = null,
                 pendingScroll = pendingScroll, highlightedFloor = highlightedFloor, currentUserUid = resolvePageUserUid(res),
@@ -1881,6 +1891,57 @@ class ThreadDetailViewModel(
             null
         }
 
+    /** 搜索与导出共享已有楼层和无历史读取。筛选页不能冒充普通页。 */
+    private suspend fun readExtraPage(
+        snap: DetailMetaState,
+        page: Int,
+        filter: ThreadDetailFilter,
+        cached: List<PostFloor>?,
+        priority: AccessPriority,
+    ): Pair<List<PostFloor>, Int>? {
+        if (cached != null && cached.isNotEmpty()) return cached to snap.lastPage
+        val preloaded = if (filter == ThreadDetailFilter.All && snap.filter == ThreadDetailFilterUi.All) {
+            readingPrefetch.peek(page)
+        } else null
+        val loaded = preloaded ?: threadDetailRepository.loadPage(
+            tid = snap.tid, page = page, filter = filter, recordHistory = false, forumName = snap.forumName, priority = priority,
+        ) as? ThreadDetailLoadResult.Success ?: return null
+        if (loaded.page.tid != snap.tid || loaded.pageNumber != page) return null
+        return loaded.page.floors to loaded.lastPage
+    }
+
+    internal suspend fun scanThread(search: ThreadSearch) {
+        val snap = metaState.value
+        val generation = sessionGeneration
+        val keyword = search.query
+        val all = snap.filter == ThreadDetailFilterUi.All
+        val cached = if (all) snap.rawFloors.groupBy { it.page } else emptyMap()
+        if (search.total == 0) search.total = if (all) snap.lastPage.coerceAtLeast(1) else 1
+        suspend fun scan(page: Int): Boolean {
+            if (!search.running || keyword != search.query) return false
+            if (page in search.done) return true
+            val result = readExtraPage(snap, page, ThreadDetailFilter.All, cached[page], AccessPriority.BackgroundSilent)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (generation != sessionGeneration || result == null) {
+                search.failedPage = page
+                return false
+            }
+            if (!all && page == 1) search.total = result.second.coerceAtLeast(1)
+            val matches = withContext(Dispatchers.Default) {
+                threadDetailRepository.filterBlockedFloors(result.first).mapNotNull { findThreadHit(it, keyword) }
+            }
+            if (!search.running || keyword != search.query || generation != sessionGeneration) return false
+            search.append(page, matches)
+            return true
+        }
+        for (page in cached.keys.sorted()) if (page in 1..search.total && !scan(page)) return
+        var page = 1
+        while (page <= search.total) {
+            if (!scan(page)) return
+            page++
+        }
+    }
+
     /**
      * 为帖子导出（Markdown / 原生矢量 PDF）按页顺序拉取整帖楼层（上限 [maxPages] 页，优先复用内存中已加载楼层，不污染浏览历史）。
      */
@@ -1908,21 +1969,10 @@ class ThreadDetailViewModel(
             } else {
                 null
             }
-            val pageFloors = cachedPageFloors ?: when (
-                val res = threadDetailRepository.loadPage(
-                    tid = tid,
-                    page = p,
-                    filter = repoFilter,
-                    recordHistory = false,
-                    forumName = snap.forumName,
-                    priority = AccessPriority.UserBlocking,
-                )
-            ) {
-                is ThreadDetailLoadResult.Success -> res.page.floors
-                else -> {
-                    failedPages.add(p)
-                    emptyList()
-                }
+            val pageFloors = readExtraPage(snap, p, repoFilter, cachedPageFloors, AccessPriority.UserBlocking)?.first
+            if (pageFloors == null) {
+                failedPages.add(p)
+                continue
             }
             for (floor in pageFloors) {
                 val key = floor.postId.ifBlank { "f_${p}_${floor.floor}" }

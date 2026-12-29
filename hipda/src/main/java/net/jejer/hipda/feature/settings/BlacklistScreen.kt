@@ -50,6 +50,8 @@ data class BlacklistUiState(
     val activeBlockedSet: Set<String> = emptySet(),
     val removingUsernames: Set<String> = emptySet(),
     val error: UiError? = null,
+    val syncedAt: Long? = null,
+    val manualCount: Int? = null,
 )
 
 /** 黑名单管理 ViewModel：监听登录态与黑名单仓库，移出支持 0ms 原地进度圈、收起与按邻居锚点的令牌化撤销恢复。 */
@@ -98,6 +100,9 @@ class BlacklistViewModel(
                 }
         }
         viewModelScope.launch {
+            blacklistRepository.lastSyncedAtMs.collect { time -> _uiState.update { it.copy(syncedAt = time) } }
+        }
+        viewModelScope.launch {
             blacklistRepository.blockedUsernames.collect { blocked ->
                 _uiState.update { cur ->
                     if (!cur.isLoggedIn) return@update cur
@@ -112,10 +117,14 @@ class BlacklistViewModel(
 
     fun sync(priority: AccessPriority = AccessPriority.UserBlocking) {
         if (!_uiState.value.isLoggedIn || _uiState.value.isSyncing) return
-        _uiState.update { it.copy(isSyncing = true, error = null) }
+        val uid = activeUid
+        _uiState.update { it.copy(isSyncing = true, error = null, manualCount = null) }
         viewModelScope.launch {
-            when (val res = runCatchingResult { blacklistRepository.syncBlacklist(priority) }) {
-                is BlacklistSyncResult.Success -> _uiState.update { it.copy(isSyncing = false, hasSynced = true, orderedUsernames = res.usernames.toList(), activeBlockedSet = res.usernames, error = null) }
+            val manual = priority == AccessPriority.UserExplicit
+            val res = runCatchingResult { if (manual) blacklistRepository.syncBlacklist(priority) else blacklistRepository.syncIfStale() }
+            if (uid != authRepository.currentAccount.value?.uid) return@launch
+            when (res) {
+                is BlacklistSyncResult.Success -> _uiState.update { it.copy(isSyncing = false, hasSynced = true, orderedUsernames = res.usernames.toList(), activeBlockedSet = res.usernames, syncedAt = res.lastSyncedAtMs, manualCount = res.usernames.size.takeIf { manual }, error = null) }
                 is UserError -> _uiState.update { it.copy(isSyncing = false, hasSynced = true, error = mapUserErrorToUiError(res)) }
             }
         }
@@ -216,7 +225,27 @@ fun BlacklistScreenContent(
     val removingCd = stringResource(R.string.settings_blacklist_removing_cd)
 
     Column(modifier.fillMaxSize().background(cs.surface)) {
-        SettingsSolidTopBar(stringResource(R.string.settings_blacklist_title), scrolled, showBack = true, onBack = onBack)
+        SettingsSolidTopBar(stringResource(R.string.settings_blacklist_title), scrolled, showBack = true, onBack = onBack) {
+            if (uiState.isLoggedIn) {
+                TextButton(enabled = !uiState.isSyncing, onClick = { onRetry(AccessPriority.UserExplicit) }) {
+                    if (uiState.isSyncing) HiLoadingSpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text(stringResource(R.string.blacklist_sync))
+                }
+            }
+        }
+        if (uiState.isLoggedIn) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(stringResource(R.string.blacklist_info), style = MaterialTheme.typography.bodySmall)
+                uiState.syncedAt?.let { time ->
+                    val formatted = remember(time) { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(time)) }
+                    Text(stringResource(R.string.blacklist_last, formatted), style = MaterialTheme.typography.bodySmall)
+                }
+                uiState.manualCount?.let { Text(stringResource(R.string.blacklist_done, it), color = cs.primary) }
+                if (uiState.error != null && uiState.activeBlockedSet.isNotEmpty()) {
+                    Text(stringResource(R.string.blacklist_error, stringResource(uiState.error.messageRes)), color = cs.error)
+                }
+            }
+        }
         if (blacklistDisplayMode != null && onSelectBlacklistDisplayMode != null) {
             BlacklistModeSetting(blacklistDisplayMode, onSelectBlacklistDisplayMode)
             HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))

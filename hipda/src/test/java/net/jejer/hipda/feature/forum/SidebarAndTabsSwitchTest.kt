@@ -12,6 +12,7 @@ class SidebarAndTabsSwitchTest {
         assertEquals(
             listOf(
                 SettingsGroup.Appearance,
+                SettingsGroup.PageLayout,
                 SettingsGroup.Typography,
                 SettingsGroup.ReadingAndInteraction,
                 SettingsGroup.ForumAndPost,

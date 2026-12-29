@@ -28,6 +28,7 @@ interface SettingsRepository {
     suspend fun setNavBarTinted(enabled: Boolean) {}
     suspend fun setEInkModeEnabled(enabled: Boolean) {}
     suspend fun setScreenOrientation(mode: ScreenOrientationMode) {}
+    suspend fun setShellLayoutMode(mode: ShellLayoutMode) {}
     suspend fun setLandscapeCompactThreePane(enabled: Boolean) {}
     suspend fun setThreadListLayout(layout: ThreadListLayout)
     suspend fun setThreadListOrder(order: ThreadListOrder) {}
@@ -46,6 +47,7 @@ interface SettingsRepository {
     suspend fun setReadingFontId(fontId: String) {}
     suspend fun setForumListPreviewExpanded(expanded: Boolean) {}
     suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) {}
+    suspend fun setFloatingControls(scale: Int, transparency: Int) {}
     suspend fun setFloatingPagingEnabled(enabled: Boolean) {}
     suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
     suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}
@@ -59,7 +61,7 @@ interface SettingsRepository {
     suspend fun setForumSwitchStyle(style: ForumSwitchStyle)
     suspend fun setRefreshOnForumSwitch(enabled: Boolean)
     suspend fun setFloatingRefreshEnabled(enabled: Boolean) {}
-    suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) {}
+    suspend fun setFloatingRefreshDock(xRatio: Float, yRatio: Float) {}
     suspend fun setShowStickyThreads(show: Boolean)
     suspend fun setSortByPostTime(fid: Int, sortByPostTime: Boolean)
     suspend fun setTailEnabled(enabled: Boolean)

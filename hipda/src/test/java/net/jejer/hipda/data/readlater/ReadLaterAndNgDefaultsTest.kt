@@ -1,4 +1,4 @@
-package net.jejer.hipda.data.pin
+package net.jejer.hipda.data.readlater
 
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
@@ -15,29 +15,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-class PinnedThreadsAndNgDefaultsTest {
+class ReadLaterAndNgDefaultsTest {
 
     @Before
     fun setUp() {
-        PinnedThreadsStore.clearInMemoryForTest()
+        ReadLaterStore.clearInMemoryForTest()
     }
 
     @Test
-    fun pinnedThreadsStore_togglesDeduplicatesAndCapsAtMaxItems() {
-        assertTrue(PinnedThreadsStore.toggle(PinnedThreadEntry(tid = "1001", title = "测试贴一")))
-        assertTrue(PinnedThreadsStore.isPinned("1001"))
-        assertEquals(1, PinnedThreadsStore.entries.value.size)
+    fun readLaterDeduplicatesRestoresAndNeverEvictsAtCapacity() {
+        assertTrue(ReadLaterStore.add(ReadLaterEntry(tid = "1001", title = "测试贴一")))
+        assertTrue(ReadLaterStore.contains("1001"))
+        assertEquals(1, ReadLaterStore.entries.value.size)
 
-        // Toggle again removes it.
-        assertFalse(PinnedThreadsStore.toggle(PinnedThreadEntry(tid = "1001", title = "测试贴一")))
-        assertFalse(PinnedThreadsStore.isPinned("1001"))
-
+        assertTrue(ReadLaterStore.add(ReadLaterEntry("1001", "新标题")))
+        val undo = ReadLaterStore.remove("1001")
+        assertFalse(ReadLaterStore.contains("1001"))
+        undo()
+        assertEquals("新标题", ReadLaterStore.entries.value.single().title)
+        ReadLaterStore.remove()
         // Capped at MAX_ITEMS.
-        repeat(PinnedThreadsStore.MAX_ITEMS + 5) { idx ->
-            PinnedThreadsStore.toggle(PinnedThreadEntry(tid = "${2000 + idx}", title = "贴 $idx"))
+        repeat(ReadLaterStore.MAX_ITEMS + 5) { idx ->
+            ReadLaterStore.add(ReadLaterEntry(tid = "${2000 + idx}", title = "贴 $idx"))
         }
-        assertEquals(PinnedThreadsStore.MAX_ITEMS, PinnedThreadsStore.entries.value.size)
-        assertEquals("${2000 + PinnedThreadsStore.MAX_ITEMS + 4}", PinnedThreadsStore.entries.value.first().tid)
+        assertEquals(ReadLaterStore.MAX_ITEMS, ReadLaterStore.entries.value.size)
+        assertEquals("${2000 + ReadLaterStore.MAX_ITEMS - 1}", ReadLaterStore.entries.value.first().tid)
     }
 
     @Test

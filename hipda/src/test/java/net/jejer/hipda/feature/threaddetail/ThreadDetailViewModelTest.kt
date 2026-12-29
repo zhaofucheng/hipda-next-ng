@@ -100,6 +100,34 @@ class ThreadDetailViewModelTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun fullSearchScansBeyondExportCapAndOnlyRetriesMissingPages() {
+        val repo = ProgrammableThreadDetailRepository()
+        val requests = mutableListOf<Int>()
+        var offline = true
+        repo.nextResultProvider = { tid, page, filter ->
+            requests += page
+            if (page == 11 && offline) ThreadDetailError.NetworkError("offline") else {
+                val res = buildSampleSuccess(tid, page, filter)
+                res.copy(page = res.page.copy(lastPage = 33))
+            }
+        }
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        composeRule.runOnIdle { vm.bindArgs(ThreadNavArgs(tid = "123")) }
+        composeRule.waitForIdle()
+        val search = ThreadSearch().apply { input = "第 33 页"; submit() }
+        kotlinx.coroutines.runBlocking { vm.scanThread(search) }
+        assertEquals(11, search.failedPage)
+        assertEquals(10, search.done.size)
+        offline = false
+        search.submit()
+        kotlinx.coroutines.runBlocking { vm.scanThread(search) }
+        assertEquals(33, search.done.size)
+        assertEquals(20, search.hits.size)
+        assertEquals((1..11).toList() + (11..33).toList(), requests)
+        assertEquals(1, repo.foregroundLoads.size)
+    }
+
+    @Test
     fun authRequired_autoReloadsOnLoginAndSessionReauthWithoutManualRefresh() {
         val authRepo = ProgrammableAuthRepository(initialAccount = null, initialState = AuthState.SignedOut)
         val detailRepo = ProgrammableThreadDetailRepository()

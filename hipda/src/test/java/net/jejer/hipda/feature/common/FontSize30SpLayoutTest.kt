@@ -231,10 +231,10 @@ class FontSize30SpLayoutTest {
         }
         waitForIdle()
 
-        onNode(SemanticsMatcher("切换为完整时间") {
+        val shortTime = onNode(SemanticsMatcher("切换为完整时间") {
             it.config.getOrNull(SemanticsActions.OnClick)?.label == "显示完整时间"
-        }).performClick()
-        waitForIdle()
+        })
+        val timeText = shortTime.assertIsDisplayed().fetchSemanticsNode()
         val cardBounds = onNodeWithTag("floor_card").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val targets = listOf(
             "作者" to onNodeWithContentDescription("veteran_long_username_2026，2026-11-30 21:45"),
@@ -253,7 +253,6 @@ class FontSize30SpLayoutTest {
 
         val authorText = onNodeWithText("veteran_long_username_2026", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val opText = onNodeWithText("楼主", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
-        val timeText = onNodeWithText("2026-11-30 21:45", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val floorText = onNodeWithText("128楼", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
         val bodyText = onNodeWithText("正文使用最大字号", substring = true, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
 
@@ -264,8 +263,11 @@ class FontSize30SpLayoutTest {
         }
         assertEquals("正文应使用设置允许的最大字号", AppSettings.MAX_BODY_FONT_SIZE_SP.sp, getTextLayoutResult(bodyText).layoutInput.style.fontSize)
         assertNoHorizontalOverlap("作者名", authorText.boundsInRoot, "楼主角标", opText.boundsInRoot)
-        assertTrue("作者行与时间行不得纵向重叠", authorText.boundsInRoot.bottom <= timeText.boundsInRoot.top + 1f)
+        assertNoHorizontalOverlap("作者名", authorText.boundsInRoot, "时间", timeText.boundsInRoot)
+        assertTrue("时间与用户名同行", timeText.boundsInRoot.center.y in authorText.boundsInRoot.top..authorText.boundsInRoot.bottom)
         assertTrue("楼层头与正文不得纵向重叠", targets.all { it.second.bottom <= bodyText.boundsInRoot.top + 1f })
+        shortTime.performClick()
+        onNodeWithText("2026-11-30 21:45", useUnmergedTree = true).assertIsDisplayed()
     }
 
     // ---- 3. 引用块（411dp & 340dp） ----

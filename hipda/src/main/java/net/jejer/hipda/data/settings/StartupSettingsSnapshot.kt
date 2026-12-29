@@ -28,6 +28,7 @@ private data class PersistedStartupSnapshot(
     val navBarTinted: Boolean = false,
     val eInkModeEnabled: Boolean = false,
     val screenOrientation: String = ScreenOrientationMode.AUTO.name,
+    val shellLayoutMode: String = ShellLayoutMode.AUTO.name,
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: String = ThreadListLayout.AVATAR.name,
     val threadListOrder: String = ThreadListOrder.AUTHOR_TOP.name,
@@ -45,6 +46,8 @@ private data class PersistedStartupSnapshot(
     val readingFontId: String = AppSettings.READING_FONT_SYSTEM_DEFAULT,
     val forumListPreviewExpanded: Boolean = false,
     val autoHideTopBarOnScroll: Boolean = true,
+    val floatingControlScalePercent: Int = 100,
+    val floatingControlTransparencyPercent: Int = 50,
     val floatingPagingEnabled: Boolean = false,
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: String = ThreadLongPressAction.PREVIEW.name,
@@ -57,6 +60,7 @@ private data class PersistedStartupSnapshot(
     val refreshOnForumSwitch: Boolean = true,
     val floatingRefreshEnabled: Boolean = false,
     val floatingRefreshOnRight: Boolean = true,
+    val floatingRefreshXRatio: Float? = null,
     val floatingRefreshYRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
     val showStickyThreads: Boolean = true,
     val sortByPostTime: Map<Int, Boolean> = emptyMap(),
@@ -223,6 +227,7 @@ class WarmSettingsRepository(
     override suspend fun setNavBarTinted(enabled: Boolean) = mutate { setNavBarTinted(enabled) }
     override suspend fun setEInkModeEnabled(enabled: Boolean) = mutate { setEInkModeEnabled(enabled) }
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) = mutate { setScreenOrientation(mode) }
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) = mutate { setShellLayoutMode(mode) }
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) = mutate { setLandscapeCompactThreePane(enabled) }
     override suspend fun setThreadListLayout(layout: ThreadListLayout) = mutate { setThreadListLayout(layout) }
     override suspend fun setThreadListOrder(order: ThreadListOrder) = mutate { setThreadListOrder(order) }
@@ -241,6 +246,7 @@ class WarmSettingsRepository(
     override suspend fun setReadingFontId(fontId: String) = mutate { setReadingFontId(fontId) }
     override suspend fun setForumListPreviewExpanded(expanded: Boolean) = mutate { setForumListPreviewExpanded(expanded) }
     override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) = mutate { setAutoHideTopBarOnScroll(enabled) }
+    override suspend fun setFloatingControls(scale: Int, transparency: Int) = mutate { setFloatingControls(scale, transparency) }
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) = mutate { setFloatingPagingEnabled(enabled) }
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) = mutate { setVolumeKeyPagingEnabled(enabled) }
     override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) = mutate { setThreadLongPressAction(action) }
@@ -253,7 +259,7 @@ class WarmSettingsRepository(
     override suspend fun setForumSwitchStyle(style: ForumSwitchStyle) = mutate { setForumSwitchStyle(style) }
     override suspend fun setRefreshOnForumSwitch(enabled: Boolean) = mutate { setRefreshOnForumSwitch(enabled) }
     override suspend fun setFloatingRefreshEnabled(enabled: Boolean) = mutate { setFloatingRefreshEnabled(enabled) }
-    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) = mutate { setFloatingRefreshDock(onRight, yRatio) }
+    override suspend fun setFloatingRefreshDock(xRatio: Float, yRatio: Float) = mutate { setFloatingRefreshDock(xRatio, yRatio) }
     override suspend fun setShowStickyThreads(show: Boolean) = mutate { setShowStickyThreads(show) }
     override suspend fun setSortByPostTime(fid: Int, sortByPostTime: Boolean) = mutate { setSortByPostTime(fid, sortByPostTime) }
     override suspend fun setTailEnabled(enabled: Boolean) = mutate { setTailEnabled(enabled) }
@@ -305,6 +311,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         navBarTinted = navBarTinted,
         eInkModeEnabled = eInkModeEnabled,
         screenOrientation = enumOrDefault(screenOrientation, ScreenOrientationMode.entries, ScreenOrientationMode.AUTO),
+        shellLayoutMode = enumOrDefault(shellLayoutMode, ShellLayoutMode.entries, ShellLayoutMode.AUTO),
         landscapeCompactThreePane = landscapeCompactThreePane,
         threadListLayout = enumOrDefault(threadListLayout, ThreadListLayout.entries, ThreadListLayout.AVATAR),
         threadListOrder = enumOrDefault(threadListOrder, ThreadListOrder.entries, ThreadListOrder.AUTHOR_TOP),
@@ -325,6 +332,8 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         readingFontId = readingFontId.ifBlank { AppSettings.READING_FONT_SYSTEM_DEFAULT },
         forumListPreviewExpanded = forumListPreviewExpanded,
         autoHideTopBarOnScroll = autoHideTopBarOnScroll,
+        floatingControlScalePercent = floatingControlScalePercent.coerceIn(80, 120),
+        floatingControlTransparencyPercent = floatingControlTransparencyPercent.coerceIn(0, 80),
         floatingPagingEnabled = floatingPagingEnabled,
         volumeKeyPagingEnabled = volumeKeyPagingEnabled,
         threadLongPressAction = enumOrDefault(threadLongPressAction, ThreadLongPressAction.entries, ThreadLongPressAction.PREVIEW),
@@ -337,7 +346,9 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         refreshOnForumSwitch = refreshOnForumSwitch,
         floatingRefreshEnabled = floatingRefreshEnabled,
         floatingRefreshOnRight = floatingRefreshOnRight,
-        floatingRefreshYRatio = floatingRefreshYRatio.coerceIn(0.1f, 0.9f),
+        floatingRefreshXRatio = (floatingRefreshXRatio?.takeIf { it.isFinite() } ?: if (floatingRefreshOnRight) 1f else 0f).coerceIn(0f, 1f),
+        floatingRefreshYRatio = floatingRefreshYRatio.takeIf { it.isFinite() }?.coerceIn(0.05f, 1f)
+            ?: AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
         showStickyThreads = showStickyThreads,
         sortByPostTime = sortByPostTime,
         tailEnabled = tailEnabled,
@@ -374,6 +385,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     navBarTinted = navBarTinted,
     eInkModeEnabled = eInkModeEnabled,
     screenOrientation = screenOrientation.name,
+    shellLayoutMode = shellLayoutMode.name,
     landscapeCompactThreePane = landscapeCompactThreePane,
     threadListLayout = threadListLayout.name,
     threadListOrder = threadListOrder.name,
@@ -391,6 +403,8 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     readingFontId = readingFontId,
     forumListPreviewExpanded = forumListPreviewExpanded,
     autoHideTopBarOnScroll = autoHideTopBarOnScroll,
+    floatingControlScalePercent = floatingControlScalePercent.coerceIn(80, 120),
+    floatingControlTransparencyPercent = floatingControlTransparencyPercent.coerceIn(0, 80),
     floatingPagingEnabled = floatingPagingEnabled,
     volumeKeyPagingEnabled = volumeKeyPagingEnabled,
     threadLongPressAction = threadLongPressAction.name,
@@ -403,6 +417,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     refreshOnForumSwitch = refreshOnForumSwitch,
     floatingRefreshEnabled = floatingRefreshEnabled,
     floatingRefreshOnRight = floatingRefreshOnRight,
+    floatingRefreshXRatio = floatingRefreshXRatio,
     floatingRefreshYRatio = floatingRefreshYRatio,
     showStickyThreads = showStickyThreads,
     sortByPostTime = sortByPostTime,

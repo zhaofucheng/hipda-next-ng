@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Face
@@ -432,18 +433,85 @@ fun QuickReplySheet(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val paneHeightDp = maxHeight
         val statusBarTopDp = with(density) { WindowInsets.hiTopSafeBar.getTop(density).toDp() }
+        var suppressKeyboardOnFocus by remember { mutableStateOf(false) }
+        var formatMode by remember { mutableStateOf(false) }
+        var showPreview by remember { mutableStateOf(false) }
         val emojiController = rememberEmojiPanelController(
             windowHeightDp = paneHeightDp,
-            onShowKeyboard = { runCatching { inputFocusRequester.requestFocus() }; keyboardController?.show() },
-            onHideKeyboard = { keyboardController?.hide() },
+            onShowKeyboard = { suppressKeyboardOnFocus = false; runCatching { inputFocusRequester.requestFocus() }; keyboardController?.show() },
+            onHideKeyboard = { suppressKeyboardOnFocus = true; keyboardController?.hide() },
         )
         val navBarBottomDp = maxOf(emojiController.navBarBottomDp, bottomInset)
         SideEffect {
             closeEmojiPanelAction.value = { emojiController.close() }
-            onInputPressedAction.value = { if (emojiController.isEmojiModeActive) emojiController.switchToKeyboard() }
+            onInputPressedAction.value = {
+                if (emojiController.isEmojiModeActive) {
+                    formatMode = false
+                    emojiController.switchToKeyboard()
+                } else if (suppressKeyboardOnFocus) {
+                    suppressKeyboardOnFocus = false
+                    keyboardController?.show()
+                }
+            }
         }
-        val isEmojiPanelOpen = emojiController.isEmojiModeActive && hasEmojiPanel
-        val onToggleEmoji: () -> Unit = { if (hasEmojiPanel) emojiController.toggle() }
+        val showFormat = emojiController.isEmojiModeActive && formatMode
+        val isEmojiPanelOpen = emojiController.isEmojiModeActive && !formatMode && hasEmojiPanel
+        val onToggleEmoji: () -> Unit = {
+            if (hasEmojiPanel) {
+                formatMode = false
+                if (isEmojiPanelOpen) emojiController.switchToKeyboard() else emojiController.openEmojiPanel()
+            }
+        }
+        val onToggleFormat: () -> Unit = {
+            if (showFormat) {
+                formatMode = false
+                emojiController.switchToKeyboard()
+            } else {
+                formatMode = true
+                emojiController.openEmojiPanel()
+            }
+        }
+        val activeTagParams by remember(textFieldState) {
+            derivedStateOf {
+                activeBbsTagParams(textFieldState.text.toString(), textFieldState.selection.start, textFieldState.selection.end)
+            }
+        }
+        val applyQuickTag: (String, String?, String?, Boolean) -> Unit = { tag, param, label, removeOnly ->
+            val current = textFieldState.text.toString()
+            val sel = textFieldState.selection
+            val (next, nextStart, nextEnd) = applyBbsTagToText(current, sel.start, sel.end, tag, param, label, removeOnly)
+            lastSyncedText = next
+            textFieldState.edit {
+                replace(0, length, next)
+                selection = TextRange(nextStart.coerceIn(0, length), nextEnd.coerceIn(0, length))
+            }
+            viewModel.onTextChanged(next)
+        }
+        val bbsOutputTransformation = rememberBbsOutputTransformation(
+            baseFontSizeSp = postBodyStyle.fontSize.value,
+            backgroundColor = cs.surface,
+            defaultTextColor = cs.onSurface,
+            linkColor = cs.contentAccentOn(cs.surface),
+            mutedTagColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
+            codeBgColor = cs.surfaceContainerHighest,
+            quoteBgColor = cs.surfaceContainerLow,
+            hideBgColor = cs.primaryContainer.copy(alpha = 0.35f),
+            eInkMode = HiTheme.state.eInkMode,
+        )
+        val inputKeyboardOptions = if (suppressKeyboardOnFocus || emojiController.isEmojiModeActive) {
+            KeyboardOptions(showKeyboardOnFocus = false)
+        } else {
+            KeyboardOptions.Default
+        }
+        if (showPreview) {
+            EditorTextPreviewSheet(
+                subject = "",
+                excerpt = target.targetExcerpt,
+                blocks = listOf(EditorBodyBlock.Text("qr", textFieldState.text.toString())),
+                images = emptyMap(),
+                dismiss = { showPreview = false },
+            )
+        }
         val bottomOccupiedDp = emojiController.bottomSlotHeightDp
         val metrics = calculateQuickReplyLayoutMetrics(paneHeightDp, statusBarTopDp, bottomOccupiedDp, navBarBottomDp)
         val innerBottomPadding = if (bottomOccupiedDp > 0.dp || isEmojiPanelOpen) 8.dp else (navBarBottomDp + 8.dp)
@@ -515,7 +583,7 @@ fun QuickReplySheet(
                                     .padding(start = 8.dp, end = 8.dp, top = plan.compactVerticalPaddingDp, bottom = plan.compactVerticalPaddingDp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                QuickReplyInputBox(textFieldState, inputScrollState, inputPlaceholder, inputFocusRequester, 40.dp, 6.dp, inputNestedScroll, inputInteractionSource, Modifier.weight(1f))
+                                QuickReplyInputBox(textFieldState, inputScrollState, inputPlaceholder, inputFocusRequester, 40.dp, 6.dp, inputNestedScroll, inputInteractionSource, Modifier.weight(1f), outputTransformation = bbsOutputTransformation, keyboardOptions = inputKeyboardOptions)
                                 if (canExpandToFullEditor) QuickReplyToolIconButton(ComposeVectorIcons.InsertImage, stringResource(R.string.compose_action_insert_image)) { requestExpandToFullEditor(true, 0f) }
                                 if (hasEmojiPanel) QuickReplyEmojiToggleButton(isEmojiPanelOpen, onToggleEmoji)
                                 if (canExpandToFullEditor) QuickReplyToolIconButton(ComposeVectorIcons.ExpandFullScreen, stringResource(R.string.compose_action_expand_fullscreen)) { requestExpandToFullEditor(false, 0f) }
@@ -528,11 +596,14 @@ fun QuickReplySheet(
                             QuickReplyInputBox(
                                 textFieldState, inputScrollState, inputPlaceholder, inputFocusRequester, 44.dp, 10.dp, inputNestedScroll, inputInteractionSource,
                                 Modifier.fillMaxWidth().heightIn(min = plan.inputMinHeightDp, max = plan.inputMaxHeightDp).padding(horizontal = 16.dp, vertical = 4.dp),
+                                outputTransformation = bbsOutputTransformation,
+                                keyboardOptions = inputKeyboardOptions,
                             )
                             if (plan.showErrorInline) uiState.inlineError?.let { QuickReplyInlineErrorStrip(it, compact = false, plan.errorHeightDp, viewModel::submit, onOpenLogin) }
                             QuickReplyBottomActionBar(
                                 plan.expandInBottomBar, canExpandToFullEditor, hasEmojiPanel, isEmojiPanelOpen,
                                 uiState, plan.showDraft, innerBottomPadding, plan.bottomBarHeightDp,
+                                showFormat, onToggleFormat,
                                 { requestExpandToFullEditor(false, 0f) }, { requestExpandToFullEditor(true, 0f) }, onToggleEmoji, viewModel::submit,
                             )
                         }
@@ -555,9 +626,24 @@ fun QuickReplySheet(
             }
             EmojiPanelSlotBox(
                 controller = emojiController,
-                emojiPanelSlot = effectiveEmojiSlot,
+                emojiPanelSlot = if (showFormat) {
+                    { _ ->
+                        EditorFormatDrawer(
+                            activeParams = activeTagParams,
+                            selectedTextProvider = {
+                                val txt = textFieldState.text.toString()
+                                val s = textFieldState.selection.min.coerceIn(0, txt.length)
+                                val e = textFieldState.selection.max.coerceIn(0, txt.length)
+                                txt.substring(s, e)
+                            },
+                            onFormat = { format -> applyQuickTag(format.tag, null, null, false) },
+                            onApplyTag = applyQuickTag,
+                            onOpenPreview = { showPreview = true },
+                        )
+                    }
+                } else effectiveEmojiSlot,
                 host = emojiHost,
-                registerBackHandler = hasEmojiPanel,
+                registerBackHandler = hasEmojiPanel || showFormat,
             )
         }
     }
@@ -627,6 +713,8 @@ private fun QuickReplyInputBox(
     textFieldState: TextFieldState, scrollState: androidx.compose.foundation.ScrollState, placeholder: String,
     focusRequester: FocusRequester, minHeight: Dp, verticalInnerPadding: Dp,
     nestedScrollConnection: NestedScrollConnection, interactionSource: MutableInteractionSource, modifier: Modifier = Modifier,
+    outputTransformation: OutputTransformation? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     val cs = MaterialTheme.colorScheme
     val textStyle = HiTheme.typography.postBody.copy(color = cs.onSurface)
@@ -640,6 +728,8 @@ private fun QuickReplyInputBox(
         BasicTextField(
             state = textFieldState, textStyle = textStyle, cursorBrush = SolidColor(cs.primary),
             interactionSource = interactionSource,
+            keyboardOptions = keyboardOptions,
+            outputTransformation = outputTransformation,
             lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1),
             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).semantics { contentDescription = placeholder },
             decorator = { inner ->
@@ -688,12 +778,23 @@ private fun QuickReplyGuestPrompt(compact: Boolean, bottomPadding: Dp, onOpenLog
 private fun QuickReplyBottomActionBar(
     showExpand: Boolean, showInsertImage: Boolean, showEmojiToggle: Boolean, isEmojiPanelOpen: Boolean,
     uiState: QuickReplyUiState, showDraft: Boolean, bottomPadding: Dp, rowHeight: Dp,
+    showFormat: Boolean, onToggleFormat: () -> Unit,
     onExpandClick: () -> Unit, onInsertImageClick: () -> Unit, onToggleEmojiClick: () -> Unit, onSendClick: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
+    val formatLabel = stringResource(R.string.bbs_format)
     HiCappedFontScale {
         Row(Modifier.fillMaxWidth().height(rowHeight).padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding), verticalAlignment = Alignment.CenterVertically) {
             if (showInsertImage) QuickReplyToolIconButton(ComposeVectorIcons.InsertImage, stringResource(R.string.compose_action_insert_image), onInsertImageClick)
             if (showEmojiToggle) QuickReplyEmojiToggleButton(isEmojiPanelOpen, onToggleEmojiClick)
+            val formatInt = remember { MutableInteractionSource() }
+            IconButton(
+                onClick = onToggleFormat,
+                interactionSource = formatInt,
+                modifier = Modifier.size(48.dp).hiPressScale(formatInt).semantics { contentDescription = formatLabel; selected = showFormat },
+            ) {
+                Text("Tt", color = if (showFormat) cs.primary else cs.onSurface, style = MaterialTheme.typography.titleMedium)
+            }
             if (showExpand) QuickReplyToolIconButton(ComposeVectorIcons.ExpandFullScreen, stringResource(R.string.compose_action_expand_fullscreen), onExpandClick)
             Spacer(Modifier.weight(1f))
             QuickReplySendButton(uiState, showDraft, onSendClick)

@@ -67,13 +67,10 @@ class ForumResponseIndicatorTest {
             }
         }
         onNodeWithText("论坛响应").assertHasNoClickAction()
-        onNodeWithText("300 毫秒 良好").assertIsDisplayed()
-        runOnIdle { ms = 301 }
-        onNodeWithText("301 毫秒 一般").assertIsDisplayed()
-        runOnIdle { ms = 800 }
-        onNodeWithText("800 毫秒 一般").assertIsDisplayed()
-        runOnIdle { ms = 801 }
-        onNodeWithText("801 毫秒 较慢").assertIsDisplayed()
+        for ((value, grade) in listOf(400L to "良好", 500L to "良好", 501L to "一般", 1000L to "一般", 1001L to "较慢")) {
+            runOnIdle { ms = value }
+            onNodeWithText("$value 毫秒 $grade").assertIsDisplayed()
+        }
         onNodeWithText("最近 5 次访问", substring = true).assertIsDisplayed()
     }
 

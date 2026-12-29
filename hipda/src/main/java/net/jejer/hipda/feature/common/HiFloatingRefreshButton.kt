@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -82,16 +82,18 @@ private val FLOATING_REFRESH_UNIFIED_TOP_CLEARANCE: Dp = 60.dp
 private val FLOATING_REFRESH_UNIFIED_BOTTOM_CLEARANCE: Dp = 76.dp
 private const val VIEWPORT_PAGE_STEP_FRACTION: Float = 0.85f
 
-/** 由应用根容器单源下发的统一高透悬浮快捷组配置（悬浮刷新 + 悬浮上下翻屏共用停靠坐标）。 */
+/** 由应用根容器单源下发的统一高透悬浮快捷组配置（悬浮刷新 + 悬浮上下翻屏共用自由停靠坐标）。 */
 @Immutable
 data class FloatingRefreshConfig(
     val enabled: Boolean = false,
     val pagingEnabled: Boolean = false,
     val volumeKeyPagingEnabled: Boolean = false,
-    val onRight: Boolean = true,
+    val xRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_X_RATIO,
     val yRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
-    val onDockChanged: (onRight: Boolean, yRatio: Float) -> Unit = { _, _ -> },
-)
+    val onDockChanged: (xRatio: Float, yRatio: Float) -> Unit = { _, _ -> },
+) {
+    val onRight: Boolean get() = xRatio >= 0.5f
+}
 
 val LocalFloatingRefreshConfig = staticCompositionLocalOf { FloatingRefreshConfig() }
 
@@ -150,7 +152,7 @@ fun BindVolumeKeyPaging(
  * 统一高透悬浮快捷胶囊（默认隐藏，按开关组合展示「上一屏 / 下一屏 / 刷新」）：
  * - 只开刷新时为 `46dp` 正圆球，下滑阅读自动隐去；
  * - 开启上下翻屏时自动合体为 `42dp` 宽竖向胶囊，且**点按翻屏时保持常显不自隐**，确保可单手连续点按翻页；
- * - 长按任意位置触发拖拽吸附左/右侧并持久化位置，墨水屏模式下自动切换为纯白实黑细线框。
+ * - 长按任意位置触发拖拽并在屏幕安全范围内自由停靠持久化，墨水屏模式下自动切换为纯白实黑细线框。
  */
 @Composable
 fun HiFloatingRefreshButton(
@@ -165,6 +167,8 @@ fun HiFloatingRefreshButton(
     onPageDown: (() -> Unit)? = null,
     canPageUp: Boolean = true,
     canPageDown: Boolean = true,
+    buttons: ReaderButtons? = null,
+    preview: Boolean = false,
 ) {
     val config = LocalFloatingRefreshConfig.current
     val showRefresh = config.enabled
@@ -179,32 +183,25 @@ fun HiFloatingRefreshButton(
     val eInkMode = themeState.eInkMode
     val darkTheme = themeState.darkTheme
     val pureBlack = themeState.pureBlack
-    val density = LocalDensity.current
-    val haptic by rememberUpdatedState(LocalHapticFeedback.current)
     val pagingHaptics = rememberHiHaptics(HapticAction.READING)
     val haptics = rememberHiHaptics()
     val latestOnRefresh by rememberUpdatedState(onRefresh)
     val latestRefreshing by rememberUpdatedState(isRefreshing)
     val latestOnPageUp by rememberUpdatedState(onPageUp)
     val latestOnPageDown by rememberUpdatedState(onPageDown)
-    val latestConfig by rememberUpdatedState(config)
     val refreshLabel = stringResource(R.string.common_action_refresh)
     val prevScreenLabel = stringResource(R.string.common_screen_prev)
     val nextScreenLabel = stringResource(R.string.common_screen_next)
 
+    val scale = buttons?.scale ?: 1f
+    val capsuleWidth = FLOATING_CAPSULE_WIDTH * scale
+    val slotHeight = FLOATING_CAPSULE_SLOT_HEIGHT * maxOf(1f, scale)
+    val refreshSize = FLOATING_REFRESH_SIZE * scale
+    var pressed by remember { mutableStateOf(false) }
     val slotCount = (if (showPaging) 2 else 0) + (if (showRefresh) 1 else 0)
-    val widgetWidthDp = if (showPaging) FLOATING_CAPSULE_WIDTH else FLOATING_REFRESH_SIZE
-    val widgetHeightDp = if (showPaging) FLOATING_CAPSULE_SLOT_HEIGHT * slotCount else FLOATING_REFRESH_SIZE
-    val widgetShape = if (showPaging) RoundedCornerShape(21.dp) else CircleShape
-
-    var isDragging by remember { mutableStateOf(false) }
-    var dragX by remember { mutableFloatStateOf(0f) }
-    var dragY by remember { mutableFloatStateOf(0f) }
-    var pendingDock by remember(config.onRight, config.yRatio) { mutableStateOf<Pair<Boolean, Float>?>(null) }
-    val effectiveOnRight = pendingDock?.first ?: config.onRight
-    val effectiveYRatio = pendingDock?.second ?: config.yRatio
-    val latestOnRight by rememberUpdatedState(effectiveOnRight)
-    val latestYRatio by rememberUpdatedState(effectiveYRatio)
+    val widgetWidthDp = if (showPaging) capsuleWidth else refreshSize
+    val widgetHeightDp = if (showPaging) slotHeight * slotCount else refreshSize
+    val widgetShape = CircleShape
 
     val targetAlpha = when {
         !effectiveVisible -> 0f
@@ -220,105 +217,33 @@ fun HiFloatingRefreshButton(
 
     val spinAngleState = rememberRefreshSpinAngleState(isRefreshing)
 
-    val statusBarTop = WindowInsets.hiTopSafeBar.asPaddingValues().calculateTopPadding()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val unifiedTop = statusBarTop + FLOATING_REFRESH_UNIFIED_TOP_CLEARANCE
-    val unifiedBottom = navBarBottom + FLOATING_REFRESH_UNIFIED_BOTTOM_CLEARANCE
-    val resolvedTopInset = if (topInset != Dp.Unspecified) maxOf(topInset, unifiedTop) else unifiedTop
-    val resolvedBottomInset = if (bottomInset != Dp.Unspecified) maxOf(bottomInset, unifiedBottom) else unifiedBottom
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val containerW = constraints.maxWidth.toFloat()
-        val containerH = constraints.maxHeight.toFloat()
-        val widthPx = with(density) { widgetWidthDp.toPx() }
-        val heightPx = with(density) { widgetHeightDp.toPx() }
-        val edgePx = with(density) { FLOATING_REFRESH_EDGE_MARGIN.toPx() }
-        val topPx = with(density) { resolvedTopInset.toPx() }
-        val bottomPx = with(density) { resolvedBottomInset.toPx() }
-
-        val minX = edgePx.coerceAtLeast(0f)
-        val maxX = (containerW - edgePx - widthPx).coerceAtLeast(minX)
-        val minY = topPx.coerceAtLeast(0f)
-        val maxY = (containerH - bottomPx - heightPx).coerceAtLeast(minY)
-
-        val snappedX = if (effectiveOnRight) maxX else minX
-        val snappedY = minY + effectiveYRatio.coerceIn(0.05f, 1f) * (maxY - minY)
-
-        val animatedX by animateFloatAsState(
-            targetValue = if (isDragging) dragX else snappedX,
-            animationSpec = HiMotion.spatialSnap(),
-            label = "FloatingRefreshX",
-        )
-        val animatedY by animateFloatAsState(
-            targetValue = if (isDragging) dragY else snappedY,
-            animationSpec = HiMotion.spatialSnap(),
-            label = "FloatingRefreshY",
-        )
-        val posX = if (isDragging) dragX else animatedX
-        val posY = if (isDragging) dragY else animatedY
-
+    EdgeDock(
+        config, widgetWidthDp, widgetHeightDp, modifier, topInset, bottomInset, effectiveVisible, preview,
+    ) { position, dragModifier, isDragging ->
         val surfaceBg = when {
             eInkMode -> HiEInkTokens.PaperWhite
+            buttons != null -> buttons.surfaceColor(cs, themeState, pressed || isDragging)
             pureBlack -> cs.surfaceContainerHigh.copy(alpha = 0.86f)
             darkTheme -> cs.surfaceContainerHigh.copy(alpha = 0.72f)
             else -> cs.surfaceContainerHigh.copy(alpha = 0.70f)
         }
-        val borderColor = hiFloatingBorderColor(cs, themeState)
+        val borderColor = if (buttons == null) hiFloatingBorderColor(cs, themeState)
+            else buttons.borderColor(cs, themeState, pressed || isDragging)
         val borderWidth = if (eInkMode) 1.dp else 0.75.dp
         val baseIconTint = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface.copy(alpha = 0.86f)
-
-        val dragModifier = Modifier.pointerInput(effectiveVisible, containerW, containerH, topPx, bottomPx, widthPx, heightPx) {
-            if (!effectiveVisible) return@pointerInput
-            var currentX = 0f
-            var currentY = 0f
-            try {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        currentX = if (latestOnRight) maxX else minX
-                        currentY = minY + latestYRatio.coerceIn(0.05f, 1f) * (maxY - minY)
-                        dragX = currentX
-                        dragY = currentY
-                        isDragging = true
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        currentX = (currentX + dragAmount.x).coerceIn(minX, maxX)
-                        currentY = (currentY + dragAmount.y).coerceIn(minY, maxY)
-                        dragX = currentX
-                        dragY = currentY
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                    },
-                    onDragEnd = {
-                        val midX = minX + (maxX - minX) * 0.5f
-                        val nextOnRight = currentX >= midX
-                        val spanY = (maxY - minY).coerceAtLeast(1f)
-                        val nextYRatio = ((currentY - minY) / spanY).coerceIn(0.05f, 1f)
-                        pendingDock = nextOnRight to nextYRatio
-                        isDragging = false
-                        latestConfig.onDockChanged(nextOnRight, nextYRatio)
-                    },
-                )
-            } finally {
-                isDragging = false
-            }
-        }
 
         if (!showPaging) {
             val interaction = remember { MutableInteractionSource() }
             val iconTint = if (isRefreshing && !eInkMode) cs.primary else baseIconTint
             Box(
-                modifier = Modifier
-                    .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-                    .size(FLOATING_REFRESH_SIZE)
+                modifier = position
+                    .size(refreshSize)
                     .graphicsLayer { alpha = visibilityAlpha }
                     .hiPressScale(interaction)
                     .clip(widgetShape)
                     .background(surfaceBg, widgetShape)
                     .border(borderWidth, borderColor, widgetShape)
-                    .then(dragModifier)
+                    .followPress { pressed = it }.then(dragModifier)
                     .clickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,
@@ -339,26 +264,25 @@ fun HiFloatingRefreshButton(
                     contentDescription = null,
                     tint = iconTint,
                     modifier = Modifier
-                        .size(21.dp)
+                        .size(21.dp * scale)
                         .graphicsLayer { rotationZ = spinAngleState.value },
                 )
             }
         } else {
             Column(
-                modifier = Modifier
-                    .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-                    .width(FLOATING_CAPSULE_WIDTH)
+                modifier = position
+                    .width(capsuleWidth)
                     .graphicsLayer { alpha = visibilityAlpha }
                     .clip(widgetShape)
                     .background(surfaceBg, widgetShape)
                     .border(borderWidth, borderColor, widgetShape)
-                    .then(dragModifier),
+                    .followPress { pressed = it }.then(dragModifier),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
                     modifier = Modifier
-                        .width(FLOATING_CAPSULE_WIDTH)
-                        .height(FLOATING_CAPSULE_SLOT_HEIGHT)
+                        .width(capsuleWidth)
+                        .height(slotHeight)
                         .clickable(
                             enabled = effectiveVisible && !isDragging && canPageUp,
                             role = Role.Button,
@@ -374,7 +298,7 @@ fun HiFloatingRefreshButton(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
                         contentDescription = null,
                         tint = baseIconTint,
-                        modifier = Modifier.size(22.dp).alpha(if (canPageUp) 1f else 0.35f),
+                        modifier = Modifier.size(22.dp * scale).alpha(if (canPageUp) 1f else 0.35f),
                     )
                 }
                 HorizontalDivider(
@@ -383,8 +307,8 @@ fun HiFloatingRefreshButton(
                 )
                 Box(
                     modifier = Modifier
-                        .width(FLOATING_CAPSULE_WIDTH)
-                        .height(FLOATING_CAPSULE_SLOT_HEIGHT)
+                        .width(capsuleWidth)
+                        .height(slotHeight)
                         .clickable(
                             enabled = effectiveVisible && !isDragging && canPageDown,
                             role = Role.Button,
@@ -400,7 +324,7 @@ fun HiFloatingRefreshButton(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
                         tint = baseIconTint,
-                        modifier = Modifier.size(22.dp).alpha(if (canPageDown) 1f else 0.35f),
+                        modifier = Modifier.size(22.dp * scale).alpha(if (canPageDown) 1f else 0.35f),
                     )
                 }
                 if (showRefresh) {
@@ -411,8 +335,8 @@ fun HiFloatingRefreshButton(
                     val iconTint = if (isRefreshing && !eInkMode) cs.primary else baseIconTint
                     Box(
                         modifier = Modifier
-                            .width(FLOATING_CAPSULE_WIDTH)
-                            .height(FLOATING_CAPSULE_SLOT_HEIGHT)
+                            .width(capsuleWidth)
+                            .height(slotHeight)
                             .clickable(
                                 enabled = effectiveVisible && !isDragging,
                                 role = Role.Button,
@@ -431,12 +355,133 @@ fun HiFloatingRefreshButton(
                             contentDescription = null,
                             tint = iconTint,
                             modifier = Modifier
-                                .size(19.dp)
+                                .size(19.dp * scale)
                                 .graphicsLayer { rotationZ = spinAngleState.value },
                         )
                     }
                 }
             }
         }
+    }
+}
+
+/** 翻屏、刷新和待读共用的安全停靠范围与自由位置拖拽手势。 */
+@Composable
+internal fun EdgeDock(
+    config: FloatingRefreshConfig,
+    widgetWidthDp: Dp,
+    widgetHeightDp: Dp,
+    modifier: Modifier = Modifier,
+    topInset: Dp = Dp.Unspecified,
+    bottomInset: Dp = Dp.Unspecified,
+    effectiveVisible: Boolean = true,
+    preview: Boolean = false,
+    directDrag: Boolean = false,
+    content: @Composable (position: Modifier, drag: Modifier, dragging: Boolean) -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptic by rememberUpdatedState(LocalHapticFeedback.current)
+    val latestConfig by rememberUpdatedState(config)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    var pendingDock by remember(config.xRatio, config.yRatio) { mutableStateOf<Pair<Float, Float>?>(null) }
+    val effectiveXRatio = pendingDock?.first ?: config.xRatio
+    val effectiveYRatio = pendingDock?.second ?: config.yRatio
+    val latestXRatio by rememberUpdatedState(effectiveXRatio)
+    val latestYRatio by rememberUpdatedState(effectiveYRatio)
+
+    val statusBarTop = WindowInsets.hiTopSafeBar.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val unifiedTop = statusBarTop + FLOATING_REFRESH_UNIFIED_TOP_CLEARANCE
+    val unifiedBottom = navBarBottom + FLOATING_REFRESH_UNIFIED_BOTTOM_CLEARANCE
+    val resolvedTopInset = if (preview) 2.dp else if (topInset != Dp.Unspecified) maxOf(topInset, unifiedTop) else unifiedTop
+    val resolvedBottomInset = if (preview) 2.dp else if (bottomInset != Dp.Unspecified) maxOf(bottomInset, unifiedBottom) else unifiedBottom
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val containerW = constraints.maxWidth.toFloat()
+        val containerH = constraints.maxHeight.toFloat()
+        val widthPx = with(density) { widgetWidthDp.toPx() }
+        val heightPx = with(density) { widgetHeightDp.toPx() }
+        val edgePx = with(density) { FLOATING_REFRESH_EDGE_MARGIN.toPx() }
+        val topPx = with(density) { resolvedTopInset.toPx() }
+        val bottomPx = with(density) { resolvedBottomInset.toPx() }
+
+        val minX = edgePx.coerceAtLeast(0f)
+        val maxX = (containerW - edgePx - widthPx).coerceAtLeast(minX)
+        val minY = topPx.coerceAtLeast(0f)
+        val maxY = (containerH - bottomPx - heightPx).coerceAtLeast(minY)
+
+        val resolvedX = minX + effectiveXRatio.coerceIn(0f, 1f) * (maxX - minX)
+        val resolvedY = minY + effectiveYRatio.coerceIn(0.05f, 1f) * (maxY - minY)
+
+        val animatedX by animateFloatAsState(
+            targetValue = if (isDragging) dragX else resolvedX,
+            animationSpec = HiMotion.spatialSnap(),
+            label = "FloatingRefreshX",
+        )
+        val animatedY by animateFloatAsState(
+            targetValue = if (isDragging) dragY else resolvedY,
+            animationSpec = HiMotion.spatialSnap(),
+            label = "FloatingRefreshY",
+        )
+        val posX = if (isDragging) dragX else animatedX
+        val posY = if (isDragging) dragY else animatedY
+
+        val dragModifier = Modifier.pointerInput(effectiveVisible, directDrag, containerW, containerH, topPx, bottomPx, widthPx, heightPx) {
+            if (!effectiveVisible || preview) return@pointerInput
+            var currentX = 0f
+            var currentY = 0f
+            val onStart: () -> Unit = {
+                if (!directDrag) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                currentX = minX + latestXRatio.coerceIn(0f, 1f) * (maxX - minX)
+                currentY = minY + latestYRatio.coerceIn(0.05f, 1f) * (maxY - minY)
+                dragX = currentX
+                dragY = currentY
+                isDragging = true
+            }
+            val onMove: (androidx.compose.ui.geometry.Offset) -> Unit = { dragAmount ->
+                currentX = (currentX + dragAmount.x).coerceIn(minX, maxX)
+                currentY = (currentY + dragAmount.y).coerceIn(minY, maxY)
+                dragX = currentX
+                dragY = currentY
+            }
+            val onEnd: () -> Unit = {
+                val spanX = (maxX - minX).coerceAtLeast(1f)
+                val spanY = (maxY - minY).coerceAtLeast(1f)
+                val nextXRatio = ((currentX - minX) / spanX).coerceIn(0f, 1f)
+                val nextYRatio = ((currentY - minY) / spanY).coerceIn(0.05f, 1f)
+                pendingDock = nextXRatio to nextYRatio
+                isDragging = false
+                latestConfig.onDockChanged(nextXRatio, nextYRatio)
+            }
+            try {
+                if (directDrag) {
+                    detectDragGestures(
+                        onDragStart = { onStart() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onMove(dragAmount)
+                        },
+                        onDragCancel = { isDragging = false },
+                        onDragEnd = onEnd,
+                    )
+                } else {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { onStart() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onMove(dragAmount)
+                        },
+                        onDragCancel = { isDragging = false },
+                        onDragEnd = onEnd,
+                    )
+                }
+            } finally {
+                isDragging = false
+            }
+        }
+
+        content(Modifier.offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }, dragModifier, isDragging)
     }
 }

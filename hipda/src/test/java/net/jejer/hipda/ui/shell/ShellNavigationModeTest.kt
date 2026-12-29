@@ -1,5 +1,6 @@
 package net.jejer.hipda.ui.shell
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ShoppingCart
 import java.io.File
@@ -11,6 +12,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShellNavigationModeTest {
+    @Test
+    fun manualLayoutHonorsWidthsAndHinge() {
+        fun layout(width: Float, mode: ShellLayoutMode) = calculateShellPaneLayout(width, 800f, layoutPreference = mode)
+        assertFalse(layout(599f, ShellLayoutMode.THREE_PANE).isSidebar)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, layout(679f, ShellLayoutMode.THREE_PANE).layoutMode)
+        assertTrue(layout(680f, ShellLayoutMode.THREE_PANE).isThreePane)
+        assertTrue(layout(840f, ShellLayoutMode.SIDEBAR_SINGLE).isSidebarExpanded)
+        assertFalse(layout(1200f, ShellLayoutMode.SIDEBAR_SINGLE).hasDetailPane)
+        assertFalse(layout(1200f, ShellLayoutMode.SINGLE).isSidebar)
+        val hinge = ShellHingeBoundsDp(410f, 450f)
+        assertEquals(ShellPaneLayoutMode.HingeTwoPane, calculateShellPaneLayout(900f, 800f, hinge, layoutPreference = ShellLayoutMode.SINGLE).layoutMode)
+
+        // Manual SIDEBAR_SINGLE works directly on portrait (>= 360dp) and landscape (>= 600dp) phones.
+        val portraitSidebar = calculateShellPaneLayout(411f, 891f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, portraitSidebar.layoutMode)
+        assertEquals(64, portraitSidebar.sidebarWidthDp)
+        assertFalse(portraitSidebar.hasDetailPane)
+
+        val landscapeCompactSidebar = calculateShellPaneLayout(740f, 390f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, landscapeCompactSidebar.layoutMode)
+        assertEquals(64, landscapeCompactSidebar.sidebarWidthDp)
+        assertFalse(landscapeCompactSidebar.hasDetailPane)
+
+        val landscapeSidebar = calculateShellPaneLayout(844f, 390f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, landscapeSidebar.layoutMode)
+        assertEquals(176, landscapeSidebar.sidebarWidthDp)
+        assertTrue(landscapeSidebar.isSidebarExpanded)
+        assertFalse(landscapeSidebar.hasDetailPane)
+
+        // Safety floor below 360dp remains single pane.
+        val ultraNarrowSidebar = calculateShellPaneLayout(340f, 800f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SinglePane, ultraNarrowSidebar.layoutMode)
+    }
+
 
     @Test
     fun shellNavigationMode_matchesAllSpecBreakpoints() {

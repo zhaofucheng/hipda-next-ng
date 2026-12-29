@@ -406,6 +406,20 @@ class ForumImageTransferTest {
     }
 
     @Test
+    fun fullResponseWithCdnRangeAndWrongImageSubtypeDecodesAndCaches() {
+        val path = "/275/20304/stodownload?bizid=1023"
+        server.enqueue(MockResponse.Builder()
+            .addHeader("Content-Type", "image/jpg")
+            .addHeader("Content-Range", "bytes 0-${png.lastIndex}/${png.size}")
+            .addHeader("Cache-Control", "max-age=2592000")
+            .body(Buffer().write(png)).build())
+        success(load(path, 96).single())
+        loader.memoryCache?.clear()
+        success(load(path, 48).single())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun publicImagesUseOnlyCoilDiskAndRestrictedImagesAreNotStored() {
         for ((index, cache) in listOf("public, max-age=600", "private, max-age=300", "no-store").withIndex()) {
             respondImage(cache)

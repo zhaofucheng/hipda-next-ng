@@ -268,6 +268,7 @@ class QuickReplyViewModel internal constructor(
         val isReplyPost = target.mode == QuickReplyMode.ReplyPost
         val hasFloorCtx = isQuote || isReplyPost
         return FullEditorHandoff(
+            targetExcerpt = target.targetExcerpt,
             tid = target.tid, fid = target.fid, text = text,
             selectionStart = selectionStart.coerceIn(0, text.length), selectionEnd = selectionEnd.coerceIn(0, text.length),
             quotePid = target.targetPid?.takeIf { isQuote }, quoteAuthor = target.targetAuthor?.takeIf { hasFloorCtx },

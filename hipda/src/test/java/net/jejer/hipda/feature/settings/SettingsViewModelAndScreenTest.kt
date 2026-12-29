@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.feature.common.ReadingTypographyController
+import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
 import android.Manifest
 import android.app.Application
 import android.content.ClipboardManager
@@ -412,9 +414,21 @@ class SettingsViewModelAndScreenTest {
         mainClock.autoAdvance = true
         waitForIdle()
 
-        // 4. 关于：版本、发布页外链（成功直开 / 无浏览器兜底）、错误日志查看 / 复制 / 分享三条路径全脱敏断言
+        // 4. 关于：版本、操作图解、发布页外链（成功直开 / 无浏览器兜底）、错误日志查看 / 复制 / 分享三条路径全脱敏断言
         currentGroup = SettingsGroup.About
         waitForIdle()
+        onNodeWithText("操作图解").performClick()
+        waitForIdle()
+        assertEquals(listOf(GITHUB_GUIDES_URL), openedUrls)
+        openerResolvesToBrowser = false
+        onNodeWithText("操作图解").performClick()
+        waitForIdle()
+        onNodeWithText("未找到可用的浏览器").assertIsDisplayed()
+        openerResolvesToBrowser = true
+        mainClock.advanceTimeBy(4_500L)
+        waitForIdle()
+
+        openedUrls.clear()
         onNodeWithText("发布页").performClick()
         waitForIdle()
         assertEquals(listOf(GITHUB_RELEASES_LATEST_URL), openedUrls)
@@ -521,6 +535,25 @@ class SettingsViewModelAndScreenTest {
 
         onNodeWithText(draftUrl).assertIsDisplayed()
         assertEquals("未点确定前草稿不应提前写入仓库", AppSettings.DEFAULT_FORUM_SERVER, repo.state.value.forumServer)
+    }
+
+    @Test
+    fun floatingControlsTab_adjustsOnlyButtonsAndCanReset() = withAnimatorDurationScale(0f) {
+        val changes = mutableListOf<Pair<Int, Int>>()
+        setContent {
+            HiTheme {
+                ReadingTypographySheet(
+                    ReadingTypographyController(onSetFloatingControls = { size, alpha -> changes += size to alpha }),
+                    onDismiss = {},
+                )
+            }
+        }
+        onNodeWithText("字号排版").assertIsDisplayed()
+        onNodeWithText("悬浮按钮").performClick()
+        onNodeWithContentDescription("增大按钮大小").performScrollTo().performClick()
+        onNodeWithContentDescription("减小背景透明度").performScrollTo().performClick()
+        onNodeWithText("恢复默认").performScrollTo().performClick()
+        runOnIdle { assertEquals(listOf(105 to 50, 105 to 45, 100 to 50), changes) }
     }
 
     @Test
@@ -695,7 +728,7 @@ class SettingsViewModelAndScreenTest {
         }
         waitForIdle()
         assertGlassSurfaceCountAtMost(0)
-        val labels = listOf("外观", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与 DNS（DoH）", "图片与存储", "关于")
+        val labels = listOf("外观", "页面布局", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与 DNS（DoH）", "图片与存储", "关于")
         labels.forEach { label ->
             onNodeWithText(label).assertIsDisplayed().performClick()
         }

@@ -1,5 +1,16 @@
 package net.jejer.hipda.feature.forum
 
+import net.jejer.hipda.feature.common.RemarkBadge
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Email
+import net.jejer.hipda.feature.app.LocalReadLater
+import net.jejer.hipda.data.readlater.ReadLaterEntry
+import net.jejer.hipda.data.readlater.ReadLaterStore
+import net.jejer.hipda.feature.common.HiTopBarIcons
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -105,6 +116,8 @@ internal fun ThreadPeekPreviewDialog(
     listAvatarUrl: String? = null,
     onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
     coveredByProfile: Boolean = false,
+    viewerUid: String? = null,
+    onMessage: ((String, String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -186,7 +199,9 @@ internal fun ThreadPeekPreviewDialog(
                             add(stringResource(R.string.forum_peek_pages_count, ready.lastPage))
                         }
                     }.joinToString(" · ")
-                    if (author.isNotBlank() || meta.isNotBlank()) {
+                    val readLaterActions = LocalReadLater.current
+                    val showMessageAction = viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null
+                    if (author.isNotBlank() || meta.isNotBlank() || showMessageAction || readLaterActions != null) {
                         val openProfile = if (uid != null && author.isNotBlank() && onOpenUserProfile != null) {
                             Modifier.clip(HiShapeTokens.Small).clickable(
                                 role = Role.Button, onClickLabel = stringResource(R.string.forum_peek_author_profile),
@@ -194,24 +209,49 @@ internal fun ThreadPeekPreviewDialog(
                                 onOpenUserProfile(uid, author)
                             }
                         } else Modifier
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = if (shortWindow) 36.dp else 44.dp).then(openProfile),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (themeState.showAvatars && author.isNotBlank()) {
-                                ThreadAuthorAvatar(avatar, author, if (shortWindow) 28.dp else 34.dp, cs.surfaceContainerHigh)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f).heightIn(min = if (shortWindow) 36.dp else 44.dp).then(openProfile),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (themeState.showAvatars && author.isNotBlank()) {
+                                    ThreadAuthorAvatar(avatar, author, if (shortWindow) 28.dp else 34.dp, cs.surfaceContainerHigh)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (author.isNotBlank()) Text(
+                                            author, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+                                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.surfaceContainerHigh) else cs.onSurface,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                        RemarkBadge(uid, author, 56.dp)
+                                    }
+                                    if (meta.isNotBlank()) Text(
+                                        meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            Column(Modifier.weight(1f)) {
-                                if (author.isNotBlank()) Text(
-                                    author, style = MaterialTheme.typography.labelLarge,
-                                    color = if (themeState.isNgClassic) cs.contentAccentOn(cs.surfaceContainerHigh) else cs.onSurface,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
-                                if (meta.isNotBlank()) Text(
-                                    meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
+                            if (viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null) {
+                                IconButton(onClick = { onMessage(uid, author) }) {
+                                    Icon(Icons.Outlined.Email, stringResource(R.string.profile_action_sms))
+                                }
+                            }
+                            readLaterActions?.let { actions ->
+                                val entries by ReadLaterStore.entries.collectAsStateWithLifecycle()
+                                val saved = entries.any { it.tid == navArgs.tid }
+                                val resolvedForumName = navArgs.forumName?.takeIf { it.isNotBlank() }
+                                    ?: navArgs.fid.takeIf { it > 0 }?.let { ForumMetadataRegistry.resolve(it).fullName }
+                                IconButton(onClick = {
+                                    actions.toggle(ReadLaterEntry(navArgs.tid, navArgs.title, navArgs.fid, resolvedForumName, author.takeIf { it.isNotBlank() }))
+                                }) {
+                                    Icon(
+                                        if (saved) HiTopBarIcons.ReadLaterFilled else HiTopBarIcons.ReadLater,
+                                        stringResource(if (saved) R.string.later_remove else R.string.later_add),
+                                        tint = if (saved && !eInkMode) cs.primary else cs.onSurface,
+                                    )
+                                }
                             }
                         }
                     }

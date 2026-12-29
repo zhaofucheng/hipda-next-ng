@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.body
 
+import androidx.compose.ui.unit.em
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
@@ -94,7 +95,7 @@ internal fun buildPostTextBlock(
                 is InlineSpan.Plain -> if (span.format.isPlain) {
                     append(span.text)
                 } else {
-                    withStyle(span.format.toSpanStyle(smallFontSize, backgroundColor, defaultTextColor)) { append(span.text) }
+                    withStyle(span.format.toSpanStyle(baseFontSize, smallFontSize, backgroundColor, defaultTextColor)) { append(span.text) }
                 }
                 is InlineSpan.Link -> {
                     val safeUrl = sanitizePostUrl(span.url)
@@ -135,7 +136,7 @@ internal fun buildPostTextBlock(
     return BuiltPostTextBlock(annotated, inlineSpecs)
 }
 
-private fun TextFormat.toSpanStyle(smallFontSize: TextUnit, backgroundColor: Color, defaultTextColor: Color): SpanStyle = SpanStyle(
+private fun TextFormat.toSpanStyle(baseFontSize: TextUnit, smallFontSize: TextUnit, backgroundColor: Color, defaultTextColor: Color): SpanStyle = SpanStyle(
     color = if (rawColor != null) TextColorContrastAdjuster.resolveCssTextColor(rawColor, backgroundColor, defaultTextColor) else Color.Unspecified,
     fontWeight = if (bold) FontWeight.Bold else null,
     fontStyle = if (italic) FontStyle.Italic else null,
@@ -145,7 +146,11 @@ private fun TextFormat.toSpanStyle(smallFontSize: TextUnit, backgroundColor: Col
         strikethrough -> TextDecoration.LineThrough
         else -> null
     },
-    fontSize = if (smallFont) smallFontSize else TextUnit.Unspecified,
+    fontSize = when {
+        relativeSize != 1f -> (baseFontSize.value * relativeSize).sp
+        smallFont -> smallFontSize
+        else -> TextUnit.Unspecified
+    },
 )
 
 /** 帖子楼层正文 Compose 原生渲染器（tech-plan §5 `T6`；`Image` 路由至 `media/PostImageBlock`，`Quote`/`GoToFloor` 路由至 `interact/QuoteBlock` 与跳楼回调）。 */

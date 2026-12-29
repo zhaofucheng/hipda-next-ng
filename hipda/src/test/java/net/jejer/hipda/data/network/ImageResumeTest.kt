@@ -70,6 +70,26 @@ class ImageResumeTest {
     }
 
     @Test
+    fun completeCdnRangeIsNormalizedButPartialOrConflictingHeadersFail() {
+        val bytes = ByteArray(4886)
+        byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47).copyInto(bytes)
+        get {
+            header("Content-Range", "bytes 0-4885/4886")
+            header("Content-Length", "4886")
+            body(bytes.toResponseBody("image/jpg".toMediaType()))
+        }.use {
+            assertNull(it.header("Content-Range"))
+            assertArrayEquals(bytes, it.body.bytes())
+            assertEquals("image/png", net.jejer.hipda.feature.imageviewer.detectImageMimeType("image/jpg", bytes, bytes.size, url))
+        }
+        for (range in listOf("bytes 0-4884/4886", "bytes 0-4885/*", "bytes 1-4886/4887")) {
+            assertThrows(ProtocolException::class.java) {
+                get { header("Content-Range", range).header("Content-Length", "4886").body(bytes.toResponseBody(JPEG)) }.close()
+            }
+        }
+    }
+
+    @Test
     fun twoInterruptionsAdvanceRangeAndProgressWithoutDoubleCountingReplayedBytes() {
         interrupt()
         interrupt(CHUNK * 2)

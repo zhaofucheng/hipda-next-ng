@@ -47,6 +47,7 @@ internal object SettingsPreferenceKeys {
     val NAV_BAR_TINTED = booleanPreferencesKey("nav_bar_tinted")
     val E_INK_MODE_ENABLED = booleanPreferencesKey("e_ink_mode_enabled")
     val SCREEN_ORIENTATION = stringPreferencesKey("screen_orientation")
+    val SHELL_LAYOUT = stringPreferencesKey("shell_layout_mode")
     val LANDSCAPE_COMPACT_THREE_PANE = booleanPreferencesKey("landscape_compact_three_pane")
     val THREAD_LIST_LAYOUT = stringPreferencesKey("thread_list_layout")
     val THREAD_LIST_ORDER = stringPreferencesKey("thread_list_order")
@@ -64,6 +65,8 @@ internal object SettingsPreferenceKeys {
     val READING_FONT_ID = stringPreferencesKey("reading_font_id")
     val FORUM_LIST_PREVIEW_EXPANDED = booleanPreferencesKey("forum_list_preview_expanded")
     val AUTO_HIDE_TOP_BAR_ON_SCROLL = booleanPreferencesKey("auto_hide_top_bar_on_scroll")
+    val FLOATING_SCALE = intPreferencesKey("floating_control_scale")
+    val FLOATING_TRANSPARENCY = intPreferencesKey("floating_control_transparency")
     val FLOATING_PAGING_ENABLED = booleanPreferencesKey("floating_paging_enabled")
     val VOLUME_KEY_PAGING_ENABLED = booleanPreferencesKey("volume_key_paging_enabled")
     val THREAD_LONG_PRESS_ACTION = stringPreferencesKey("thread_long_press_action")
@@ -78,6 +81,7 @@ internal object SettingsPreferenceKeys {
     val REFRESH_ON_FORUM_SWITCH = booleanPreferencesKey("refresh_on_forum_switch")
     val FLOATING_REFRESH_ENABLED = booleanPreferencesKey("floating_refresh_enabled")
     val FLOATING_REFRESH_ON_RIGHT = booleanPreferencesKey("floating_refresh_on_right")
+    val FLOATING_REFRESH_X_RATIO = floatPreferencesKey("floating_refresh_x_ratio")
     val FLOATING_REFRESH_Y_RATIO = floatPreferencesKey("floating_refresh_y_ratio")
     val SHOW_STICKY_THREADS = booleanPreferencesKey("show_sticky_threads")
     val SORT_BY_POST_TIME = stringPreferencesKey("sort_by_post_time")
@@ -157,6 +161,8 @@ class DataStoreSettingsRepository(
 
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
         setPreference(SettingsPreferenceKeys.SCREEN_ORIENTATION, mode.name)
+
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) = setPreference(SettingsPreferenceKeys.SHELL_LAYOUT, mode.name)
 
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.LANDSCAPE_COMPACT_THREE_PANE, enabled)
@@ -242,6 +248,13 @@ class DataStoreSettingsRepository(
     override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL, enabled)
 
+    override suspend fun setFloatingControls(scale: Int, transparency: Int) {
+        dataStore.edit {
+            it[SettingsPreferenceKeys.FLOATING_SCALE] = scale.coerceIn(80, 120)
+            it[SettingsPreferenceKeys.FLOATING_TRANSPARENCY] = transparency.coerceIn(0, 80)
+        }
+    }
+
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED, enabled)
 
@@ -280,11 +293,14 @@ class DataStoreSettingsRepository(
     override suspend fun setFloatingRefreshEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.FLOATING_REFRESH_ENABLED, enabled)
 
-    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) {
+    override suspend fun setFloatingRefreshDock(xRatio: Float, yRatio: Float) {
+        val clampedX = xRatio.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+            ?: AppSettings.DEFAULT_FLOATING_REFRESH_X_RATIO
         val clampedY = yRatio.takeIf { it.isFinite() }?.coerceIn(0.05f, 1f)
             ?: AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO
         dataStore.edit { prefs ->
-            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT] = onRight
+            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_X_RATIO] = clampedX
+            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT] = clampedX >= 0.5f
             prefs[SettingsPreferenceKeys.FLOATING_REFRESH_Y_RATIO] = clampedY
         }
     }
@@ -460,6 +476,7 @@ class DataStoreSettingsRepository(
                 entries = ScreenOrientationMode.entries,
                 default = ScreenOrientationMode.AUTO,
             ),
+            shellLayoutMode = parseEnumOrDefault(prefs.safeString(SettingsPreferenceKeys.SHELL_LAYOUT), ShellLayoutMode.entries, ShellLayoutMode.AUTO),
             landscapeCompactThreePane = prefs.safeBoolean(SettingsPreferenceKeys.LANDSCAPE_COMPACT_THREE_PANE) ?: true,
             threadListLayout = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_LAYOUT),
@@ -493,6 +510,8 @@ class DataStoreSettingsRepository(
         readingFontId = sanitizeReadingFontId(prefs.safeString(SettingsPreferenceKeys.READING_FONT_ID)),
         forumListPreviewExpanded = prefs.safeBoolean(SettingsPreferenceKeys.FORUM_LIST_PREVIEW_EXPANDED) ?: false,
         autoHideTopBarOnScroll = prefs.safeBoolean(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL) ?: true,
+        floatingControlScalePercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_SCALE) ?: 100).coerceIn(80, 120),
+        floatingControlTransparencyPercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_TRANSPARENCY) ?: 50).coerceIn(0, 80),
         floatingPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED) ?: false,
         volumeKeyPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED) ?: false,
         threadLongPressAction = parseEnumOrDefault(
@@ -519,6 +538,10 @@ class DataStoreSettingsRepository(
         refreshOnForumSwitch = prefs.safeBoolean(SettingsPreferenceKeys.REFRESH_ON_FORUM_SWITCH) ?: true,
         floatingRefreshEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ENABLED) ?: false,
         floatingRefreshOnRight = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT) ?: true,
+        floatingRefreshXRatio = prefs.safeFloat(SettingsPreferenceKeys.FLOATING_REFRESH_X_RATIO)
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(0f, 1f)
+            ?: if (prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT) ?: true) 1f else 0f,
         floatingRefreshYRatio = prefs.safeFloat(SettingsPreferenceKeys.FLOATING_REFRESH_Y_RATIO)
             ?.takeIf { it.isFinite() }
             ?.coerceIn(0.05f, 1f)

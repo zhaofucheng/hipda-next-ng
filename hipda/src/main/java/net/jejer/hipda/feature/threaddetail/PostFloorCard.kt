@@ -1,5 +1,10 @@
 package net.jejer.hipda.feature.threaddetail
 
+import net.jejer.hipda.feature.common.LocalRemarks
+import net.jejer.hipda.feature.common.RemarkTagIcon
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.compositeOver
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -99,6 +104,9 @@ internal fun PostFloorCard(
     val floor = item.floor
     var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked) { mutableStateOf(false) }
     var showExactTime by remember(item.postId) { mutableStateOf(false) }
+    var showOriginalAuthor by remember(item.postId) { mutableStateOf(false) }
+    val remarks = LocalRemarks.current
+    val remarkRecord = remarks?.items?.get(floor.uid.trim())
 
     val cardModifier = modifier
         .widthIn(max = PostMaxContentWidth)
@@ -156,7 +164,7 @@ internal fun PostFloorCard(
     Column(
         modifier = cardModifier
             .then(longClickModifier)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 12.dp),
     ) {
         if (item.isAuthorBlocked) {
             BlockedFloorCompactBanner(
@@ -166,70 +174,220 @@ internal fun PostFloorCard(
                 onToggle = { temporarilyExpanded = false },
             )
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            // 先为操作留足热区，长用户名在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .then(authorClickModifier)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (showAvatars) {
-                        FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
-                    }
-                    Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = floor.author,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (shortTime.isNotBlank()) {
-                            // The parent owns the full profile target. An expanded timestamp hitbox
-                            // would intercept touches on the name immediately above it.
-                            val config = LocalViewConfiguration.current
-                            val timeConfig = remember(config) {
-                                object : ViewConfiguration by config {
-                                    override val minimumTouchTargetSize = DpSize.Zero
+        Box(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // 先为操作留足热区，长用户名或备注在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    if (remarkRecord != null) {
+                        val avatarClickModifier = if (hasProfile) {
+                            Modifier
+                                .clip(HiShapeTokens.Full)
+                                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_open_profile)) {
+                                    onAuthorClick(floor.uid.trim(), floor.author)
+                                }
+                        } else Modifier
+                        val remarkToggleLabel = stringResource(R.string.remark_reveal_original_cd)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (showAvatars) {
+                                Box(modifier = avatarClickModifier) {
+                                    FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
                                 }
                             }
-                            CompositionLocalProvider(LocalViewConfiguration provides timeConfig) {
-                                val timeToggle = if (shortTime != floor.timePost) {
-                                    Modifier.clip(HiShapeTokens.Small).clickable(
-                                        role = Role.Button,
-                                        onClickLabel = stringResource(if (showExactTime) R.string.thread_detail_time_short else R.string.thread_detail_time_exact),
-                                    ) { showExactTime = !showExactTime }
-                                } else Modifier
+                            Row(
+                                Modifier.weight(1f, fill = false),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val config = LocalViewConfiguration.current
+                                val compactConfig = remember(config) {
+                                    object : ViewConfiguration by config {
+                                        override val minimumTouchTargetSize = DpSize.Zero
+                                    }
+                                }
+                                CompositionLocalProvider(LocalViewConfiguration provides compactConfig) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .clip(HiShapeTokens.Small)
+                                            .clickable(role = Role.Button, onClickLabel = remarkToggleLabel) {
+                                                showExactTime = false
+                                                showOriginalAuthor = !showOriginalAuthor
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = RemarkTagIcon,
+                                            contentDescription = null,
+                                            tint = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = remarkRecord.remark,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (shortTime.isNotBlank()) {
+                                        val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
+                                            role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
+                                        ) {
+                                            showOriginalAuthor = false
+                                            showExactTime = true
+                                        }
+                                        Text(
+                                            text = shortTime,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = timeToggle.widthIn(max = 72.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .then(authorClickModifier)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (showAvatars) {
+                                FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
+                            }
+                            Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = if (showExactTime) floor.timePost else shortTime,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = if (showExactTime) 2 else 1,
+                                    text = floor.author,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = timeToggle,
                                 )
+                                if (shortTime.isNotBlank()) {
+                                    // 时间只响应自身区域，避免与相邻的作者入口争抢点击。
+                                    val config = LocalViewConfiguration.current
+                                    val timeConfig = remember(config) {
+                                        object : ViewConfiguration by config {
+                                            override val minimumTouchTargetSize = DpSize.Zero
+                                        }
+                                    }
+                                    CompositionLocalProvider(LocalViewConfiguration provides timeConfig) {
+                                        val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
+                                            role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
+                                        ) { showExactTime = true }
+                                        Text(
+                                            text = shortTime,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = timeToggle.widthIn(max = 72.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+                    if (isOp) {
+                        Spacer(Modifier.width(4.dp))
+                        FloorOpBadge(isAuthorOnly, onToggleAuthorOnly)
+                    }
                 }
-                if (isOp) {
-                    Spacer(Modifier.width(4.dp))
-                    FloorOpBadge(isAuthorOnly, onToggleAuthorOnly)
+                if (onReplyClick != null) {
+                    FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
+                }
+                FloorNumberBadge(floor, onOpenMenu)
+            }
+
+            if (showExactTime) {
+                Surface(
+                    modifier = Modifier.align(Alignment.CenterStart).clip(HiShapeTokens.Small)
+                        .clickable(onClickLabel = stringResource(R.string.thread_detail_time_short)) { showExactTime = false },
+                    color = cs.surfaceContainerHigh,
+                ) {
+                    Text(floor.timePost, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall)
+                }
+                LaunchedEffect(floor.postId) {
+                    kotlinx.coroutines.delay(4000)
+                    showExactTime = false
                 }
             }
-            if (onReplyClick != null) {
-                FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
+            if (showOriginalAuthor && remarkRecord != null) {
+                Surface(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    shape = HiShapeTokens.Small,
+                    color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+                    border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.6f)),
+                    shadowElevation = if (eInkMode) 0.dp else 3.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.remark_original_id, floor.author),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(HiShapeTokens.Small)
+                                .clickable { showOriginalAuthor = false },
+                        )
+                        if (hasProfile) {
+                            Text(
+                                text = stringResource(R.string.remark_action_profile),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(HiShapeTokens.Small)
+                                    .clickable(role = Role.Button) {
+                                        showOriginalAuthor = false
+                                        onAuthorClick(floor.uid.trim(), floor.author)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.remark_action_edit),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(HiShapeTokens.Small)
+                                .clickable(role = Role.Button) {
+                                    showOriginalAuthor = false
+                                    remarks.edit(floor.uid, floor.author)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                LaunchedEffect(floor.postId, showOriginalAuthor) {
+                    kotlinx.coroutines.delay(4000)
+                    showOriginalAuthor = false
+                }
             }
-            FloorNumberBadge(floor, onOpenMenu)
         }
-
-        Spacer(Modifier.height(4.dp))
-
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PostBodyRenderer(
                 blocks = floor.blocks,
@@ -373,7 +531,9 @@ private fun FloorOpBadge(isAuthorOnly: Boolean, onToggle: (() -> Unit)?) {
             color = background,
             border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
         ) {
-            val tint = if (isAuthorOnly) cs.onPrimary else cs.contentAccentOn(background, cs.background)
+            val tint = if (isAuthorOnly) cs.onPrimary else remember(cs, background) {
+                TextColorContrastAdjuster.adjustForBackground(cs.primary, background.compositeOver(cs.background))
+            }
             Row(
                 Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,

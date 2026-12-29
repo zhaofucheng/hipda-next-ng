@@ -12,6 +12,22 @@ import androidx.compose.ui.unit.dp
  * 轻量 24dp 自定义矢量图标集合（模块仅依赖 `material-icons-core`）。
  */
 object HiTopBarIcons {
+    val ReadLater by lazy { bookmark(false) }
+    val ReadLaterFilled by lazy { bookmark(true) }
+    private fun bookmark(filled: Boolean) = ImageVector.Builder("ReadLater$filled", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            fill = if (filled) SolidColor(Color.Black) else null,
+            stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(6f, 5f); quadTo(6f, 3f, 8f, 3f); horizontalLineTo(16f); quadTo(18f, 3f, 18f, 5f)
+            verticalLineTo(21f); lineTo(12f, 17f); lineTo(6f, 21f); close()
+        }
+        if (!filled) path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round) {
+            moveTo(12f, 7f); verticalLineTo(13f); moveTo(9.5f, 10.5f); lineTo(12f, 13f); lineTo(14.5f, 10.5f)
+        }
+    }.build()
+
+
     val FilterList: ImageVector by lazy {
         ImageVector.Builder("HiTopBar.FilterList", 24.dp, 24.dp, 24f, 24f).apply {
             path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {

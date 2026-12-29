@@ -1,5 +1,6 @@
 package net.jejer.hipda.ui.shell
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Email
@@ -20,6 +21,7 @@ import net.jejer.hipda.R
 internal const val SHELL_COMPACT_HEIGHT_BREAKPOINT_DP: Float = 480f
 internal const val SHELL_UNSELECTED_LABEL_MIN_WIDTH_DP: Float = 360f
 const val SHELL_SIDEBAR_COLLAPSED_WIDTH_BREAKPOINT_DP: Float = 600f
+const val SHELL_NARROW_MANUAL_SIDEBAR_MIN_WIDTH_DP: Float = 360f
 const val SHELL_THREE_PANE_WIDTH_BREAKPOINT_DP: Float = 680f
 const val SHELL_SIDEBAR_EXPANDED_WIDTH_BREAKPOINT_DP: Float = 840f
 
@@ -275,15 +277,25 @@ fun calculateShellPaneLayout(
     leftCollapsedPref: Boolean = false,
     hasDetailContent: Boolean = false,
     preferLandscapeCompactThreePane: Boolean = false,
+    layoutPreference: ShellLayoutMode = ShellLayoutMode.AUTO,
 ): ShellPaneLayout {
     val w = widthDp.roundToInt().coerceAtLeast(0)
-    val useLandscapeCompactThreePane = preferLandscapeCompactThreePane &&
+    // 铰链独立决定可用区域，手动布局不能把正文放在分隔线上。
+    val preferred = if (hingeBoundsDp != null) ShellLayoutMode.AUTO else layoutPreference
+    val useLandscapeCompactThreePane = (preferred == ShellLayoutMode.THREE_PANE ||
+        (preferred == ShellLayoutMode.AUTO && preferLandscapeCompactThreePane)) &&
         heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP &&
         widthDp >= SHELL_THREE_PANE_WIDTH_BREAKPOINT_DP &&
         widthDp > heightDp
+    val useLandscapeCompactSidebar = preferred == ShellLayoutMode.SIDEBAR_SINGLE &&
+        heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP &&
+        widthDp >= SHELL_SIDEBAR_COLLAPSED_WIDTH_BREAKPOINT_DP &&
+        widthDp > heightDp
+    val allowNarrowManualSidebar = preferred == ShellLayoutMode.SIDEBAR_SINGLE &&
+        widthDp >= SHELL_NARROW_MANUAL_SIDEBAR_MIN_WIDTH_DP
 
-    // 1. 矮屏（高 < 480dp；横屏启用紧凑三栏且宽 >= 680dp 时转入折叠屏紧凑三栏）
-    if (heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP && !useLandscapeCompactThreePane) {
+    // 1. 矮屏（高 < 480dp；横屏启用紧凑三栏且宽 >= 680dp 时转入折叠屏紧凑三栏，手动侧栏单栏且宽 >= 600dp 时转入图标轨单栏）
+    if (heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP && !useLandscapeCompactThreePane && !useLandscapeCompactSidebar) {
         return ShellPaneLayout(
             layoutMode = ShellPaneLayoutMode.CompactSinglePane,
             navigationMode = ShellNavigationMode.CompactPill,
@@ -346,8 +358,8 @@ fun calculateShellPaneLayout(
         )
     }
 
-    // 3. 窄屏单栏（宽 < 600dp）
-    if (widthDp < SHELL_SIDEBAR_COLLAPSED_WIDTH_BREAKPOINT_DP) {
+    // 3. 窄屏单栏（宽 < 600dp，除非用户在 ≥ 360dp 屏幕手动选择了侧栏单栏体验）
+    if (preferred == ShellLayoutMode.SINGLE || (widthDp < SHELL_SIDEBAR_COLLAPSED_WIDTH_BREAKPOINT_DP && !allowNarrowManualSidebar)) {
         return ShellPaneLayout(
             layoutMode = ShellPaneLayoutMode.SinglePane,
             navigationMode = ShellNavigationMode.BottomPill,
@@ -358,22 +370,6 @@ fun calculateShellPaneLayout(
             middlePaneWidthDp = w,
             rightPaneWidthDp = 0,
             pillAnchor = ShellPillAnchor(startDp = 0, widthDp = w),
-        )
-    }
-
-    // 4. 图标轨单栏（600–679dp）
-    if (widthDp < SHELL_THREE_PANE_WIDTH_BREAKPOINT_DP) {
-        val left = SHELL_SIDEBAR_COLLAPSED_WIDTH_DP
-        val remaining = (w - left).coerceAtLeast(0)
-        return ShellPaneLayout(
-            layoutMode = ShellPaneLayoutMode.SidebarSinglePane,
-            navigationMode = ShellNavigationMode.SidebarCollapsed,
-            windowWidthDp = w,
-            sidebarWidthDp = left,
-            isSidebarExpanded = false,
-            canToggleSidebarPermanent = false,
-            middlePaneWidthDp = remaining,
-            rightPaneWidthDp = 0,
         )
     }
 
@@ -389,6 +385,18 @@ fun calculateShellPaneLayout(
         SHELL_SIDEBAR_COLLAPSED_WIDTH_DP
     }
     val remaining = (w - left).coerceAtLeast(0)
+    if (widthDp < SHELL_THREE_PANE_WIDTH_BREAKPOINT_DP || preferred == ShellLayoutMode.SIDEBAR_SINGLE) {
+        return ShellPaneLayout(
+            layoutMode = ShellPaneLayoutMode.SidebarSinglePane,
+            navigationMode = if (isExpandedBand) ShellNavigationMode.SidebarExpanded else ShellNavigationMode.SidebarCollapsed,
+            windowWidthDp = w,
+            sidebarWidthDp = left,
+            isSidebarExpanded = isSidebarExpanded,
+            canToggleSidebarPermanent = isExpandedBand,
+            middlePaneWidthDp = remaining,
+            rightPaneWidthDp = 0,
+        )
+    }
     val middle = (0.40f * remaining).roundToInt().coerceIn(
         SHELL_MIDDLE_PANE_MIN_WIDTH_DP,
         SHELL_MIDDLE_PANE_MAX_WIDTH_DP,

@@ -1,5 +1,10 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.feature.common.LocalRemarks
+import net.jejer.hipda.feature.common.rememberRemarks
+import net.jejer.hipda.feature.common.RemarkDialog
+import net.jejer.hipda.data.settings.ShellLayoutMode
+import net.jejer.hipda.feature.common.ReaderButtons
 import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -68,7 +73,7 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
-import net.jejer.hipda.data.pin.PinnedThreadsStore
+import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
@@ -164,7 +169,7 @@ import net.jejer.hipda.ui.designsystem.state.HiStateAction
 import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
-import net.jejer.hipda.ui.shell.LocalPinnedThreadOpener
+import net.jejer.hipda.feature.common.SmsConversationArgs
 import net.jejer.hipda.ui.shell.LocalSidebarNetworkOpener
 import net.jejer.hipda.ui.shell.LocalSidebarOrientationControl
 import net.jejer.hipda.ui.shell.LocalSidebarPaletteOpener
@@ -415,6 +420,7 @@ fun NextAppRoot(
         leftCollapsedPref = sidebarCollapsedPref,
         hasDetailContent = appState.hasDetailContent,
         preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
+        layoutPreference = settings.shellLayoutMode,
     )
     val isSidebarNav = currentPaneLayout.isSidebar ||
         (!currentPaneLayout.hasDetailPane && settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR)
@@ -541,7 +547,7 @@ fun NextAppRoot(
         settings.floatingRefreshEnabled,
         settings.floatingPagingEnabled,
         effectiveVolumeKeyPaging,
-        settings.floatingRefreshOnRight,
+        settings.floatingRefreshXRatio,
         settings.floatingRefreshYRatio,
         hostViewModel,
     ) {
@@ -549,7 +555,7 @@ fun NextAppRoot(
             enabled = settings.floatingRefreshEnabled,
             pagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = effectiveVolumeKeyPaging,
-            onRight = settings.floatingRefreshOnRight,
+            xRatio = settings.floatingRefreshXRatio,
             yRatio = settings.floatingRefreshYRatio,
             onDockChanged = hostViewModel::persistFloatingRefreshDock,
         )
@@ -578,6 +584,8 @@ fun NextAppRoot(
         settings.fontStep,
         settings.titleFontSizeSp,
         settings.bodyFontSizeSp,
+        settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent,
+        settings.floatingRefreshEnabled, settings.floatingPagingEnabled,
         settings.linkTitleBodyFontSize,
         settings.lineSpacing,
         settings.lineHeightMultiplier,
@@ -592,6 +600,12 @@ fun NextAppRoot(
             lineSpacing = settings.lineSpacing,
             lineHeightMultiplier = settings.lineHeightMultiplier,
             readingFontId = settings.readingFontId,
+            floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+            onSetFloatingControls = hostViewModel::persistFloatingControls,
+            floatingRefreshEnabled = settings.floatingRefreshEnabled,
+            floatingPagingEnabled = settings.floatingPagingEnabled,
+            onToggleFloatingRefresh = hostViewModel::persistFloatingRefreshEnabled,
+            onToggleFloatingPaging = hostViewModel::persistFloatingPagingEnabled,
             onSelectFontStep = hostViewModel::persistFontStep,
             onSetTitleFontSizeSp = hostViewModel::persistTitleFontSizeSp,
             onSetBodyFontSizeSp = hostViewModel::persistBodyFontSizeSp,
@@ -638,6 +652,7 @@ fun NextAppRoot(
         settings.floatingPagingEnabled,
         settings.volumeKeyPagingEnabled,
         settings.hapticFeedbackLevel,
+        settings.shellLayoutMode,
         settings.landscapeCompactThreePane,
         settings.forumSwitchStyle,
         hostViewModel,
@@ -652,6 +667,7 @@ fun NextAppRoot(
             floatingPagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = settings.volumeKeyPagingEnabled,
             hapticFeedbackLevel = settings.hapticFeedbackLevel,
+            showLandscapeToggle = settings.shellLayoutMode == ShellLayoutMode.AUTO,
             landscapeCompactThreePane = settings.landscapeCompactThreePane,
             forumSwitchStyle = settings.forumSwitchStyle,
             onToggleFloatingRefresh = {
@@ -731,13 +747,16 @@ fun NextAppRoot(
         }
         SyncHiEdgeToEdge(darkTheme = useLightSystemBarIcons)
         val appContext = LocalContext.current
-        // Don't expose the previous account's pins or accept edits while reading the new account.
-        val pinOwner = account?.uid
-        var pinsReady by remember(appContext, pinOwner) { mutableStateOf(false) }
-        LaunchedEffect(appContext, pinOwner) {
-            PinnedThreadsStore.ensureInitialized(appContext, pinOwner)
-            pinsReady = true
+        val owner = account?.uid
+        var laterReady by remember(appContext, owner) { mutableStateOf(false) }
+        LaunchedEffect(appContext, owner) {
+            ReadLaterStore.ensureInitialized(appContext, owner)
+            laterReady = true
         }
+        val readLater = if (laterReady) remember(owner, snackbarController, resources) {
+            ReadLaterActions(coroutineScope, snackbarController, resources)
+        } else null
+        val remarks = hostViewModel.remarks?.let { rememberRemarks(it, snackbarController) }
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = settings.autoHideTopBarOnScroll)
         val isDarkThemeNow = HiTheme.state.darkTheme
         val onToggleSidebarTheme = remember(isDarkThemeNow, hostViewModel) {
@@ -775,7 +794,8 @@ fun NextAppRoot(
             LocalSidebarNetworkOpener provides if (settingsProfilePaneRenderer != null) ({ showNetworkSheet = true }) else null,
             LocalSidebarOrientationControl provides sidebarOrientationControl,
             LocalSidebarQuickToggles provides sidebarQuickToggles,
-            LocalPinnedThreadOpener provides (if (pinsReady) hostViewModel::openThread else null),
+            LocalRemarks provides remarks,
+            LocalReadLater provides readLater,
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 val feedbackGlass = if (feedbackOpen) rememberHiGlassState() else null
@@ -813,6 +833,7 @@ fun NextAppRoot(
                     hideBottomNavigation = appState.isSinglePaneSecondary(isSidebarNav),
                     allowNarrowModalSidebar = settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR,
                     preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
+                    layoutPreference = settings.shellLayoutMode,
                     isSecondaryPage = isShellSecondaryPage,
                     hasOtherOverlay = hasShellOtherOverlay,
                     messagesUnreadCount = sidebarState.totalUnreadCount,
@@ -953,6 +974,7 @@ fun NextAppRoot(
                             if (settingsProfilePaneRenderer != null) {
                                 settingsProfilePaneRenderer.SettingsDetailContent(
                                     appState.selectedSettingsGroup, showBack, onBack, resolvedExternalLinkOpener, openLogin, padding,
+                                    onOpenUserProfile = { uid, username -> hostViewModel.pushUserProfile(uid, username) },
                                 )
                             } else {
                                 UnbuiltEntryPlaceholder(stringResource(R.string.shell_sidebar_settings), showBack, onBack, padding)
@@ -1005,12 +1027,34 @@ fun NextAppRoot(
                     editorHost.renderInPlacement(editorHost.placement, windowDpSize.width.value)
                 }
 
+                val onMineRootOnly = appState.selectedDestination == ShellDestination.Mine &&
+                    !currentPaneLayout.isSidebar &&
+                    appState.activeMineSubPage == null &&
+                    appState.selectedThread == null
+                val showReadLaterDock = readLater != null && !hasShellOtherOverlay && !isModalDrawerVisible &&
+                    appState.selectedSidebarEntry != ShellSidebarEntry.Settings &&
+                    appState.selectedDestination != ShellDestination.Messages &&
+                    appState.selectedSmsConversation == null &&
+                    !onMineRootOnly &&
+                    (appState.detailDrilldownStack.isEmpty() || appState.detailDrilldownStack.lastOrNull() is DetailDrilldownEntry.Thread)
+                if (showReadLaterDock) key(owner) {
+                    ReadLaterDock(
+                        actions = readLater,
+                        host = hostViewModel,
+                        buttons = readingTypographyController.floatingStyle,
+                        activeThreadTid = appState.visibleThread?.tid,
+                    )
+                }
+
+                if (remarks != null) RemarkDialog(remarks)
                 // 速览与看图共用一个窗口。退场过程中始终由原卡片承接，不重建缩略图和滚动区域。
                 threadPeek?.let { target ->
                     val args = target.args
                     ThreadPeekPreviewDialog(
                         navArgs = args,
                         coveredByProfile = !peekVisible,
+                        viewerUid = account?.uid,
+                        onMessage = { uid, author -> hostViewModel.pushSmsConversation(SmsConversationArgs(uid, author)) },
                         listAuthorId = target.authorId,
                         listAvatarUrl = target.avatarUrl,
                         onOpenUserProfile = hostViewModel::pushUserProfile,
@@ -1207,7 +1251,7 @@ fun NextAppRoot(
                 val detailToolbarClearanceDp = when {
                     isImageViewerOpen -> navBarsBottomDp + ImageViewerBottomBarHeight
                     detailTopHasBottomBar && !(editorHost.isVisible && (editorHost.isInRightPane || editorHost.isFullScreen)) ->
-                        navBarsBottomDp + ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap
+                        navBarsBottomDp + ThreadBottomToolbarHeight * readingTypographyController.floatingStyle.scale + ThreadBottomToolbarBottomGap
                     else -> 0.dp
                 }
                 val activeThreadClearanceTid = appState.visibleThread?.tid?.takeIf {

@@ -1,5 +1,6 @@
 package net.jejer.hipda.ui.shell
 
+import net.jejer.hipda.data.settings.ShellLayoutMode
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -152,6 +153,7 @@ fun currentShellPaneLayout(
     leftCollapsedPref: Boolean,
     hasDetailContent: Boolean,
     preferLandscapeCompactThreePane: Boolean = false,
+    layoutPreference: ShellLayoutMode = ShellLayoutMode.AUTO,
 ): ShellPaneLayout {
     val windowDpSize = LocalWindowInfo.current.containerDpSize
     val windowPosture = currentWindowAdaptiveInfoV2().windowPosture
@@ -179,6 +181,7 @@ fun currentShellPaneLayout(
         leftCollapsedPref = leftCollapsedPref,
         hasDetailContent = hasDetailContent,
         preferLandscapeCompactThreePane = preferLandscapeCompactThreePane,
+        layoutPreference = layoutPreference,
     )
 }
 
@@ -207,6 +210,7 @@ fun HiAdaptiveShell(
     hideBottomNavigation: Boolean = false,
     allowNarrowModalSidebar: Boolean = false,
     preferLandscapeCompactThreePane: Boolean = false,
+    layoutPreference: ShellLayoutMode = ShellLayoutMode.AUTO,
     isSecondaryPage: Boolean = hideBottomNavigation,
     hasOtherOverlay: Boolean = false,
     messagesUnreadCount: Int = 0,
@@ -232,6 +236,7 @@ fun HiAdaptiveShell(
         leftCollapsedPref = effectiveCollapsedPref,
         hasDetailContent = hasDetailContent,
         preferLandscapeCompactThreePane = preferLandscapeCompactThreePane,
+        layoutPreference = layoutPreference,
     )
     val mode = paneLayout.navigationMode
     val isSidebar = paneLayout.isSidebar

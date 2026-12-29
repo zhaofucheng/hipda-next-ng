@@ -304,7 +304,7 @@ class BlacklistScreenAndMockWebServerTest {
             val httpClient = ForumHttpClient(gateway, settingsRepo, auth)
             val dataStore = PreferenceDataStoreFactory.create(scope = scope) { File(tempDir, "blacklist.preferences_pb") }
             val store = BlacklistStore(dataStore)
-            val repo = DefaultBlacklistRepository(httpClient, auth, store, { nowMs.get() }, scope)
+            val repo = DefaultBlacklistRepository(httpClient, auth, store, { nowMs.get() }, scope, autoSync = false)
 
             val gbk = Charset.forName("GBK")
             fun gbkHtml(body: String) = MockResponse.Builder()

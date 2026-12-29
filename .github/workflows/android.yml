@@ -107,7 +107,7 @@ jobs:
             --tests '*NetworkInterceptorChainTest' \
             --tests '*TransportInterceptorTest' \
             --tests '*SmartDohDnsTest' \
-            --tests '*PinnedThreadsAndNgDefaultsTest' \
+            --tests '*ReadLaterAndNgDefaultsTest' \
             --tests '*DataStoreSettingsRepositoryTest' \
             --tests '*UpdateNetworkAndClientTest' \
             --tests '*UpdateUiBehaviorTest' \

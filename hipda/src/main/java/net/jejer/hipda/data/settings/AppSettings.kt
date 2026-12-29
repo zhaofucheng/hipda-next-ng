@@ -65,9 +65,9 @@ enum class LineSpacing(val multiplier: Float) {
     LOOSE(1.8f),
 }
 
-/**
- * Narrow-screen forum switching style preference.
- */
+enum class ShellLayoutMode { AUTO, SINGLE, SIDEBAR_SINGLE, THREE_PANE }
+
+/** 窄屏版块切换方式，独立于页面布局偏好。 */
 enum class ForumSwitchStyle {
     TABS,
     SIDEBAR,
@@ -150,6 +150,7 @@ data class AppSettings(
     val navBarTinted: Boolean = false,
     val eInkModeEnabled: Boolean = false,
     val screenOrientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
+    val shellLayoutMode: ShellLayoutMode = ShellLayoutMode.AUTO,
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,
     val threadListOrder: ThreadListOrder = ThreadListOrder.AUTHOR_TOP,
@@ -167,6 +168,8 @@ data class AppSettings(
     val readingFontId: String = READING_FONT_SYSTEM_DEFAULT,
     val forumListPreviewExpanded: Boolean = false,
     val autoHideTopBarOnScroll: Boolean = true,
+    val floatingControlScalePercent: Int = 100,
+    val floatingControlTransparencyPercent: Int = 50,
     val floatingPagingEnabled: Boolean = false,
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
@@ -180,6 +183,7 @@ data class AppSettings(
     val refreshOnForumSwitch: Boolean = true,
     val floatingRefreshEnabled: Boolean = false,
     val floatingRefreshOnRight: Boolean = true,
+    val floatingRefreshXRatio: Float = if (floatingRefreshOnRight) 1f else 0f,
     val floatingRefreshYRatio: Float = DEFAULT_FLOATING_REFRESH_Y_RATIO,
     val showStickyThreads: Boolean = true,
     val sortByPostTime: Map<Int, Boolean> = emptyMap(),
@@ -255,6 +259,7 @@ data class AppSettings(
             return (kotlin.math.round(snapped * 100f) / 100f)
                 .coerceIn(MIN_LINE_HEIGHT_MULTIPLIER, MAX_LINE_HEIGHT_MULTIPLIER)
         }
+        const val DEFAULT_FLOATING_REFRESH_X_RATIO: Float = 1f
         const val DEFAULT_FLOATING_REFRESH_Y_RATIO: Float = 0.88f
         const val DEFAULT_NOTIFICATION_POLL_INTERVAL_MINUTES: Int = 15
         val ALLOWED_NOTIFICATION_POLL_INTERVALS: List<Int> = listOf(15, 30, 60)
