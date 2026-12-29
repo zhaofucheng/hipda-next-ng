@@ -36,7 +36,7 @@ class HttpClientModuleTest {
     }
 
     private fun createClient(
-        transportInterceptor: TransportInterceptor = TransportInterceptor(delegateFactory = { null }),
+        transportInterceptor: TransportInterceptor = TransportInterceptor(delegateFactory = { null }, nowMs = { 0L }),
     ) = HttpClientModule.provideOkHttpClient(
         siteCookieStore = InMemorySiteCookieStore(),
         userAgentProvider = DefaultUserAgentProvider(),

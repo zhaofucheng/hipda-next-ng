@@ -53,6 +53,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthState
@@ -679,8 +680,10 @@ class UpdateUiBehaviorTest {
         onNodeWithText("更新记录").assertIsDisplayed()
         onNodeWithText("发现新版本 0.6.0").assertDoesNotExist()
 
-        // 关闭更新记录弹窗后 → 立即显示更新弹窗
-        onNodeWithText("关闭").performClick()
+        // 保留当前设置后应继续显示可用更新，不进入重设流程。
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        onNodeWithText(context.getString(R.string.settings_reset_all_action)).assertHasClickAction()
+        onNodeWithText(context.getString(R.string.settings_keep_current)).assertIsDisplayed().performClick()
         waitForIdle()
         onNodeWithText("更新记录").assertDoesNotExist()
         onNodeWithText("发现新版本 0.6.0").assertIsDisplayed()
@@ -757,7 +760,8 @@ class UpdateUiBehaviorTest {
         waitForIdle()
 
         onNodeWithText("允许安装应用").assertIsDisplayed()
-        onNodeWithText("在系统设置中允许 HiPDA 安装应用，返回后继续更新。").assertIsDisplayed()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        onNodeWithText(context.getString(R.string.update_dialog_permission_message)).assertIsDisplayed()
         assertEquals("在已 RESUMED 宿主上挂载不得立即调用 onInstallPermissionResult", 0, controller.installPermissionResultCalls)
 
         // 未点「打开系统设置」时经历 ON_PAUSE -> ON_RESUME 也不应触发
@@ -772,8 +776,7 @@ class UpdateUiBehaviorTest {
         assertEquals(1, startedIntents.size)
         val intent = startedIntents.single()
         assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, intent.action)
-        val expectedPackage = ApplicationProvider.getApplicationContext<Context>().packageName
-        assertEquals(Uri.parse("package:$expectedPackage"), intent.data)
+        assertEquals(Uri.parse("package:${context.packageName}"), intent.data)
         assertEquals("尚未返回前台前不得提前调用 onInstallPermissionResult", 0, controller.installPermissionResultCalls)
 
         // 经历 ON_PAUSE -> ON_RESUME → 调用 1 次
