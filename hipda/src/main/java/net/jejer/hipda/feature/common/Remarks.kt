@@ -1,11 +1,18 @@
 package net.jejer.hipda.feature.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -22,9 +29,36 @@ import net.jejer.hipda.data.user.RemarkJson
 import net.jejer.hipda.data.user.UserRemark
 import net.jejer.hipda.data.user.UserRemarkStore
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 
 internal val LocalRemarks = staticCompositionLocalOf<Remarks?> { null }
+
+/** 紧凑型备注标签小图标，供帖内单行备注与原 ID 提示区分显示。 */
+internal val RemarkTagIcon: ImageVector by lazy {
+    ImageVector.Builder("Remarks.Tag", 24.dp, 24.dp, 24f, 24f).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(20.5f, 13.5f)
+            lineTo(13.5f, 20.5f)
+            curveTo(12.7f, 21.3f, 11.4f, 21.3f, 10.6f, 20.5f)
+            lineTo(3.5f, 13.4f)
+            verticalLineTo(4.5f)
+            curveTo(3.5f, 3.9f, 3.9f, 3.5f, 4.5f, 3.5f)
+            horizontalLineTo(13.4f)
+            lineTo(20.5f, 10.6f)
+            curveTo(21.3f, 11.4f, 21.3f, 12.7f, 20.5f, 13.5f)
+            close()
+            moveTo(8.5f, 8.5f)
+            lineTo(8.6f, 8.5f)
+        }
+    }.build()
+}
 
 internal class Remarks(
     private val store: UserRemarkStore,
@@ -36,8 +70,9 @@ internal class Remarks(
     val items by records
     var editing by mutableStateOf<UserRemark?>(null)
     fun edit(uid: String = "", username: String = "") {
-        val current = items[uid]
-        editing = UserRemark(uid, username.ifBlank { current?.username.orEmpty() }, current?.remark.orEmpty(), 0)
+        val key = uid.trim()
+        val current = items[key]
+        editing = UserRemark(key, username.ifBlank { current?.username.orEmpty() }, current?.remark.orEmpty(), 0)
     }
 
     private fun update(block: suspend () -> Unit) {
@@ -58,8 +93,9 @@ internal class Remarks(
     }
 
     fun remove(uid: String?) = update {
-        val old = items[uid]
-        store.remove(uid)
+        val key = uid?.trim()
+        val old = items[key]
+        store.remove(key)
         editing = null
         if (old != null) snackbar.show(
             resources.getString(R.string.remark_deleted), actionLabel = resources.getString(R.string.settings_action_undo),
@@ -88,12 +124,23 @@ internal fun rememberRemarks(store: UserRemarkStore, snackbar: PaneSnackbarContr
 @Composable
 internal fun RemarkBadge(uid: String?, username: String, maxWidth: Dp = 72.dp, editable: Boolean = false) {
     val controller = LocalRemarks.current ?: return
-    val record = controller.items[uid] ?: return
+    val record = controller.items[uid?.trim()] ?: return
+    val eInkMode = HiTheme.state.eInkMode
     val action = if (editable) Modifier.clickable { controller.edit(record.uid, username) } else Modifier
-    Surface(shape = HiShapeTokens.Small, color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = Modifier.widthIn(max = maxWidth).then(action)) {
-        Text(record.remark, Modifier.padding(horizontal = 5.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Surface(
+        shape = HiShapeTokens.Small,
+        color = if (eInkMode) HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
+        modifier = Modifier.widthIn(max = maxWidth).then(action),
+    ) {
+        Text(
+            record.remark,
+            Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (eInkMode) HiEInkTokens.InkBlack else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

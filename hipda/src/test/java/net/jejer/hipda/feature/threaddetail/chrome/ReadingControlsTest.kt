@@ -40,10 +40,19 @@ class ReadingControlsTest {
 
     private fun inspect(name: String, width: Int, height: Int, original: ReaderButtons, dark: Boolean = false, ink: Boolean = false) {
         var current by mutableStateOf(original)
+        var refreshOn by mutableStateOf(true)
+        var pagingOn by mutableStateOf(true)
         compose.setContent {
             HiTheme(themeMode = if (dark) HiThemeMode.DARK else HiThemeMode.LIGHT, pureBlack = dark, eInkMode = ink) {
                 ReadingTypographySheet(
-                    ReadingTypographyController(floatingStyle = current, onSetFloatingControls = { size, alpha -> current = ReaderButtons(size, alpha) }),
+                    ReadingTypographyController(
+                        floatingStyle = current,
+                        onSetFloatingControls = { size, alpha -> current = ReaderButtons(size, alpha) },
+                        floatingRefreshEnabled = refreshOn,
+                        floatingPagingEnabled = pagingOn,
+                        onToggleFloatingRefresh = { refreshOn = it },
+                        onToggleFloatingPaging = { pagingOn = it },
+                    ),
                     onDismiss = {},
                 )
             }
@@ -51,16 +60,26 @@ class ReadingControlsTest {
         compose.onNodeWithText("字号排版").assertIsDisplayed()
         compose.onNodeWithText("悬浮按钮").performClick()
         compose.waitForIdle()
+        compose.onNodeWithContentDescription("稍后待读 3").assertExists()
+        compose.onNodeWithText("长按直达顶楼或最新回复", substring = true).assertExists()
+        compose.onNodeWithText("悬浮刷新").assertIsDisplayed()
+        compose.onNodeWithText("悬浮翻屏").assertIsDisplayed()
         val card = compose.onNodeWithTag("reader_controls_card").assertIsDisplayed()
         val bounds = card.fetchSemanticsNode().boundsInRoot
         with(compose.density) {
             assertTrue(bounds.width <= minOf(460.dp, (width - 36).dp).toPx() + 1)
-            assertTrue(bounds.height <= minOf(540.dp, height.dp * 0.8f).toPx() + 1)
+            assertTrue(bounds.height <= minOf(580.dp, height.dp * 0.84f).toPx() + 1)
         }
         val image = card.captureToImage().asAndroidBitmap()
         val file = File("build/reports/controls/$name.png")
         requireNotNull(file.parentFile).mkdirs()
         file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        compose.onNodeWithText("悬浮刷新").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse(refreshOn)
+        compose.onNodeWithText("悬浮刷新").performClick()
+        compose.waitForIdle()
+        assertTrue(refreshOn)
         compose.onNodeWithContentDescription("按钮大小").performScrollTo().performSemanticsAction(
             androidx.compose.ui.semantics.SemanticsActions.SetProgress,
         ) { it(if (original.scalePercent == 120) 80f else 120f) }

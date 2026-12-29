@@ -81,6 +81,7 @@ internal object SettingsPreferenceKeys {
     val REFRESH_ON_FORUM_SWITCH = booleanPreferencesKey("refresh_on_forum_switch")
     val FLOATING_REFRESH_ENABLED = booleanPreferencesKey("floating_refresh_enabled")
     val FLOATING_REFRESH_ON_RIGHT = booleanPreferencesKey("floating_refresh_on_right")
+    val FLOATING_REFRESH_X_RATIO = floatPreferencesKey("floating_refresh_x_ratio")
     val FLOATING_REFRESH_Y_RATIO = floatPreferencesKey("floating_refresh_y_ratio")
     val SHOW_STICKY_THREADS = booleanPreferencesKey("show_sticky_threads")
     val SORT_BY_POST_TIME = stringPreferencesKey("sort_by_post_time")
@@ -292,11 +293,14 @@ class DataStoreSettingsRepository(
     override suspend fun setFloatingRefreshEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.FLOATING_REFRESH_ENABLED, enabled)
 
-    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) {
+    override suspend fun setFloatingRefreshDock(xRatio: Float, yRatio: Float) {
+        val clampedX = xRatio.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
+            ?: AppSettings.DEFAULT_FLOATING_REFRESH_X_RATIO
         val clampedY = yRatio.takeIf { it.isFinite() }?.coerceIn(0.05f, 1f)
             ?: AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO
         dataStore.edit { prefs ->
-            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT] = onRight
+            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_X_RATIO] = clampedX
+            prefs[SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT] = clampedX >= 0.5f
             prefs[SettingsPreferenceKeys.FLOATING_REFRESH_Y_RATIO] = clampedY
         }
     }
@@ -534,6 +538,10 @@ class DataStoreSettingsRepository(
         refreshOnForumSwitch = prefs.safeBoolean(SettingsPreferenceKeys.REFRESH_ON_FORUM_SWITCH) ?: true,
         floatingRefreshEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ENABLED) ?: false,
         floatingRefreshOnRight = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT) ?: true,
+        floatingRefreshXRatio = prefs.safeFloat(SettingsPreferenceKeys.FLOATING_REFRESH_X_RATIO)
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(0f, 1f)
+            ?: if (prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_REFRESH_ON_RIGHT) ?: true) 1f else 0f,
         floatingRefreshYRatio = prefs.safeFloat(SettingsPreferenceKeys.FLOATING_REFRESH_Y_RATIO)
             ?.takeIf { it.isFinite() }
             ?.coerceIn(0.05f, 1f)

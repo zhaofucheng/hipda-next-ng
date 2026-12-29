@@ -414,9 +414,21 @@ class SettingsViewModelAndScreenTest {
         mainClock.autoAdvance = true
         waitForIdle()
 
-        // 4. 关于：版本、发布页外链（成功直开 / 无浏览器兜底）、错误日志查看 / 复制 / 分享三条路径全脱敏断言
+        // 4. 关于：版本、操作图解、发布页外链（成功直开 / 无浏览器兜底）、错误日志查看 / 复制 / 分享三条路径全脱敏断言
         currentGroup = SettingsGroup.About
         waitForIdle()
+        onNodeWithText("操作图解").performClick()
+        waitForIdle()
+        assertEquals(listOf(GITHUB_GUIDES_URL), openedUrls)
+        openerResolvesToBrowser = false
+        onNodeWithText("操作图解").performClick()
+        waitForIdle()
+        onNodeWithText("未找到可用的浏览器").assertIsDisplayed()
+        openerResolvesToBrowser = true
+        mainClock.advanceTimeBy(4_500L)
+        waitForIdle()
+
+        openedUrls.clear()
         onNodeWithText("发布页").performClick()
         waitForIdle()
         assertEquals(listOf(GITHUB_RELEASES_LATEST_URL), openedUrls)
@@ -716,7 +728,7 @@ class SettingsViewModelAndScreenTest {
         }
         waitForIdle()
         assertGlassSurfaceCountAtMost(0)
-        val labels = listOf("外观", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与 DNS（DoH）", "图片与存储", "关于")
+        val labels = listOf("外观", "页面布局", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与 DNS（DoH）", "图片与存储", "关于")
         labels.forEach { label ->
             onNodeWithText(label).assertIsDisplayed().performClick()
         }

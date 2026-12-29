@@ -125,6 +125,25 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
         externalLinkOpener: ExternalLinkOpener,
         onOpenLogin: () -> Unit,
         contentPadding: PaddingValues,
+    ) = SettingsDetailContent(
+        group = group,
+        showBack = showBack,
+        onBack = onBack,
+        externalLinkOpener = externalLinkOpener,
+        onOpenLogin = onOpenLogin,
+        contentPadding = contentPadding,
+        onOpenUserProfile = null,
+    )
+
+    @Composable
+    override fun SettingsDetailContent(
+        group: SettingsGroup,
+        showBack: Boolean,
+        onBack: (() -> Unit)?,
+        externalLinkOpener: ExternalLinkOpener,
+        onOpenLogin: () -> Unit,
+        contentPadding: PaddingValues,
+        onOpenUserProfile: ((uid: String, username: String) -> Unit)?,
     ) {
         val settingsVm = settingsViewModel()
         val blacklistFactory = remember(authRepository, blacklistRepository) {
@@ -154,6 +173,7 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
             contentPadding = contentPadding,
             updateState = updateState,
             onCheckForUpdates = updateController::checkNow,
+            onOpenUserProfile = onOpenUserProfile,
         )
     }
 

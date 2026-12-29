@@ -515,7 +515,9 @@ fun MultiPaneReadingContainer(
                     detailMovableFor(target.args.tid)(target.args, rootDetailChrome, padding) { hostViewModel.handleBack(paneLayout.layoutMode, isSidebarNav) }
                 }
                 is RightPaneSlot.SmsConversation -> currentSmsConversation(target.args, !paneLayout.hasDetailPane, { hostViewModel.handleBack(paneLayout.layoutMode, isSidebarNav) }, padding)
-                RightPaneSlot.Settings -> currentSettingsDetail(padding)
+                RightPaneSlot.Settings -> saveableStateHolder.SaveableStateProvider("settings_detail:${branchAppState.selectedSettingsGroup.name}") {
+                    currentSettingsDetail(padding)
+                }
                 is RightPaneSlot.MineSubList -> {
                     // 铰链双栏右栏副列表晋升至左栏时，退场槽即时让出 secondaryMovableFor 唯一持有权，避免同帧双占 SaveableStateProvider key（V-E3 F1）
                     if (target == currentSlot) {
@@ -829,7 +831,9 @@ fun MultiPaneReadingContainer(
                     }
                     slotState.selectedThread != null -> detailMovableFor(slotState.selectedThread.tid)(slotState.selectedThread, rootDetailChrome, detailPanePadding, onBackAction)
                     slotState.selectedSmsConversation != null -> currentSmsConversation(slotState.selectedSmsConversation, true, onBackAction, detailPanePadding)
-                    slotSidebar == ShellSidebarEntry.Settings && slotState.isSettingsDetailOpen -> currentSettingsDetail(detailPanePadding)
+                    slotSidebar == ShellSidebarEntry.Settings && slotState.isSettingsDetailOpen -> saveableStateHolder.SaveableStateProvider("settings_detail:${slotState.selectedSettingsGroup.name}") {
+                        currentSettingsDetail(detailPanePadding)
+                    }
                     destination == ShellDestination.Forum -> forumMovable(
                         slotState.activeForumSource,
                         if (isTransitioning || !isActiveDestination) forumChromeSpec.copy(allowListPrefetch = false) else forumChromeSpec,

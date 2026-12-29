@@ -40,6 +40,7 @@ import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.feature.common.UiErrorAction
+import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.compose.emoji.*
 import net.jejer.hipda.ui.designsystem.*
 import net.jejer.hipda.ui.designsystem.feedback.*
@@ -51,7 +52,7 @@ import net.jejer.hipda.ui.designsystem.topbar.hiTopBarScrolledDivider
 import net.jejer.hipda.ui.shell.ForumMetadata
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 
-/** 完整编辑器界面（纯色表面 0 `HiGlassMarker`，底部工具栏仅提供 `插入图片` 与可选 `E7` 表情插槽，不加 `引用`/`粗体`）。 */
+/** 完整编辑器界面（纯色表面 0 `HiGlassMarker`，支持实时 BBCode 样式编辑、格式抽屉、插图与预览）。 */
 @Composable
 fun FullEditorScreen(
     viewModel: FullEditorViewModel,
@@ -211,10 +212,39 @@ internal fun FullEditorScreenContent(
         LaunchedEffect(uiState.isOpen, uiState.sessionId, isEditWaitingOriginal) { emojiController.close(); if (uiState.isOpen && !isEditWaitingOriginal) suppressKeyboardOnFocus = false }
         var formatMode by remember(uiState.sessionId) { mutableStateOf(false) }
         var preview by remember(uiState.sessionId) { mutableStateOf(false) }
+        var showToolbarLinkDialog by remember(uiState.sessionId) { mutableStateOf(false) }
         var paste by remember(uiState.sessionId) { mutableStateOf<PasteChange?>(null) }
-        val activeTags = remember(uiState.body) { uiState.body.activeTags() }
+        val activeTagParams = remember(uiState.body) { uiState.body.activeTagParams() }
+        val activeTags = remember(activeTagParams) { activeTagParams.keys }
         val showFormat = emojiController.isEmojiModeActive && formatMode
+        val editorBg = if (isModalCard) cs.surfaceContainerHigh else cs.surface
+        val eInkMode = HiTheme.state.eInkMode
+        val bbsOutputTransformation = rememberBbsOutputTransformation(
+            baseFontSizeSp = HiTheme.typography.postBody.fontSize.value,
+            backgroundColor = editorBg,
+            defaultTextColor = cs.onSurface,
+            linkColor = cs.contentAccentOn(editorBg),
+            mutedTagColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
+            codeBgColor = cs.surfaceContainerHighest,
+            quoteBgColor = cs.surfaceContainerLow,
+            hideBgColor = cs.primaryContainer.copy(alpha = 0.35f),
+            eInkMode = eInkMode,
+        )
         if (preview) EditorPreview(uiState, previewUriByImageId) { preview = false }
+        if (showToolbarLinkDialog) {
+            val activeBlock = uiState.body.activeText()
+            val selStart = minOf(uiState.body.activeSelectionStart, uiState.body.activeSelectionEnd).coerceIn(0, activeBlock.text.length)
+            val selEnd = maxOf(uiState.body.activeSelectionStart, uiState.body.activeSelectionEnd).coerceIn(0, activeBlock.text.length)
+            BbsLinkInsertDialog(
+                initialLabel = remember(uiState.sessionId, showToolbarLinkDialog) { activeBlock.text.substring(selStart, selEnd) },
+                onDismiss = { showToolbarLinkDialog = false },
+                onInsert = { url, label ->
+                    viewModel.applyTag("url", url, label)
+                    showToolbarLinkDialog = false
+                    activeBodyFocusRequester?.requestFocus()
+                },
+            )
+        }
         LaunchedEffect(paste) {
             if (paste != null) {
                 kotlinx.coroutines.delay(4000)
@@ -268,7 +298,7 @@ internal fun FullEditorScreenContent(
                         val block = uiState.body.activeText()
                         paste = if (id == block.id && start == end) suggestPaste(block, text, end) else null
                         viewModel.onTextBlockChanged(id, text, start, end)
-                    }, viewModel::onTextBlockSelectionChanged, viewModel::onRemoveInlineImageBlock, viewModel::onBackspace, { activeBodyFocusRequester = it }, onInputPress, showAutoFocusKeyboard, focusTracker, pendingFocusRestore, fieldKeyboardOptions)
+                    }, viewModel::onTextBlockSelectionChanged, viewModel::onRemoveInlineImageBlock, viewModel::onBackspace, { activeBodyFocusRequester = it }, onInputPress, showAutoFocusKeyboard, focusTracker, pendingFocusRestore, fieldKeyboardOptions, bbsOutputTransformation)
                     LaunchedEffect(pendingFocusRestore?.version) { pendingFocusRestore?.let { focusTracker.consume(it.version) } }
                     if (uiState.validationError == FullEditorValidationError.ContentTooShort) {
                         Text(stringResource(FullEditorValidationError.ContentTooShort.messageRes), style = MaterialTheme.typography.bodySmall, color = cs.error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
@@ -291,8 +321,12 @@ internal fun FullEditorScreenContent(
                         else { formatMode = true; emojiController.openEmojiPanel() }
                     },
                     onFormat = { format ->
-                        viewModel.onFormat(format)
-                        activeBodyFocusRequester?.requestFocus()
+                        if (format == BBCode.Link && format.tag !in activeTags) {
+                            showToolbarLinkDialog = true
+                        } else {
+                            viewModel.onFormat(format)
+                            activeBodyFocusRequester?.requestFocus()
+                        }
                     },
                 ) {
                     if (hasEmojiSlot) {
@@ -324,7 +358,21 @@ internal fun FullEditorScreenContent(
             if (!isEditWaitingOriginal) {
                 EmojiPanelSlotBox(
                     controller = emojiController,
-                    emojiPanelSlot = if (showFormat) { _ -> EditorFormatDrawer(uiState.body, viewModel, activeTags) } else effectiveEmojiSlot,
+                    emojiPanelSlot = if (showFormat) {
+                        { _ ->
+                            EditorFormatDrawer(
+                                activeParams = activeTagParams,
+                                selectedTextProvider = {
+                                    val block = uiState.body.activeText()
+                                    val s = minOf(uiState.body.activeSelectionStart, uiState.body.activeSelectionEnd).coerceIn(0, block.text.length)
+                                    val e = maxOf(uiState.body.activeSelectionStart, uiState.body.activeSelectionEnd).coerceIn(0, block.text.length)
+                                    block.text.substring(s, e)
+                                },
+                                onFormat = { format -> viewModel.onFormat(format) },
+                                onApplyTag = { tag, param, label, removeOnly -> viewModel.applyTag(tag, param, label, removeOnly) },
+                            )
+                        }
+                    } else effectiveEmojiSlot,
                     host = emojiHost,
                     registerBackHandler = registerBackHandler && (hasEmojiSlot || showFormat),
                 )
@@ -558,7 +606,7 @@ private fun EditorSubjectField(subject: String, syncVersion: Long, validationErr
 }
 
 @Composable
-private fun EditorRichBodySection(document: EditorBodyDocument, syncVersion: Long, focusRequestVersion: Long, consumedFocusVersionState: MutableLongState, isLoggedIn: Boolean, preferSubjectFocus: Boolean, previewUriByImageId: Map<String, Uri>, visualPlaceholder: String?, bodyContentDescription: String, onTextBlockChanged: (String, String, Int, Int) -> Unit, onTextBlockSelectionChanged: (String, Int, Int) -> Unit, onRemoveInlineImage: (String) -> Unit, onBackspaceAtBlockStart: () -> Unit, onActiveFocusRequester: (FocusRequester) -> Unit = {}, onInputPress: () -> Unit = {}, onShowKeyboard: () -> Unit = {}, focusTracker: EditorFocusTracker? = null, pendingFocusRestore: PendingFocusRestore? = null, keyboardOptions: KeyboardOptions = KeyboardOptions.Default) {
+private fun EditorRichBodySection(document: EditorBodyDocument, syncVersion: Long, focusRequestVersion: Long, consumedFocusVersionState: MutableLongState, isLoggedIn: Boolean, preferSubjectFocus: Boolean, previewUriByImageId: Map<String, Uri>, visualPlaceholder: String?, bodyContentDescription: String, onTextBlockChanged: (String, String, Int, Int) -> Unit, onTextBlockSelectionChanged: (String, Int, Int) -> Unit, onRemoveInlineImage: (String) -> Unit, onBackspaceAtBlockStart: () -> Unit, onActiveFocusRequester: (FocusRequester) -> Unit = {}, onInputPress: () -> Unit = {}, onShowKeyboard: () -> Unit = {}, focusTracker: EditorFocusTracker? = null, pendingFocusRestore: PendingFocusRestore? = null, keyboardOptions: KeyboardOptions = KeyboardOptions.Default, outputTransformation: OutputTransformation? = null) {
     val cs = MaterialTheme.colorScheme
     val bodyStyle = HiTheme.typography.postBody.copy(color = cs.onSurface)
     val latestOnBs by rememberUpdatedState(onBackspaceAtBlockStart)
@@ -599,7 +647,7 @@ private fun EditorRichBodySection(document: EditorBodyDocument, syncVersion: Lon
                                 .onFocusChanged { st -> focused = st.isFocused; focusTracker?.onFocusChanged(EditorFocusTarget.Body(block.id), st.isFocused); if (st.isFocused) { onActiveFocusRequester(focusRequester); onTextBlockSelectionChanged(block.id, fieldState.selection.start, fieldState.selection.end) } }
                                 .onPreviewKeyEvent { ev -> if (hasPrevImg && ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace && fieldState.selection == TextRange(0)) { latestOnBs(); true } else false }
                                 .semantics { contentDescription = bodyContentDescription },
-                            textStyle = bodyStyle, keyboardOptions = keyboardOptions, cursorBrush = SolidColor(cs.primary), interactionSource = blockInteraction, lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = if (isLast) 5 else 1),
+                            textStyle = bodyStyle, keyboardOptions = keyboardOptions, cursorBrush = SolidColor(cs.primary), interactionSource = blockInteraction, lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = if (isLast) 5 else 1), outputTransformation = outputTransformation,
                             decorator = { inner -> Box(Modifier.fillMaxWidth()) { if (!visualPlaceholder.isNullOrEmpty() && document.blocks.size == 1 && fieldState.text.isEmpty()) Text(visualPlaceholder, style = bodyStyle, color = cs.onSurfaceVariant); inner() } },
                         )
                     }

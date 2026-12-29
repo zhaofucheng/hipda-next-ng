@@ -547,7 +547,7 @@ fun NextAppRoot(
         settings.floatingRefreshEnabled,
         settings.floatingPagingEnabled,
         effectiveVolumeKeyPaging,
-        settings.floatingRefreshOnRight,
+        settings.floatingRefreshXRatio,
         settings.floatingRefreshYRatio,
         hostViewModel,
     ) {
@@ -555,7 +555,7 @@ fun NextAppRoot(
             enabled = settings.floatingRefreshEnabled,
             pagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = effectiveVolumeKeyPaging,
-            onRight = settings.floatingRefreshOnRight,
+            xRatio = settings.floatingRefreshXRatio,
             yRatio = settings.floatingRefreshYRatio,
             onDockChanged = hostViewModel::persistFloatingRefreshDock,
         )
@@ -585,6 +585,7 @@ fun NextAppRoot(
         settings.titleFontSizeSp,
         settings.bodyFontSizeSp,
         settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent,
+        settings.floatingRefreshEnabled, settings.floatingPagingEnabled,
         settings.linkTitleBodyFontSize,
         settings.lineSpacing,
         settings.lineHeightMultiplier,
@@ -601,6 +602,10 @@ fun NextAppRoot(
             readingFontId = settings.readingFontId,
             floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
             onSetFloatingControls = hostViewModel::persistFloatingControls,
+            floatingRefreshEnabled = settings.floatingRefreshEnabled,
+            floatingPagingEnabled = settings.floatingPagingEnabled,
+            onToggleFloatingRefresh = hostViewModel::persistFloatingRefreshEnabled,
+            onToggleFloatingPaging = hostViewModel::persistFloatingPagingEnabled,
             onSelectFontStep = hostViewModel::persistFontStep,
             onSetTitleFontSizeSp = hostViewModel::persistTitleFontSizeSp,
             onSetBodyFontSizeSp = hostViewModel::persistBodyFontSizeSp,
@@ -969,6 +974,7 @@ fun NextAppRoot(
                             if (settingsProfilePaneRenderer != null) {
                                 settingsProfilePaneRenderer.SettingsDetailContent(
                                     appState.selectedSettingsGroup, showBack, onBack, resolvedExternalLinkOpener, openLogin, padding,
+                                    onOpenUserProfile = { uid, username -> hostViewModel.pushUserProfile(uid, username) },
                                 )
                             } else {
                                 UnbuiltEntryPlaceholder(stringResource(R.string.shell_sidebar_settings), showBack, onBack, padding)
@@ -1021,12 +1027,23 @@ fun NextAppRoot(
                     editorHost.renderInPlacement(editorHost.placement, windowDpSize.width.value)
                 }
 
-                if (readLater != null && !hasShellOtherOverlay && !isModalDrawerVisible &&
-                    appState.selectedDestination == ShellDestination.Forum &&
-                    (appState.detailDrilldownStack.isEmpty() || appState.detailDrilldownStack.lastOrNull() is DetailDrilldownEntry.Thread) &&
-                    appState.selectedSmsConversation == null && appState.selectedSidebarEntry != ShellSidebarEntry.Settings
-                ) key(owner) {
-                    ReadLaterDock(readLater, hostViewModel, settings.threadPrefetchEnabled)
+                val onMineRootOnly = appState.selectedDestination == ShellDestination.Mine &&
+                    !currentPaneLayout.isSidebar &&
+                    appState.activeMineSubPage == null &&
+                    appState.selectedThread == null
+                val showReadLaterDock = readLater != null && !hasShellOtherOverlay && !isModalDrawerVisible &&
+                    appState.selectedSidebarEntry != ShellSidebarEntry.Settings &&
+                    appState.selectedDestination != ShellDestination.Messages &&
+                    appState.selectedSmsConversation == null &&
+                    !onMineRootOnly &&
+                    (appState.detailDrilldownStack.isEmpty() || appState.detailDrilldownStack.lastOrNull() is DetailDrilldownEntry.Thread)
+                if (showReadLaterDock) key(owner) {
+                    ReadLaterDock(
+                        actions = readLater,
+                        host = hostViewModel,
+                        buttons = readingTypographyController.floatingStyle,
+                        activeThreadTid = appState.visibleThread?.tid,
+                    )
                 }
 
                 if (remarks != null) RemarkDialog(remarks)

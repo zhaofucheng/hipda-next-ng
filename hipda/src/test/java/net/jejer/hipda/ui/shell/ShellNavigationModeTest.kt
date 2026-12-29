@@ -23,6 +23,27 @@ class ShellNavigationModeTest {
         assertFalse(layout(1200f, ShellLayoutMode.SINGLE).isSidebar)
         val hinge = ShellHingeBoundsDp(410f, 450f)
         assertEquals(ShellPaneLayoutMode.HingeTwoPane, calculateShellPaneLayout(900f, 800f, hinge, layoutPreference = ShellLayoutMode.SINGLE).layoutMode)
+
+        // Manual SIDEBAR_SINGLE works directly on portrait (>= 360dp) and landscape (>= 600dp) phones.
+        val portraitSidebar = calculateShellPaneLayout(411f, 891f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, portraitSidebar.layoutMode)
+        assertEquals(64, portraitSidebar.sidebarWidthDp)
+        assertFalse(portraitSidebar.hasDetailPane)
+
+        val landscapeCompactSidebar = calculateShellPaneLayout(740f, 390f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, landscapeCompactSidebar.layoutMode)
+        assertEquals(64, landscapeCompactSidebar.sidebarWidthDp)
+        assertFalse(landscapeCompactSidebar.hasDetailPane)
+
+        val landscapeSidebar = calculateShellPaneLayout(844f, 390f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SidebarSinglePane, landscapeSidebar.layoutMode)
+        assertEquals(176, landscapeSidebar.sidebarWidthDp)
+        assertTrue(landscapeSidebar.isSidebarExpanded)
+        assertFalse(landscapeSidebar.hasDetailPane)
+
+        // Safety floor below 360dp remains single pane.
+        val ultraNarrowSidebar = calculateShellPaneLayout(340f, 800f, layoutPreference = ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ShellPaneLayoutMode.SinglePane, ultraNarrowSidebar.layoutMode)
     }
 
 

@@ -34,9 +34,9 @@
     <string name="shell_sidebar_haptics_off">关</string>
     <string name="shell_sidebar_haptics_light">轻</string>
     <string name="shell_sidebar_haptics_standard">标</string>
-    <string name="shell_tip_floating_refresh_on">已开启悬浮刷新，长按按钮可拖到屏幕两侧</string>
+    <string name="shell_tip_floating_refresh_on">已开启悬浮刷新，长按按钮可拖动到屏幕任意位置</string>
     <string name="shell_tip_floating_refresh_off">已关闭悬浮刷新</string>
-    <string name="shell_tip_floating_paging_on">已开启悬浮翻屏，点上下箭头翻屏，长按可拖动</string>
+    <string name="shell_tip_floating_paging_on">已开启悬浮翻屏，点上下箭头翻屏，长按可拖动到屏幕任意位置</string>
     <string name="shell_tip_floating_paging_off">已关闭悬浮翻屏</string>
     <string name="shell_tip_volume_paging_on">已开启音量键翻页，加键向上翻，减键向下翻</string>
     <string name="shell_tip_volume_paging_off">已关闭音量键翻页</string>
@@ -47,7 +47,7 @@
     <string name="shell_tip_haptics_standard">触感反馈：标准</string>
     <string name="shell_tip_orientation_auto">屏幕方向已设为跟随系统</string>
     <string name="shell_tip_orientation_portrait">屏幕方向已设为竖屏</string>
-    <string name="shell_tip_orientation_landscape">屏幕方向已设为横屏，可在「阅读与交互」中调整横屏布局</string>
+    <string name="shell_tip_orientation_landscape">屏幕方向已设为横屏，可在「设置 › 页面布局」中调整横屏布局</string>
     <string name="shell_tip_landscape_three_pane_on">已开启横屏紧凑三栏，手机横屏且宽度足够时生效</string>
     <string name="shell_tip_landscape_three_pane_off">已关闭横屏紧凑三栏，宽屏仍可自动分栏</string>
     <string name="shell_sidebar_today_new">今日新帖</string>

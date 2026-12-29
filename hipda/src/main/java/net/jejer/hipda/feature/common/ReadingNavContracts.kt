@@ -76,6 +76,7 @@ data class SmsConversationArgs(
 /** 设置顶层分组，名称用于恢复导航状态。 */
 enum class SettingsGroup {
     Appearance,
+    PageLayout,
     Typography,
     ReadingAndInteraction,
     ForumAndPost,

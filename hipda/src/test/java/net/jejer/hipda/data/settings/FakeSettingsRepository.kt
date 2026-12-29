@@ -52,6 +52,9 @@ open class FakeSettingsRepository(
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
         state.update { it.copy(screenOrientation = mode) }
 
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) =
+        state.update { it.copy(shellLayoutMode = mode) }
+
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) =
         state.update { it.copy(landscapeCompactThreePane = enabled) }
 
@@ -161,11 +164,16 @@ open class FakeSettingsRepository(
     override suspend fun setFloatingRefreshEnabled(enabled: Boolean) =
         state.update { it.copy(floatingRefreshEnabled = enabled) }
 
-    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) =
+    override suspend fun setFloatingRefreshDock(xRatio: Float, yRatio: Float) =
         state.update {
+            val clampedX = xRatio.takeIf { v -> v.isFinite() }?.coerceIn(0f, 1f)
+                ?: AppSettings.DEFAULT_FLOATING_REFRESH_X_RATIO
+            val clampedY = yRatio.takeIf { v -> v.isFinite() }?.coerceIn(0.05f, 1f)
+                ?: AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO
             it.copy(
-                floatingRefreshOnRight = onRight,
-                floatingRefreshYRatio = yRatio.coerceIn(0.05f, 1f),
+                floatingRefreshXRatio = clampedX,
+                floatingRefreshOnRight = clampedX >= 0.5f,
+                floatingRefreshYRatio = clampedY,
             )
         }
 

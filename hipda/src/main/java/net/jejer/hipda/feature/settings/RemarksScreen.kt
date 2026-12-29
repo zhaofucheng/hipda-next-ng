@@ -6,14 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -21,18 +25,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.user.RemarkJson
 import net.jejer.hipda.data.user.UserRemark
 import net.jejer.hipda.feature.common.LocalRemarks
+import net.jejer.hipda.feature.common.accountAvatarUrl
 
 @Composable
-internal fun RemarksScreen(back: () -> Unit, padding: PaddingValues, modifier: Modifier) {
+internal fun RemarksScreen(
+    back: () -> Unit,
+    padding: PaddingValues,
+    modifier: Modifier,
+    forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
+    onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
+) {
     val controller = LocalRemarks.current ?: return
     val context = LocalContext.current
     val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
     val records = controller.items
-    var keyword by remember { mutableStateOf("") }
+    var keyword by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
     var preview by remember { mutableStateOf<List<UserRemark>?>(null) }
     var menu by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -93,7 +106,7 @@ internal fun RemarksScreen(back: () -> Unit, padding: PaddingValues, modifier: M
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentPadding = padding) {
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), state = listState, contentPadding = padding) {
             item {
                 OutlinedTextField(keyword, { keyword = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.remark_search)) })
                 Text(stringResource(R.string.remark_hint), Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodySmall)
@@ -102,11 +115,39 @@ internal fun RemarksScreen(back: () -> Unit, padding: PaddingValues, modifier: M
                 Text(stringResource(R.string.remark_count, records.size), style = MaterialTheme.typography.labelLarge)
             }
             items(filtered, key = { it.uid }) { row ->
+                val openProfileLabel = stringResource(R.string.thread_detail_open_profile)
+                val rowClickModifier = if (onOpenUserProfile != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = openProfileLabel) {
+                        onOpenUserProfile(row.uid, row.username)
+                    }
+                } else {
+                    Modifier.clickable { controller.edit(row.uid, row.username) }
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).clickable { controller.edit(row.uid, row.username) }.padding(vertical = 12.dp)) {
-                        Text(row.remark)
-                        Text(listOf(row.username, "UID ${row.uid}").filter(String::isNotBlank).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(rowClickModifier)
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        UserAvatarCircle(
+                            avatarUrl = accountAvatarUrl(row.uid, forumServer),
+                            displayName = row.username.ifBlank { row.remark },
+                            size = 36.dp,
+                            modifier = Modifier.testTag("remark_avatar_${row.uid}"),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(row.remark, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOf(row.username, "UID ${row.uid}").filter(String::isNotBlank).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     IconButton({ controller.edit(row.uid, row.username) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.remark_change)) }
                     IconButton({ controller.remove(row.uid) }) { Icon(Icons.Rounded.Delete, stringResource(R.string.remark_delete)) }

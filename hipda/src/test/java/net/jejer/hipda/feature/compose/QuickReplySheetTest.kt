@@ -192,6 +192,7 @@ class QuickReplySheetTest {
                 tid = "2606001", fid = 2, text = ":)测试展开内容",
                 selectionStart = 2, selectionEnd = 5, quotePid = "102", quoteAuthor = "geek_reader_2", quoteFloor = 2,
                 openImagePickerImmediately = false, replyPid = null, threadAuthor = "linus_hi", ownerUid = "1001",
+                targetExcerpt = "第 1 页第 2 楼正文：测试快速回复面板与帖子阅读位置联动。",
             ),
             handoffs.single(),
         )

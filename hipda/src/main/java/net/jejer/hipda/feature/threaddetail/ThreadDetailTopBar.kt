@@ -85,7 +85,6 @@ internal data class ThreadDetailTopBarMenu(
     val inReadLater: Boolean,
     val onToggleAuthorOnly: () -> Unit,
     val onToggleFavorite: () -> Unit,
-    val onToggleLater: (() -> Unit)? = null,
     val onSaveAndExit: (() -> Unit)? = null,
     val onSearchThread: (() -> Unit)? = null,
     val onExportThread: (() -> Unit)? = null,
@@ -241,7 +240,10 @@ internal fun ThreadDetailTopBar(
                     moreMenu?.onSaveAndExit?.let { save ->
                         TopBarActionButton(
                             if (moreMenu.inReadLater) HiTopBarIcons.ReadLaterFilled else HiTopBarIcons.ReadLater,
-                            stringResource(R.string.later_exit), moreMenu.inReadLater, save, enabled = !isCollapsed,
+                            stringResource(if (moreMenu.inReadLater) R.string.later_remove else R.string.later_exit),
+                            moreMenu.inReadLater,
+                            save,
+                            enabled = !isCollapsed,
                         )
                     }
                     if (showTypographyButton) {
@@ -268,7 +270,7 @@ internal fun ThreadDetailTopBar(
                                 icon = Icons.Rounded.MoreVert,
                                 contentDescription = stringResource(R.string.thread_detail_toolbar_more),
                                 active = false,
-                                showStatusDot = moreMenu.isFavorited || moreMenu.inReadLater || moreMenu.isAuthorOnly,
+                                showStatusDot = moreMenu.isFavorited || moreMenu.isAuthorOnly,
                                 onClick = { moreMenuExpanded = true },
                                 enabled = !isCollapsed,
                             )
@@ -360,14 +362,6 @@ private fun ThreadTopBarMoreDropdownMenu(
         ) {
             onDismiss()
             menu.onToggleFavorite()
-        }
-        if (menu.onToggleLater != null) {
-            ThreadTopBarMoreMenuItem(
-                stringResource(if (menu.inReadLater) R.string.later_remove else R.string.later_add),
-            ) {
-                onDismiss()
-                menu.onToggleLater.invoke()
-            }
         }
         if (menu.onExportThread != null) {
             ThreadTopBarMoreMenuItem(stringResource(R.string.thread_detail_more_export)) {

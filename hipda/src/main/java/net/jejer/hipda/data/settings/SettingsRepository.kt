@@ -61,7 +61,7 @@ interface SettingsRepository {
     suspend fun setForumSwitchStyle(style: ForumSwitchStyle)
     suspend fun setRefreshOnForumSwitch(enabled: Boolean)
     suspend fun setFloatingRefreshEnabled(enabled: Boolean) {}
-    suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) {}
+    suspend fun setFloatingRefreshDock(xRatio: Float, yRatio: Float) {}
     suspend fun setShowStickyThreads(show: Boolean)
     suspend fun setSortByPostTime(fid: Int, sortByPostTime: Boolean)
     suspend fun setTailEnabled(enabled: Boolean)

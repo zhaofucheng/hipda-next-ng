@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -686,5 +687,31 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(AppSettings.THEME_SEED_HIPDA, settings.themeSeed)
         assertEquals(AppSettings.DEFAULT_FORUM_SERVER, settings.forumServer)
         assertEquals(AppSettings.DEFAULT_IMAGE_CACHE_LIMIT_MB, settings.imageCacheLimitMb)
+    }
+
+    @Test
+    fun floatingRefreshDock_persistsFreeXYAndMigratesLegacyOnRight() = runTest {
+        val file = newSettingsFile()
+        val dataStore = createDataStore(file, backgroundScope)
+        dataStore.edit { prefs ->
+            prefs[booleanPreferencesKey("floating_refresh_on_right")] = false
+        }
+        val repository: SettingsRepository = DataStoreSettingsRepository(dataStore)
+
+        val migrated = repository.settings.first()
+        assertFalse(migrated.floatingRefreshOnRight)
+        assertEquals(0f, migrated.floatingRefreshXRatio, 0.001f)
+
+        repository.setFloatingRefreshDock(xRatio = 0.37f, yRatio = 0.42f)
+        val midLeft = repository.settings.first()
+        assertEquals(0.37f, midLeft.floatingRefreshXRatio, 0.001f)
+        assertEquals(0.42f, midLeft.floatingRefreshYRatio, 0.001f)
+        assertFalse(midLeft.floatingRefreshOnRight)
+
+        repository.setFloatingRefreshDock(xRatio = 0.72f, yRatio = 0.65f)
+        val midRight = repository.settings.first()
+        assertEquals(0.72f, midRight.floatingRefreshXRatio, 0.001f)
+        assertEquals(0.65f, midRight.floatingRefreshYRatio, 0.001f)
+        assertTrue(midRight.floatingRefreshOnRight)
     }
 }

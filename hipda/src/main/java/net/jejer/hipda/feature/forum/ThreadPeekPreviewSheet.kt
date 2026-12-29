@@ -9,6 +9,7 @@ import net.jejer.hipda.feature.app.LocalReadLater
 import net.jejer.hipda.data.readlater.ReadLaterEntry
 import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.feature.common.HiTopBarIcons
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -198,7 +199,9 @@ internal fun ThreadPeekPreviewDialog(
                             add(stringResource(R.string.forum_peek_pages_count, ready.lastPage))
                         }
                     }.joinToString(" · ")
-                    if (author.isNotBlank() || meta.isNotBlank()) {
+                    val readLaterActions = LocalReadLater.current
+                    val showMessageAction = viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null
+                    if (author.isNotBlank() || meta.isNotBlank() || showMessageAction || readLaterActions != null) {
                         val openProfile = if (uid != null && author.isNotBlank() && onOpenUserProfile != null) {
                             Modifier.clip(HiShapeTokens.Small).clickable(
                                 role = Role.Button, onClickLabel = stringResource(R.string.forum_peek_author_profile),
@@ -235,13 +238,18 @@ internal fun ThreadPeekPreviewDialog(
                                     Icon(Icons.Outlined.Email, stringResource(R.string.profile_action_sms))
                                 }
                             }
-                            LocalReadLater.current?.let { actions ->
+                            readLaterActions?.let { actions ->
                                 val entries by ReadLaterStore.entries.collectAsStateWithLifecycle()
                                 val saved = entries.any { it.tid == navArgs.tid }
-                                IconButton(onClick = { actions.toggle(ReadLaterEntry(navArgs.tid, navArgs.title, navArgs.fid, navArgs.forumName, author)) }) {
+                                val resolvedForumName = navArgs.forumName?.takeIf { it.isNotBlank() }
+                                    ?: navArgs.fid.takeIf { it > 0 }?.let { ForumMetadataRegistry.resolve(it).fullName }
+                                IconButton(onClick = {
+                                    actions.toggle(ReadLaterEntry(navArgs.tid, navArgs.title, navArgs.fid, resolvedForumName, author.takeIf { it.isNotBlank() }))
+                                }) {
                                     Icon(
                                         if (saved) HiTopBarIcons.ReadLaterFilled else HiTopBarIcons.ReadLater,
                                         stringResource(if (saved) R.string.later_remove else R.string.later_add),
+                                        tint = if (saved && !eInkMode) cs.primary else cs.onSurface,
                                     )
                                 }
                             }

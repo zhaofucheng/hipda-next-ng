@@ -152,6 +152,12 @@ object EmojiMap {
      */
     fun codeForImageSrc(imageSrc: String): String? = entriesByImageSrc[imageSrc]?.code
 
+    /**
+     * Returns the Discuz smilie image key (e.g. `"default_smile"`) for a canonical forum emoji
+     * [code] (e.g. `":)"`), or `null` if unknown.
+     */
+    fun imageSrcForCode(code: String): String? = entriesByCode[code]?.imageSrc
+
     private fun buildGroup(name: String, entries: List<EmojiEntry>): EmojiGroup = EmojiGroup(
         name = name,
         iconCode = entries.first().code,

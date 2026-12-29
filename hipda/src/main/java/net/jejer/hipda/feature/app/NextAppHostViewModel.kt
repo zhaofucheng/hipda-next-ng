@@ -833,6 +833,18 @@ class NextAppHostViewModel internal constructor(
     internal fun readingPositions(tids: List<String>) = threadDetailRepository?.readingPositions(tids)
         ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
+    internal fun readReplyCounts(tids: List<String>) = threadDetailRepository?.readReplyCounts(tids)
+        ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+
+    internal suspend fun refreshReadLaterSnapshot(
+        tid: String,
+        savedPage: Int,
+        forumName: String?,
+    ): net.jejer.hipda.data.threaddetail.ReadLaterRefreshResult {
+        val repo = threadDetailRepository ?: return net.jejer.hipda.data.threaddetail.ReadLaterRefreshResult.Skip
+        return withContext(Dispatchers.IO) { repo.refreshReadLaterSnapshot(tid, savedPage, forumName) }
+    }
+
     /** 轻量后台预取单帖首页纯 HTML（在 IO 线程执行、不记历史、按三态结果区分单帖跳过与整批中止）。 */
     suspend fun prefetchThread(tid: String, forumName: String?, listFingerprint: String? = null): net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome {
         val repo = threadDetailRepository ?: return net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome.SkipSingle
@@ -985,10 +997,10 @@ class NextAppHostViewModel internal constructor(
         viewModelScope.launch { repo.setHapticFeedbackLevel(level) }
     }
 
-    fun persistFloatingRefreshDock(onRight: Boolean, yRatio: Float) {
+    fun persistFloatingRefreshDock(xRatio: Float, yRatio: Float) {
         val repo = settingsRepository ?: return
         viewModelScope.launch {
-            repo.setFloatingRefreshDock(onRight, yRatio)
+            repo.setFloatingRefreshDock(xRatio, yRatio)
         }
     }
 

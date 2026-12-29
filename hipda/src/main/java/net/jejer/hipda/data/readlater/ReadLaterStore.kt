@@ -24,9 +24,12 @@ data class ReadLaterEntry(
 
 /** 每个账号独立保存，满额时只能更新已有条目，绝不静默移除。 */
 object ReadLaterStore {
-    internal const val MAX_ITEMS: Int = 20
+    internal const val MAX_ITEMS: Int = 6
+    internal const val DEFAULT_ICON_COLOR: String = "theme"
     private const val PREFS_NAME: String = "hipda_read_later"
     private const val KEY_PREFIX: String = "later_"
+    private const val KEY_AUTO_REMOVE_ON_OPEN: String = "auto_remove_on_open"
+    private const val KEY_ICON_COLOR: String = "icon_color"
     private const val GUEST_ACCOUNT_KEY: String = "guest"
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -38,25 +41,66 @@ object ReadLaterStore {
     @Volatile
     private var activeAccountKey: String = GUEST_ACCOUNT_KEY
 
+    @Volatile
+    private var requestedAccountKey: String = GUEST_ACCOUNT_KEY
+
     private val _entries = MutableStateFlow<List<ReadLaterEntry>>(emptyList())
     val entries: StateFlow<List<ReadLaterEntry>> = _entries.asStateFlow()
+
+    private val _autoRemoveOnOpen = MutableStateFlow(false)
+    val autoRemoveOnOpen: StateFlow<Boolean> = _autoRemoveOnOpen.asStateFlow()
+
+    private val _iconColorId = MutableStateFlow(DEFAULT_ICON_COLOR)
+    val iconColorId: StateFlow<String> = _iconColorId.asStateFlow()
 
     // Only the app host selects an account. Empty lists are valid loaded data.
     suspend fun ensureInitialized(context: Context, uid: String? = null) {
         val target = normalizeAccountKey(uid)
+        requestedAccountKey = target
         if (prefs != null && activeAccountKey == target) return
-        val (storage, loaded) = withContext(Dispatchers.IO) {
+        val (storage, loaded, autoRemove, colorId) = withContext(Dispatchers.IO) {
             // 旧文件仅包含已下线的本地固定列表，清理所有账号，不迁移到待读。
             if (prefs == null) context.applicationContext.deleteSharedPreferences("hipda_pinned_threads")
             val storage = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            storage to load(storage, target)
+            ReadLaterInitSnapshot(
+                storage = storage,
+                entries = load(storage, target),
+                autoRemove = storage.getBoolean(KEY_AUTO_REMOVE_ON_OPEN, false),
+                iconColorId = storage.getString(KEY_ICON_COLOR, DEFAULT_ICON_COLOR)?.takeIf { it.isNotBlank() } ?: DEFAULT_ICON_COLOR,
+            )
         }
         synchronized(lock) {
-            if (prefs == null || activeAccountKey != target) {
+            if (requestedAccountKey == target && (prefs == null || activeAccountKey != target)) {
                 prefs = storage
                 activeAccountKey = target
                 _entries.value = loaded
+                _autoRemoveOnOpen.value = autoRemove
+                _iconColorId.value = colorId
             }
+        }
+    }
+
+    private data class ReadLaterInitSnapshot(
+        val storage: SharedPreferences,
+        val entries: List<ReadLaterEntry>,
+        val autoRemove: Boolean,
+        val iconColorId: String,
+    )
+
+    fun setAutoRemoveOnOpen(context: Context, enabled: Boolean) {
+        synchronized(lock) {
+            _autoRemoveOnOpen.value = enabled
+            val storage = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { prefs = it }
+            storage.edit { putBoolean(KEY_AUTO_REMOVE_ON_OPEN, enabled) }
+        }
+    }
+
+    fun setIconColor(context: Context, colorId: String) {
+        val normalized = colorId.trim().ifEmpty { DEFAULT_ICON_COLOR }
+        synchronized(lock) {
+            _iconColorId.value = normalized
+            val storage = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { prefs = it }
+            storage.edit { putString(KEY_ICON_COLOR, normalized) }
         }
     }
 
@@ -73,6 +117,17 @@ object ReadLaterStore {
             addedAtMs = System.currentTimeMillis(),
         )
         save(listOf(updated) + rest)
+        true
+    }
+
+    fun moveUp(tid: String): Boolean = synchronized(lock) {
+        val current = _entries.value
+        val idx = current.indexOfFirst { it.tid == tid.trim() }
+        if (idx <= 0) return false
+        val reordered = current.toMutableList()
+        val item = reordered.removeAt(idx)
+        reordered.add(idx - 1, item)
+        save(reordered)
         true
     }
 
@@ -106,7 +161,10 @@ object ReadLaterStore {
         synchronized(lock) {
             prefs = null
             activeAccountKey = GUEST_ACCOUNT_KEY
+            requestedAccountKey = GUEST_ACCOUNT_KEY
             _entries.value = emptyList()
+            _autoRemoveOnOpen.value = false
+            _iconColorId.value = DEFAULT_ICON_COLOR
         }
     }
 

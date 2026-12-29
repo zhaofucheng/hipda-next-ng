@@ -771,6 +771,7 @@ private fun ForumFloatingActions(
         onPageDown = { page(true) },
         canPageUp = config.pagingEnabled && listState.canScrollBackward,
         canPageDown = config.pagingEnabled && listState.canScrollForward,
+        buttons = LocalReadingTypographyController.current?.floatingStyle,
     )
 }
 

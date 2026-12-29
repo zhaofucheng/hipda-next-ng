@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -583,6 +584,7 @@ fun PostExternalShareCard(
 @Composable
 internal fun ShareCopyButton(text: String, label: String, isToken: Boolean = false, showText: Boolean = false) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
     val haptics = rememberHiHaptics()
@@ -590,9 +592,9 @@ internal fun ShareCopyButton(text: String, label: String, isToken: Boolean = fal
     val onCopy: () -> Unit = {
         haptics.tap()
         val message = when {
-            !copyPlainTextToClipboard(context, label, text) -> context.getString(R.string.thread_detail_copy_failed)
-            isToken -> context.getString(R.string.thread_share_copied_only, label)
-            else -> context.getString(R.string.thread_detail_snackbar_link_copied)
+            !copyPlainTextToClipboard(context, label, text) -> resources.getString(R.string.thread_detail_copy_failed)
+            isToken -> resources.getString(R.string.thread_share_copied_only, label)
+            else -> resources.getString(R.string.thread_detail_snackbar_link_copied)
         }
         scope.launch { snackbar.show(message, PaneSnackbarTarget.DetailPane) }
     }

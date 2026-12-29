@@ -21,6 +21,20 @@ data class CachedPage1Snapshot(
     val isStaleForRevalidate: Boolean,
 )
 
+/** 稍后待读浮窗轻量刷新快照（不写入浏览历史或已读进度）。 */
+data class ReadLaterThreadSnapshot(
+    val tid: String,
+    val totalReplies: Int?,
+    val lastPage: Int,
+)
+
+/** 稍后待读单帖刷新结果：区分成功更新、单帖跳过与整批中止。 */
+sealed interface ReadLaterRefreshResult {
+    data class Updated(val snapshot: ReadLaterThreadSnapshot) : ReadLaterRefreshResult
+    data object Skip : ReadLaterRefreshResult
+    data object AbortBatch : ReadLaterRefreshResult
+}
+
 /** 阅读进度内存镜像读取状态（区分已知空、命中与冷启动未知）。 */
 sealed interface CachedReadingPosition {
     data object Unknown : CachedReadingPosition
@@ -89,6 +103,17 @@ interface ThreadDetailRepository {
     ): ThreadDetailLoadResult
 
     fun readingPositions(tids: List<String>): Flow<List<ReadingPositionEntity>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /** 读取指定帖子的已读回复数基准，供稍后待读浮窗计算 `+N` 新回复。 */
+    fun readReplyCounts(tids: List<String>): Flow<Map<String, Int?>> =
+        kotlinx.coroutines.flow.flowOf(emptyMap())
+
+    /** 轻量刷新稍后待读条目以获取最新总回复数和末页数（不记录浏览历史，不驱逐首页缓存）。 */
+    suspend fun refreshReadLaterSnapshot(
+        tid: String,
+        savedPage: Int,
+        forumName: String? = null,
+    ): ReadLaterRefreshResult = ReadLaterRefreshResult.Skip
 
     /** Reads the saved reading position for [tid], or `null` if none exists or [tid] is invalid. */
     suspend fun getReadingPosition(tid: String): ReadingPositionEntity?

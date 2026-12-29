@@ -532,6 +532,81 @@ class DefaultThreadDetailRepository internal constructor(
         }
     }
 
+    private data class CachedReadLaterSnapshot(
+        val snapshot: ReadLaterThreadSnapshot,
+        val cachedAtMs: Long,
+    )
+
+    private val readLaterSnapshotCache = ConcurrentHashMap<PrefetchCacheKey, CachedReadLaterSnapshot>()
+
+    override fun readReplyCounts(tids: List<String>): Flow<Map<String, Int?>> {
+        val target = tids.mapNotNull(::validatePositiveId).toSet()
+        if (target.isEmpty()) return kotlinx.coroutines.flow.flowOf(emptyMap())
+        return browseHistoryDao.observeReadStates()
+            .map { states -> states.filter { it.tid in target }.associate { it.tid to it.lastReadReplies } }
+            .distinctUntilChanged()
+    }
+
+    override suspend fun refreshReadLaterSnapshot(
+        tid: String,
+        savedPage: Int,
+        forumName: String?,
+    ): ReadLaterRefreshResult {
+        val normalizedTid = validatePositiveId(tid) ?: return ReadLaterRefreshResult.Skip
+        val key = prefetchKey(normalizedTid, page = 0)
+        if (!key.isCurrent()) return ReadLaterRefreshResult.AbortBatch
+        val now = clock()
+        readLaterSnapshotCache[key]?.let { cached ->
+            if (now - cached.cachedAtMs in 0L until READ_LATER_SNAPSHOT_TTL_MS) {
+                return ReadLaterRefreshResult.Updated(cached.snapshot)
+            }
+            readLaterSnapshotCache.remove(key, cached)
+        }
+        val result = fetchAndParseThreadPage(
+            relativePath = "$LAST_POST_PATH_PREFIX$normalizedTid",
+            tidHint = normalizedTid,
+            filter = ThreadDetailFilter.All,
+            knownThreadAuthorId = null,
+            fallbackOpAuthor = null,
+            targetPostId = null,
+            recordHistory = false,
+            forumName = forumName,
+            requireAuth = isSignedIn(),
+            priority = AccessPriority.BackgroundSilent,
+        )
+        return when (result) {
+            is ThreadDetailLoadResult.Success -> {
+                if (!key.isCurrent()) return ReadLaterRefreshResult.AbortBatch
+                val totalReplies = if (result.page.page == result.page.lastPage) {
+                    result.page.floors.maxOfOrNull { it.floor }?.takeIf { it > 0 }?.minus(1)
+                } else {
+                    null
+                }
+                val snapshot = ReadLaterThreadSnapshot(normalizedTid, totalReplies, result.page.lastPage)
+                cacheReadLaterSnapshot(key, snapshot)
+                ReadLaterRefreshResult.Updated(snapshot)
+            }
+            else -> when (classifyPrefetchResult(result)) {
+                ThreadPrefetchOutcome.AbortBatch -> ReadLaterRefreshResult.AbortBatch
+                ThreadPrefetchOutcome.SkipSingle,
+                ThreadPrefetchOutcome.Prefetched,
+                -> ReadLaterRefreshResult.Skip
+            }
+        }
+    }
+
+    private fun cacheReadLaterSnapshot(key: PrefetchCacheKey, snapshot: ReadLaterThreadSnapshot) {
+        val now = clock()
+        if (readLaterSnapshotCache.size >= MAX_PREFETCH_CACHE_ENTRIES) {
+            readLaterSnapshotCache.entries.removeIf { now - it.value.cachedAtMs >= READ_LATER_SNAPSHOT_TTL_MS }
+        }
+        if (readLaterSnapshotCache.size >= MAX_PREFETCH_CACHE_ENTRIES) {
+            val oldest = readLaterSnapshotCache.entries.minByOrNull { it.value.cachedAtMs }?.key
+            if (oldest != null) readLaterSnapshotCache.remove(oldest)
+        }
+        readLaterSnapshotCache[key] = CachedReadLaterSnapshot(snapshot, now)
+    }
+
     override suspend fun prefetchPage(
         tid: String,
         forumName: String?,
@@ -637,6 +712,7 @@ class DefaultThreadDetailRepository internal constructor(
         if (pending != null && (normalizedTid == null || pending.result.tid == normalizedTid)) {
             resolvedPostPage.compareAndSet(pending, null)
         }
+        readLaterSnapshotCache.keys.removeIf { normalizedTid == null || it.tid == normalizedTid }
         invalidateMatching { normalizedTid == null || it.tid == normalizedTid }
     }
 
@@ -1276,6 +1352,7 @@ class DefaultThreadDetailRepository internal constructor(
         private const val MAX_READING_POSITION_CACHE_ENTRIES: Int = 200
         private const val PREFETCH_CACHE_FRESH_MS: Long = 90_000L
         private const val PREFETCH_CACHE_MAX_AGE_MS: Long = 300_000L
+        private const val READ_LATER_SNAPSHOT_TTL_MS: Long = 30_000L
         private val READING_POSITION_EMPTY_SENTINEL = Any()
 
         private const val POST_LIST_SELECTOR = "div#wrap div#postlist"

@@ -198,14 +198,19 @@ fun ThreadBottomToolbar(
     val opacity = if (eInkMode) 1f else buttons.opacity(pressed)
     val baseStyle = HiGlassStyle.Toolbar
     val buttonGlass = baseStyle.copy(
-        lightTintAlpha = opacity, darkTintAlpha = opacity, fallbackAlpha = opacity,
-        blurRadius = baseStyle.blurRadius * (0.45f + 0.55f * opacity),
+        lightTintAlpha = opacity,
+        darkTintAlpha = opacity,
+        fallbackAlpha = opacity,
+        blurRadius = 0.dp,
+        refractionHeight = 0.dp,
+        refractionAmount = 0.dp,
+        vibrancyEnabled = false,
+        saturation = 1f,
         lightShadowAlpha = baseStyle.lightShadowAlpha * opacity,
         darkShadowAlpha = baseStyle.darkShadowAlpha * opacity,
     )
-    val pillBg = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite
-        else replyButtonBackground(cs, darkTheme, themeState.pureBlack).copy(alpha = opacity)
-    val pillBorder = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else hiFloatingBorderColor(cs, themeState)
+    val pillBg = buttons.surfaceColor(cs, themeState, pressed)
+    val pillBorder = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else buttons.borderColor(cs, themeState, pressed)
     val pillBorderWidth = if (eInkMode) 1.dp else 0.75.dp
     val pillShadow = if (eInkMode) 0.dp else 4.dp * opacity
     val pillDividerColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.SubtleDivider else cs.outlineVariant.copy(alpha = if (themeState.pureBlack) 0.70f else if (darkTheme) 0.58f else 0.50f)
@@ -299,7 +304,11 @@ fun ThreadBottomToolbar(
                                         style = buttonGlass,
                                         shape = CircleShape,
                                         floating = true,
-                                        modifier = Modifier.weight(1f, fill = false).height(controlHeight),
+                                        surfaceColor = buttons.baseSurfaceColor(cs, themeState),
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .height(controlHeight)
+                                            .border(pillBorderWidth, pillBorder, CircleShape),
                                     ) {
                                         Row(
                                             modifier = Modifier

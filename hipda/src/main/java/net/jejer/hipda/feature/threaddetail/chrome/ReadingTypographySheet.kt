@@ -71,7 +71,7 @@ fun ReadingTypographySheet(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
             contentAlignment = Alignment.Center,
         ) {
-            val maxCardHeight = minOf(540.dp, maxHeight * 0.8f)
+            val maxCardHeight = minOf(580.dp, maxHeight * 0.84f)
             var buttons by remember { mutableStateOf(startWithButtons) }
             val typeScroll = rememberScrollState()
             val buttonScroll = rememberScrollState()

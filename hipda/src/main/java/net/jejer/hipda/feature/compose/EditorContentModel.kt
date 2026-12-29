@@ -8,6 +8,76 @@ internal enum class BBCode(val tag: String) {
     Bold("b"), Strike("s"), Quote("quote"), Code("code"), Link("url"), Italic("i"), Underline("u"), Hide("hide"),
 }
 
+internal fun activeBbsRanges(text: String, selectionStart: Int, selectionEnd: Int): List<BbsRange> {
+    val start = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+    val end = maxOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+    return bbsRanges(text).filter {
+        (start >= it.contentStart && end <= it.contentEnd) ||
+            (start < end && start == it.start && end == it.end)
+    }
+}
+
+internal fun activeBbsTagParams(text: String, selectionStart: Int, selectionEnd: Int): Map<String, String?> {
+    val result = LinkedHashMap<String, String?>()
+    // 内层标签覆盖外层同名标签参数，使颜色与字号高亮准确反映光标处效果。
+    activeBbsRanges(text, selectionStart, selectionEnd)
+        .sortedBy { it.contentEnd - it.contentStart }
+        .forEach { range -> result.putIfAbsent(range.tag, range.parameter) }
+    return result
+}
+
+internal fun applyBbsTagToText(
+    text: String,
+    selectionStart: Int,
+    selectionEnd: Int,
+    tag: String,
+    parameter: String? = null,
+    label: String? = null,
+    removeOnly: Boolean = false,
+): Triple<String, Int, Int> {
+    val sRaw = selectionStart.coerceIn(0, text.length)
+    val eRaw = selectionEnd.coerceIn(0, text.length)
+    val start = minOf(sRaw, eRaw)
+    val end = maxOf(sRaw, eRaw)
+    val range = activeBbsRanges(text, start, end)
+        .filter { it.tag == tag }
+        .minByOrNull { it.contentEnd - it.contentStart }
+    val opening = if (parameter == null) "[$tag]" else "[$tag=$parameter]"
+    val closing = "[/$tag]"
+    if (range != null) {
+        val remove = removeOnly || parameter == null || (range.parameter == parameter && label == null)
+        val content = label ?: text.substring(range.contentStart, range.contentEnd)
+        val newOpening = if (remove) "" else opening
+        val replacement = newOpening + content + if (remove) "" else closing
+        val nextText = text.replaceRange(range.start, range.end, replacement)
+        return if (start == range.start && end == range.end) {
+            val innerStart = range.start + newOpening.length
+            Triple(nextText, innerStart, innerStart + content.length)
+        } else {
+            fun translate(index: Int) = range.start + newOpening.length + (index - range.contentStart).coerceIn(0, content.length)
+            Triple(nextText, translate(sRaw), translate(eRaw))
+        }
+    }
+    if (removeOnly) return Triple(text, sRaw, eRaw)
+    val inner = label ?: text.substring(start, end)
+    val pair = opening + inner + closing
+    val nextText = text.replaceRange(start, end, pair)
+    return when {
+        label != null -> {
+            val caret = start + pair.length
+            Triple(nextText, caret, caret)
+        }
+        start == end -> {
+            val caret = start + opening.length
+            Triple(nextText, caret, caret)
+        }
+        else -> {
+            val innerStart = start + opening.length
+            Triple(nextText, innerStart, innerStart + inner.length)
+        }
+    }
+}
+
 /** 编辑器正文块模型：文本块与可视化缩略图块严格交替，UI 永不暴露 `[attachimg]` 原始标签。 */
 @Immutable
 sealed interface EditorBodyBlock {
@@ -115,34 +185,17 @@ data class EditorBodyDocument(
 
     internal fun activeText() = blocks[activeTextBlockIndex()] as EditorBodyBlock.Text
 
-    internal fun activeTags(): Set<String> = activeRanges().mapTo(mutableSetOf()) { it.tag }
+    internal fun activeTagParams(): Map<String, String?> =
+        activeBbsTagParams(activeText().text, activeSelectionStart, activeSelectionEnd)
 
-    private fun activeRanges(): List<BbsRange> {
-        val start = minOf(activeSelectionStart, activeSelectionEnd)
-        val end = maxOf(activeSelectionStart, activeSelectionEnd)
-        return bbsRanges(activeText().text).filter { start >= it.contentStart && end <= it.contentEnd }
-    }
+    internal fun activeTags(): Set<String> = activeTagParams().keys
 
     internal fun applyTag(tag: String, parameter: String? = null, label: String? = null, removeOnly: Boolean = false): EditorBodyDocument {
         val block = activeText()
-        val start = minOf(activeSelectionStart, activeSelectionEnd)
-        val end = maxOf(activeSelectionStart, activeSelectionEnd)
-        val range = activeRanges().firstOrNull { it.tag == tag }
-        val opening = if (parameter == null) "[$tag]" else "[$tag=$parameter]"
-        val closing = "[/$tag]"
-        if (range != null) {
-            val remove = removeOnly || parameter == null || (range.parameter == parameter && label == null)
-            val content = label ?: block.text.substring(range.contentStart, range.contentEnd)
-            val newOpening = if (remove) "" else opening
-            val replacement = newOpening + content + if (remove) "" else closing
-            fun translate(index: Int) = range.start + newOpening.length + (index - range.contentStart).coerceIn(0, content.length)
-            return updateTextBlock(block.id, block.text.replaceRange(range.start, range.end, replacement),
-                translate(activeSelectionStart), translate(activeSelectionEnd))
-        }
-        if (removeOnly) return this
-        val pair = opening + (label ?: block.text.substring(start, end)) + closing
-        val cursor = start + if (start == end && label == null) opening.length else pair.length
-        return updateTextBlock(block.id, block.text.replaceRange(start, end, pair), cursor, cursor)
+        val (nextText, nextStart, nextEnd) = applyBbsTagToText(
+            block.text, activeSelectionStart, activeSelectionEnd, tag, parameter, label, removeOnly,
+        )
+        return updateTextBlock(block.id, nextText, nextStart, nextEnd)
     }
 
     fun backspaceAtCursor(): EditorBodyDocument {

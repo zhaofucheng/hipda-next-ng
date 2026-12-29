@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.threaddetail
 
-import net.jejer.hipda.feature.common.RemarkBadge
+import net.jejer.hipda.feature.common.LocalRemarks
+import net.jejer.hipda.feature.common.RemarkTagIcon
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.compositeOver
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
@@ -103,6 +104,9 @@ internal fun PostFloorCard(
     val floor = item.floor
     var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked) { mutableStateOf(false) }
     var showExactTime by remember(item.postId) { mutableStateOf(false) }
+    var showOriginalAuthor by remember(item.postId) { mutableStateOf(false) }
+    val remarks = LocalRemarks.current
+    val remarkRecord = remarks?.items?.get(floor.uid.trim())
 
     val cardModifier = modifier
         .widthIn(max = PostMaxContentWidth)
@@ -170,52 +174,132 @@ internal fun PostFloorCard(
                 onToggle = { temporarilyExpanded = false },
             )
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val showRemark = maxWidth >= (if (isOp) 375.dp else 330.dp)
+        Box(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // 先为操作留足热区，长用户名在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
+                // 先为操作留足热区，长用户名或备注在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .then(authorClickModifier)
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (showAvatars) {
-                            FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
-                        }
-                        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = floor.author,
-                                modifier = Modifier.weight(1f, fill = false),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (shortTime.isNotBlank()) {
-                                // 时间只响应自身区域，避免与相邻的作者入口争抢点击。
+                    if (remarkRecord != null) {
+                        val avatarClickModifier = if (hasProfile) {
+                            Modifier
+                                .clip(HiShapeTokens.Full)
+                                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_open_profile)) {
+                                    onAuthorClick(floor.uid.trim(), floor.author)
+                                }
+                        } else Modifier
+                        val remarkToggleLabel = stringResource(R.string.remark_reveal_original_cd)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (showAvatars) {
+                                Box(modifier = avatarClickModifier) {
+                                    FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
+                                }
+                            }
+                            Row(
+                                Modifier.weight(1f, fill = false),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 val config = LocalViewConfiguration.current
-                                val timeConfig = remember(config) {
+                                val compactConfig = remember(config) {
                                     object : ViewConfiguration by config {
                                         override val minimumTouchTargetSize = DpSize.Zero
                                     }
                                 }
-                                CompositionLocalProvider(LocalViewConfiguration provides timeConfig) {
-                                    val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
-                                        role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
-                                    ) { showExactTime = true }
-                                    Text(
-                                        text = shortTime,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = timeToggle.widthIn(max = 72.dp),
-                                    )
+                                CompositionLocalProvider(LocalViewConfiguration provides compactConfig) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .clip(HiShapeTokens.Small)
+                                            .clickable(role = Role.Button, onClickLabel = remarkToggleLabel) {
+                                                showExactTime = false
+                                                showOriginalAuthor = !showOriginalAuthor
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = RemarkTagIcon,
+                                            contentDescription = null,
+                                            tint = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = remarkRecord.remark,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (shortTime.isNotBlank()) {
+                                        val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
+                                            role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
+                                        ) {
+                                            showOriginalAuthor = false
+                                            showExactTime = true
+                                        }
+                                        Text(
+                                            text = shortTime,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = timeToggle.widthIn(max = 72.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .then(authorClickModifier)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (showAvatars) {
+                                FloorAvatar(floor.author, floor.avatarUrl, eInkMode)
+                            }
+                            Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = floor.author,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (shortTime.isNotBlank()) {
+                                    // 时间只响应自身区域，避免与相邻的作者入口争抢点击。
+                                    val config = LocalViewConfiguration.current
+                                    val timeConfig = remember(config) {
+                                        object : ViewConfiguration by config {
+                                            override val minimumTouchTargetSize = DpSize.Zero
+                                        }
+                                    }
+                                    CompositionLocalProvider(LocalViewConfiguration provides timeConfig) {
+                                        val timeToggle = Modifier.clip(HiShapeTokens.Small).clickable(
+                                            role = Role.Button, onClickLabel = stringResource(R.string.thread_detail_time_exact),
+                                        ) { showExactTime = true }
+                                        Text(
+                                            text = shortTime,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = timeToggle.widthIn(max = 72.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -224,7 +308,6 @@ internal fun PostFloorCard(
                         Spacer(Modifier.width(4.dp))
                         FloorOpBadge(isAuthorOnly, onToggleAuthorOnly)
                     }
-                    if (showRemark) RemarkBadge(floor.uid, floor.author, 66.dp, editable = true)
                 }
                 if (onReplyClick != null) {
                     FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
@@ -243,6 +326,65 @@ internal fun PostFloorCard(
                 LaunchedEffect(floor.postId) {
                     kotlinx.coroutines.delay(4000)
                     showExactTime = false
+                }
+            }
+            if (showOriginalAuthor && remarkRecord != null) {
+                Surface(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    shape = HiShapeTokens.Small,
+                    color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+                    border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.6f)),
+                    shadowElevation = if (eInkMode) 0.dp else 3.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.remark_original_id, floor.author),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(HiShapeTokens.Small)
+                                .clickable { showOriginalAuthor = false },
+                        )
+                        if (hasProfile) {
+                            Text(
+                                text = stringResource(R.string.remark_action_profile),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(HiShapeTokens.Small)
+                                    .clickable(role = Role.Button) {
+                                        showOriginalAuthor = false
+                                        onAuthorClick(floor.uid.trim(), floor.author)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.remark_action_edit),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(HiShapeTokens.Small)
+                                .clickable(role = Role.Button) {
+                                    showOriginalAuthor = false
+                                    remarks.edit(floor.uid, floor.author)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                LaunchedEffect(floor.postId, showOriginalAuthor) {
+                    kotlinx.coroutines.delay(4000)
+                    showOriginalAuthor = false
                 }
             }
         }

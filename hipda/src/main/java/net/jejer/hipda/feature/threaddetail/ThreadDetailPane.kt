@@ -60,6 +60,7 @@ import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.readlater.ReadLaterEntry
 import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.feature.app.LocalReadLater
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.compose.*
@@ -1179,7 +1180,15 @@ fun ThreadDetailPane(
             val later = LocalReadLater.current
             val savedThreads by ReadLaterStore.entries.collectAsStateWithLifecycle()
             val saved = savedThreads.any { it.tid == currentTid }
-            val entry = ReadLaterEntry(currentTid, resolvedTitle, uiState.fid.takeIf { it > 0 } ?: args.fid, args.forumName, uiState.threadAuthorName ?: args.author)
+            LaunchedEffect(currentTid, args.navSeq) {
+                if (ReadLaterStore.autoRemoveOnOpen.value && currentTid.isNotBlank() && ReadLaterStore.contains(currentTid)) {
+                    ReadLaterStore.remove(currentTid)
+                }
+            }
+            val resolvedFid = uiState.fid.takeIf { it > 0 } ?: args.fid
+            val resolvedForumName = args.forumName?.takeIf { it.isNotBlank() }
+                ?: resolvedFid.takeIf { it > 0 }?.let { ForumMetadataRegistry.resolve(it).fullName }
+            val entry = ReadLaterEntry(currentTid, resolvedTitle, resolvedFid, resolvedForumName, uiState.threadAuthorName ?: args.author)
 
             val latestVisiblePage by rememberUpdatedState(visiblePage)
             val hasFloors = uiState.floors.isNotEmpty()
@@ -1214,10 +1223,11 @@ fun ThreadDetailPane(
                     isRefreshing = uiState.isLoading,
                     onToggleAuthorOnly = onToggleAuthorOnly,
                     onToggleFavorite = viewModel::toggleFavorite,
-                    onToggleLater = later?.let { { it.toggle(entry) } },
-                    onSaveAndExit = later?.takeIf { hasFloors }?.let { actions ->
+                    onSaveAndExit = later?.takeIf { hasFloors || saved }?.let { actions ->
                         {
-                            if (actions.save(entry)) {
+                            if (saved) {
+                                actions.remove(currentTid)
+                            } else if (actions.save(entry)) {
                                 viewModel.flushReadingPosition()
                                 latestOnBack()
                             }

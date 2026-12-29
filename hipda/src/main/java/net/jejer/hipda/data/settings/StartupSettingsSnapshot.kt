@@ -60,6 +60,7 @@ private data class PersistedStartupSnapshot(
     val refreshOnForumSwitch: Boolean = true,
     val floatingRefreshEnabled: Boolean = false,
     val floatingRefreshOnRight: Boolean = true,
+    val floatingRefreshXRatio: Float? = null,
     val floatingRefreshYRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
     val showStickyThreads: Boolean = true,
     val sortByPostTime: Map<Int, Boolean> = emptyMap(),
@@ -258,7 +259,7 @@ class WarmSettingsRepository(
     override suspend fun setForumSwitchStyle(style: ForumSwitchStyle) = mutate { setForumSwitchStyle(style) }
     override suspend fun setRefreshOnForumSwitch(enabled: Boolean) = mutate { setRefreshOnForumSwitch(enabled) }
     override suspend fun setFloatingRefreshEnabled(enabled: Boolean) = mutate { setFloatingRefreshEnabled(enabled) }
-    override suspend fun setFloatingRefreshDock(onRight: Boolean, yRatio: Float) = mutate { setFloatingRefreshDock(onRight, yRatio) }
+    override suspend fun setFloatingRefreshDock(xRatio: Float, yRatio: Float) = mutate { setFloatingRefreshDock(xRatio, yRatio) }
     override suspend fun setShowStickyThreads(show: Boolean) = mutate { setShowStickyThreads(show) }
     override suspend fun setSortByPostTime(fid: Int, sortByPostTime: Boolean) = mutate { setSortByPostTime(fid, sortByPostTime) }
     override suspend fun setTailEnabled(enabled: Boolean) = mutate { setTailEnabled(enabled) }
@@ -345,7 +346,9 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         refreshOnForumSwitch = refreshOnForumSwitch,
         floatingRefreshEnabled = floatingRefreshEnabled,
         floatingRefreshOnRight = floatingRefreshOnRight,
-        floatingRefreshYRatio = floatingRefreshYRatio.coerceIn(0.1f, 0.9f),
+        floatingRefreshXRatio = (floatingRefreshXRatio?.takeIf { it.isFinite() } ?: if (floatingRefreshOnRight) 1f else 0f).coerceIn(0f, 1f),
+        floatingRefreshYRatio = floatingRefreshYRatio.takeIf { it.isFinite() }?.coerceIn(0.05f, 1f)
+            ?: AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
         showStickyThreads = showStickyThreads,
         sortByPostTime = sortByPostTime,
         tailEnabled = tailEnabled,
@@ -414,6 +417,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     refreshOnForumSwitch = refreshOnForumSwitch,
     floatingRefreshEnabled = floatingRefreshEnabled,
     floatingRefreshOnRight = floatingRefreshOnRight,
+    floatingRefreshXRatio = floatingRefreshXRatio,
     floatingRefreshYRatio = floatingRefreshYRatio,
     showStickyThreads = showStickyThreads,
     sortByPostTime = sortByPostTime,
