@@ -870,8 +870,9 @@ fun MultiPaneReadingContainer(
         modifier = modifier
             .fillMaxSize()
             .then(
-                if (paneLayout.layoutMode == ShellPaneLayoutMode.SinglePane &&
-                    paneLayout.windowWidthDp > 720
+                if ((paneLayout.layoutMode == ShellPaneLayoutMode.SinglePane ||
+                        paneLayout.layoutMode == ShellPaneLayoutMode.SidebarSinglePane) &&
+                    paneLayout.contentWidthDp > 720
                 ) Modifier.wrapContentWidth().widthIn(max = 720.dp).fillMaxSize() else Modifier,
             )
             .clipToBounds()

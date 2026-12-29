@@ -846,11 +846,7 @@ class SiteAccessGatewayTest {
     }
 
     @Test
-    fun defaultChallengeSolverAndHiltBindings_areConfigured() = runTest {
-        val defaultSolver = DefaultChallengeSolver()
-        val result = defaultSolver.solve(server.url("/forum/"))
-        assertTrue(result is SolveResult.Failed)
-
+    fun challengeSolverHiltBindings_areConfigured() = runTest {
         assertTrue(SiteAccessGateway::class.java.isAnnotationPresent(Singleton::class.java))
         val injectCtor = SiteAccessGateway::class.java.getDeclaredConstructor(
             OkHttpClient::class.java,

@@ -2,6 +2,7 @@ package net.jejer.hipda.data.readlater
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.Immutable
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,7 +31,17 @@ object ReadLaterStore {
     private const val KEY_PREFIX: String = "later_"
     private const val KEY_AUTO_REMOVE_ON_OPEN: String = "auto_remove_on_open"
     private const val KEY_ICON_COLOR: String = "icon_color"
+    private const val KEY_DOCK_X_RATIO: String = "x_ratio"
+    private const val KEY_DOCK_RIGHT: String = "right"
+    private const val KEY_DOCK_Y_RATIO: String = "ratio"
     private const val GUEST_ACCOUNT_KEY: String = "guest"
+
+    @Immutable
+    data class DockState(
+        val hasCustomDock: Boolean = false,
+        val xRatio: Float = 0f,
+        val yRatio: Float = 0.62f,
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Any()
@@ -53,20 +64,31 @@ object ReadLaterStore {
     private val _iconColorId = MutableStateFlow(DEFAULT_ICON_COLOR)
     val iconColorId: StateFlow<String> = _iconColorId.asStateFlow()
 
+    private val _dockState = MutableStateFlow(DockState())
+    val dockState: StateFlow<DockState> = _dockState.asStateFlow()
+
     // Only the app host selects an account. Empty lists are valid loaded data.
     suspend fun ensureInitialized(context: Context, uid: String? = null) {
         val target = normalizeAccountKey(uid)
         requestedAccountKey = target
         if (prefs != null && activeAccountKey == target) return
-        val (storage, loaded, autoRemove, colorId) = withContext(Dispatchers.IO) {
+        val (storage, loaded, autoRemove, colorId, dock) = withContext(Dispatchers.IO) {
             // 旧文件仅包含已下线的本地固定列表，清理所有账号，不迁移到待读。
             if (prefs == null) context.applicationContext.deleteSharedPreferences("hipda_pinned_threads")
             val storage = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val hasCustom = storage.contains(KEY_DOCK_X_RATIO) || storage.contains(KEY_DOCK_RIGHT)
+            val xRatio = if (storage.contains(KEY_DOCK_X_RATIO)) {
+                storage.getFloat(KEY_DOCK_X_RATIO, 0f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+            } else {
+                if (storage.getBoolean(KEY_DOCK_RIGHT, false)) 1f else 0f
+            }
+            val yRatio = storage.getFloat(KEY_DOCK_Y_RATIO, 0.62f).takeIf { it.isFinite() }?.coerceIn(0.08f, 0.95f) ?: 0.62f
             ReadLaterInitSnapshot(
                 storage = storage,
                 entries = load(storage, target),
                 autoRemove = storage.getBoolean(KEY_AUTO_REMOVE_ON_OPEN, false),
                 iconColorId = storage.getString(KEY_ICON_COLOR, DEFAULT_ICON_COLOR)?.takeIf { it.isNotBlank() } ?: DEFAULT_ICON_COLOR,
+                dockState = DockState(hasCustomDock = hasCustom, xRatio = xRatio, yRatio = yRatio),
             )
         }
         synchronized(lock) {
@@ -76,6 +98,7 @@ object ReadLaterStore {
                 _entries.value = loaded
                 _autoRemoveOnOpen.value = autoRemove
                 _iconColorId.value = colorId
+                _dockState.value = dock
             }
         }
     }
@@ -85,7 +108,22 @@ object ReadLaterStore {
         val entries: List<ReadLaterEntry>,
         val autoRemove: Boolean,
         val iconColorId: String,
+        val dockState: DockState,
     )
+
+    fun saveDockPosition(context: Context, nextX: Float, nextY: Float) {
+        val clampedX = nextX.coerceIn(0f, 1f)
+        val clampedY = nextY.coerceIn(0.08f, 0.95f)
+        synchronized(lock) {
+            _dockState.value = DockState(hasCustomDock = true, xRatio = clampedX, yRatio = clampedY)
+            val storage = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { prefs = it }
+            storage.edit {
+                putFloat(KEY_DOCK_X_RATIO, clampedX)
+                putBoolean(KEY_DOCK_RIGHT, clampedX >= 0.5f)
+                putFloat(KEY_DOCK_Y_RATIO, clampedY)
+            }
+        }
+    }
 
     fun setAutoRemoveOnOpen(context: Context, enabled: Boolean) {
         synchronized(lock) {
@@ -165,6 +203,7 @@ object ReadLaterStore {
             _entries.value = emptyList()
             _autoRemoveOnOpen.value = false
             _iconColorId.value = DEFAULT_ICON_COLOR
+            _dockState.value = DockState()
         }
     }
 

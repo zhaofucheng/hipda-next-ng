@@ -13,6 +13,7 @@ import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.network.access.*
 import net.jejer.hipda.data.search.*
 import net.jejer.hipda.data.settings.*
+import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.mine.*
 import net.jejer.hipda.parser.search.SearchItem
@@ -45,6 +46,8 @@ data class SearchUiState(
     val isTruncatedTo1000: Boolean = false,
     val results: PagedTabState<SearchItem> = PagedTabState(),
     val challengeState: ChallengeState = ChallengeState.Idle,
+    val blockedUsernames: Set<String> = emptySet(),
+    val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.MARK,
 ) {
     val activeAdvancedFilterCount: Int
         get() {
@@ -64,6 +67,7 @@ data class SearchUiState(
 
 sealed interface SearchSnackbarEvent {
     data class HistoryDeleted(val token: SearchHistoryUndoToken) : SearchSnackbarEvent
+    data class HistoryCleared(val id: Long, val snapshot: List<String>) : SearchSnackbarEvent
     data class RefreshError(val id: Long, val error: UiError) : SearchSnackbarEvent
 }
 
@@ -73,6 +77,7 @@ class SearchViewModel(
     settingsRepository: SettingsRepository,
     authRepository: AuthRepository,
     siteAccessGateway: SiteAccessGateway,
+    blacklistRepository: BlacklistRepository? = null,
 ) : ViewModel() {
 
     private val state = MutableStateFlow(SearchUiState())
@@ -86,17 +91,28 @@ class SearchViewModel(
 
     val snackbarEvents: SharedFlow<SearchSnackbarEvent> = _snackbarEvents.asSharedFlow()
 
+    private val blockedFlow: StateFlow<Set<String>> = blacklistRepository?.blockedUsernames
+        ?: MutableStateFlow(emptySet())
+
     val uiState: StateFlow<SearchUiState> = combine(
-        state, searchRepository.searchHistory, settingsRepository.settings, siteAccessGateway.challengeState,
-    ) { s, history, settings, challenge ->
+        state, searchRepository.searchHistory, settingsRepository.settings, siteAccessGateway.challengeState, blockedFlow,
+    ) { s, history, settings, challenge, blocked ->
         syncHistoryRanks(history)
         latestHistory = history
+        val filteredResults = if (settings.blacklistDisplayMode == BlacklistDisplayMode.HIDE && blocked.isNotEmpty()) {
+            s.results.copy(items = s.results.items.filterNot { item -> item.author?.trim() in blocked })
+        } else {
+            s.results
+        }
         s.copy(
             resolvedLink = resolveAllowedForumLink(s.query, settings.forumServer),
             forumServer = settings.forumServer,
             followedForums = settings.followedForums,
             recentHistory = history,
             challengeState = challenge,
+            results = filteredResults,
+            blockedUsernames = blocked,
+            blacklistDisplayMode = settings.blacklistDisplayMode,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), SearchUiState())
 
@@ -232,10 +248,25 @@ class SearchViewModel(
     }
 
     fun clearAllHistory() {
-        undoManager.invalidate()
+        val snapshot = latestHistory.ifEmpty { uiState.value.recentHistory }
+        if (snapshot.isEmpty()) return
+        val id = undoManager.invalidate()
         latestHistory = emptyList()
         historyRanks.clear()
+        _snackbarEvents.tryEmit(SearchSnackbarEvent.HistoryCleared(id, snapshot))
         viewModelScope.launch { historyMutex.withLock { searchRepository.clearSearchHistory() } }
+    }
+
+    fun undoClearAllHistory(snapshot: List<String>) {
+        if (snapshot.isEmpty()) return
+        latestHistory = snapshot
+        viewModelScope.launch {
+            historyMutex.withLock {
+                snapshot.forEachIndexed { idx, q ->
+                    searchRepository.restoreSearchHistory(q, idx)
+                }
+            }
+        }
     }
 
     fun undoDeleteHistory(tokenId: Long) {

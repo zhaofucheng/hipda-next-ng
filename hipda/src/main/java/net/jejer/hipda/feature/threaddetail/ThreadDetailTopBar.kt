@@ -267,7 +267,8 @@ internal fun ThreadDetailTopBar(
     val hasHiddenActiveState = moreMenu != null && (
         (moreMenu.isFavorited && ThreadTopBarAction.FAVORITE !in visiblePinnedSet) ||
             (moreMenu.isAuthorOnly && ThreadTopBarAction.AUTHOR_ONLY !in visiblePinnedSet) ||
-            (moreMenu.inReadLater && ThreadTopBarAction.READ_LATER !in visiblePinnedSet)
+            (moreMenu.inReadLater && ThreadTopBarAction.READ_LATER !in visiblePinnedSet) ||
+            (moreMenu.isAttention && ThreadTopBarAction.ATTENTION !in visiblePinnedSet)
         )
 
     HiGlassSurface(
@@ -337,10 +338,19 @@ internal fun ThreadDetailTopBar(
                             .fillMaxHeight()
                             .combinedClickable(
                                 enabled = !isCollapsed && (canRead || canScroll),
-                                onClickLabel = if (canRead) stringResource(R.string.later_full_title) else null,
-                                onClick = { if (canRead) fullTitle = true },
-                                onLongClickLabel = if (canScroll) stringResource(R.string.later_scroll_top) else null,
-                                onLongClick = if (canScroll) onScrollToTop else null,
+                                onClickLabel = when {
+                                    canScroll -> stringResource(R.string.later_scroll_top)
+                                    canRead -> stringResource(R.string.later_full_title)
+                                    else -> null
+                                },
+                                onClick = {
+                                    when {
+                                        canScroll -> onScrollToTop?.invoke()
+                                        canRead -> fullTitle = true
+                                    }
+                                },
+                                onLongClickLabel = if (canRead) stringResource(R.string.later_full_title) else null,
+                                onLongClick = if (canRead) ({ fullTitle = true }) else null,
                             )
                             .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (hasTrailingActions) 4.dp else 0.dp),
                         contentAlignment = Alignment.CenterStart,

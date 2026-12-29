@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -339,6 +340,12 @@ fun TypographyControlsPanel(
                                 controller.onSetBodyFontSizeSp(synced)
                             }
                         },
+                        border = if (HiTheme.state.eInkMode) FilterChipDefaults.filterChipBorder(
+                            enabled = true, selected = controller.linkTitleBodyFontSize,
+                            borderColor = HiEInkTokens.WireframeBorder,
+                            selectedBorderColor = HiEInkTokens.InkBlack,
+                            selectedBorderWidth = 1.5.dp,
+                        ) else FilterChipDefaults.filterChipBorder(enabled = true, selected = controller.linkTitleBodyFontSize),
                         label = { Text(stringResource(R.string.typography_link_title_body), maxLines = 1) },
                     )
                     TextButton(
@@ -509,7 +516,9 @@ fun TypographyControlsPanel(
                         controller.onSetLineHeightMultiplier(snapped)
                     }
                 },
-                colors = SliderDefaults.colors(inactiveTrackColor = cs.surfaceContainerHighest),
+                colors = SliderDefaults.colors(
+                    inactiveTrackColor = if (HiTheme.state.eInkMode) HiEInkTokens.SubtleDivider else cs.surfaceContainerHighest,
+                ),
                 interactionSource = lineHeightInteraction,
                 thumb = {
                     Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
@@ -766,7 +775,9 @@ private fun FontSizeSpStepperRow(
                             onValueChange(next)
                         }
                     },
-                    colors = SliderDefaults.colors(inactiveTrackColor = cs.surfaceContainerHighest),
+                    colors = SliderDefaults.colors(
+                    inactiveTrackColor = if (HiTheme.state.eInkMode) HiEInkTokens.SubtleDivider else cs.surfaceContainerHighest,
+                ),
                     interactionSource = sliderInteraction,
                     thumb = {
                         Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {

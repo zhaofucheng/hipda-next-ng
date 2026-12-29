@@ -55,8 +55,20 @@ class DefaultThreadListRepository @Inject constructor(
 
     // 切服、切号时整组更换缓存及互斥锁。旧请求即使迟到，也只能访问已脱离的旧实例。
     private class ListCache(val server: String, val uid: String?) {
-        private val entries = ConcurrentHashMap<ThreadListQuery, QueryCacheEntry>()
-        fun entryFor(query: ThreadListQuery) = entries.computeIfAbsent(query) { QueryCacheEntry(server) }
+        private val entries = object : LinkedHashMap<ThreadListQuery, QueryCacheEntry>(MAX_LIST_CACHE_ENTRIES, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ThreadListQuery, QueryCacheEntry>?): Boolean =
+                size > MAX_LIST_CACHE_ENTRIES
+        }
+        @Synchronized
+        fun entryFor(query: ThreadListQuery): QueryCacheEntry =
+            entries.getOrPut(query) { QueryCacheEntry(server) }
+        @Synchronized
+        fun clear() = entries.clear()
+    }
+
+    @Synchronized
+    fun trimMemory() {
+        activeCache?.clear()
     }
 
     private val liveSettings = settingsRepository.settings as? StateFlow<AppSettings>
@@ -484,6 +496,7 @@ class DefaultThreadListRepository @Inject constructor(
     )
 
     internal companion object {
+        private const val MAX_LIST_CACHE_ENTRIES = 24
         private const val THREAD_LIST_PATH_PREFIX = "forumdisplay.php?fid="
 
         private val EMPTY_PAGE_META = DiscuzPageMeta(

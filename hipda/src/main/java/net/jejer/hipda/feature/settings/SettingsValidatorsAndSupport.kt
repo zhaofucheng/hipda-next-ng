@@ -22,26 +22,16 @@ import net.jejer.hipda.feature.threaddetail.media.ImageAspectRatioCache
 import net.jejer.hipda.feature.threaddetail.media.ImageSizeFormatter
 import net.jejer.hipda.parser.sanitize.SanitizeSelectors
 import okhttp3.Cache
+import net.jejer.hipda.feature.common.SafeLinkPolicy
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal val IMAGE_CACHE_LIMIT_OPTIONS_MB: List<Int> = listOf(200, 300, 500, 1024, 2048)
 
-/** 设置页 URL 严格白名单校验：仅放行 `http`/`https` 且 host 非空，拦截 userinfo、非法 scheme 与控制字符。 */
+/** 设置页 URL 严格白名单校验：委托至 [SafeLinkPolicy.sanitizeHttpUrl]。 */
 object SettingsUrlValidator {
-    private fun parseSafeHttpUrl(raw: String?): HttpUrl? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
-        val afterScheme = when {
-            trimmed.startsWith("http://", ignoreCase = true) -> trimmed.substring(7)
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed.substring(8)
-            else -> return null
-        }
-        if (afterScheme.isEmpty() || afterScheme.startsWith('/') || afterScheme.startsWith('\\')) return null
-        val parsed = trimmed.toHttpUrlOrNull() ?: return null
-        if ((parsed.scheme != "http" && parsed.scheme != "https") || parsed.host.isBlank()) return null
-        return if (parsed.username.isEmpty() && parsed.password.isEmpty()) parsed else null
-    }
+    private fun parseSafeHttpUrl(raw: String?): HttpUrl? =
+        SafeLinkPolicy.sanitizeHttpUrl(raw?.trim())?.toHttpUrlOrNull()
 
     fun validateHttpUrl(raw: String?): String? = parseSafeHttpUrl(raw)?.toString()
 

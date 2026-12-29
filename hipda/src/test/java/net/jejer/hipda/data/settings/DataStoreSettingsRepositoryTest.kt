@@ -716,12 +716,14 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun swipePagingMode_defaultsToEInkOnlyAndPersistsAllValues() = runTest {
+    fun swipePagingMode_defaultsToOffAndPersistsAllValues() = runTest {
         val dataStore = createDataStore(newSettingsFile(), backgroundScope)
         val repository: SettingsRepository = DataStoreSettingsRepository(dataStore)
-        assertEquals(SwipePagingMode.EINK_ONLY, repository.settings.first().swipePagingMode)
+        assertEquals(SwipePagingMode.OFF, repository.settings.first().swipePagingMode)
         repository.setSwipePagingMode(SwipePagingMode.ALWAYS)
         assertEquals(SwipePagingMode.ALWAYS, repository.settings.first().swipePagingMode)
+        repository.setSwipePagingMode(SwipePagingMode.EINK_ONLY)
+        assertEquals(SwipePagingMode.EINK_ONLY, repository.settings.first().swipePagingMode)
         repository.setSwipePagingMode(SwipePagingMode.OFF)
         assertEquals(SwipePagingMode.OFF, repository.settings.first().swipePagingMode)
     }

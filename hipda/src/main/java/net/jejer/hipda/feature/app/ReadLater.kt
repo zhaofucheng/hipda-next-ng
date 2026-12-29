@@ -48,9 +48,11 @@ import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.settings.HiExpandableSection
 import net.jejer.hipda.feature.settings.SwitchSettingRow
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.contrastingContent
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
 internal val LocalReadLater = staticCompositionLocalOf<ReadLaterActions?> { null }
@@ -72,13 +74,22 @@ internal class ReadLaterActions(
     fun save(entry: ReadLaterEntry): Boolean {
         val existed = ReadLaterStore.contains(entry.tid)
         val saved = ReadLaterStore.add(entry)
-        val messageRes = when {
-            !saved -> R.string.later_full
-            existed -> R.string.later_updated
-            else -> R.string.later_saved
+        if (!saved) {
+            scope.launch { snackbar.show(resources.getString(R.string.later_full)) }
+            return false
         }
-        scope.launch { snackbar.show(resources.getString(messageRes)) }
-        return saved
+        val messageRes = if (existed) R.string.later_updated else R.string.later_saved
+        val undoAction: (() -> Unit)? = if (existed) null else {
+            { ReadLaterStore.remove(entry.tid) }
+        }
+        scope.launch {
+            snackbar.show(
+                resources.getString(messageRes),
+                actionLabel = if (undoAction != null) resources.getString(R.string.settings_action_undo) else null,
+                onAction = undoAction,
+            )
+        }
+        return true
     }
 
     fun toggle(entry: ReadLaterEntry) {
@@ -106,27 +117,19 @@ internal fun ReadLaterDock(
 ) {
     val entries by ReadLaterStore.entries.collectAsStateWithLifecycle()
     val iconColorId by ReadLaterStore.iconColorId.collectAsStateWithLifecycle()
+    val dockState by ReadLaterStore.dockState.collectAsStateWithLifecycle()
     if (entries.isEmpty()) return
     val context = LocalContext.current
-    val prefs = remember(context) { context.getSharedPreferences("hipda_read_later", Context.MODE_PRIVATE) }
     val refresh = LocalFloatingRefreshConfig.current
-    var hasCustomDock by remember(prefs) { mutableStateOf(prefs.contains("x_ratio") || prefs.contains("right")) }
-    var xRatio by remember(prefs) {
-        mutableFloatStateOf(
-            if (prefs.contains("x_ratio")) {
-                prefs.getFloat("x_ratio", 1f).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
-            } else {
-                if (prefs.getBoolean("right", true)) 1f else 0f
-            },
-        )
-    }
-    var ratio by remember(prefs) { mutableFloatStateOf(prefs.getFloat("ratio", 0.62f).coerceIn(0.08f, 0.95f)) }
+    val hasCustomDock = dockState.hasCustomDock
+    val xRatio = dockState.xRatio
+    val ratio = dockState.yRatio
     var open by remember { mutableStateOf(false) }
 
     val refreshVisible = refresh.enabled || refresh.pagingEnabled
-    // 未手动拖动过时，自动停靠到与悬浮刷新/翻屏水平相反的一侧，避免首次就重叠。
-    val effectiveXRatio = if (!hasCustomDock && refreshVisible) {
-        if (refresh.xRatio >= 0.5f) 0f else 1f
+    // U1: 首次默认左侧；仅当用户把悬浮刷新/翻屏放到左侧且待读未自定义拖动时自动避让到右侧。
+    val effectiveXRatio = if (!hasCustomDock && refreshVisible && refresh.xRatio < 0.5f) {
+        1f
     } else {
         xRatio
     }
@@ -134,16 +137,7 @@ internal fun ReadLaterDock(
     val pillSize = 42.dp * scale
 
     fun saveDock(nextX: Float, nextRatio: Float) {
-        val clampedX = nextX.coerceIn(0f, 1f)
-        val clampedY = nextRatio.coerceIn(0.08f, 0.95f)
-        hasCustomDock = true
-        xRatio = clampedX
-        ratio = clampedY
-        prefs.edit {
-            putFloat("x_ratio", clampedX)
-            putBoolean("right", clampedX >= 0.5f)
-            putFloat("ratio", clampedY)
-        }
+        ReadLaterStore.saveDockPosition(context, nextX, nextRatio)
     }
 
     if (!open) {
@@ -277,7 +271,7 @@ internal fun ReadLaterFloatingCard(
                 .fillMaxSize()
                 .background(if (eInkMode) Color.Transparent else Color.Black.copy(alpha = 0.24f))
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-                .systemBarsPadding()
+                .hiFullscreenOverlaySafePadding()
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -429,7 +423,11 @@ internal fun ReadLaterFloatingCard(
                                                 savedPage != null -> stringResource(R.string.later_page, savedPage)
                                                 else -> stringResource(R.string.later_unread)
                                             }
-                                            val meta = listOfNotNull(item.author, item.forumName, progress).joinToString(" · ")
+                                            val matchedRemark = item.author?.trim()?.lowercase()?.let { key ->
+                                                LocalRemarks.current?.items?.values?.firstOrNull { it.username.trim().lowercase() == key }?.remark
+                                            }
+                                            val displayAuthor = if (matchedRemark != null && !item.author.isNullOrBlank()) "${item.author}（$matchedRemark）" else item.author
+                                            val meta = listOfNotNull(displayAuthor, item.forumName, progress).joinToString(" · ")
                                             if (meta.isNotBlank()) {
                                                 Text(meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                                             }
@@ -573,7 +571,7 @@ private fun ReadLaterColorSelectorRow(
                                 Icon(
                                     Icons.Rounded.Check,
                                     contentDescription = null,
-                                    tint = if (option == ReadLaterIconColor.AMBER) Color.Black else Color.White,
+                                    tint = swatch.contrastingContent(),
                                     modifier = Modifier.size(14.dp),
                                 )
                             }

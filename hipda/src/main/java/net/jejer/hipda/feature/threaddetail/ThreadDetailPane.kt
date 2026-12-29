@@ -1123,7 +1123,11 @@ fun ThreadDetailPane(
                                         )
                                     }
                                 }
-                                items(items = uiState.floors, key = { "$FLOOR_KEY_PREFIX${it.postId}" }) { item ->
+                                items(
+                                    items = uiState.floors,
+                                    key = { "$FLOOR_KEY_PREFIX${it.postId}" },
+                                    contentType = { "post_floor" },
+                                ) { item ->
                                     val isOp = item.floor.floor == 1 ||
                                         (item.floor.uid == uiState.threadAuthorId && DiscuzUrlHelper.isValidId(item.floor.uid))
                                     val highlightToken = uiState.highlightedFloor?.takeIf { it.postId == item.postId }?.tokenId
@@ -1158,6 +1162,8 @@ fun ThreadDetailPane(
                                         highlightToken = highlightToken,
                                         onHighlightFinished = viewModel::onHighlightFinished,
                                         pollSlot = floorPollSlot,
+                                        blacklistDisplayMode = uiState.blacklistDisplayMode,
+                                        isNewReply = item.postId in uiState.newReplyPostIds,
                                     )
                                     val themeState = HiTheme.state
                                     HorizontalDivider(
@@ -1174,11 +1180,11 @@ fun ThreadDetailPane(
                                     else -> null
                                 }
                                 if (tailFooter != null) {
-                                    item(key = KEY_APPEND_FOOTER) { HiListFooter(tailFooter, modifier = Modifier.widthIn(max = PostMaxContentWidth)) }
+                                    item(key = KEY_APPEND_FOOTER, contentType = "footer") { HiListFooter(tailFooter, modifier = Modifier.widthIn(max = PostMaxContentWidth)) }
                                 } else if (uiState.lastLoadedPage == uiState.lastPage && !uiState.isLoading &&
                                     !uiState.showPrependHeader && uiState.error == null && uiState.floors.isNotEmpty()
                                 ) {
-                                    item(key = KEY_APPEND_FOOTER) {
+                                    item(key = KEY_APPEND_FOOTER, contentType = "footer") {
                                         Column(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1331,8 +1337,13 @@ fun ThreadDetailPane(
                         ThreadRefreshFeedbackPill(
                             feedback = uiState.refreshFeedback,
                             onJumpToLatest = {
+                                val firstNewPid = uiState.refreshFeedback?.firstNewReplyPostId
                                 viewModel.dismissRefreshFeedback()
-                                viewModel.jumpToLastPage()
+                                if (firstNewPid != null) {
+                                    viewModel.jumpToFloor(firstNewPid, uiState.tid)
+                                } else {
+                                    viewModel.jumpToLastPage()
+                                }
                             },
                             onDismiss = viewModel::dismissRefreshFeedback,
                             modifier = Modifier.padding(top = 8.dp),
@@ -1645,17 +1656,26 @@ private fun ThreadRefreshFeedbackPill(
             Surface(
                 onClick = onJumpToLatest,
                 shape = HiShapeTokens.Full,
-                color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
-                contentColor = if (eInkMode) HiEInkTokens.PaperWhite else cs.onPrimary,
-                border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.InkBlack) else null,
+                color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLowest,
+                contentColor = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface,
+                border = BorderStroke(
+                    if (eInkMode) 1.dp else 0.75.dp,
+                    if (eInkMode) HiEInkTokens.WireframeBorder else cs.primary.copy(alpha = if (darkTheme) 0.55f else 0.35f),
+                ),
                 shadowElevation = if (eInkMode) 0.dp else 3.dp,
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
+                Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).background(if (eInkMode) HiEInkTokens.InkBlack else cs.primary, HiShapeTokens.Full))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
             }
         } else {
             val themeState = HiTheme.state

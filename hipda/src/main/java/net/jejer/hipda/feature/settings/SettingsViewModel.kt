@@ -86,7 +86,7 @@ class SettingsViewModel(
                     persist { settingsRepository.setScreenOrientation(ScreenOrientationMode.LANDSCAPE) }
                 }
             }
-            ShellLayoutMode.AUTO, ShellLayoutMode.SINGLE -> {
+            ShellLayoutMode.AUTO, ShellLayoutMode.SINGLE, ShellLayoutMode.SIDEBAR_SINGLE -> {
                 val restore = autoOrientationReturnTarget
                 if (restore != null && currentOrientation == ScreenOrientationMode.LANDSCAPE) {
                     autoOrientationReturnTarget = null
@@ -97,7 +97,6 @@ class SettingsViewModel(
                     _uiState.update { it.copy(autoSwitchedLandscapeForThreePane = false) }
                 }
             }
-            ShellLayoutMode.SIDEBAR_SINGLE -> Unit
         }
     }
     fun setLandscapeCompactThreePane(enabled: Boolean) = persist { settingsRepository.setLandscapeCompactThreePane(enabled) }

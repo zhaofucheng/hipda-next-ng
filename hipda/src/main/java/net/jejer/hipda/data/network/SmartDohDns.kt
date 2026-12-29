@@ -31,6 +31,7 @@ class SmartDohDns internal constructor(
     private val dohResolver: (String) -> DohResult? = ::queryDefaultDohEndpoints,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val forumRoute: () -> ForumDnsRoute? = { null },
+    private val allowIpv4FilterWhenPaused: () -> Boolean = { false },
 ) : Dns {
 
     internal data class DohResult(
@@ -70,7 +71,11 @@ class SmartDohDns internal constructor(
         val route = forumRoute()
         // Coil follows external redirects on this same client. Keep every third-party host on system DNS.
         if (route != null && !route.isForumHost(host)) return systemLookup(host)
-        if (!isDirectConnectEnabled() || isIpLiteral(host) || isVpnOrProxyActive()) return systemLookup(host)
+        if (!isDirectConnectEnabled() || isIpLiteral(host)) return systemLookup(host)
+        if (isVpnOrProxyActive()) {
+            val sys = systemLookup(host)
+            return if (ipv4Only() && allowIpv4FilterWhenPaused()) sys.forMode(true) else sys
+        }
         if (route?.handles(host) == true) return route.lookup(host)
 
         val system = try { systemLookup(host) } catch (_: UnknownHostException) { emptyList() }
@@ -237,6 +242,10 @@ class SmartDohDns internal constructor(
                         (pause != null && ForumDoh.route?.config?.selected != null)
                 },
                 forumRoute = { ForumDoh.route },
+                allowIpv4FilterWhenPaused = {
+                    val pause = networkPause(appContext)
+                    pause == DohPause.PRIVATE_DNS
+                },
             )
         }
 

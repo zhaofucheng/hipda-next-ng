@@ -254,6 +254,23 @@ fun BlacklistScreenContent(
                 }
             }
         }
+        val eInkMode = net.jejer.hipda.ui.designsystem.HiTheme.state.eInkMode
+        androidx.compose.material3.Surface(
+            shape = HiShapeTokens.Medium,
+            color = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else cs.surfaceContainerLow,
+            border = androidx.compose.foundation.BorderStroke(
+                if (eInkMode) 1.dp else 0.5.dp,
+                if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.5f),
+            ),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_blacklist_web_location_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.InkBlack else cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
         if (blacklistDisplayMode != null && onSelectBlacklistDisplayMode != null) {
             BlacklistModeSetting(blacklistDisplayMode, onSelectBlacklistDisplayMode)
             HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
@@ -281,10 +298,13 @@ fun BlacklistScreenContent(
             error = { err -> HiErrorState(err.message, action = uiState.error?.toStateAction(onRetry, onOpenLogin), details = err.details) },
         ) { ordered ->
             val lastVisible = ordered.lastOrNull { it in uiState.activeBlockedSet }
-            val remarksByUsername = LocalRemarks.current?.items?.values
-                ?.filter { it.username.isNotBlank() }
-                ?.associateBy { it.username.trim().lowercase() }
-                .orEmpty()
+            val remarksMap = LocalRemarks.current?.items
+            val remarksByUsername = remember(remarksMap) {
+                remarksMap?.values
+                    ?.filter { it.username.isNotBlank() }
+                    ?.associateBy { it.username.trim().lowercase() }
+                    .orEmpty()
+            }
             val openProfileLabel = stringResource(R.string.thread_detail_open_profile)
             LazyColumn(state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp), modifier = Modifier.fillMaxSize()) {
                 items(ordered, key = { it }) { username ->

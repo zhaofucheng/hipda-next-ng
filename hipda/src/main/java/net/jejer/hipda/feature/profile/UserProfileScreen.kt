@@ -47,6 +47,7 @@ import net.jejer.hipda.ui.designsystem.HI_HIGHLIGHTER_TAB_ROW_HEIGHT
 import net.jejer.hipda.ui.designsystem.HiHighlighterTab
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.designsystem.topbar.HiSolidTopBar
@@ -143,6 +144,7 @@ fun UserProfileScreenContent(
 ) {
     val cs = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
+    val linkDispatcher = LocalPostLinkDispatcher.current
     val snackbar = LocalPaneSnackbarController.current
     val scope = rememberCoroutineScope()
     var localSnackbarJob by remember { mutableStateOf<Job?>(null) }
@@ -150,8 +152,16 @@ fun UserProfileScreenContent(
         localSnackbarJob?.cancel()
         localSnackbarJob = scope.launch { snackbar.show(msg, PaneSnackbarTarget.DetailPane) }
     }
-    val safeLinkOpener: (String) -> Unit = remember(onOpenExternalLink, uriHandler) {
-        { rawUrl -> ProfileUrlSanitizer.sanitizeProfileLinkUrl(rawUrl)?.let { safe -> if (onOpenExternalLink != null) onOpenExternalLink(safe) else runCatching { uriHandler.openUri(safe) } } }
+    val safeLinkOpener: (String) -> Unit = remember(onOpenExternalLink, linkDispatcher, uriHandler) {
+        { rawUrl ->
+            ProfileUrlSanitizer.sanitizeProfileLinkUrl(rawUrl)?.let { safe ->
+                when {
+                    onOpenExternalLink != null -> onOpenExternalLink(safe)
+                    linkDispatcher != null -> linkDispatcher.dispatch(safe)
+                    else -> runCatching { uriHandler.openUri(safe) }
+                }
+            }
+        }
     }
     val activeListState = if (uiState.selectedTab == UserProfileTab.Info) infoListState else threadsListState
     val scrolled by remember(activeListState) { derivedStateOf { activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 0 } }
@@ -289,13 +299,15 @@ private fun ProfileFixedHeader(
                 Text((listOf(stringResource(R.string.profile_uid_format, uiState.uid)) + uiState.headerStats).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        val tonalBorder = hiTonalButtonBorder(HiTheme.state.eInkMode)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val smsInt = remember { MutableInteractionSource() }
-            FilledTonalButton(onOpenSms, Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).hiPressScale(smsInt), contentPadding = PaddingValues(horizontal = 4.dp), shape = HiShapeTokens.Small, interactionSource = smsInt) { Text(stringResource(R.string.profile_action_sms), maxLines = 1) }
+            FilledTonalButton(onOpenSms, Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).hiPressScale(smsInt), contentPadding = PaddingValues(horizontal = 4.dp), shape = HiShapeTokens.Small, border = tonalBorder, interactionSource = smsInt) { Text(stringResource(R.string.profile_action_sms), maxLines = 1) }
             if (remarks != null && DiscuzUrlHelper.isValidId(uiState.uid)) {
                 FilledTonalButton(
                     { remarks.edit(uiState.uid, uiState.displayUsername) },
                     Modifier.defaultMinSize(minHeight = 48.dp), contentPadding = PaddingValues(horizontal = 10.dp),
+                    border = tonalBorder,
                 ) { Text(stringResource(R.string.remark_short), maxLines = 1) }
             }
             val blInt = remember { MutableInteractionSource() }
@@ -306,6 +318,7 @@ private fun ProfileFixedHeader(
                 enabled = !uiState.isBlacklistMutating && uiState.displayUsername.isNotBlank(),
                 shape = HiShapeTokens.Full,
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = cs.surfaceContainerHigh, contentColor = cs.onSurface),
+                border = tonalBorder,
                 interactionSource = blInt,
             ) {
                 if (uiState.isBlacklistMutating) HiLoadingSpinner(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -374,7 +387,7 @@ private fun ProfileThreadsTab(uiState: UserProfileUiState, listState: LazyListSt
                 itemsIndexed(items, key = { idx, it -> "${idx}:${it.tid.orEmpty()}:${it.pid.orEmpty()}" }) { index, item ->
                     val tid = item.tid?.trim().orEmpty()
                     val navArgs = ThreadNavArgs(tid, item.title, forumName = item.forumName, author = item.author ?: uiState.displayUsername.ifBlank { null }, targetPid = item.pid)
-                    val rowBg = resolveThreadRowZebraBackground(MaterialTheme.colorScheme, index, pureBlack = false, zebraEnabled = themeState.threadListZebra)
+                    val rowBg = resolveThreadRowZebraBackground(MaterialTheme.colorScheme, index, pureBlack = themeState.pureBlack || themeState.eInkMode, zebraEnabled = themeState.threadListZebra)
                     Column(Modifier.fillMaxWidth().background(rowBg)) {
                         MineThreadRow(
                             title = item.title,

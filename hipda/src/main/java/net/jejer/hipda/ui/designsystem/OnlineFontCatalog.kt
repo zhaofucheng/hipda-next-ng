@@ -334,6 +334,7 @@ class OnlineFontManager internal constructor(
 
         private val catalogJson = Json { ignoreUnknownKeys = true }
         private val FONT_PATH_REGEX = Regex("^packages/([^/]+)/fonts/([^/]+\\.(ttf|otf))$", RegexOption.IGNORE_CASE)
+        private val SAFE_PKG_REGEX = Regex("[^a-z0-9_]+")
 
         @Volatile
         private var fallback: OnlineFontManager? = null
@@ -470,7 +471,7 @@ class OnlineFontManager internal constructor(
             sizeBytes: Long,
         ): OnlineFontItem {
             val ext = repoPath.substringAfterLast('.', "ttf").lowercase(Locale.ROOT)
-            val safePkg = pkg.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]+"), "_")
+            val safePkg = pkg.lowercase(Locale.ROOT).replace(SAFE_PKG_REGEX, "_")
             val id = "online_${safePkg}.$ext"
             return OnlineFontItem(
                 fontId = id,

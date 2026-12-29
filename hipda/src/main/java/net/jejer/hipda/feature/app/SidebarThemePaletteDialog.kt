@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.app
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -140,7 +142,21 @@ internal fun SidebarThemePaletteDialog(
                 }
 
                 // 墨水屏固定黑白纸面，普通模式只展示当前生效的背景档位（含跟随系统）。
-                if (!HiTheme.state.eInkMode) {
+                if (HiTheme.state.eInkMode) {
+                    Surface(
+                        shape = HiShapeTokens.Medium,
+                        color = HiEInkTokens.PaperWhite,
+                        border = BorderStroke(1.dp, HiEInkTokens.WireframeBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_eink_color_override_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HiEInkTokens.InkBlack,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                } else {
                     if (HiTheme.state.darkTheme) {
                         BackgroundSelector(
                             title = stringResource(R.string.settings_dark_background_title),
@@ -191,6 +207,12 @@ internal fun SidebarThemePaletteDialog(
                                 onClick = {
                                     onSelectThemeSeed(if (isWallpaperActive) HiColorPresets.Brand.id else AppSettings.THEME_SEED_WALLPAPER)
                                 },
+                                border = if (eInkMode) FilterChipDefaults.filterChipBorder(
+                                    enabled = true, selected = isWallpaperActive,
+                                    borderColor = HiEInkTokens.WireframeBorder,
+                                    selectedBorderColor = HiEInkTokens.InkBlack,
+                                    selectedBorderWidth = 1.5.dp,
+                                ) else FilterChipDefaults.filterChipBorder(enabled = true, selected = isWallpaperActive),
                                 label = { Text(stringResource(R.string.settings_theme_color_wallpaper), style = MaterialTheme.typography.labelSmall) },
                             )
                         }

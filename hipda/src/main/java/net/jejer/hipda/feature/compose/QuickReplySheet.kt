@@ -547,9 +547,10 @@ fun QuickReplySheet(
 
         val effectiveOffsetYPx = if (isDragging) dragOffsetYPx else offsetYPx.value
         val dismissProgress = (effectiveOffsetYPx / measuredSheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val eInkMode = HiTheme.state.eInkMode
         Box(
             Modifier.fillMaxSize()
-                .background(cs.scrim.copy(alpha = HiGlassTokens.SheetScrimAlpha * (1f - dismissProgress)))
+                .background(if (eInkMode) Color.Transparent else cs.scrim.copy(alpha = HiGlassTokens.SheetScrimAlpha * (1f - dismissProgress)))
                 .clickable(remember { MutableInteractionSource() }, indication = null) { requestDismiss(0f) },
         )
         if (!plan.showContext) {
@@ -559,6 +560,7 @@ fun QuickReplySheet(
         Column(
             modifier = Modifier
                 .align(sheetAlignment)
+                .windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets)
                 .then(if (maxSheetWidthDp.isSpecified) Modifier.widthIn(max = maxSheetWidthDp) else Modifier)
                 .fillMaxWidth()
                 .graphicsLayer { translationY = effectiveOffsetYPx }
@@ -767,7 +769,7 @@ private fun QuickReplyGuestPrompt(compact: Boolean, bottomPadding: Dp, onOpenLog
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(stringResource(R.string.thread_detail_login_to_operate), style = MaterialTheme.typography.bodyMedium, color = cs.onSurface, modifier = Modifier.weight(1f).padding(end = 12.dp))
-            FilledTonalButton(onClick = onOpenLogin, interactionSource = interaction, shape = HiShapeTokens.Small, modifier = Modifier.defaultMinSize(72.dp, 48.dp).hiPressScale(interaction)) {
+            FilledTonalButton(onClick = onOpenLogin, interactionSource = interaction, shape = HiShapeTokens.Small, border = hiTonalButtonBorder(HiTheme.state.eInkMode), modifier = Modifier.defaultMinSize(72.dp, 48.dp).hiPressScale(interaction)) {
                 Text(stringResource(R.string.common_action_login))
             }
         }

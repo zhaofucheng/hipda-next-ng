@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.messages
 
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -79,7 +80,15 @@ fun SmsConversationScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val inputFocusRequester = remember { FocusRequester() }
     val uriHandler = LocalUriHandler.current
-    val onSafeLinkClick: (String) -> Unit = remember(uriHandler) { { rawUrl -> sanitizeMessageLinkUrl(rawUrl)?.let { runCatching { uriHandler.openUri(it) } } } }
+    val linkDispatcher = LocalPostLinkDispatcher.current
+    val onSafeLinkClick: (String) -> Unit = remember(uriHandler, linkDispatcher) {
+        { rawUrl ->
+            sanitizeMessageLinkUrl(rawUrl)?.let { safe ->
+                if (linkDispatcher != null) linkDispatcher.dispatch(safe)
+                else runCatching { uriHandler.openUri(safe) }
+            }
+        }
+    }
 
     var inputFieldValue by remember(args.uid, args.username) {
         mutableStateOf(TextFieldValue(uiState.inputText, TextRange(uiState.inputText.length)))
@@ -112,6 +121,8 @@ fun SmsConversationScreen(
     val layoutDir = LocalLayoutDirection.current
     val peerUid = uiState.peerUid.trim().ifEmpty { args.uid.trim() }
     val peerName = uiState.peerUsername.ifBlank { args.username }
+    val peerRemark = LocalRemarks.current?.items?.get(peerUid)?.remark
+    val displayPeerTitle = if (!peerRemark.isNullOrBlank()) "$peerName（$peerRemark）" else peerName
     val cs = MaterialTheme.colorScheme
     val canShowInputBar = uiState.error?.action != UiErrorAction.Login
 
@@ -128,7 +139,7 @@ fun SmsConversationScreen(
         Column(Modifier.fillMaxSize()) {
             var menuExpanded by remember { mutableStateOf(false) }
             MessagesSolidTopBarFrame(
-                title = peerName, showBack = showBack, onBack = onBack, isScrolled = isScrolled,
+                title = displayPeerTitle, showBack = showBack, onBack = onBack, isScrolled = isScrolled,
                 onTitleClick = if (peerUid.isNotEmpty()) ({ onOpenUserProfile(peerUid, peerName, false) }) else null,
                 actions = {
                     if (args.uid.isNotBlank() && !uiState.isClearing) {
@@ -269,11 +280,18 @@ private fun SmsBubbleRow(
     val canCopy = item.content.copyText.isNotEmpty()
 
     Row(modifier.fillMaxWidth(), horizontalArrangement = if (item.isMine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
-        if (!item.isMine) MessageAvatar(item.avatarUrl, avatarName, 32.dp, Modifier.padding(end = 8.dp), onClick = onPeerAvatarClick)
-        else SmsDeliveryStatusSlot(item.deliveryStatus, onResend, onDelete)
+        if (!item.isMine && HiTheme.state.showAvatars) MessageAvatar(item.avatarUrl, avatarName, 32.dp, Modifier.padding(end = 8.dp), onClick = onPeerAvatarClick)
+        else if (item.isMine) SmsDeliveryStatusSlot(item.deliveryStatus, onResend, onDelete)
         Column(horizontalAlignment = if (item.isMine) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Box {
-                Surface(shape = HiShapeTokens.Medium, color = bubbleBg, contentColor = bubbleFg, modifier = Modifier.widthIn(max = BUBBLE_MAX_WIDTH)) {
+                val eInkMode = HiTheme.state.eInkMode
+                Surface(
+                    shape = HiShapeTokens.Medium,
+                    color = bubbleBg,
+                    contentColor = bubbleFg,
+                    border = if (eInkMode) BorderStroke(if (item.isMine) 1.5.dp else 1.dp, HiEInkTokens.WireframeBorder) else null,
+                    modifier = Modifier.widthIn(max = BUBBLE_MAX_WIDTH),
+                ) {
                     val bodyModifier = if (canCopy) {
                         Modifier.combinedClickable(
                             interactionSource = bubbleInteraction, indication = hiListItemPressIndication(), onClick = {}, onLongClickLabel = copyLabel, hapticFeedbackEnabled = false,

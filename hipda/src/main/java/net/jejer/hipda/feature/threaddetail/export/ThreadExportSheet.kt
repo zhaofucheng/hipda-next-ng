@@ -46,6 +46,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.parser.threaddetail.PostFloor
@@ -291,6 +293,7 @@ internal fun ThreadExportSheet(
                                 onClick = { startExport(ExportFormat.SAVE_MD) },
                                 enabled = saveMarkdownLauncher != null,
                                 shape = HiShapeTokens.Medium,
+                                border = hiTonalButtonBorder(HiTheme.state.eInkMode),
                                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 46.dp),
                             ) {
                                 Text(stringResource(R.string.thread_export_action_md))

@@ -228,6 +228,12 @@ fun rememberFullEditorHostController(
                 is FullEditorEvent.PostEdited -> {
                     savedState = FullEditorSavedState()
                     if (ev.isFirstFloor) latestRefreshForum()
+                    coroutineScope.launch {
+                        snackbarController.show(
+                            resources.getString(R.string.compose_snackbar_post_edited),
+                            PaneSnackbarTarget.DetailPane,
+                        )
+                    }
                     replyResults.emit(FullEditorReplySubmitted(ev.tid, ev.redirectedPage, editedPid = ev.pid, editedPage = ev.page))
                 }
                 FullEditorEvent.Closed -> savedState = FullEditorSavedState()
@@ -277,7 +283,11 @@ fun FullEditorPlacementFrame(placement: FullEditorPlacement, windowWidthDp: Floa
         }
         FullEditorPlacement.CenteredModal -> Box(modifier.fillMaxSize()) {
             val scrimInt = remember { MutableInteractionSource() }
-            Box(Modifier.fillMaxSize().background(cs.scrim.copy(alpha = 0.40f)).clickable(scrimInt, null, enabled = !isSubmitting, onClick = onRequestClose))
+            Box(
+                Modifier.fillMaxSize()
+                    .background(if (net.jejer.hipda.ui.designsystem.HiTheme.state.eInkMode) androidx.compose.ui.graphics.Color.Transparent else cs.scrim.copy(alpha = 0.40f))
+                    .clickable(scrimInt, null, enabled = !isSubmitting, onClick = onRequestClose),
+            )
             Box(
                 Modifier.align(Alignment.Center)
                     .windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets)

@@ -45,6 +45,7 @@ import coil3.Image as CoilImage
 import coil3.compose.asPainter
 import coil3.decode.DataSource
 import coil3.memory.MemoryCache
+import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -72,9 +73,12 @@ import net.jejer.hipda.feature.imageviewer.LocalImageFloorJump
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerSources
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.parser.threaddetail.ContentBlock
+import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
@@ -90,7 +94,7 @@ private sealed interface PostImageLoadState {
         val thumbnail: Boolean = false,
         val retryUpgrade: Boolean = false,
     ) : PostImageLoadState
-    data class Failed(val canRetry: Boolean) : PostImageLoadState
+    data class Failed(val canRetry: Boolean, val permanentGone: Boolean = false) : PostImageLoadState
 }
 
 /** 图片高度变化时的三分支滚动补偿策略（闭合 `R-BATCH5 B4-E2b`）。 */
@@ -265,7 +269,7 @@ fun PostImageBlock(
     }
     var loadState by remember(displayUrl, initialMode, imageLoader, actualThumb) {
         mutableStateOf<PostImageLoadState>(
-            if (displayUrl == null) PostImageLoadState.Failed(canRetry = false)
+            if (displayUrl == null) PostImageLoadState.Failed(canRetry = false, permanentGone = true)
             else cached(displayUrl) ?: PostImageLoadState.Loading(userInitiated = false),
         )
     }
@@ -334,7 +338,16 @@ fun PostImageBlock(
                         },
                         keepOnDetach = { loadToken >= 0 && (targetUrl != actualThumb || !thumbnailObsolete) },
                     ) {
-                        imageLoader.execute(postImageRequest(context, targetUrl, widthPx, cacheOnly)) as? SuccessResult
+                        when (val exec = imageLoader.execute(postImageRequest(context, targetUrl, widthPx, cacheOnly))) {
+                            is SuccessResult -> {
+                                requests.clearPermanentGone(targetUrl)
+                                exec
+                            }
+                            is ErrorResult -> {
+                                if (!cacheOnly) requests.recordError(targetUrl, exec)
+                                null
+                            }
+                        }
                     } ?: return null
                 } finally {
                     inFlight = false
@@ -482,7 +495,8 @@ fun PostImageBlock(
             if (retained != null) {
                 loadState = retained.copy(retryUpgrade = retained.thumbnail && !requiresTap)
             } else {
-                loadState = if (requiresTap) PostImageLoadState.TapToLoad else PostImageLoadState.Failed(canRetry = true)
+                loadState = if (requiresTap) PostImageLoadState.TapToLoad
+                else PostImageLoadState.Failed(canRetry = true, permanentGone = requests.isPermanentGone(displayUrl))
             }
             return@LaunchedEffect
         }
@@ -490,7 +504,8 @@ fun PostImageBlock(
         val result = executeLoad(displayUrl)
         if (result == null) {
             loadToken = -abs(loadToken)
-            loadState = if (requiresTap) PostImageLoadState.TapToLoad else PostImageLoadState.Failed(canRetry = true)
+            loadState = if (requiresTap) PostImageLoadState.TapToLoad
+            else PostImageLoadState.Failed(canRetry = true, permanentGone = requests.isPermanentGone(displayUrl))
             return@LaunchedEffect
         }
         commitLoaded(result, displayUrl)
@@ -540,6 +555,25 @@ fun PostImageBlock(
         label = "postImageFadeIn",
     )
     val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
+    val linkDispatcher = LocalPostLinkDispatcher.current
+    val failedState = loadState as? PostImageLoadState.Failed
+    if (failedState != null && failedState.permanentGone) {
+        CompactGoneImageBar(
+            viewerUrl = verifiedViewerUrl,
+            canRetry = failedState.canRetry,
+            onOpenLink = if (verifiedViewerUrl != null && linkDispatcher != null) {
+                { linkDispatcher.dispatch(verifiedViewerUrl) }
+            } else null,
+            onRetry = {
+                requests.clearPermanentGone(displayUrl)
+                loadState = PostImageLoadState.Loading(userInitiated = initialMode == ImageLoadMode.ClickToLoad)
+                loadToken = abs(loadToken) + 1
+            },
+            modifier = modifier,
+        )
+        return
+    }
     val containerModifier = modifier
         .fillMaxWidth()
         .aspectRatio(aspectRatioAnim.value)
@@ -555,7 +589,12 @@ fun PostImageBlock(
         modifier = containerModifier,
         shape = HiShapeTokens.Medium,
         color = cs.surfaceContainerLow,
-        border = if (loaded == null) BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = if (HiTheme.state.darkTheme) 0.55f else 0.35f)) else null,
+        border = if (loaded == null) {
+            BorderStroke(
+                if (eInkMode) 1.dp else 0.5.dp,
+                if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = if (HiTheme.state.darkTheme) 0.55f else 0.35f),
+            )
+        } else null,
     ) {
         when (val current = loadState) {
             is PostImageLoadState.Loaded -> {
@@ -780,9 +819,62 @@ private fun FailedImageContent(hintPosition: Modifier, canRetry: Boolean, onRetr
                 onClick = onRetry,
                 interactionSource = retryInteraction,
                 shape = HiShapeTokens.Small,
+                border = hiTonalButtonBorder(HiTheme.state.eInkMode),
                 modifier = Modifier.defaultMinSize(minWidth = 88.dp, minHeight = 48.dp).hiPressScale(retryInteraction),
             ) {
                 Text(stringResource(R.string.common_action_retry))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactGoneImageBar(
+    viewerUrl: String?,
+    canRetry: Boolean,
+    onOpenLink: (() -> Unit)?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = HiShapeTokens.Small,
+        color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow.copy(alpha = 0.72f),
+        border = BorderStroke(
+            if (eInkMode) 1.dp else 0.5.dp,
+            if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.45f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 36.dp).padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.thread_media_image_gone),
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (onOpenLink != null && viewerUrl != null) {
+                androidx.compose.material3.TextButton(
+                    onClick = onOpenLink,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                ) {
+                    Text(stringResource(R.string.thread_media_open_url), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (canRetry) {
+                androidx.compose.material3.TextButton(
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                ) {
+                    Text(stringResource(R.string.common_action_retry), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

@@ -12,6 +12,7 @@ import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +85,7 @@ import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
 import net.jejer.hipda.ui.designsystem.hiListDividerThickness
@@ -118,17 +121,20 @@ internal fun ThreadPeekPreviewDialog(
     coveredByProfile: Boolean = false,
     viewerUid: String? = null,
     onMessage: ((String, String) -> Unit)? = null,
+    isAuthorBlocked: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
     val eInkMode = themeState.eInkMode
     val defaultErr = stringResource(R.string.common_error_load_failed)
+    var retryToken by remember(navArgs.tid) { androidx.compose.runtime.mutableIntStateOf(0) }
 
     var loadState by remember(navArgs.tid, initialCached) {
         mutableStateOf<PeekLoadState>(initialCached?.asPeek() ?: PeekLoadState.Loading)
     }
-    LaunchedEffect(navArgs.tid, initialCached) {
-        if (initialCached != null) return@LaunchedEffect
+    LaunchedEffect(navArgs.tid, initialCached, retryToken) {
+        if (initialCached != null && retryToken == 0) return@LaunchedEffect
+        loadState = PeekLoadState.Loading
         val res = loadPreview(navArgs.tid, navArgs.forumName, navArgs.listFingerprint)
         loadState = when (res) {
             is ThreadDetailLoadResult.Success -> res.asPeek()
@@ -154,7 +160,8 @@ internal fun ThreadPeekPreviewDialog(
     }, contentAlignment = Alignment.Center) {
         // 遮罩与卡片为兄弟节点，点击卡片留白和滚动正文都不会关闭速览。
         Box(
-            Modifier.fillMaxSize().background(cs.scrim.copy(alpha = 0.36f))
+            Modifier.fillMaxSize()
+                .background(if (eInkMode) Color.Transparent else cs.scrim.copy(alpha = 0.36f))
                 .pointerInput(viewingImage, onDismiss) {
                     detectTapGestures { if (!viewingImage) onDismiss() }
                 },
@@ -226,6 +233,9 @@ internal fun ThreadPeekPreviewDialog(
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         )
                                         RemarkBadge(uid, author, 56.dp)
+                                        if (isAuthorBlocked) {
+                                            net.jejer.hipda.feature.forum.ThreadBlacklistBadge()
+                                        }
                                     }
                                     if (meta.isNotBlank()) Text(
                                         meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
@@ -279,11 +289,16 @@ internal fun ThreadPeekPreviewDialog(
                             HiSkeletonBlock(width = 190.dp, height = 16.dp)
                         }
                         is PeekLoadState.Error -> {
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = cs.onSurfaceVariant,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = state.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { retryToken++ }) {
+                                    Text(stringResource(R.string.common_action_retry))
+                                }
+                            }
                         }
                         is PeekLoadState.Ready -> {
                             val floor = state.floor
@@ -341,6 +356,7 @@ private fun PeekActions(navArgs: ThreadNavArgs, onOpen: (ThreadNavArgs) -> Unit)
                 modifier = button,
                 contentPadding = padding,
                 shape = HiShapeTokens.Small,
+                border = hiTonalButtonBorder(HiTheme.state.eInkMode),
             ) {
                 Text(stringResource(R.string.forum_peek_open_last_page), maxLines = 1, softWrap = false)
             }

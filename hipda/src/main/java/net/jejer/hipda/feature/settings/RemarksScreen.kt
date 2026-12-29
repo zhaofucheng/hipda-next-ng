@@ -112,7 +112,7 @@ internal fun RemarksScreen(
             }
         }
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), state = listState, contentPadding = padding) {
-            item {
+            item(key = "remarks_header", contentType = "header") {
                 OutlinedTextField(keyword, { keyword = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.remark_search)) })
                 val cs = MaterialTheme.colorScheme
                 val eInkMode = HiTheme.state.eInkMode
@@ -140,7 +140,10 @@ internal fun RemarksScreen(
                         )
                     }
                 }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) {
+                    if (eInkMode) net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
                 if (message != 0) Text(stringResource(message), color = MaterialTheme.colorScheme.primary)
                 Text(stringResource(R.string.remark_count, records.size), style = MaterialTheme.typography.labelLarge)
             }

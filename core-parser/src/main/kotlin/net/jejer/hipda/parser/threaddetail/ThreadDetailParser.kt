@@ -409,7 +409,10 @@ object ThreadDetailParser {
         var page = 1
         var lastPage = 1
         for (child in pagesEl.children()) {
-            val number = DiscuzUrlHelper.extractFirstIntOrZero(child.text())
+            val hrefPage = if (child.nodeName() == "a") {
+                DiscuzUrlHelper.extractQueryParam(child.attr("href"), "page")?.let(DiscuzUrlHelper::parseIntOrZero) ?: 0
+            } else 0
+            val number = maxOf(hrefPage, DiscuzUrlHelper.extractFirstIntOrZero(child.text()))
             if (number > lastPage) {
                 lastPage = number
             }
@@ -603,8 +606,8 @@ object ThreadDetailParser {
             } else {
                 0L
             }
-            val imgEl = dlEl.firstMatch("img[id^=aimg], img[file]") ?: dlEl.firstMatch("img") ?: continue
-            blocks.add(buildInternalImage(imgEl, size, forumBaseUrl))
+            val imgEl = dlEl.firstMatch("img[id^=aimg], img[file]") ?: dlEl.firstMatch("dd img") ?: continue
+            buildInternalImage(imgEl, size, forumBaseUrl)?.let(blocks::add)
         }
 
         // 文末普通附件：dl.t_attachlist p.attachname
@@ -876,6 +879,7 @@ object ThreadDetailParser {
     ): TextFormat? {
         var isInternalAttach = false
         for (anchor in spanEl.select("a")) {
+            if (isInsideAttachPopup(anchor, spanEl)) continue
             val href = anchor.attr("href")
             if (href.contains("attachment.php?") && !href.contains("nothumb=")) {
                 var desc: String? = null
@@ -949,6 +953,7 @@ object ThreadDetailParser {
                     label = label,
                     url = normalizedUrl,
                     isSmallFont = isSmallFont,
+                    format = inheritedFormat.copy(smallFont = isSmallFont),
                 ),
             )
         } else if (label.trim().isNotEmpty()) {
@@ -1078,10 +1083,14 @@ object ThreadDetailParser {
         forumBaseUrl: String?,
     ) {
         val rawSrc = imgEl.attr("src").trim()
-        val resolvedSrc = resolveForumUrl(rawSrc, forumBaseUrl)
+        val resolvedSrc = normalizeImageUrl(resolveForumUrl(rawSrc, forumBaseUrl), forumBaseUrl)
         val id = imgEl.attr("id").trim()
+        val hasLazyAttr = imgEl.attr("zoomfile").isNotBlank() ||
+            imgEl.attr("file").isNotBlank() ||
+            imgEl.attr("data-original").isNotBlank() ||
+            imgEl.attr("data-src").isNotBlank()
 
-        if (id.startsWith("aimg") || rawSrc.contains("images/common/none.gif")) {
+        if (id.startsWith("aimg") || rawSrc.contains("images/common/none.gif") || hasLazyAttr) {
             var size = 0L
             if (id.isNotEmpty() && SAFE_CSS_ID_REGEX.matches(id)) {
                 val scope = imgEl.parent()?.parent() ?: imgEl.parent()
@@ -1111,7 +1120,8 @@ object ThreadDetailParser {
             return
         }
 
-        if (resolvedSrc.startsWith("http://", ignoreCase = true) || resolvedSrc.startsWith("https://", ignoreCase = true)) {
+        val isHttp = resolvedSrc.startsWith("http://", ignoreCase = true) || resolvedSrc.startsWith("https://", ignoreCase = true)
+        if (isHttp || (forumBaseUrl == null && resolvedSrc.isNotBlank())) {
             builder.addBlock(
                 ContentBlock.Image(
                     fullUrl = resolvedSrc,
@@ -1128,29 +1138,34 @@ object ThreadDetailParser {
         size: Long,
         forumBaseUrl: String?,
     ): ContentBlock.Image? {
-        val src = resolveForumUrl(imgEl.attr("src").trim(), forumBaseUrl)
-        val file = resolveForumUrl(imgEl.attr("file").trim(), forumBaseUrl)
-        val zoomfile = resolveForumUrl(imgEl.attr("zoomfile").trim(), forumBaseUrl)
+        val rawSrc = imgEl.attr("src").trim()
+        val src = normalizeImageUrl(resolveForumUrl(rawSrc, forumBaseUrl), forumBaseUrl)
+        val file = normalizeImageUrl(resolveForumUrl(imgEl.attr("file").trim(), forumBaseUrl), forumBaseUrl)
+        val zoomfile = normalizeImageUrl(resolveForumUrl(imgEl.attr("zoomfile").trim(), forumBaseUrl), forumBaseUrl)
+        val dataOriginal = normalizeImageUrl(resolveForumUrl(imgEl.attr("data-original").trim(), forumBaseUrl), forumBaseUrl)
+        val dataSrc = normalizeImageUrl(resolveForumUrl(imgEl.attr("data-src").trim(), forumBaseUrl), forumBaseUrl)
         val rawOnclick = imgEl.attr("onclick").trim()
 
         val onclickPath = extractZoomAttachmentUrl(rawOnclick)
         val onclickUrl = if (onclickPath.isNotEmpty()) {
-            resolveForumUrl(onclickPath, forumBaseUrl)
+            normalizeImageUrl(resolveForumUrl(onclickPath, forumBaseUrl), forumBaseUrl)
         } else {
             ""
         }
 
         val source = src.takeUnless {
-            val clean = it.substringBefore('?').lowercase(Locale.ROOT)
-            clean.endsWith("images/common/none.gif") ||
-                clean.endsWith("/spacer.gif") ||
-                clean.endsWith("/back.gif") ||
-                clean.endsWith("/loading.gif")
+            it.isEmpty() || isNonContentImage(imgEl, rawSrc, it, forumBaseUrl)
         }.orEmpty()
         val thumbUrl = source.takeIf { it.substringBefore('?').contains("thumb.", ignoreCase = true) }
-        val fullUrl = zoomfile.ifEmpty { onclickUrl.ifEmpty { file.ifEmpty { source } } }
+        val fullUrl = zoomfile
+            .ifEmpty { onclickUrl }
+            .ifEmpty { file }
+            .ifEmpty { dataOriginal }
+            .ifEmpty { dataSrc }
+            .ifEmpty { source }
         if (fullUrl.isBlank() && thumbUrl.isNullOrBlank()) return null
-        if (fullUrl.isNotBlank() &&
+        if (fullUrl.isNotBlank() && isNonContentImage(imgEl, fullUrl, fullUrl, forumBaseUrl)) return null
+        if (forumBaseUrl != null && fullUrl.isNotBlank() &&
             !fullUrl.startsWith("http://", ignoreCase = true) &&
             !fullUrl.startsWith("https://", ignoreCase = true)
         ) {
@@ -1162,6 +1177,36 @@ object ThreadDetailParser {
             thumbUrl = thumbUrl,
             fileSizeBytes = size,
         )
+    }
+
+    private fun isInsideAttachPopup(node: Node, stopAt: Element): Boolean {
+        var cur = node.parent()
+        while (cur != null && cur !== stopAt) {
+            if (cur is Element && (cur.hasClass("t_attach") || cur.hasClass("attach_popup"))) {
+                return true
+            }
+            cur = cur.parent()
+        }
+        return false
+    }
+
+    private fun normalizeImageUrl(url: String, forumBaseUrl: String?): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return ""
+        val encoded = if (' ' in trimmed) trimmed.replace(" ", "%20") else trimmed
+        val lower = encoded.lowercase(Locale.ROOT)
+        if (!lower.contains(OLD_FORUM_DOMAIN)) return encoded
+        if (!lower.contains("/forum/attachments/") && !lower.contains("/forum/attachment.php")) return encoded
+        var migrated = encoded.replace(OLD_FORUM_DOMAIN, NEW_FORUM_DOMAIN, ignoreCase = true)
+        if (migrated.startsWith("http://", ignoreCase = true)) {
+            migrated = "https://" + migrated.substring(7)
+        }
+        val baseHost = forumBaseUrl?.let { extractOrigin(it) }?.substringAfter("://")?.lowercase(Locale.ROOT)
+        return if (baseHost != null && migrated.contains("www.4d4y.com/forum/attachments/", ignoreCase = true) && !baseHost.endsWith("4d4y.com")) {
+            migrated.replace("www.4d4y.com", baseHost, ignoreCase = true)
+        } else {
+            migrated
+        }
     }
 
     private fun extractZoomAttachmentUrl(onclick: String): String {

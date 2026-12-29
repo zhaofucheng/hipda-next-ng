@@ -131,12 +131,12 @@ class PostImageBlockTest {
         composeRule.waitForIdle()
 
         assertEquals("危险 scheme 图片严禁向 ImageLoader 发起任何请求", 0, loader.requestCount)
-        assertEquals("全部危险图片应原地展示静态失败态", dangerousUrls.size, composeRule.onAllNodesWithText("图片加载失败").fetchSemanticsNodes().size)
+        assertEquals("全部危险图片应原地展示紧凑失效态", dangerousUrls.size, composeRule.onAllNodesWithText("图片已失效").fetchSemanticsNodes().size)
         assertEquals("非法 URL 静态失败态不应展示重试按钮", 0, composeRule.onAllNodesWithText("重试").fetchSemanticsNodes().size)
 
         // 逐个点击静态失败占位，确认不会触发看图回调或 ImageLoader
         for (i in dangerousUrls.indices) {
-            composeRule.onAllNodesWithText("图片加载失败")[i].performClick()
+            composeRule.onAllNodesWithText("图片已失效")[i].performClick()
         }
         composeRule.waitForIdle()
         assertEquals("点击非法 URL 占位严禁触发 onOpenImageViewer", 0, opened.size)

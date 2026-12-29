@@ -39,4 +39,12 @@ interface UserRepository {
         searchId: String? = null,
         priority: AccessPriority = AccessPriority.UserBlocking,
     ): UserThreadsResult
+
+    /**
+     * Fetches the read-only buddy list (`my.php?item=buddylist` or `&type=fans`).
+     */
+    suspend fun getBuddyList(
+        type: BuddyListType,
+        priority: AccessPriority = AccessPriority.UserBlocking,
+    ): BuddyListResult = UserError.InvalidInput("暂不支持查询好友列表")
 }

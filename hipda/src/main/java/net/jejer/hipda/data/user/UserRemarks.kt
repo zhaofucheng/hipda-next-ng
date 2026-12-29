@@ -1,8 +1,10 @@
 package net.jejer.hipda.data.user
 
 import android.content.Context
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -31,7 +33,7 @@ internal object RemarkJson : Serializer<RemarkFile> {
 
     override suspend fun writeTo(t: RemarkFile, output: OutputStream) = output.write(encode(t.items))
 
-    override suspend fun readFrom(input: InputStream): RemarkFile {
+    override suspend fun readFrom(input: InputStream): RemarkFile = try {
         val data = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         while (true) {
@@ -47,7 +49,11 @@ internal object RemarkJson : Serializer<RemarkFile> {
             require(DiscuzUrlHelper.isValidId(it.uid) && it.uid.toInt().toString() == it.uid && ids.add(it.uid))
             require(validRemark(it.remark) && it.username.length <= 128 && it.updatedAt >= 0)
         }
-        return file
+        file
+    } catch (e: IllegalArgumentException) {
+        throw CorruptionException("Invalid user_remarks.json", e)
+    } catch (e: kotlinx.serialization.SerializationException) {
+        throw CorruptionException("Malformed user_remarks.json", e)
     }
 
     fun validRemark(text: String) =
@@ -57,13 +63,20 @@ internal object RemarkJson : Serializer<RemarkFile> {
 /** 不参与系统备份，不随论坛账号切换。所有修改均对最新快照原子合并。 */
 @Singleton
 class UserRemarkStore @Inject constructor(@ApplicationContext context: Context) {
-    private val store = DataStoreFactory.create(RemarkJson) { File(context.noBackupFilesDir, "user_remarks.json") }
+    private val store = DataStoreFactory.create(
+        serializer = RemarkJson,
+        corruptionHandler = ReplaceFileCorruptionHandler { RemarkJson.defaultValue },
+    ) { File(context.noBackupFilesDir, "user_remarks.json") }
     val records = store.data.map { it.items.associateBy(UserRemark::uid) }
 
     suspend fun merge(items: Collection<UserRemark>, overwrite: Boolean) {
+        val valid = items.filter {
+            DiscuzUrlHelper.isValidId(it.uid) && RemarkJson.validRemark(it.remark) && it.username.length <= 128 && it.updatedAt >= 0
+        }
+        if (valid.isEmpty()) return
         store.updateData { current ->
             val merged = current.items.associateByTo(linkedMapOf(), UserRemark::uid)
-            items.forEach { if (overwrite || it.uid !in merged) merged[it.uid] = it }
+            valid.forEach { if (overwrite || it.uid !in merged) merged[it.uid] = it }
             current.copy(items = merged.values.toList())
         }
     }

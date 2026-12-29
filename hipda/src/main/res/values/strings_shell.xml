@@ -18,8 +18,8 @@
     <string name="shell_sidebar_orientation_chip">方向 · %1$s</string>
     <string name="shell_sidebar_orientation_cd">方向调节：%1$s，点按切换</string>
     <string name="shell_sidebar_quick_toggles_title">快捷开关</string>
-    <string name="shell_sidebar_toggle_floating_refresh">虚拟刷新</string>
-    <string name="shell_sidebar_toggle_floating_paging">虚拟翻页</string>
+    <string name="shell_sidebar_toggle_floating_refresh">悬浮刷新</string>
+    <string name="shell_sidebar_toggle_floating_paging">悬浮翻屏</string>
     <string name="shell_sidebar_toggle_volume_paging">音量翻页</string>
     <string name="shell_sidebar_toggle_eink">墨水屏</string>
     <string name="shell_sidebar_toggle_landscape_three_pane">横屏三栏</string>
@@ -34,13 +34,13 @@
     <string name="shell_sidebar_haptics_off">关</string>
     <string name="shell_sidebar_haptics_light">轻</string>
     <string name="shell_sidebar_haptics_standard">标</string>
-    <string name="shell_tip_floating_refresh_on">已开启悬浮刷新，长按按钮可拖动到屏幕任意位置</string>
+    <string name="shell_tip_floating_refresh_on">已开启悬浮刷新，直接拖动按钮可停放到屏幕任意位置</string>
     <string name="shell_tip_floating_refresh_off">已关闭悬浮刷新</string>
-    <string name="shell_tip_floating_paging_on">已开启悬浮翻屏，点上下箭头翻屏，长按可拖动到屏幕任意位置</string>
+    <string name="shell_tip_floating_paging_on">已开启悬浮翻屏，点上下箭头翻屏，直接拖动可停放到屏幕任意位置</string>
     <string name="shell_tip_floating_paging_off">已关闭悬浮翻屏</string>
     <string name="shell_tip_volume_paging_on">已开启音量键翻页，加键向上翻，减键向下翻</string>
     <string name="shell_tip_volume_paging_off">已关闭音量键翻页</string>
-    <string name="shell_tip_eink_on">已开启墨水屏模式：白底高对比、固定栏位，支持上下滑动整屏翻页</string>
+    <string name="shell_tip_eink_on">已开启墨水屏模式：白底高对比、固定栏位，如需滑动翻屏可在「设置 › 阅读与交互」中开启</string>
     <string name="shell_tip_eink_off">已关闭墨水屏模式，恢复原主题</string>
     <string name="shell_tip_haptics_off">触感反馈：已关闭</string>
     <string name="shell_tip_haptics_light">触感反馈：轻柔</string>

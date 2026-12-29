@@ -148,7 +148,8 @@ class DefaultNotifyRepository internal constructor(
 
     private suspend fun loadNotifications(priority: AccessPriority, reuseSnapshot: Boolean): MessageResult<NotifyFeed> {
         val (startUid, startGen) = ensureAccountSynchronized()
-        val result = notifyPages.load(reuseSnapshot) { version ->
+        val lane = if (priority == AccessPriority.BackgroundSilent) 1 else 0
+        val result = notifyPages.load(reuseSnapshot, lane = lane) { version ->
             fetchNotifications(priority, startUid, startGen, version)
         }
         if (!isGenerationCurrent(startGen)) return MessageResult.AuthRequired()
@@ -398,7 +399,8 @@ class DefaultNotifyRepository internal constructor(
     private suspend fun loadUnreadSms(
         priority: AccessPriority, owner: String?, gen: Long, poll: Boolean,
     ): MessageResult<SmsListPage> {
-        val result = smsPages.load(reuseSnapshot = !poll && priority != AccessPriority.UserExplicit) { version ->
+        val lane = (if (poll) 2 else 0) or (if (priority == AccessPriority.BackgroundSilent) 1 else 0)
+        val result = smsPages.load(reuseSnapshot = !poll && priority != AccessPriority.UserExplicit, lane = lane) { version ->
             fetchUnreadSms(priority, owner, gen, version, poll)
         }
         if (!isGenerationCurrent(gen)) return MessageResult.AuthRequired()
@@ -692,17 +694,17 @@ class DefaultNotifyRepository internal constructor(
             val previousUid = state.activeOwnerUid
             val newServer = liveSettings?.value?.forumServer?.trim() ?: observedServer ?: server
             val newEpoch = authRepository.sessionEpoch
-            val sessionChanged = (server != null && server != newServer) || epoch != newEpoch
+            val serverChanged = server != null && server != newServer
             server = newServer
             epoch = newEpoch
             when {
-                !sessionChanged && previousUid == newUid -> Triple(
+                !serverChanged && previousUid == newUid -> Triple(
                     newUid,
                     state.accountGeneration,
                     newUid != null && state.hydratedOwnerUid != newUid,
                 )
 
-                !sessionChanged && previousUid == null && newUid != null && !state.hasSignedOut -> {
+                !serverChanged && previousUid == null && newUid != null && !state.hasSignedOut -> {
                     // Cold-start hydration before AuthRepository finishes initial credential load.
                     updateStateLocked(
                         state.copy(

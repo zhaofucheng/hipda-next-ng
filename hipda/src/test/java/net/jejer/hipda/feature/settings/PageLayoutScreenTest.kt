@@ -95,7 +95,7 @@ class PageLayoutScreenTest {
         compose.onNodeWithText("侧栏单栏").performScrollTo().performClick()
         compose.waitUntil(2_000) { repo.state.value.shellLayoutMode == ShellLayoutMode.SIDEBAR_SINGLE }
         assertEquals(ShellLayoutMode.SIDEBAR_SINGLE, repo.state.value.shellLayoutMode)
-        compose.onNodeWithText("当前在窄屏下启用 64dp 紧凑侧栏供直接体验", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("当前在窄屏下启用紧凑侧栏供直接体验", substring = true).performScrollTo().assertIsDisplayed()
 
         // Selecting 三栏 on portrait phone switches orientation to LANDSCAPE so user experiences 3-pane immediately.
         compose.onNodeWithText("三栏").performScrollTo().performClick()

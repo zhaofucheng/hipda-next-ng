@@ -3,6 +3,7 @@ package net.jejer.hipda.ui.designsystem.feedback
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,11 +13,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -119,10 +122,12 @@ fun HiSnackbar(
     actionContentColor: Color = SnackbarDefaults.actionContentColor,
     dismissActionContentColor: Color = SnackbarDefaults.dismissActionContentColor,
 ) {
+    val eInkMode = HiTheme.state.eInkMode
+    val effectiveActionColor = if (eInkMode) HiEInkTokens.InkBlack else actionColor
     val actionComposable: (@Composable () -> Unit)? = snackbarData.visuals.actionLabel?.let { label ->
         {
             TextButton(
-                colors = ButtonDefaults.textButtonColors(contentColor = actionColor),
+                colors = ButtonDefaults.textButtonColors(contentColor = effectiveActionColor),
                 onClick = { snackbarData.performAction() },
             ) { Text(text = label) }
         }
@@ -135,19 +140,52 @@ fun HiSnackbar(
         }
     } else null
 
-    val eInkMode = HiTheme.state.eInkMode
-    Snackbar(
-        modifier = modifier,
-        action = actionComposable,
-        dismissAction = dismissActionComposable,
-        actionOnNewLine = actionOnNewLine,
-        shape = shape,
-        containerColor = if (eInkMode) HiEInkTokens.PaperWhite else containerColor,
-        contentColor = if (eInkMode) HiEInkTokens.InkBlack else contentColor,
-        actionContentColor = if (eInkMode) HiEInkTokens.InkBlack else actionContentColor,
-        dismissActionContentColor = if (eInkMode) HiEInkTokens.InkBlack else dismissActionContentColor,
-        // Keep ink snackbars crisp with solid hairline instead of grey shadow ghosting.
-    ) { Text(text = snackbarData.visuals.message) }
+    val snackbarModifier = if (eInkMode) {
+        modifier
+            .padding(0.dp)
+            .let { m -> m }
+    } else {
+        modifier
+    }
+    if (eInkMode) {
+        Surface(
+            modifier = snackbarModifier,
+            shape = shape,
+            color = HiEInkTokens.PaperWhite,
+            contentColor = HiEInkTokens.InkBlack,
+            border = BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder),
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = snackbarData.visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = HiEInkTokens.InkBlack,
+                    modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+                )
+                actionComposable?.invoke()
+                dismissActionComposable?.invoke()
+            }
+        }
+    } else {
+        Snackbar(
+            modifier = snackbarModifier,
+            action = actionComposable,
+            dismissAction = dismissActionComposable,
+            actionOnNewLine = actionOnNewLine,
+            shape = shape,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            actionContentColor = actionContentColor,
+            dismissActionContentColor = dismissActionContentColor,
+        ) { Text(text = snackbarData.visuals.message) }
+    }
 }
 
 private fun SnackbarDuration.toTimeoutMillis(

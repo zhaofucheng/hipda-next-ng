@@ -115,6 +115,8 @@ data class ThreadRefreshFeedback(
     val id: Long,
     val newRepliesCount: Int,
     val hasLaterPages: Boolean = false,
+    val newReplyPostIds: Set<String> = emptySet(),
+    val firstNewReplyPostId: String? = null,
 )
 
 enum class ReplyCheckState { Idle, Checking, Cooldown }
@@ -163,6 +165,7 @@ data class ThreadDetailUiState(
     val deleteDialog: FloorDeleteDialogState? = null,
     val isThreadDeleted: Boolean = false,
     val refreshFeedback: ThreadRefreshFeedback? = null,
+    val newReplyPostIds: Set<String> = emptySet(),
     val replyCheck: ReplyCheckState = ReplyCheckState.Idle,
     val revealedBlockedPids: Set<String> = emptySet(),
 ) {
@@ -213,6 +216,7 @@ private data class DetailMetaState(
     val deleteDialog: FloorDeleteDialogState? = null,
     val isThreadDeleted: Boolean = false,
     val refreshFeedback: ThreadRefreshFeedback? = null,
+    val newReplyPostIds: Set<String> = emptySet(),
     val replyCheck: ReplyCheckState = ReplyCheckState.Idle,
     val revealedBlockedPids: Set<String> = emptySet(),
 )
@@ -336,7 +340,7 @@ class ThreadDetailViewModel(
             blacklistDisplayMode = m.blacklistDisplayMode,
             snackbarEvent = m.snackbarEvent, snackbarResetSeq = m.snackbarResetSeq,
             deleteDialog = m.deleteDialog, isThreadDeleted = m.isThreadDeleted,
-            refreshFeedback = m.refreshFeedback, replyCheck = m.replyCheck,
+            refreshFeedback = m.refreshFeedback, newReplyPostIds = m.newReplyPostIds, replyCheck = m.replyCheck,
         )
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ThreadDetailUiState())
 
@@ -674,11 +678,19 @@ class ThreadDetailViewModel(
                     val added = incoming.filterIndexed { index, floor ->
                         (if (anchor >= 0) index > anchor else floor.floor > tail.floor) && ids.add(floor.postId)
                     }
+                    val addedIds = added.mapTo(LinkedHashSet()) { it.postId }
                     state.copy(
                         rawFloors = if (added.isEmpty()) state.rawFloors else state.rawFloors + added,
                         lastPage = maxOf(state.lastPage, result.lastPage),
                         replyCheck = ReplyCheckState.Cooldown,
-                        refreshFeedback = ThreadRefreshFeedback(++scrollTokenSeq, added.size, result.lastPage > state.lastPage),
+                        refreshFeedback = ThreadRefreshFeedback(
+                            id = ++scrollTokenSeq,
+                            newRepliesCount = added.size,
+                            hasLaterPages = result.lastPage > state.lastPage,
+                            newReplyPostIds = addedIds,
+                            firstNewReplyPostId = added.firstOrNull()?.postId,
+                        ),
+                        newReplyPostIds = if (addedIds.isNotEmpty()) addedIds else state.newReplyPostIds,
                     )
                 }
             }
@@ -815,10 +827,13 @@ class ThreadDetailViewModel(
                 }
                 val nextTitle = if (res.title.isNotBlank() && res.title != cur.title) res.title else cur.title
                 val feedback = if (newRepliesCount > 0 || hasLaterPages) {
+                    val addedIds = if (shouldAppendInPlace) newPage1Floors.mapTo(LinkedHashSet()) { it.postId } else emptySet()
                     ThreadRefreshFeedback(
                         id = ++scrollTokenSeq,
                         newRepliesCount = newRepliesCount,
                         hasLaterPages = hasLaterPages,
+                        newReplyPostIds = addedIds,
+                        firstNewReplyPostId = if (shouldAppendInPlace) newPage1Floors.firstOrNull()?.postId else null,
                     )
                 } else {
                     cur.refreshFeedback
@@ -831,6 +846,11 @@ class ThreadDetailViewModel(
                         lastPage = maxOf(cur.lastPage, res.page.lastPage).coerceAtLeast(1),
                         rawFloors = if (anyEdited || shouldAppendInPlace) updatedRawFloors else cur.rawFloors,
                         refreshFeedback = feedback,
+                        newReplyPostIds = if (shouldAppendInPlace && newPage1Floors.isNotEmpty()) {
+                            newPage1Floors.mapTo(LinkedHashSet()) { it.postId }
+                        } else {
+                            cur.newReplyPostIds
+                        },
                     )
                 }
             }
@@ -1612,14 +1632,18 @@ class ThreadDetailViewModel(
                 }
                 commitSinglePageSuccess(cur.tid, res, resolvedFilter, scrollTarget)
                 if (refreshSnapshot != null) {
-                    val newReplies = floors.count { it.postId !in refreshSnapshot.floorIds && it.floor > refreshSnapshot.maxFloor }
+                    val addedFloors = floors.filter { it.postId !in refreshSnapshot.floorIds && it.floor > refreshSnapshot.maxFloor }
+                    val newReplies = addedFloors.size
                     val hasLaterPages = res.page.lastPage > refreshSnapshot.lastPage
+                    val addedIds = addedFloors.mapTo(LinkedHashSet()) { it.postId }
                     val feedback = ThreadRefreshFeedback(
                         id = ++scrollTokenSeq,
                         newRepliesCount = newReplies,
                         hasLaterPages = hasLaterPages,
+                        newReplyPostIds = addedIds,
+                        firstNewReplyPostId = addedFloors.firstOrNull()?.postId,
                     )
-                    metaState.update { it.copy(refreshFeedback = feedback) }
+                    metaState.update { it.copy(refreshFeedback = feedback, newReplyPostIds = addedIds) }
                 }
             },
             onAuthRetry = {

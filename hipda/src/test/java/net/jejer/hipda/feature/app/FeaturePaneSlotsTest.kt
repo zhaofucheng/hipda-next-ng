@@ -107,7 +107,11 @@ class FeaturePaneSlotsTest {
     @Test
     @Config(qualifiers = "w749dp-h891dp-xhdpi")
     fun messagesPaneRenderer_boundAndUnbound_handlesListConversationBackAndUserProfile() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(
+            initialSettings = net.jejer.hipda.data.settings.AppSettings(
+                forumSwitchStyle = net.jejer.hipda.data.settings.ForumSwitchStyle.TABS,
+            ),
+        )
         val windowSize = mutableStateOf(DpSize(749.dp, 559.dp))
         var useBound by mutableStateOf(true)
         var backDispatcher: OnBackPressedDispatcher? = null
@@ -224,7 +228,11 @@ class FeaturePaneSlotsTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun searchMinePaneRenderer_boundAndUnbound_handlesSearchForumJumpMineMenuAndSubPages() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(
+            initialSettings = net.jejer.hipda.data.settings.AppSettings(
+                forumSwitchStyle = net.jejer.hipda.data.settings.ForumSwitchStyle.TABS,
+            ),
+        )
         var useBound by mutableStateOf(true)
         var loginOverlayOpened: LoginOverlayMode? = null
         var backDispatcher: OnBackPressedDispatcher? = null
@@ -353,13 +361,17 @@ class FeaturePaneSlotsTest {
         composeRule.onNodeWithText("HiUser").assertIsDisplayed()
         composeRule.onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Search)).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("搜索标题、正文或作者").assertIsDisplayed()
+        composeRule.onNodeWithText("搜索内容，或粘贴帖子链接 / TID 直达").assertIsDisplayed()
     }
 
     @Test
     @Config(qualifiers = "w749dp-h891dp-xhdpi")
     fun settingsProfilePaneRenderer_boundAndUnbound_handlesSettingsGroupsDetailAndProfileSmsDrilldown() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(
+            initialSettings = net.jejer.hipda.data.settings.AppSettings(
+                forumSwitchStyle = net.jejer.hipda.data.settings.ForumSwitchStyle.TABS,
+            ),
+        )
         val windowSize = mutableStateOf(DpSize(749.dp, 559.dp))
         var useBound by mutableStateOf(true)
         var backDispatcher: OnBackPressedDispatcher? = null
@@ -509,7 +521,11 @@ class FeaturePaneSlotsTest {
     @Config(qualifiers = "w749dp-h559dp-xhdpi")
     fun imageViewerRenderer_realThreadDetailImageClickOpensOverlayWithSnackbarVisible_andNullIsSafeNoOp() {
         val imageUrl = "https://www.4d4y.com/forum/attachments/slot_demo.jpg"
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(
+            initialSettings = net.jejer.hipda.data.settings.AppSettings(
+                forumSwitchStyle = net.jejer.hipda.data.settings.ForumSwitchStyle.TABS,
+            ),
+        )
         val imageDetailRepo = SingleImageThreadDetailRepository(imageUrl)
         val imageVmFactory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -750,7 +766,11 @@ class FeaturePaneSlotsTest {
         // 2. 真实铰链双栏 UI 闭环
         val hingeInfo = verticalHingeLayoutInfo(leftDp = 371f, rightDp = 378f, heightDp = 559f, density = 2f, isSeparating = true)
         withWindowLayoutFlow(flowOf(hingeInfo)) {
-            val harness = MultiPaneTestHarness()
+            val harness = MultiPaneTestHarness(
+            initialSettings = net.jejer.hipda.data.settings.AppSettings(
+                forumSwitchStyle = net.jejer.hipda.data.settings.ForumSwitchStyle.TABS,
+            ),
+        )
             var backDispatcher: OnBackPressedDispatcher? = null
             val fakeSettings = object : SettingsProfilePaneRenderer {
                 @Composable
@@ -818,7 +838,11 @@ class FeaturePaneSlotsTest {
     @Config(qualifiers = "w749dp-h559dp-xhdpi")
     fun s3_imageViewerOverlay_fallbackBackHandlerProtectsUnderlyingThread_andFullScreenSnackbarCentersInWindow() {
         val imageUrl = "https://www.4d4y.com/forum/attachments/s3_demo.jpg"
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(
+            initialSettings = net.jejer.hipda.data.settings.AppSettings(
+                forumSwitchStyle = net.jejer.hipda.data.settings.ForumSwitchStyle.TABS,
+            ),
+        )
         val imageDetailRepo = SingleImageThreadDetailRepository(imageUrl)
         val imageVmFactory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

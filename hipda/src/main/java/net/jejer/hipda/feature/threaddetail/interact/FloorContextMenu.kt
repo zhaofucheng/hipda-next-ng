@@ -34,6 +34,7 @@ import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
 import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
@@ -175,6 +176,7 @@ fun FloorContextMenuOverlay(
                                     onClick = { onDismiss(); onOpenLogin() },
                                     interactionSource = loginInteraction,
                                     shape = HiShapeTokens.Small,
+                                    border = hiTonalButtonBorder(HiTheme.state.eInkMode),
                                     modifier = Modifier.defaultMinSize(minWidth = 64.dp, minHeight = 48.dp).hiPressScale(loginInteraction),
                                 ) { Text(stringResource(R.string.common_action_login)) }
                             }

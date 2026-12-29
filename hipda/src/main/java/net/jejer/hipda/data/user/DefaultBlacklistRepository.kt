@@ -114,7 +114,7 @@ class DefaultBlacklistRepository internal constructor(
         return normalized in snapshot.usernames
     }
 
-    private val pendingSyncs = mutableMapOf<String, Deferred<BlacklistSyncResult>>()
+    private val pendingSyncs = mutableMapOf<Pair<String, Boolean>, Deferred<BlacklistSyncResult>>()
 
     override suspend fun syncIfStale(): BlacklistSyncResult = sync(AccessPriority.BackgroundSilent, true)
 
@@ -129,8 +129,9 @@ class DefaultBlacklistRepository internal constructor(
                 return BlacklistSyncResult.Success(saved, saved.usernames.isEmpty())
             }
         }
+        val key = uid to (priority == AccessPriority.BackgroundSilent)
         val job = synchronized(pendingSyncs) {
-            pendingSyncs[uid]?.takeUnless { it.isCompleted } ?: scope.async(start = CoroutineStart.LAZY) {
+            pendingSyncs[key]?.takeUnless { it.isCompleted } ?: scope.async(start = CoroutineStart.LAZY) {
                 try {
                     fetchSnapshot(uid, priority)
                 } catch (e: CancellationException) {
@@ -139,8 +140,8 @@ class DefaultBlacklistRepository internal constructor(
                     mapUserIoException(e)
                 }
             }.also { next ->
-                pendingSyncs[uid] = next
-                next.invokeOnCompletion { synchronized(pendingSyncs) { pendingSyncs.remove(uid, next) } }
+                pendingSyncs[key] = next
+                next.invokeOnCompletion { synchronized(pendingSyncs) { pendingSyncs.remove(key, next) } }
             }
         }
         return job.await()

@@ -45,6 +45,7 @@ object HiLocalFontStore {
     private const val MAX_CACHED_FONTS: Int = 8
     private val ALLOWED_EXTENSIONS = setOf("ttf", "otf", "ttc")
     private val UNSAFE_NAME_CHARS = Regex("[^\\p{L}\\p{N}._\\- ]+")
+    private val MULTI_DOT_REGEX = Regex("\\.{2,}")
     private val _fontVersion = MutableStateFlow(0)
     val fontVersion: StateFlow<Int> = _fontVersion.asStateFlow()
 
@@ -316,7 +317,7 @@ object HiLocalFontStore {
     private fun sanitizeBaseName(raw: String): String =
         raw.trim()
             .replace(UNSAFE_NAME_CHARS, "_")
-            .replace(Regex("\\.{2,}"), ".")
+            .replace(MULTI_DOT_REGEX, ".")
             .trim('_', '.', ' ')
             .take(48)
 

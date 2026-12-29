@@ -300,6 +300,7 @@ class DefaultPostRepository internal constructor(
             lastDraftVersion = maxOf(nowMs(), lastDraftVersion + 1L)
             val staged = draft.copy(key = key.value, updatedAt = lastDraftVersion)
             draftDao.upsert(staged.copy(key = slot))
+            draftDao.trimTo(50)
             staged
         }
     }

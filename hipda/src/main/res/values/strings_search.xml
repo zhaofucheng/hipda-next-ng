@@ -43,4 +43,6 @@
     <string name="search_action_delete_history">删除</string>
     <string name="search_action_submit">搜索</string>
     <string name="search_snackbar_deleted">已删除</string>
+    <string name="search_snackbar_cleared">已清空搜索历史</string>
+    <string name="search_empty_history_tips">支持输入关键词搜索标题或全文，也可直接粘贴帖子链接、4–10 位帖子编号（TID）快速直达。</string>
 </resources>

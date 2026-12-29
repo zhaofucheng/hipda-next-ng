@@ -423,10 +423,14 @@ class DefaultAuthRepository internal constructor(
                     synchronized(stateLock) {
                         authGeneration++
                         rejectedCredentialKey = null
+                        consecutiveReloginTransientFailures = 0
+                        lastReloginTransientFailureMs = Long.MIN_VALUE
+                        reloginBackoffUntilMs = Long.MIN_VALUE
                         runtimeOverlay = RuntimeOverlay.Normal
                         applyPersistentSnapshotLocked(refreshed)
                     }
                 }
+                networkHealthAdvisor.recordAuthRecovered()
                 readForumServerOrNull()?.let { clearAuthCookiesForServer(it) }
             }
         }
@@ -1214,9 +1218,13 @@ class DefaultAuthRepository internal constructor(
             synchronized(stateLock) {
                 currentSessionEpoch++
                 rejectedCredentialKey = null
+                consecutiveReloginTransientFailures = 0
+                lastReloginTransientFailureMs = Long.MIN_VALUE
+                reloginBackoffUntilMs = Long.MIN_VALUE
                 runtimeOverlay = RuntimeOverlay.Normal
                 applyPersistentSnapshotLocked(refreshed)
             }
+            networkHealthAdvisor.recordAuthRecovered()
             markCommitted()
         }
     }

@@ -128,7 +128,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun swipeLeft40Percent_slowRelease_callsOnSelectSourceOnceWithNextForum() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
@@ -169,7 +169,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun swipeLeft10Percent_slowRelease_doesNotSwitchAndReboundsToZero() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
@@ -227,7 +227,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun fastFlingLeft15Percent_above1000DpPerSec_switchesToNextForum() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
@@ -272,7 +272,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun firstTabTodayNew_dragRight_appliesDampingDoesNotSwitchAndReboundsToZero() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.TodayNew)
         var touchSlop = 0f
@@ -335,7 +335,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun verticalScrollWithSmallHorizontalDrift_doesNotSwitchAndScrollsList_clickAndLongClickIntact() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         val opened = mutableListOf<ThreadNavArgs>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
@@ -404,7 +404,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun scrollPositionPreservedAcrossSwipeRoundTrip_andTabRowSelectionUpdates() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         val statesBySource = mutableMapOf<ForumListSource, LazyListState>()
         var touchSlop = 0f
@@ -467,6 +467,7 @@ class ForumSwipeSwitchTest {
         val harness = SwipeHarness(
             emptyFids = setOf(6),
             errorFids = setOf(7),
+            refreshOnForumSwitch = false,
         )
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         val statesBySource = mutableMapOf<ForumListSource, LazyListState>()
@@ -538,7 +539,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun midDragTapAnotherTab_resetsOffsetToZeroAndShowsTappedForum() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
 
@@ -599,7 +600,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun horizontalSwipeOnTabRowAndTitleBar_doesNotSwitchOrOffsetList() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
@@ -665,7 +666,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun dragLeft30Percent_thenFastFlickRight_reboundsWithoutSwitching() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
@@ -731,7 +732,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun frameByFrame_swipeSwitchHasNoFlashAtZeroForOldOrNewContent_andSettlesExactlyAtZero() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
 
@@ -837,7 +838,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun dragCancelledPastThreshold_reboundsToZeroWithoutSwitching() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         val selectedCalls = mutableListOf<ForumListSource>()
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
@@ -892,7 +893,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun midExitTapAnotherTab_cancelsExitAndShowsTappedForumAtZeroOffset() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
         var touchSlop = 0f
 
@@ -944,7 +945,7 @@ class ForumSwipeSwitchTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun frameByFrame_reverseSwipeRight_entersFromLeftWithoutFlashAndSettlesAtZero() {
-        val harness = SwipeHarness()
+        val harness = SwipeHarness(refreshOnForumSwitch = false)
         var source by mutableStateOf<ForumListSource>(ForumListSource.Forum(6))
         var touchSlop = 0f
 
@@ -1038,9 +1039,10 @@ class ForumSwipeSwitchTest {
     private class SwipeHarness(
         private val emptyFids: Set<Int> = emptySet(),
         private val errorFids: Set<Int> = emptySet(),
+        private val refreshOnForumSwitch: Boolean = AppSettings().refreshOnForumSwitch,
     ) {
         private val states = LinkedHashMap<ThreadListQuery, MutableStateFlow<ThreadListLoadState>>()
-        private val settingsFlow = MutableStateFlow(AppSettings(followedForums = listOf(2, 6, 7)))
+        private val settingsFlow = MutableStateFlow(AppSettings(followedForums = listOf(2, 6, 7), refreshOnForumSwitch = refreshOnForumSwitch))
 
         private fun stateFor(q: ThreadListQuery) = states.getOrPut(q) { MutableStateFlow(ThreadListLoadState(query = q)) }
 

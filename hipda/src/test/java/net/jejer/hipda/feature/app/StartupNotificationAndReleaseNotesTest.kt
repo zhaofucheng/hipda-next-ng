@@ -281,6 +281,7 @@ class StartupNotificationAndReleaseNotesTest {
             notificationScheduler = scheduler,
             releaseNotesPromptStore = promptStore,
             currentVersionCode = 5006,
+            postUpdateRecommendDelayMs = 0L,
         )
         waitUntil(timeoutMillis = 3_000L) {
             onAllNodes(hasText("v0.5", substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -289,13 +290,16 @@ class StartupNotificationAndReleaseNotesTest {
         onNode(hasText("v0.5", substring = true) and hasScrollAction()).assertIsDisplayed()
         assertEquals(3, scheduler.syncFromSettingsCalls)
 
-        // 点击关闭 -> 更新记录消失并弹出一次「奔歌」推荐提示
+        // 点击关闭 -> 更新记录消失并延迟弹出一次「奔歌」推荐提示（测试注入 delayMs = 0L）
         onNodeWithText("关闭").performClick()
-        waitForIdle()
+        waitUntil(timeoutMillis = 2_000L) {
+            onAllNodes(hasText("感谢升级")).fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("更新记录").assertDoesNotExist()
         assertEquals(5006, promptStore.lastSeenVersionCode)
         onNodeWithText("感谢升级").assertIsDisplayed()
-        onNodeWithText("你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。").assertIsDisplayed()
+        onNodeWithText("你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。", substring = true).assertIsDisplayed()
+        onNodeWithText("去发布帖").assertIsDisplayed()
         onNodeWithText("已知悉").performClick()
         waitForIdle()
         onNodeWithText("感谢升级").assertDoesNotExist()

@@ -27,7 +27,10 @@
     <string name="settings_nav_bar_tinted_title">导航栏着色</string>
     <string name="settings_nav_bar_tinted_summary">让状态栏和底部导航栏跟随主题色。墨水屏模式下不着色</string>
     <string name="settings_eink_mode_title">墨水屏模式</string>
-    <string name="settings_eink_mode_summary">白底高对比度，关闭毛玻璃和动画，固定顶栏与工具栏，并默认支持上下滑动整屏翻页</string>
+    <string name="settings_eink_mode_summary">白底高对比度，关闭毛玻璃和动画，固定顶栏与工具栏；滑动翻屏可在「阅读与交互」中按需开启</string>
+    <string name="settings_eink_color_override_notice">墨水屏模式下固定黑白高对比，退出后恢复原配色</string>
+    <string name="settings_eink_swipe_tip_title">墨水屏模式已开启</string>
+    <string name="settings_eink_swipe_tip_body">如需上下滑动翻屏，可在「设置 › 阅读与交互 › 滑动翻屏」中开启。</string>
     <string name="settings_show_avatars_title">显示用户头像</string>
     <string name="settings_show_avatars_summary">关闭后，论坛列表、帖子和消息中不再显示用户头像</string>
     <string name="settings_screen_orientation_title">屏幕方向</string>
@@ -72,7 +75,7 @@
     <string name="settings_app_icon_switch_failed">应用图标切换失败，请稍后重试</string>
     <string name="typography_reset_done_snackbar">已恢复默认排版</string>
     <string name="typography_retry_catalog">重试</string>
-    <string name="settings_palette_dialog_light_themes">浅色主题色调</string>
+    <string name="settings_palette_dialog_light_themes">主题色</string>
     <string name="settings_palette_dialog_done">完成</string>
     <string name="settings_thread_list_order_title">列表排布</string>
     <string name="settings_thread_list_order_author_top">作者在上</string>
@@ -162,7 +165,19 @@
     <string name="settings_blacklist_mode_hide">直接隐藏</string>
     <string name="settings_blacklist_mode_mark">明显标注</string>
     <string name="settings_blacklist_mode_hide_summary">隐藏黑名单用户的主题和回复。帖内首楼会折叠，可点「查看」展开</string>
-    <string name="settings_blacklist_mode_mark_summary">标出黑名单用户的主题，折叠他们的楼层。点「查看」可展开</string>
+    <string name="settings_blacklist_mode_mark_summary">标出黑名单用户的主题，楼层默认展开并在顶部显示警示条，可点「收起」折叠</string>
+    <string name="settings_blacklist_web_location_hint">论坛网页端黑名单位置：点击网页顶部「短消息」，在「消息设置」中可查看已拉黑的用户列表；在短消息聊天界面中可将对方加入黑名单。</string>
+    <string name="settings_friends_title">我的好友</string>
+    <string name="settings_friends_summary">查看论坛好友列表</string>
+    <string name="settings_following_title">我的关注</string>
+    <string name="settings_following_summary">查看论坛关注列表</string>
+    <string name="settings_buddy_readonly_notice">当前好友和关注功能需求不大，仅提供列表拉取与查看个人资料，暂未进行标注和管理。</string>
+    <string name="settings_buddy_empty_friends">好友列表是空的</string>
+    <string name="settings_buddy_empty_following">关注列表是空的</string>
+    <string name="settings_buddy_sync">同步</string>
+    <string name="settings_buddy_last_sync">上次同步：%1$s</string>
+    <string name="settings_buddy_sync_done">已同步 %1$d 人</string>
+    <string name="settings_buddy_forum_note">论坛备注：%1$s</string>
     <string name="settings_blacklist_empty">黑名单是空的</string>
     <string name="settings_blacklist_remove">移出黑名单</string>
     <string name="settings_blacklist_removed_snackbar">已将 %1$s 移出黑名单</string>
@@ -324,8 +339,9 @@
     <string name="settings_reset_notice_title">v1.9 已完成设置初始化</string>
     <string name="settings_reset_notice_body">为清理旧版本累计的设置混乱，本次升级已将应用设置恢复为推荐默认值（默认「跟随系统」联网）。你的账号登录、用户备注、稍后待读列表、浏览记录与草稿都已完整保留，随时可在「设置」里按需调整。</string>
     <string name="post_update_recommend_title">感谢升级</string>
-    <string name="post_update_recommend_body">你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。</string>
+    <string name="post_update_recommend_body">你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。也可以直接前往发布帖留言反馈或查看更新讨论。</string>
     <string name="post_update_recommend_ack">已知悉</string>
+    <string name="post_update_recommend_open_post">去发布帖</string>
     <string name="settings_about_release_notes">更新记录</string>
     <string name="settings_about_license">开源许可</string>
     <string name="settings_support">支持开发</string>
@@ -367,4 +383,16 @@
     <string name="settings_account_remove_cd">清除 %1$s 的登录信息</string>
     <string name="settings_account_remove_confirm_title">清除 %1$s 的保存密码？</string>
     <string name="settings_account_removed">已清除 %1$s 的登录信息</string>
+
+    <!-- 网络健康与异常提示 -->
+    <string name="network_advice_failed_msg">近期访问论坛连续失败，可调节连接方式或测速 DNS</string>
+    <string name="network_advice_slow_msg">当前论坛响应较慢（%1$d ms），可尝试切换连接方式或测速 DNS</string>
+    <string name="network_advice_adjust_action">去调节</string>
+    <string name="network_advice_excessive_title">网络连接连续异常</string>
+    <string name="network_advice_excessive_body">近期连续 %1$d 次请求论坛失败。</string>
+    <string name="network_advice_auth_title">登录状态连续异常</string>
+    <string name="network_advice_auth_body">自动重登已连续失败 %1$d 次，为避免反复请求已暂停 30 秒。建议先检查网络或重新登录。</string>
+    <string name="network_advice_ignore">暂不处理</string>
+    <string name="network_advice_open_settings">网络设置</string>
+    <string name="network_advice_relogin">重新登录</string>
 </resources>

@@ -51,6 +51,7 @@ import net.jejer.hipda.feature.common.imageBytes
 import net.jejer.hipda.feature.common.imageProgressLabel
 import net.jejer.hipda.feature.common.previewThumbMemoryKey
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
@@ -507,7 +508,7 @@ private fun FailedViewerContent(canRetry: Boolean, onRetry: () -> Unit) {
         Text(stringResource(R.string.image_viewer_load_failed), style = MaterialTheme.typography.bodyLarge, color = ImageViewerPalette.ForegroundPrimary)
         if (canRetry) {
             Spacer(Modifier.height(16.dp))
-            FilledTonalButton(onRetry, Modifier.defaultMinSize(88.dp, 48.dp), shape = HiShapeTokens.Small) {
+            FilledTonalButton(onRetry, Modifier.defaultMinSize(88.dp, 48.dp), shape = HiShapeTokens.Small, border = hiTonalButtonBorder(HiTheme.state.eInkMode)) {
                 Text(stringResource(R.string.image_viewer_action_retry))
             }
         }

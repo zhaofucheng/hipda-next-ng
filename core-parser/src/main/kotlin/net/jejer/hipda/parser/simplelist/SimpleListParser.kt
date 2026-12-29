@@ -150,7 +150,8 @@ object SimpleListParser {
     private fun extractMaxPage(doc: Document, pagesContainerSelector: String): Int {
         var lastPage = 1
         for (el in doc.select("$pagesContainerSelector a")) {
-            val page = DiscuzUrlHelper.extractFirstIntOrZero(el.text())
+            val hrefPage = DiscuzUrlHelper.extractQueryParam(el.attr("href"), "page")?.let(DiscuzUrlHelper::parseIntOrZero) ?: 0
+            val page = maxOf(hrefPage, DiscuzUrlHelper.extractFirstIntOrZero(el.text()))
             if (page > lastPage) lastPage = page
         }
         for (el in doc.select("$pagesContainerSelector strong")) {

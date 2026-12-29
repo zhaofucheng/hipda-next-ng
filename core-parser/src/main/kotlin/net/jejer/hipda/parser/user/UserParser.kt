@@ -80,10 +80,11 @@ object UserParser {
             val spaceUrl = anchor.attr("href")
             if (spaceUrl.substringBefore('?').substringAfterLast('/') == "space.php") {
                 val rawUsername = DiscuzUrlHelper.extractQueryParam(spaceUrl, "username")
-                val decoded = rawUsername?.let(::decodeDiscuzUsernameParam)
+                val anchorText = anchor.text().trim()
+                val decoded = rawUsername?.let { decodeDiscuzUsernameParam(it, anchorText) }
                     ?.let(DiscuzTextDecoder::decodeDoubleEscapedEntities)
                     ?.trim()
-                val username = decoded?.takeIf { it.isNotBlank() } ?: anchor.text().trim().takeIf { name ->
+                val username = decoded?.takeIf { it.isNotBlank() } ?: anchorText.takeIf { name ->
                     DiscuzUrlHelper.isValidId(DiscuzUrlHelper.extractQueryParam(spaceUrl, "uid")) &&
                         name.isNotBlank() && name.none(Char::isWhitespace) && !name.contains("…")
                 }
@@ -105,7 +106,7 @@ object UserParser {
         )
     }
 
-    private fun decodeDiscuzUsernameParam(raw: String): String {
+    private fun decodeDiscuzUsernameParam(raw: String, anchorHint: String = ""): String {
         if (!raw.contains('%') && !raw.contains('+')) return raw
         val bytes = ByteArray(raw.length)
         var outIdx = 0
@@ -140,10 +141,18 @@ object UserParser {
             }
         }
         val slice = bytes.copyOf(outIdx)
+        val gbkDecoded = runCatching { String(slice, Charset.forName("GB18030")) }.getOrNull()
         val utf8Decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
-        return runCatching { utf8Decoder.decode(ByteBuffer.wrap(slice)).toString() }
-            .getOrElse { String(slice, Charset.forName("GB18030")) }
+        val utf8Decoded = runCatching { utf8Decoder.decode(ByteBuffer.wrap(slice)).toString() }.getOrNull()
+        val hintPrefix = anchorHint.substringBefore('…').trim()
+        return when {
+            hintPrefix.isNotEmpty() && utf8Decoded != null && utf8Decoded.startsWith(hintPrefix) &&
+                (gbkDecoded == null || !gbkDecoded.startsWith(hintPrefix)) -> utf8Decoded
+            gbkDecoded != null -> gbkDecoded
+            utf8Decoded != null -> utf8Decoded
+            else -> raw
+        }
     }
 }

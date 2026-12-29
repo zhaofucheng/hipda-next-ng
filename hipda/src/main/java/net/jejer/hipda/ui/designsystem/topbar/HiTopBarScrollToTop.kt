@@ -3,6 +3,7 @@ package net.jejer.hipda.ui.designsystem.topbar
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -164,11 +165,15 @@ fun HiSolidTopBar(
     leadingAction: (@Composable RowScope.() -> Unit)? = null,
     trailingAction: (@Composable RowScope.() -> Unit)? = null,
     bottomSlot: (@Composable ColumnScope.() -> Unit)? = null,
+    includeTopInset: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
-    val isNgClassic = HiTheme.state.isNgClassic
+    val themeState = HiTheme.state
+    val isNgClassic = themeState.isNgClassic
+    val eInkMode = themeState.eInkMode
     val barColor by animateColorAsState(
         targetValue = when {
+            eInkMode -> HiEInkTokens.PaperWhite
             isNgClassic -> HiNgClassicTokens.TopBarBackground
             isScrolled -> cs.surfaceContainer
             else -> cs.surface
@@ -183,12 +188,16 @@ fun HiSolidTopBar(
             .fillMaxWidth()
             .background(barColor)
             .hiTopBarScrolledDivider(
-                isScrolled = isNgClassic || isScrolled,
-                color = if (isNgClassic) HiNgClassicTokens.TopBarDivider else cs.outlineVariant.copy(alpha = 0.5f),
-                thickness = if (isNgClassic) 1.dp else 0.5.dp,
+                isScrolled = eInkMode || isNgClassic || isScrolled,
+                color = when {
+                    eInkMode -> HiEInkTokens.SubtleDivider
+                    isNgClassic -> HiNgClassicTokens.TopBarDivider
+                    else -> cs.outlineVariant.copy(alpha = 0.5f)
+                },
+                thickness = if (eInkMode || isNgClassic) 1.dp else 0.5.dp,
             ),
     ) {
-        Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
+        if (includeTopInset) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
         HiCappedFontScale {
             Row(
                 modifier = Modifier

@@ -113,7 +113,6 @@ data class FullEditorUiState(
     val uploadBatchTotal: Int = 0,
     val uploadBatchCompleted: Int = 0,
     val prePostInfo: PrePostInfo? = null,
-    val isPrefetchingPrePost: Boolean = false,
     val isLoggedIn: Boolean = false,
     val isSubmitting: Boolean = false,
     val cooldownSeconds: Int = 0,
@@ -630,7 +629,6 @@ class FullEditorViewModel internal constructor(
         val snap = _uiState.value
         if (!snap.isOpen || !snap.isLoggedIn || buildPrePostRequest(snap) == null) return
         prePostJob?.cancel()
-        _uiState.update { it.copy(isPrefetchingPrePost = true) }
         prePostJob = viewModelScope.async { fetchPrePostAndApply(token, reportAuthError = false) }
     }
 
@@ -650,15 +648,15 @@ class FullEditorViewModel internal constructor(
                         !infoType.isNullOrBlank() && infoType in opts -> infoType
                         else -> "0"
                     }
-                    cur.copy(prePostInfo = info, isPrefetchingPrePost = false, typeOptions = opts, selectedTypeId = nextType)
+                    cur.copy(prePostInfo = info, typeOptions = opts, selectedTypeId = nextType)
                 }
                 info
             }
             is PrePostResult.AuthRequired -> {
-                _uiState.update { it.copy(isPrefetchingPrePost = false, inlineError = if (reportAuthError) FullEditorInlineError(UiErrorMapper.mapAuthRequired(res.reason)) else it.inlineError) }
+                _uiState.update { it.copy(inlineError = if (reportAuthError) FullEditorInlineError(UiErrorMapper.mapAuthRequired(res.reason)) else it.inlineError) }
                 null
             }
-            else -> { _uiState.update { it.copy(isPrefetchingPrePost = false) }; null }
+            else -> null
         }
     }
 
@@ -707,7 +705,7 @@ class FullEditorViewModel internal constructor(
                 .onFailure { if (it is CancellationException) throw it }.getOrElse { PrePostResult.NetworkError(it.message.orEmpty(), it) }
             if (token != sessionToken || !_uiState.value.isOpen) return@async null
             if (res !is PrePostResult.Success) {
-                _uiState.update { cur -> cur.copy(isLoadingEditOriginal = false, isPrefetchingPrePost = false, editLoadError = if (preserveRestoredInput) cur.editLoadError else mapPrePostFailure(res)) }
+                _uiState.update { cur -> cur.copy(isLoadingEditOriginal = false, editLoadError = if (preserveRestoredInput) cur.editLoadError else mapPrePostFailure(res)) }
                 return@async null
             }
             val info = res.info
@@ -716,7 +714,7 @@ class FullEditorViewModel internal constructor(
             val origImages = (info.existingImages + origDoc.insertedImageIds()).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             val original = EditOriginalSnapshot(info.subject.orEmpty(), origType, origDoc.serialize(), origImages)
             if (preserveRestoredInput) {
-                _uiState.update { cur -> cur.copy(prePostInfo = info, typeOptions = info.typeOptions, editOriginal = cur.editOriginal ?: original, isLoadingEditOriginal = false, isPrefetchingPrePost = false, editLoadError = null) }
+                _uiState.update { cur -> cur.copy(prePostInfo = info, typeOptions = info.typeOptions, editOriginal = cur.editOriginal ?: original, isLoadingEditOriginal = false, editLoadError = null) }
                 return@async null
             }
             draftMutationJob?.join()
@@ -732,7 +730,7 @@ class FullEditorViewModel internal constructor(
                     subject = restored?.subject ?: original.subject, selectedTypeId = typeId, body = doc, bodySyncVersion = cur.bodySyncVersion + 1L,
                     focusRequestVersion = if (cur.isLoggedIn) cur.focusRequestVersion + 1L else cur.focusRequestVersion,
                     uploads = toUploadedItems(images), hadPersistedDraft = restored != null, showDraftRestoredBanner = restored != null,
-                    isLoadingEditOriginal = false, isPrefetchingPrePost = false, editLoadError = null,
+                    isLoadingEditOriginal = false, editLoadError = null,
                 )
             }
             info
@@ -753,7 +751,7 @@ class FullEditorViewModel internal constructor(
             subject = subject, body = body, bodySyncVersion = cur.bodySyncVersion + 1L,
             focusRequestVersion = if (isOpen && requestFocus && cur.isLoggedIn) cur.focusRequestVersion + 1L else cur.focusRequestVersion,
             uploads = uploads, uploadBatchTotal = 0, uploadBatchCompleted = 0,
-            prePostInfo = null, isPrefetchingPrePost = false, isSubmitting = false,
+            prePostInfo = null, isSubmitting = false,
             cooldownSeconds = cooldownSeconds ?: maxOf(cur.cooldownSeconds, postRepository.getRemainingCooldownSeconds().coerceAtLeast(0)),
             hadPersistedDraft = hadPersistedDraft, showDraftRestoredBanner = showDraftBanner, validationError = null, inlineError = null,
             pendingImagePickerTrigger = if (bumpPickerTrigger) cur.pendingImagePickerTrigger + 1L else 0L,

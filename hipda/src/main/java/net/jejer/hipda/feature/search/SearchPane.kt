@@ -103,6 +103,13 @@ fun SearchPane(
                         viewModel.expireHistoryUndo(ev.token.id)
                     }
                 }
+                is SearchSnackbarEvent.HistoryCleared -> {
+                    snackbar.show(
+                        resources.getString(R.string.search_snackbar_cleared),
+                        PaneSnackbarTarget.ContentArea,
+                        resources.getString(R.string.feedback_action_undo),
+                    ) { viewModel.undoClearAllHistory(ev.snapshot) }
+                }
                 is SearchSnackbarEvent.RefreshError -> showErrorSnackbar(snackbar, resources, ev.error, viewModel::refresh, onOpenLogin)
             }
         }
@@ -343,6 +350,7 @@ internal fun SearchScreenContent(
                             highlightKeywords = highlightKeywords,
                             highlightStyle = highlightStyle,
                             rowBackground = rowBg,
+                            isAuthorBlocked = item.author?.trim() in uiState.blockedUsernames,
                             onClick = {
                                 onOpenThread(
                                     ThreadNavArgs(
@@ -441,6 +449,7 @@ private fun FullTextSearchRow(
     highlightKeywords: List<String>,
     highlightStyle: androidx.compose.ui.text.SpanStyle,
     rowBackground: Color,
+    isAuthorBlocked: Boolean = false,
     onClick: () -> Unit,
     referenceDate: LocalDate = LocalDate.now(),
 ) {
@@ -516,8 +525,15 @@ private fun FullTextSearchRow(
                 color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f, fill = false),
             )
+            if (!item.author.isNullOrBlank()) {
+                RemarkBadge(item.authorUid, item.author.orEmpty(), 56.dp)
+            }
+            if (isAuthorBlocked) {
+                net.jejer.hipda.feature.forum.ThreadBlacklistBadge()
+            }
+            Spacer(Modifier.weight(1f))
             if (resolving) {
                 Text(
                     text = stringResource(R.string.state_loading),
@@ -1056,7 +1072,16 @@ private fun SearchInitialContent(
     val deleteDesc = stringResource(R.string.search_action_delete_history)
     val displayedHistory = remember(recentHistory) { recentHistory.take(MAX_VISIBLE_RECENT_HISTORY) }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
-        if (displayedHistory.isNotEmpty()) {
+        if (displayedHistory.isEmpty()) {
+            item("empty_tips", contentType = "empty_tips") {
+                Text(
+                    text = stringResource(R.string.search_empty_history_tips),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+                )
+            }
+        } else {
             item("recent_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),

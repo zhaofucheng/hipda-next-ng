@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -201,6 +202,7 @@ private data class ThreadPeekTarget(
     val authorId: String?,
     val avatarUrl: String?,
     val origin: List<DetailDrilldownEntry>,
+    val isAuthorBlocked: Boolean = false,
 )
 
 /** M5/M6 新版应用根容器：驱动实时主题、单源设置持久化、宿主级槽位缓存、多栏阅读引擎、分区 Snackbar 与 M6 可选功能插槽。 */
@@ -466,6 +468,7 @@ fun NextAppRoot(
     var showUnreadQuickSheet by remember { mutableStateOf(false) }
     var showThemePaletteDialog by remember { mutableStateOf(false) }
     var showNetworkSheet by rememberSaveable { mutableStateOf(false) }
+    var showEInkSwipeTipDialog by remember { mutableStateOf(false) }
     LaunchedEffect(account?.uid, smsUnread, notifyUnread, appState.selectedDestination) {
         if (account == null || (smsUnread <= 0 && notifyUnread <= 0) || appState.selectedDestination == ShellDestination.Messages) {
             showUnreadQuickSheet = false
@@ -568,7 +571,7 @@ fun NextAppRoot(
     }
     val isInAppWebOpen = activeInAppWebUrl != null
     val hasShellOtherOverlay = peekVisible || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-        showReleaseNotesPrompt || showPostUpdateRecommendPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet ||
+        showReleaseNotesPrompt || showPostUpdateRecommendPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet || showEInkSwipeTipDialog ||
         (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
     val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && !hasShellOtherOverlay && !isModalDrawerVisible
     val floatingRefreshConfig = remember(
@@ -590,18 +593,16 @@ fun NextAppRoot(
             onDockChanged = hostViewModel::persistFloatingRefreshDock,
         )
     }
-    val prefetchedTids by hostViewModel.prefetchedTidsFlow.collectAsStateWithLifecycle()
-    // 严格只传递 StateFlow 引用给 ForumPane 局部订阅，严禁在 NextAppRoot 收集 previewDigestsFlow 引发全局重组
+    // 严格只传递 StateFlow 引用给 ForumPane 局部订阅，严禁在 NextAppRoot 收集 prefetchedTidsFlow / previewDigestsFlow 引发全局重组
     val threadPrefetchConfig = remember(
         settings.threadPrefetchEnabled,
         settings.threadLongPressAction,
         settings.forumListPreviewExpanded,
-        prefetchedTids,
         hostViewModel,
     ) {
         ThreadPrefetchConfig(
             enabled = settings.threadPrefetchEnabled,
-            prefetchedTids = prefetchedTids,
+            prefetchedTidsFlow = hostViewModel.prefetchedTidsFlow,
             longPressAction = settings.threadLongPressAction,
             previewExpanded = settings.forumListPreviewExpanded,
             previewDigestsFlow = hostViewModel.previewDigestsFlow,
@@ -794,6 +795,10 @@ fun NextAppRoot(
                 hostViewModel.persistThemeMode(if (isDarkThemeNow) ThemeMode.LIGHT else ThemeMode.DARK)
             }
         }
+        val onOpenSidebarPalette = remember { { showThemePaletteDialog = true } }
+        val onOpenSidebarNetwork: (() -> Unit)? = remember(settingsProfilePaneRenderer) {
+            if (settingsProfilePaneRenderer != null) ({ showNetworkSheet = true }) else null
+        }
         CompositionLocalProvider(
             LocalHiImageLoader provides (imageLoader ?: LocalHiImageLoader.current),
             LocalHapticFeedback provides configuredHaptics,
@@ -820,8 +825,8 @@ fun NextAppRoot(
             LocalReadingTypographyController provides readingTypographyController,
             LocalOnlineFontManager provides onlineFontManager,
             LocalSidebarThemeToggle provides onToggleSidebarTheme,
-            LocalSidebarPaletteOpener provides { showThemePaletteDialog = true },
-            LocalSidebarNetworkOpener provides if (settingsProfilePaneRenderer != null) ({ showNetworkSheet = true }) else null,
+            LocalSidebarPaletteOpener provides onOpenSidebarPalette,
+            LocalSidebarNetworkOpener provides onOpenSidebarNetwork,
             LocalSidebarOrientationControl provides sidebarOrientationControl,
             LocalSidebarQuickToggles provides sidebarQuickToggles,
             LocalRemarks provides remarks,
@@ -918,7 +923,7 @@ fun NextAppRoot(
                                     hostViewModel.selectDestination(ShellDestination.Search, paneLayout.layoutMode)
                                 },
                                 onPreviewThread = { args, item ->
-                                    threadPeek = ThreadPeekTarget(args, item.summary.authorId, item.summary.avatarUrl, appState.detailDrilldownStack)
+                                    threadPeek = ThreadPeekTarget(args, item.summary.authorId, item.summary.avatarUrl, appState.detailDrilldownStack, item.isAuthorBlocked)
                                 },
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,
@@ -1087,6 +1092,7 @@ fun NextAppRoot(
                         onMessage = { uid, author -> hostViewModel.pushSmsConversation(SmsConversationArgs(uid, author)) },
                         listAuthorId = target.authorId,
                         listAvatarUrl = target.avatarUrl,
+                        isAuthorBlocked = target.isAuthorBlocked,
                         onOpenUserProfile = hostViewModel::pushUserProfile,
                         initialCached = remember(target) { hostViewModel.peekCachedThreadPage1(args.tid, args.listFingerprint) },
                         loadPreview = hostViewModel::loadThreadPreview,
@@ -1141,6 +1147,13 @@ fun NextAppRoot(
                     )
                 }
 
+                val canShowDelayedRecommend = showPostUpdateRecommendPrompt &&
+                    !isImageViewerOpen &&
+                    overlayMode == null &&
+                    !isInAppWebOpen &&
+                    !editorHost.isVisible &&
+                    !feedbackOpen &&
+                    threadPeek == null
                 if (showReleaseNotesPrompt) {
                     AboutAssetDocumentDialog(
                         document = AboutAssetDocument.ReleaseNotes,
@@ -1148,12 +1161,27 @@ fun NextAppRoot(
                         topNoticeTitle = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_title) else null,
                         topNoticeMessage = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_body) else null,
                     )
-                } else if (showPostUpdateRecommendPrompt) {
+                } else if (canShowDelayedRecommend) {
+                    val recommendEInk = HiTheme.state.eInkMode
                     AlertDialog(
                         onDismissRequest = hostViewModel::dismissPostUpdateRecommendPrompt,
                         properties = DialogProperties(dismissOnClickOutside = false),
+                        containerColor = if (recommendEInk) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else AlertDialogDefaults.containerColor,
+                        tonalElevation = if (recommendEInk) 0.dp else AlertDialogDefaults.TonalElevation,
                         title = { Text(stringResource(R.string.post_update_recommend_title)) },
                         text = { Text(stringResource(R.string.post_update_recommend_body)) },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                hostViewModel.dismissPostUpdateRecommendPrompt()
+                                threadPeek = null
+                                if (account == null && loginOverlayRenderer != null) {
+                                    updateAfterLogin = true
+                                    openLogin()
+                                } else openUpdateThread()
+                            }) {
+                                Text(stringResource(R.string.post_update_recommend_open_post))
+                            }
+                        },
                         confirmButton = {
                             TextButton(onClick = hostViewModel::dismissPostUpdateRecommendPrompt) {
                                 Text(stringResource(R.string.post_update_recommend_ack))
@@ -1215,6 +1243,8 @@ fun NextAppRoot(
                                     PaneSnackbarTarget.ContentArea,
                                 )
                             }
+                        } else if (messagesPaneRenderer != null) {
+                            showUnreadQuickSheet = true
                         } else {
                             hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
                         }
@@ -1263,14 +1293,14 @@ fun NextAppRoot(
                 LaunchedEffect(activeNetworkAdvice?.id) {
                     val slow = activeNetworkAdvice as? NetworkAdvisory.SlowConnection ?: return@LaunchedEffect
                     val msg = if (slow.isFailed) {
-                        "近期访问论坛连续失败，可调节连接方式或测速 DNS"
+                        resources.getString(R.string.network_advice_failed_msg)
                     } else {
-                        "当前论坛响应较慢（${slow.medianMs} ms），可尝试切换连接方式或测速 DNS"
+                        resources.getString(R.string.network_advice_slow_msg, slow.medianMs)
                     }
                     snackbarController.show(
                         message = msg,
                         target = PaneSnackbarTarget.ContentArea,
-                        actionLabel = if (settingsProfilePaneRenderer != null) "去调节" else null,
+                        actionLabel = if (settingsProfilePaneRenderer != null) resources.getString(R.string.network_advice_adjust_action) else null,
                         onAction = {
                             networkHealthAdvisor.dismissCurrent(muteSlowForDay = true)
                             showNetworkSheet = true
@@ -1284,10 +1314,10 @@ fun NextAppRoot(
                     AlertDialog(
                         onDismissRequest = { networkHealthAdvisor.dismissCurrent() },
                         containerColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        title = { Text("网络连接连续异常") },
+                        title = { Text(stringResource(R.string.network_advice_excessive_title)) },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("近期连续 ${activeNetworkAdvice.consecutiveCount} 次请求论坛失败。")
+                                Text(stringResource(R.string.network_advice_excessive_body, activeNetworkAdvice.consecutiveCount))
                                 Text(
                                     suggestion.detail,
                                     style = MaterialTheme.typography.bodySmall,
@@ -1297,7 +1327,7 @@ fun NextAppRoot(
                         },
                         dismissButton = {
                             TextButton(onClick = { networkHealthAdvisor.dismissCurrent() }) {
-                                Text("暂不处理")
+                                Text(stringResource(R.string.network_advice_ignore))
                             }
                         },
                         confirmButton = {
@@ -1306,7 +1336,7 @@ fun NextAppRoot(
                                     TextButton(onClick = {
                                         networkHealthAdvisor.dismissCurrent()
                                         showNetworkSheet = true
-                                    }) { Text("网络设置") }
+                                    }) { Text(stringResource(R.string.network_advice_open_settings)) }
                                 }
                                 TextButton(onClick = {
                                     networkHealthAdvisor.dismissCurrent()
@@ -1325,17 +1355,17 @@ fun NextAppRoot(
                     AlertDialog(
                         onDismissRequest = { networkHealthAdvisor.dismissCurrent() },
                         containerColor = if (HiTheme.state.eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        title = { Text("登录状态连续异常") },
-                        text = { Text("自动重登已连续失败 ${activeNetworkAdvice.consecutiveCount} 次，为避免反复请求已暂停 30 秒。建议先检查网络或重新登录。") },
+                        title = { Text(stringResource(R.string.network_advice_auth_title)) },
+                        text = { Text(stringResource(R.string.network_advice_auth_body, activeNetworkAdvice.consecutiveCount)) },
                         dismissButton = {
                             if (settingsProfilePaneRenderer != null) {
                                 TextButton(onClick = {
                                     networkHealthAdvisor.dismissCurrent()
                                     showNetworkSheet = true
-                                }) { Text("网络设置") }
+                                }) { Text(stringResource(R.string.network_advice_open_settings)) }
                             } else {
                                 TextButton(onClick = { networkHealthAdvisor.dismissCurrent() }) {
-                                    Text("暂不处理")
+                                    Text(stringResource(R.string.network_advice_ignore))
                                 }
                             }
                         },
@@ -1343,7 +1373,7 @@ fun NextAppRoot(
                             TextButton(onClick = {
                                 networkHealthAdvisor.dismissCurrent()
                                 openLogin()
-                            }) { Text("重新登录") }
+                            }) { Text(stringResource(R.string.network_advice_relogin)) }
                         },
                     )
                 }
@@ -1360,7 +1390,31 @@ fun NextAppRoot(
                     )
                 }
 
-                if (systemBarTintColor != null && !isImageViewerOpen) {
+                var previousEInkEnabled by remember { mutableStateOf<Boolean?>(null) }
+                LaunchedEffect(settings.eInkModeEnabled, settings.swipePagingMode) {
+                    val prev = previousEInkEnabled
+                    previousEInkEnabled = settings.eInkModeEnabled
+                    if (prev == false && settings.eInkModeEnabled && settings.swipePagingMode == net.jejer.hipda.data.settings.SwipePagingMode.OFF) {
+                        showEInkSwipeTipDialog = true
+                    }
+                }
+                if (showEInkSwipeTipDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showEInkSwipeTipDialog = false },
+                        properties = DialogProperties(dismissOnClickOutside = false),
+                        containerColor = net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite,
+                        tonalElevation = 0.dp,
+                        title = { Text(stringResource(R.string.settings_eink_swipe_tip_title)) },
+                        text = { Text(stringResource(R.string.settings_eink_swipe_tip_body)) },
+                        confirmButton = {
+                            TextButton(onClick = { showEInkSwipeTipDialog = false }) {
+                                Text(stringResource(R.string.post_update_recommend_ack))
+                            }
+                        },
+                    )
+                }
+
+                if (systemBarTintColor != null && !isImageViewerOpen && !isInAppWebOpen && overlayMode == null && !(editorHost.isVisible && !editorHost.isInRightPane)) {
                     // 导航栏着色：顶部状态栏与底部虚拟导航栏统一直接着所选主题色（实色，风格一致）
                     Box(
                         modifier = Modifier
@@ -1408,6 +1462,7 @@ fun NextAppRoot(
                     detailDynamicClearanceProvider = remember(activeThreadClearanceTid) {
                         activeThreadClearanceTid?.let { tid -> { detailToolbarClearanceProviders[tid]?.invoke() } }
                     },
+                    extraContentBottomClearanceDp = if (showBottomUnreadPill) 54.dp else 0.dp,
                 )
             }
         }

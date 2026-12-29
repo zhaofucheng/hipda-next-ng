@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
@@ -199,10 +200,12 @@ private fun StateActionButton(action: HiStateAction) {
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = action.onClick),
         contentAlignment = Alignment.Center,
     ) {
+        val eInkMode = HiTheme.state.eInkMode
         Surface(
             shape = HiShapeTokens.Full,
             color = cs.secondaryContainer,
             contentColor = cs.onSecondaryContainer,
+            border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
             modifier = Modifier
                 .heightIn(min = 36.dp)
                 .defaultMinSize(minWidth = 88.dp)

@@ -10,6 +10,7 @@ import net.jejer.hipda.data.network.access.ChallengeIncompleteException
 import net.jejer.hipda.data.network.access.ChallengeRejectedException
 import net.jejer.hipda.parser.search.SearchItem
 import net.jejer.hipda.parser.search.SearchPage
+import net.jejer.hipda.parser.user.BuddyItem
 import net.jejer.hipda.parser.user.UserProfile
 
 /**
@@ -30,6 +31,7 @@ data class BlacklistSnapshot(
 sealed interface UserError :
     UserProfileResult,
     UserThreadsResult,
+    BuddyListResult,
     BlacklistSyncResult,
     BlacklistMutationResult {
 
@@ -62,6 +64,20 @@ sealed interface UserError :
     data class InvalidInput(
         val message: String,
     ) : UserError
+}
+
+/** Read-only Discuz! buddy list tabs (`my.php?item=buddylist` and `&type=fans`). */
+enum class BuddyListType(val relativePath: String) {
+    FRIENDS("my.php?item=buddylist"),
+    FOLLOWING("my.php?item=buddylist&type=fans"),
+}
+
+/** Result of loading the current account's read-only friends or following list. */
+sealed interface BuddyListResult {
+    data class Success(
+        val items: List<BuddyItem>,
+        val lastSyncedAtMs: Long,
+    ) : BuddyListResult
 }
 
 /** Result of loading a user profile via `space.php?uid={uid}`. */

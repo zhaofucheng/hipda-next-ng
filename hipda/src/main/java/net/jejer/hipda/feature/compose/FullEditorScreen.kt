@@ -677,7 +677,7 @@ private fun EditorGuestBanner(onOpenLogin: () -> Unit) = HiCappedFontScale {
     val interaction = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth().background(cs.surfaceContainerLow).padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(stringResource(R.string.thread_detail_login_to_operate), style = MaterialTheme.typography.bodyMedium, color = cs.onSurface, modifier = Modifier.weight(1f).padding(end = 12.dp))
-        FilledTonalButton(onOpenLogin, Modifier.defaultMinSize(72.dp, 48.dp).hiPressScale(interaction), shape = HiShapeTokens.Small, interactionSource = interaction) { Text(stringResource(R.string.common_action_login)) }
+        FilledTonalButton(onOpenLogin, Modifier.defaultMinSize(72.dp, 48.dp).hiPressScale(interaction), shape = HiShapeTokens.Small, border = hiTonalButtonBorder(HiTheme.state.eInkMode), interactionSource = interaction) { Text(stringResource(R.string.common_action_login)) }
     }
 }
 

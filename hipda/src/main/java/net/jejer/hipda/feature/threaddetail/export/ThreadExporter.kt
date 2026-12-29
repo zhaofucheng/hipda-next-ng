@@ -41,6 +41,8 @@ object ThreadExporter {
     private const val MAX_RETAINED_SHARE_FILES: Int = 5
     private const val SHARE_FILE_MAX_AGE_MS: Long = 24L * 60L * 60L * 1000L
     private val UNSAFE_FILENAME_CHARS = Regex("""[\\/:*?"<>|\p{Cntrl}]+""")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val BACKTICK_RUN_REGEX = Regex("`+")
 
     /** 将待分享的 Markdown 写入 `cacheDir/exports/` 并清理过期历史文件（供 FileProvider 安全分享）。 */
     fun writeShareMarkdownFile(
@@ -79,7 +81,7 @@ object ThreadExporter {
     fun buildSafeExportFileName(tid: String, title: String, extension: String): String {
         val cleanTitle = title.trim()
             .replace(UNSAFE_FILENAME_CHARS, "_")
-            .replace(Regex("\\s+"), " ")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim('_', ' ', '.')
             .take(28)
             .ifEmpty { "thread" }
@@ -88,9 +90,16 @@ object ThreadExporter {
     }
 
     fun buildThreadCanonicalUrl(forumServer: String, tid: String): String {
-        val base = forumServer.trim().trimEnd('/').ifEmpty { "https://www.4d4y.com" }
-        val forumRoot = if (base.endsWith("/forum", ignoreCase = true)) base else "$base/forum"
-        return "$forumRoot/viewthread.php?tid=${tid.trim()}"
+        val cleanServer = forumServer.trim().ifEmpty { "https://www.4d4y.com" }
+        return net.jejer.hipda.feature.threaddetail.interact.buildSafeForumEndpointUrl(
+            cleanServer,
+            "viewthread.php?tid=${tid.trim()}",
+            preferHttps = false,
+        ) ?: run {
+            val base = cleanServer.trimEnd('/')
+            val forumRoot = if (base.endsWith("/forum", ignoreCase = true)) base else "$base/forum"
+            "$forumRoot/viewthread.php?tid=${tid.trim()}"
+        }
     }
 
     fun formatMarkdown(
@@ -117,7 +126,7 @@ object ThreadExporter {
             for (block in blocks) {
                 when (block) {
                     is ContentBlock.Code -> {
-                        val longestRun = Regex("`+").findAll(block.text).maxOfOrNull { it.value.length } ?: 0
+                        val longestRun = BACKTICK_RUN_REGEX.findAll(block.text).maxOfOrNull { it.value.length } ?: 0
                         val fence = "`".repeat(maxOf(3, longestRun + 1))
                         sb.append(fence).append('\n').append(block.text).append('\n').append(fence).append("\n\n")
                     }

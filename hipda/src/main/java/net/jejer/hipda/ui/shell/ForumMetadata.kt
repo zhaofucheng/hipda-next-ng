@@ -72,13 +72,15 @@ fun resolveCollapsedForumDisplays(
     }
 }
 
+private val NON_ASCII_ALPHANUM_REGEX = Regex("[^A-Za-z0-9]+")
+
 /** 将版块名或短标规范化为最多 2 个拉丁字母/数字或 1 个汉字的徽标文本。 */
 fun normalizeForumMonogram(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return "#"
     val first = trimmed[0]
     if (first.isAsciiAlphaNum()) {
-        val words = trimmed.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
+        val words = trimmed.split(NON_ASCII_ALPHANUM_REGEX).filter { it.isNotEmpty() }
         return when {
             words.size >= 2 -> "${words[0][0]}${words[1][0]}".uppercase()
             words.size == 1 -> words[0].take(2).uppercase()

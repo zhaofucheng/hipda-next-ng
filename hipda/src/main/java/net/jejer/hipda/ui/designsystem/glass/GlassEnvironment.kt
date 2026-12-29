@@ -19,7 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -322,7 +322,7 @@ fun rememberGlassEnvironmentState(
     val environment = remember(resolved) { GlassEnvironment(resolved) }
     val initial = remember(environment) { environment.currentState() }
     val flow = remember(environment) { environment.observeState() }
-    return flow.collectAsState(initial = initial)
+    return flow.collectAsStateWithLifecycle(initialValue = initial)
 }
 
 /** 为子树提供动态观察的毛玻璃环境状态，避免同页多个 [HiGlassSurface] 重复注册系统监听。 */

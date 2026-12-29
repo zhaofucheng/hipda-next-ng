@@ -27,7 +27,10 @@ class HiNextApplication : Application(), Configuration.Provider, Application.Act
     lateinit var workerFactory: HiltWorkerFactory
 
     @Inject
-    lateinit var threadDetailRepository: ThreadDetailRepository
+    lateinit var threadDetailRepository: dagger.Lazy<ThreadDetailRepository>
+
+    @Inject
+    lateinit var threadListRepository: dagger.Lazy<net.jejer.hipda.data.threadlist.DefaultThreadListRepository>
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -89,7 +92,10 @@ class HiNextApplication : Application(), Configuration.Provider, Application.Act
         ) {
             ImageTransfers.clearPartialImages()
             if (::threadDetailRepository.isInitialized) {
-                threadDetailRepository.invalidatePrefetchCache(null)
+                threadDetailRepository.get().invalidatePrefetchCache(null)
+            }
+            if (::threadListRepository.isInitialized) {
+                threadListRepository.get().trimMemory()
             }
         }
     }

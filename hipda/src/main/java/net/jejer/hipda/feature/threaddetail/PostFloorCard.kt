@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.HapticAction
+import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.AccountAvatarImage
 import net.jejer.hipda.feature.common.HiTopBarIcons
@@ -96,13 +97,17 @@ internal fun PostFloorCard(
     highlightToken: Long? = null,
     onHighlightFinished: (Long) -> Unit = {},
     pollSlot: (@Composable (ThreadPoll) -> Unit)? = null,
+    blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.MARK,
+    isNewReply: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
     val eInkMode = themeState.eInkMode
     val showAvatars = themeState.showAvatars
     val floor = item.floor
-    var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked) { mutableStateOf(true) }
+    var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked, blacklistDisplayMode) {
+        mutableStateOf(blacklistDisplayMode == BlacklistDisplayMode.MARK)
+    }
     var showExactTime by remember(item.postId) { mutableStateOf(false) }
     var showOriginalAuthor by remember(item.postId) { mutableStateOf(false) }
     val remarks = LocalRemarks.current
@@ -312,6 +317,14 @@ internal fun PostFloorCard(
                 if (onReplyClick != null) {
                     FloorQuickReplyButton(floor.floor) { onReplyClick(floor) }
                 }
+                if (isNewReply) {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(6.dp)
+                            .background(if (eInkMode) HiEInkTokens.InkBlack else cs.primary, HiShapeTokens.Full),
+                    )
+                }
                 FloorNumberBadge(floor, onOpenMenu)
             }
 
@@ -424,8 +437,9 @@ private fun BlockedFloorCompactBanner(
             .clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onToggle)
             .heightIn(min = 48.dp),
         shape = HiShapeTokens.Small,
-        color = cs.errorContainer.copy(alpha = 0.42f),
+        color = if (HiTheme.state.eInkMode) HiEInkTokens.PaperWhite else cs.errorContainer.copy(alpha = 0.42f),
         contentColor = cs.onErrorContainer,
+        border = if (HiTheme.state.eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
     ) {
         Row(
             modifier = Modifier

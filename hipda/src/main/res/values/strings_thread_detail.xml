@@ -9,6 +9,8 @@
     <!-- 楼层标识与静态图片占位 -->
     <string name="thread_detail_badge_op">楼主</string>
     <string name="thread_detail_image_placeholder">点击加载图片</string>
+    <string name="thread_media_image_gone">图片已失效</string>
+    <string name="thread_media_open_url">查看原链</string>
 
     <!-- 引用展开、楼层高亮与跳楼无障碍 -->
     <string name="thread_detail_quote_expand">展开</string>

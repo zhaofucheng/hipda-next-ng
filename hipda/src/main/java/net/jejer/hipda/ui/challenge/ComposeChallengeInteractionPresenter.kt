@@ -114,12 +114,18 @@ class ComposeChallengeInteractionPresenter internal constructor(
                     HiTheme(
                         themeMode = themeConfig.themeMode,
                         pureBlack = themeConfig.pureBlack,
+                        darkBackground = themeConfig.darkBackground,
                         seed = themeConfig.seed,
                         fontSizeStep = themeConfig.fontSizeStep,
+                        titleFontSizeSp = themeConfig.titleFontSizeSp,
+                        bodyFontSizeSp = themeConfig.bodyFontSizeSp,
                         lineHeightPreset = themeConfig.lineHeightPreset,
+                        lineHeightMultiplier = themeConfig.lineHeightMultiplier,
                         lightBackground = themeConfig.lightBackground,
                         threadListLayout = themeConfig.threadListLayout,
                         threadListZebra = themeConfig.threadListZebra,
+                        eInkMode = themeConfig.eInkMode,
+                        animationsEnabled = settings.animationsEnabled,
                     ) {
                         SyncHiEdgeToEdge(darkTheme = HiTheme.state.darkTheme)
                         LaunchedEffect(Unit) {

@@ -10,6 +10,8 @@ import net.jejer.hipda.data.network.encodeGbkQueryValue
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.search.SearchParser
+import net.jejer.hipda.parser.user.BuddyListParseResult
+import net.jejer.hipda.parser.user.BuddyListParser
 import net.jejer.hipda.parser.user.UserParser
 
 @Singleton
@@ -149,6 +151,36 @@ class DefaultUserRepository @Inject constructor(
             page = page,
             searchPage = parsedPage,
         )
+    }
+
+    override suspend fun getBuddyList(
+        type: BuddyListType,
+        priority: AccessPriority,
+    ): BuddyListResult {
+        val forumServer = settingsRepository.settings.first().forumServer
+        val response = try {
+            forumHttpClient.getHtml(
+                relativePath = type.relativePath,
+                priority = priority,
+                requireAuth = true,
+            )
+        } catch (e: IOException) {
+            return mapUserIoException(e)
+        }
+        val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(forumServer)
+        return when (val parsed = response.parseDocument { doc, meta -> BuddyListParser.parse(doc, avatarBaseUrl, meta) }) {
+            is BuddyListParseResult.Success -> BuddyListResult.Success(
+                items = parsed.items,
+                lastSyncedAtMs = System.currentTimeMillis(),
+            )
+            BuddyListParseResult.LoginRequired -> UserError.AuthRequired(
+                reason = net.jejer.hipda.data.auth.AuthRequiredReason.SESSION_STILL_UNAUTHENTICATED,
+                message = "请先登录后查看",
+            )
+            is BuddyListParseResult.InvalidPage -> UserError.InvalidPage(
+                parsed.message ?: "好友列表页面解析失败",
+            )
+        }
     }
 
     internal companion object {

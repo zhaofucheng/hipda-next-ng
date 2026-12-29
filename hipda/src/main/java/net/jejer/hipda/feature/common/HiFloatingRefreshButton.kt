@@ -47,7 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -57,6 +57,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import net.jejer.hipda.ui.designsystem.hiHorizontalSafeInsets
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -94,7 +96,7 @@ data class FloatingRefreshConfig(
     val enabled: Boolean = false,
     val pagingEnabled: Boolean = false,
     val volumeKeyPagingEnabled: Boolean = false,
-    val swipePagingMode: SwipePagingMode = SwipePagingMode.EINK_ONLY,
+    val swipePagingMode: SwipePagingMode = SwipePagingMode.OFF,
     val xRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_X_RATIO,
     val yRatio: Float = AppSettings.DEFAULT_FLOATING_REFRESH_Y_RATIO,
     val onDockChanged: (xRatio: Float, yRatio: Float) -> Unit = { _, _ -> },
@@ -106,7 +108,7 @@ data class FloatingRefreshConfig(
             (swipePagingMode == SwipePagingMode.EINK_ONLY && eInkMode)
 }
 
-val LocalFloatingRefreshConfig = staticCompositionLocalOf { FloatingRefreshConfig() }
+val LocalFloatingRefreshConfig = compositionLocalOf { FloatingRefreshConfig() }
 
 private val ZeroSpinAngleState: State<Float> = object : State<Float> {
     override val value: Float get() = 0f
@@ -169,6 +171,10 @@ fun Modifier.hiSwipePaging(
             var totalDy = 0f
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed } > 1) {
+                decided = false
+                break
+            }
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) {
                     if (decided) {
@@ -451,7 +457,7 @@ internal fun EdgeDock(
     bottomInset: Dp = Dp.Unspecified,
     effectiveVisible: Boolean = true,
     preview: Boolean = false,
-    directDrag: Boolean = false,
+    directDrag: Boolean = true,
     content: @Composable (position: Modifier, drag: Modifier, dragging: Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -468,6 +474,10 @@ internal fun EdgeDock(
 
     val statusBarTop = WindowInsets.hiTopSafeBar.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val hSafePadding = WindowInsets.hiHorizontalSafeInsets.asPaddingValues()
+    val layoutDir = LocalLayoutDirection.current
+    val safeStartDp = hSafePadding.calculateLeftPadding(layoutDir)
+    val safeEndDp = hSafePadding.calculateRightPadding(layoutDir)
     val unifiedTop = statusBarTop + FLOATING_REFRESH_UNIFIED_TOP_CLEARANCE
     val unifiedBottom = navBarBottom + FLOATING_REFRESH_UNIFIED_BOTTOM_CLEARANCE
     val resolvedTopInset = if (preview) 2.dp else if (topInset != Dp.Unspecified) maxOf(topInset, unifiedTop) else unifiedTop
@@ -479,11 +489,13 @@ internal fun EdgeDock(
         val widthPx = with(density) { widgetWidthDp.toPx() }
         val heightPx = with(density) { widgetHeightDp.toPx() }
         val edgePx = with(density) { FLOATING_REFRESH_EDGE_MARGIN.toPx() }
+        val safeStartPx = if (preview) 0f else with(density) { safeStartDp.toPx() }
+        val safeEndPx = if (preview) 0f else with(density) { safeEndDp.toPx() }
         val topPx = with(density) { resolvedTopInset.toPx() }
         val bottomPx = with(density) { resolvedBottomInset.toPx() }
 
-        val minX = edgePx.coerceAtLeast(0f)
-        val maxX = (containerW - edgePx - widthPx).coerceAtLeast(minX)
+        val minX = (safeStartPx + edgePx).coerceAtLeast(0f)
+        val maxX = (containerW - safeEndPx - edgePx - widthPx).coerceAtLeast(minX)
         val minY = topPx.coerceAtLeast(0f)
         val maxY = (containerH - bottomPx - heightPx).coerceAtLeast(minY)
 

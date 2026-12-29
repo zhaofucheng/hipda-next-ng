@@ -81,8 +81,9 @@ internal const val FEEDBACK_THREAD_TID = "3482118"
 internal const val GITHUB_GUIDES_URL = "https://github.com/zhaofucheng/hipda-next-ng/blob/main/docs/guides/README.md"
 internal class FeedbackActions(val reply: () -> Unit, val viewThread: () -> Unit)
 internal val LocalFeedbackActions = staticCompositionLocalOf<FeedbackActions?> { null }
+private val LocalSettingsInBottomSheet = staticCompositionLocalOf { false }
 
-private enum class SettingsSubPage { ManageForums, Blacklist, Remarks }
+private enum class SettingsSubPage { ManageForums, Blacklist, Remarks, Friends, Following }
 private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, Support, ErrorLogs }
 
 /** 纯色设置顶栏（委托设计系统统一 [HiSolidTopBar]，零毛玻璃，静止无底线、滚动后 0.5dp 底线淡入）。 */
@@ -103,6 +104,7 @@ internal fun SettingsSolidTopBar(
         modifier = modifier,
         showBack = showBack,
         onBack = onBack,
+        includeTopInset = !LocalSettingsInBottomSheet.current,
         leadingAction = if (showSidebarMenu) {
             { RootSidebarMenuButton(onClick = sidebarMenu.onOpenSidebar, unreadCount = sidebarMenu.unreadCount) }
         } else null,
@@ -165,11 +167,17 @@ fun SettingsGroupsPane(
             }
             items(SettingsGroup.entries, key = { it.name }) { group ->
                 val selected = highlightSelected && group == selectedGroup
+                val eInkMode = HiTheme.state.eInkMode
+                val itemShape = if (highlightSelected) HiShapeTokens.Medium else HiShapeTokens.Small
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = if (highlightSelected) 8.dp else 0.dp, vertical = 2.dp)
-                        .clip(if (highlightSelected) HiShapeTokens.Medium else HiShapeTokens.Small)
-                        .background(if (selected) cs.secondaryContainer else Color.Transparent)
+                        .clip(itemShape)
+                        .background(if (selected && !eInkMode) cs.secondaryContainer else Color.Transparent)
+                        .then(
+                            if (selected && eInkMode) Modifier.border(1.25.dp, HiEInkTokens.InkBlack, itemShape)
+                            else Modifier,
+                        )
                         .defaultMinSize(minHeight = 56.dp)
                         .clickable(remember { MutableInteractionSource() }, hiListItemPressIndication()) { onSelectGroup(group) }
                         .semantics { if (highlightSelected) this.selected = selected }
@@ -178,7 +186,14 @@ fun SettingsGroupsPane(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Icon(settingsGroupIcon(group), null, tint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                    Text(settingsGroupTitle(group), style = MaterialTheme.typography.titleMedium, color = if (selected) cs.onSecondaryContainer else cs.onSurface, modifier = Modifier.weight(1f))
+                    Text(
+                        settingsGroupTitle(group),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = if (selected && eInkMode) FontWeight.SemiBold else MaterialTheme.typography.titleMedium.fontWeight,
+                        ),
+                        color = if (selected) cs.onSecondaryContainer else cs.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
                     if (!highlightSelected) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
@@ -281,6 +296,8 @@ fun SettingsDetailPane(
     updateState: UpdateState = UpdateState.Idle,
     onCheckForUpdates: () -> Unit = {},
     onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
+    friendsContent: (@Composable (onBack: () -> Unit, contentPadding: PaddingValues) -> Unit)? = null,
+    followingContent: (@Composable (onBack: () -> Unit, contentPadding: PaddingValues) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -299,6 +316,8 @@ fun SettingsDetailPane(
             return
         }
         SettingsSubPage.Blacklist -> { blacklistContent({ subPage = null }, contentPadding); return }
+        SettingsSubPage.Friends -> { friendsContent?.invoke({ subPage = null }, contentPadding); return }
+        SettingsSubPage.Following -> { followingContent?.invoke({ subPage = null }, contentPadding); return }
         null -> Unit
     }
 
@@ -440,6 +459,8 @@ fun SettingsDetailPane(
                         vm = viewModel,
                         onOpenBlacklist = { subPage = SettingsSubPage.Blacklist },
                         onOpenRemarks = { subPage = SettingsSubPage.Remarks },
+                        onOpenFriends = if (friendsContent != null) ({ subPage = SettingsSubPage.Friends }) else null,
+                        onOpenFollowing = if (followingContent != null) ({ subPage = SettingsSubPage.Following }) else null,
                     )
                     SettingsGroup.Notification -> notificationItems(
                         settings = uiState.settings,
@@ -529,39 +550,56 @@ private fun LazyListScope.appearanceItems(
             ThemeMode.SYSTEM -> isSystemInDarkTheme()
         }
         Column(Modifier.fillMaxWidth()) {
+            val eInkMode = HiTheme.state.eInkMode
             SettingsSectionHeader(stringResource(R.string.settings_section_theme_colors), showTopDivider = false)
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_theme_title),
-                listOf(ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system), ThemeMode.LIGHT to stringResource(R.string.settings_theme_light), ThemeMode.DARK to stringResource(R.string.settings_theme_dark)),
-                settings.themeMode, vm::setThemeMode,
-            )
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_dark_background_title),
-                listOf(
-                    DarkBackground.GRAY to stringResource(R.string.settings_dark_background_gray),
-                    DarkBackground.DARK to stringResource(R.string.settings_dark_background_dark),
-                    DarkBackground.PURE_BLACK to stringResource(R.string.settings_dark_background_pure_black),
-                ),
-                settings.darkBackground, vm::setDarkBackground,
-            )
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_light_background_title),
-                listOf(
-                    LightBackground.NG_CLASSIC to stringResource(R.string.settings_light_background_classic_short),
-                    LightBackground.STANDARD to stringResource(R.string.settings_light_background_standard),
-                    LightBackground.PURE_WHITE to stringResource(R.string.settings_light_background_pure_white),
-                    LightBackground.WARM_PAPER to stringResource(R.string.settings_light_background_warm_paper),
-                    LightBackground.PALE_GREEN to stringResource(R.string.settings_light_background_pale_green),
-                ),
-                settings.lightBackground, vm::setLightBackground,
-            )
-            ThemeSeedSelectorBlock(settings.themeSeed, isDynamicColorSupported, vm::setThemeSeed)
-            SwitchSettingRow(
-                stringResource(R.string.settings_nav_bar_tinted_title),
-                stringResource(R.string.settings_nav_bar_tinted_summary),
-                settings.navBarTinted,
-                vm::setNavBarTinted,
-            )
+            if (eInkMode) {
+                Surface(
+                    shape = HiShapeTokens.Medium,
+                    color = HiEInkTokens.PaperWhite,
+                    border = BorderStroke(1.dp, HiEInkTokens.WireframeBorder),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_eink_color_override_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HiEInkTokens.InkBlack,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            } else {
+                SegmentedSettingBlock(
+                    stringResource(R.string.settings_theme_title),
+                    listOf(ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system), ThemeMode.LIGHT to stringResource(R.string.settings_theme_light), ThemeMode.DARK to stringResource(R.string.settings_theme_dark)),
+                    settings.themeMode, vm::setThemeMode,
+                )
+                SegmentedSettingBlock(
+                    stringResource(R.string.settings_dark_background_title),
+                    listOf(
+                        DarkBackground.GRAY to stringResource(R.string.settings_dark_background_gray),
+                        DarkBackground.DARK to stringResource(R.string.settings_dark_background_dark),
+                        DarkBackground.PURE_BLACK to stringResource(R.string.settings_dark_background_pure_black),
+                    ),
+                    settings.darkBackground, vm::setDarkBackground,
+                )
+                SegmentedSettingBlock(
+                    stringResource(R.string.settings_light_background_title),
+                    listOf(
+                        LightBackground.NG_CLASSIC to stringResource(R.string.settings_light_background_classic_short),
+                        LightBackground.STANDARD to stringResource(R.string.settings_light_background_standard),
+                        LightBackground.PURE_WHITE to stringResource(R.string.settings_light_background_pure_white),
+                        LightBackground.WARM_PAPER to stringResource(R.string.settings_light_background_warm_paper),
+                        LightBackground.PALE_GREEN to stringResource(R.string.settings_light_background_pale_green),
+                    ),
+                    settings.lightBackground, vm::setLightBackground,
+                )
+                ThemeSeedSelectorBlock(settings.themeSeed, isDynamicColorSupported, vm::setThemeSeed)
+                SwitchSettingRow(
+                    stringResource(R.string.settings_nav_bar_tinted_title),
+                    stringResource(R.string.settings_nav_bar_tinted_summary),
+                    settings.navBarTinted,
+                    vm::setNavBarTinted,
+                )
+            }
             SwitchSettingRow(
                 stringResource(R.string.settings_eink_mode_title),
                 stringResource(R.string.settings_eink_mode_summary),
@@ -832,6 +870,8 @@ private fun LazyListScope.usersAndFilterItems(
     vm: SettingsViewModel,
     onOpenBlacklist: () -> Unit,
     onOpenRemarks: () -> Unit,
+    onOpenFriends: (() -> Unit)? = null,
+    onOpenFollowing: (() -> Unit)? = null,
 ) {
     item("section_users_filtering") {
         SettingsSectionHeader(stringResource(R.string.settings_section_users_filtering), showTopDivider = false)
@@ -855,6 +895,26 @@ private fun LazyListScope.usersAndFilterItems(
                 onClick = onOpenBlacklist,
             )
             BlacklistModeSetting(settings.blacklistDisplayMode, vm::setBlacklistDisplayMode)
+        }
+    }
+    if (onOpenFriends != null) {
+        item("friends") {
+            ClickableSettingRow(
+                stringResource(R.string.settings_friends_title),
+                stringResource(R.string.settings_friends_summary),
+                showChevron = true,
+                onClick = onOpenFriends,
+            )
+        }
+    }
+    if (onOpenFollowing != null) {
+        item("following") {
+            ClickableSettingRow(
+                stringResource(R.string.settings_following_title),
+                stringResource(R.string.settings_following_summary),
+                showChevron = true,
+                onClick = onOpenFollowing,
+            )
         }
     }
 }
@@ -936,6 +996,7 @@ private fun NotificationPermissionDeniedBanner(onOpenSettings: () -> Unit) {
     Surface(
         shape = HiShapeTokens.Medium,
         color = cs.surfaceContainerLow,
+        border = hiTonalButtonBorder(HiTheme.state.eInkMode),
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
     ) {
         Row(
@@ -1020,9 +1081,12 @@ internal fun NetworkSettingsSheet(onDismiss: () -> Unit, content: @Composable ()
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
         containerColor = MaterialTheme.colorScheme.surface,
+        scrimColor = if (HiTheme.state.eInkMode) Color.Transparent else BottomSheetDefaults.ScrimColor,
         sheetMaxWidth = 600.dp,
     ) {
-        Box(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) { content() }
+        CompositionLocalProvider(LocalSettingsInBottomSheet provides true) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) { content() }
+        }
     }
 }
 

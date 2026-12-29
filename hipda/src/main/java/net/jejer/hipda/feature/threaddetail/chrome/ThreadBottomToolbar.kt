@@ -85,14 +85,10 @@ fun sanitizeExternalHttpUrl(rawUrl: String?): String? = SafeLinkPolicy.sanitizeH
 
 /** 根据论坛服务器地址、帖子 `tid` 与当前页码构造经 [sanitizeExternalHttpUrl] 校验的帖子链接。 */
 fun buildSafeThreadUrl(forumServer: String, tid: String, page: Int = 1): String? {
-    val cleanTid = tid.trim()
-    if (cleanTid.isEmpty() || !cleanTid.all { it in '0'..'9' }) return null
-    val trimmedServer = forumServer.trim().trimEnd('/')
-    if (trimmedServer.isEmpty()) return null
-    val forumBase = if (trimmedServer.endsWith("/forum", ignoreCase = true)) "$trimmedServer/" else "$trimmedServer/forum/"
+    val cleanTid = net.jejer.hipda.parser.common.DiscuzUrlHelper.parsePositiveNumericId(tid) ?: return null
     val resolvedPage = page.coerceAtLeast(1)
-    val raw = if (resolvedPage > 1) "${forumBase}viewthread.php?tid=$cleanTid&page=$resolvedPage" else "${forumBase}viewthread.php?tid=$cleanTid"
-    return sanitizeExternalHttpUrl(raw)
+    val endpoint = if (resolvedPage > 1) "viewthread.php?tid=$cleanTid&page=$resolvedPage" else "viewthread.php?tid=$cleanTid"
+    return net.jejer.hipda.feature.threaddetail.interact.buildSafeForumEndpointUrl(forumServer, endpoint, preferHttps = false)
 }
 
 /** 严格仅使用 `ClipData.newPlainText` 复制经白名单校验的帖子纯文本链接。 */

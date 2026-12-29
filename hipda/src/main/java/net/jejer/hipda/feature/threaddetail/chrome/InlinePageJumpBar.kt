@@ -2,6 +2,9 @@ package net.jejer.hipda.feature.threaddetail.chrome
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -212,11 +215,13 @@ private fun PageJumpSlider(
                 }
             },
             track = { state ->
+                val eInkMode = HiTheme.state.eInkMode
                 SliderDefaults.Track(
                     sliderState = state,
                     trackCornerSize = 2.dp,
                     modifier = Modifier.height(4.dp),
                     enabled = lastPage > 1,
+                    colors = if (eInkMode) SliderDefaults.colors(inactiveTrackColor = HiEInkTokens.SubtleDivider) else SliderDefaults.colors(),
                     drawStopIndicator = null,
                     thumbTrackGapSize = 0.dp,
                     trackInsideCornerSize = 2.dp,
@@ -252,6 +257,10 @@ private fun PageJumpNumberInput(textFieldState: TextFieldState, hint: String, on
                     .padding(vertical = 6.dp)
                     .clip(HiShapeTokens.Small)
                     .background(cs.surfaceContainerHigh)
+                    .then(
+                        if (HiTheme.state.eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Small)
+                        else Modifier,
+                    )
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -277,11 +286,20 @@ private fun DynamicJumpActionButton(canJump: Boolean, closeDescription: String, 
         contentAlignment = Alignment.Center,
     ) {
         if (canJump) {
+            val eInkMode = HiTheme.state.eInkMode
             Box(
-                modifier = Modifier.size(36.dp).clip(HiShapeTokens.Full).background(cs.primaryContainer),
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(HiShapeTokens.Full)
+                    .background(if (eInkMode) HiEInkTokens.InkBlack else cs.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Check, contentDescription = goDescription, tint = cs.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = goDescription,
+                    tint = if (eInkMode) HiEInkTokens.PaperWhite else cs.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         } else {
             Icon(Icons.Rounded.Close, contentDescription = closeDescription, tint = cs.onSurface, modifier = Modifier.size(20.dp))

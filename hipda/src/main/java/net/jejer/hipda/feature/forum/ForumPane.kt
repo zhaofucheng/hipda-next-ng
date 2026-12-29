@@ -4,7 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -233,6 +235,7 @@ fun ForumPane(
     }
     val threadPrefetchConfig = LocalThreadPrefetchConfig.current
     val previewDigests by threadPrefetchConfig.previewDigestsFlow.collectAsStateWithLifecycle()
+    val prefetchedTids by threadPrefetchConfig.prefetchedTidsFlow.collectAsStateWithLifecycle()
     val previewExpanded = threadPrefetchConfig.previewExpanded
     val revealedDigestTids = remember(source, previewExpanded, authGen) { HashSet<String>() }
     var digestTipJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -518,7 +521,27 @@ fun ForumPane(
                         onRefresh = { viewModel.refreshIfIdle() },
                         state = pullState,
                         modifier = Modifier.fillMaxSize(),
-                        indicator = { PullToRefreshDefaults.Indicator(pullState, pullRefreshing, Modifier.align(Alignment.TopCenter).padding(top = topBarExpandedHeight)) },
+                        indicator = {
+                            if (HiTheme.state.eInkMode) {
+                                if (pullRefreshing) {
+                                    Surface(
+                                        shape = HiShapeTokens.Full,
+                                        color = HiEInkTokens.PaperWhite,
+                                        border = BorderStroke(1.dp, HiEInkTokens.WireframeBorder),
+                                        modifier = Modifier.align(Alignment.TopCenter).padding(top = topBarExpandedHeight + 8.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.state_loading),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = HiEInkTokens.InkBlack,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                PullToRefreshDefaults.Indicator(pullState, pullRefreshing, Modifier.align(Alignment.TopCenter).padding(top = topBarExpandedHeight))
+                            }
+                        },
                     ) {
                         val themeState = HiTheme.state
                         val showDividers = !themeState.threadListZebra
@@ -557,7 +580,11 @@ fun ForumPane(
                                     }
                                 }
                             }
-                            itemsIndexed(items = rows.threads, key = { _, item -> item.tid }) { index, item ->
+                            itemsIndexed(
+                                items = rows.threads,
+                                key = { _, item -> item.tid },
+                                contentType = { _, _ -> "thread_row" },
+                            ) { index, item ->
                                 val rowModifier = if (latestReducedMotion) Modifier else Modifier.animateItem(
                                     fadeInSpec = null,
                                     placementSpec = HiMotion.spatialDefault(),
@@ -576,7 +603,7 @@ fun ForumPane(
                                         replyCountAtOpen = item.replyCount,
                                     )
                                     val isSelected = item.tid == highlightedTid
-                                    val isPrefetched = threadPrefetchConfig.enabled && item.tid in threadPrefetchConfig.prefetchedTids
+                                    val isPrefetched = threadPrefetchConfig.enabled && (item.tid in prefetchedTids || item.tid in threadPrefetchConfig.prefetchedTids)
                                     val digest = if (previewExpanded || uiState.threadListTime == ThreadListTime.CREATED) {
                                         previewDigests[item.tid]
                                     } else null
@@ -661,16 +688,45 @@ fun ForumPane(
         val upToDateLabel = stringResource(R.string.forum_refresh_up_to_date)
         val batch = uiState.refreshBatch?.takeIf { sourceMatched && it.showFeedback }
         val dismissFeedback = { viewModel.dismissNewThreadsPill(batch?.id) }
+        val firstNewListIndex = remember(rows, batch?.newTids) {
+            val newIds = batch?.newTids
+            if (newIds.isNullOrEmpty()) -1
+            else {
+                val threadIdx = rows.threads.indexOfFirst { it.tid in newIds }
+                if (threadIdx < 0) -1 else threadIdx + rows.firstThreadIndex
+            }
+        }
+        val arrowDirection by remember(listState, firstNewListIndex) {
+            derivedStateOf {
+                if (firstNewListIndex < 0) -1
+                else {
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                    val firstVisible = visible.firstOrNull()?.index ?: 0
+                    val lastVisible = visible.lastOrNull()?.index ?: 0
+                    when {
+                        firstNewListIndex < firstVisible -> -1
+                        firstNewListIndex > lastVisible -> 1
+                        else -> 0
+                    }
+                }
+            }
+        }
         NewThreadsPill(
             count = if (sourceMatched) uiState.newThreadsCount else 0,
             onClick = {
                 dismissFeedback()
-                scrollToTop()
+                if (firstNewListIndex >= 0) {
+                    barState.expand()
+                    coroutineScope.launch { listState.animateScrollToItem(firstNewListIndex) }
+                } else {
+                    scrollToTop()
+                }
             },
             onDismissCount = dismissFeedback,
             statusMessage = if (batch != null && batch.newTids.isEmpty()) upToDateLabel else null,
             statusToken = batch?.id ?: 0L,
             onDismissStatus = dismissFeedback,
+            arrowDirection = arrowDirection,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topBarExpandedHeight + 8.dp)

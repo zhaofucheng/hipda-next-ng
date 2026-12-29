@@ -12,7 +12,7 @@ import org.jsoup.nodes.TextNode
 
 private val PLAIN_HTTP_URL_REGEX = Regex("""https?://[^\s<>"'\]\[(){}\u3000-\u303F\uFF00-\uFFEF]+""", RegexOption.IGNORE_CASE)
 private val COLLAPSE_SPACE_REGEX = Regex("\\s+")
-private val SORTED_EMOJI_CODES: List<String> by lazy { EmojiMap.groups.flatMap { it.codes }.distinct().sortedByDescending { it.length } }
+private val SORTED_EMOJI_CODES: List<String> get() = EmojiMap.codesByLengthDesc
 
 /** 短消息链接严格 scheme 白名单（委托统一 [SafeLinkPolicy.sanitizeLinkUrl]）。 */
 fun sanitizeMessageLinkUrl(rawUrl: String?): String? = SafeLinkPolicy.sanitizeLinkUrl(rawUrl)

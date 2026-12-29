@@ -314,8 +314,8 @@ internal fun <T> MinePaginatedList(
                                         headerContent()
                                     }
                                 }
-                                itemsIndexed(items = tabState.items, key = { _, item -> itemKey(item) }) { index, item ->
-                                    val rowBg = resolveThreadRowZebraBackground(MaterialTheme.colorScheme, index, pureBlack = false, zebraEnabled = themeState.threadListZebra)
+                                itemsIndexed(items = tabState.items, key = { _, item -> itemKey(item) }, contentType = { _, _ -> "mine_row" }) { index, item ->
+                                    val rowBg = resolveThreadRowZebraBackground(MaterialTheme.colorScheme, index, pureBlack = themeState.pureBlack || themeState.eInkMode, zebraEnabled = themeState.threadListZebra)
                                     Column(
                                         Modifier
                                             .animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))
@@ -439,7 +439,7 @@ private fun MineThreadRowContent(
     val themeState = HiTheme.state
     val darkTheme = themeState.darkTheme
     val isUltraNarrow = availableWidth < THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD
-    val isAvatarMode = allowAvatarLayout && themeState.threadListLayout == HiThreadListLayout.AVATAR
+    val isAvatarMode = allowAvatarLayout && themeState.showAvatars && themeState.threadListLayout == HiThreadListLayout.AVATAR
     val useAvatarLayout = isAvatarMode && availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH
     val showInlineAvatar = isAvatarMode && !useAvatarLayout && !isUltraNarrow
     val horizontalPadding = if (isUltraNarrow) 12.dp else 16.dp

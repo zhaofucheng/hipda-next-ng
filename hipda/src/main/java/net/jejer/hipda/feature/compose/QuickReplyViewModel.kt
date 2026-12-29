@@ -82,6 +82,7 @@ class QuickReplyViewModel internal constructor(
     private val _events = MutableSharedFlow<QuickReplyEvent>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<QuickReplyEvent> = _events.asSharedFlow()
 
+    private var textClearedByUser = false
     private var openJob: Job? = null
     private var form: Deferred<PrePostInfo?>? = null
     private var submitJob: Job? = null
@@ -134,6 +135,7 @@ class QuickReplyViewModel internal constructor(
         openedTarget = normalized
         val myToken = ++sessionToken
         isSessionActive = true
+        textClearedByUser = false
         openJob?.cancel()
         _uiState.update { cur ->
             val keepText = !tidChanged && cur.text.isNotEmpty()
@@ -193,11 +195,14 @@ class QuickReplyViewModel internal constructor(
         }
         _uiState.update { cur ->
             if (cur.text == newText) cur
-            else cur.copy(
-                text = newText,
-                restoredAttachments = if (cur.text.isNotBlank() && newText.isBlank()) emptyList() else cur.restoredAttachments,
-                inlineError = if (cur.inlineError?.uiError?.action == UiErrorAction.Retry) null else cur.inlineError,
-            )
+            else {
+                if (cur.text.isNotBlank() && newText.isEmpty()) textClearedByUser = true
+                else if (newText.isNotBlank()) textClearedByUser = false
+                cur.copy(
+                    text = newText,
+                    inlineError = if (cur.inlineError?.uiError?.action == UiErrorAction.Retry) null else cur.inlineError,
+                )
+            }
         }
     }
 
@@ -267,6 +272,7 @@ class QuickReplyViewModel internal constructor(
         val isQuote = target.mode == QuickReplyMode.QuotePost
         val isReplyPost = target.mode == QuickReplyMode.ReplyPost
         val hasFloorCtx = isQuote || isReplyPost
+        val effectiveAttachments = if (text.isEmpty() && textClearedByUser) emptyList() else restoredAttachments
         return FullEditorHandoff(
             targetExcerpt = target.targetExcerpt,
             tid = target.tid, fid = target.fid, text = text,
@@ -274,8 +280,8 @@ class QuickReplyViewModel internal constructor(
             quotePid = target.targetPid?.takeIf { isQuote }, quoteAuthor = target.targetAuthor?.takeIf { hasFloorCtx },
             quoteFloor = target.targetFloor?.takeIf { hasFloorCtx }, openImagePickerImmediately = openImagePickerImmediately,
             replyPid = target.targetPid?.takeIf { isReplyPost }, threadAuthor = target.threadAuthor,
-            hadPersistedDraft = hadPersistedDraft, showDraftRestoredBanner = hadPersistedDraft && (text.isNotBlank() || restoredAttachments.isNotEmpty()),
-            uploadedImageIds = restoredAttachments,
+            hadPersistedDraft = hadPersistedDraft, showDraftRestoredBanner = hadPersistedDraft && (text.isNotBlank() || effectiveAttachments.isNotEmpty()),
+            uploadedImageIds = effectiveAttachments,
             quoteRestoredFromDraft = isQuote && target.quoteRestoredFromDraft, ownerUid = ownerUid,
             isFeedback = target.isFeedback,
         )

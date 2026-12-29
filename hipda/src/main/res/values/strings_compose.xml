@@ -41,6 +41,7 @@
     <string name="compose_title_edit_post">编辑</string>
     <string name="compose_action_restore_original">还原原文</string>
     <string name="compose_snackbar_original_restored">已还原原文</string>
+    <string name="compose_snackbar_post_edited">已保存修改</string>
     <string name="compose_action_undo">撤销</string>
     <string name="compose_field_forum">版块</string>
     <string name="compose_field_category">分类</string>

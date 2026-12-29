@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -89,6 +90,7 @@ class NextAppHostViewModel internal constructor(
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     internal val updateController: UpdateController? = null,
     internal val remarks: UserRemarkStore? = null,
+    private val postUpdateRecommendDelayMs: Long = 12_000L,
 ) : ViewModel() {
 
     @Inject
@@ -165,6 +167,16 @@ class NextAppHostViewModel internal constructor(
     private val _forumReselectCommands = MutableSharedFlow<ForumReselectCommand>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val forumReselectCommands: SharedFlow<ForumReselectCommand> = _forumReselectCommands.asSharedFlow()
 
+    private var delayedRecommendJob: Job? = null
+
+    private fun schedulePostUpdateRecommendPrompt() {
+        if (delayedRecommendJob?.isActive == true || _showPostUpdateRecommendPrompt.value) return
+        delayedRecommendJob = viewModelScope.launch {
+            if (postUpdateRecommendDelayMs > 0L) delay(postUpdateRecommendDelayMs)
+            _showPostUpdateRecommendPrompt.value = true
+        }
+    }
+
     init {
         updateController?.autoCheckOnLaunch()
         notificationScheduler?.let { scheduler ->
@@ -219,7 +231,7 @@ class NextAppHostViewModel internal constructor(
                             _showReleaseNotesPrompt.value = true
                         }
                         hasPendingRecommend -> {
-                            _showPostUpdateRecommendPrompt.value = true
+                            schedulePostUpdateRecommendPrompt()
                         }
                     }
                 }
@@ -234,7 +246,7 @@ class NextAppHostViewModel internal constructor(
         _showReleaseNotesPrompt.value = false
         _showSettingsResetNotice.value = false
         if (wasUpgradeNoticeVisible) {
-            _showPostUpdateRecommendPrompt.value = true
+            schedulePostUpdateRecommendPrompt()
         }
         val store = releaseNotesPromptStore ?: return
         if (currentVersionCode <= 0) return
@@ -254,6 +266,8 @@ class NextAppHostViewModel internal constructor(
 
     /** 用户确认「已知悉」后关闭一次性升级推荐弹窗，不再重复弹出。 */
     fun dismissPostUpdateRecommendPrompt() {
+        delayedRecommendJob?.cancel()
+        delayedRecommendJob = null
         _showPostUpdateRecommendPrompt.value = false
         val store = releaseNotesPromptStore ?: return
         viewModelScope.launch {
@@ -1068,7 +1082,7 @@ class NextAppHostViewModel internal constructor(
     fun persistClearDohSelection(settings: AppSettings) {
         val repo = settingsRepository ?: return
         viewModelScope.launch {
-            repo.setDoh(DohSettings(), settings.forumServer)
+            repo.setDoh(settings.doh.select(null), settings.forumServer)
         }
     }
 
@@ -1086,6 +1100,7 @@ class NextAppHostViewModel internal constructor(
     }
 
     override fun onCleared() {
+        delayedRecommendJob?.cancel()
         cancelDeepLinkResolve()
         threadStores.values.toList().also { threadStores.clear() }.forEach(ViewModelStore::clear)
     }

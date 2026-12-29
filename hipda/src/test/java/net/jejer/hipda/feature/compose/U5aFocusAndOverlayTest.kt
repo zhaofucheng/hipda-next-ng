@@ -185,7 +185,7 @@ class U5aFocusAndOverlayTest {
 
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("输入回复内容").performTextInput("abc")
@@ -377,6 +377,9 @@ class U5aFocusAndOverlayTest {
                 override fun observe(key: String): Flow<DraftEntity?> = store.map { it[key] }
                 override suspend fun upsert(draft: DraftEntity) { store.value = store.value + (draft.key to draft) }
                 override suspend fun delete(key: String) { store.value = store.value - key }
+                override suspend fun trimTo(maxCount: Int) {
+                    store.value = store.value.entries.sortedByDescending { it.value.updatedAt }.take(maxCount).associate { it.key to it.value }
+                }
             }
             val postRepo = DefaultPostRepository(ForumHttpClient(primaryGw, settingsRepo, authRepo), authRepo, settingsRepo, draftDao, { clock.get() }, scope)
             val uploadRepo = DefaultImageUploadRepository(primaryGw, settingsRepo, authRepo, ImageCompressor(context, { File(tempFolder.root, "work") }, Dispatchers.IO), { clock.get() })
@@ -504,7 +507,7 @@ class U5aFocusAndOverlayTest {
         composeRule.waitForIdle()
 
         // 1. 展开全屏：hideCalls 必须保持 0
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val hidesBeforeExpand = kb.hideCalls.get()
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
@@ -513,7 +516,7 @@ class U5aFocusAndOverlayTest {
         assertEquals("展开全屏路径不得调用 keyboardController.hide()", hidesBeforeExpand, kb.hideCalls.get())
 
         // 2. 下拉关闭：hideCalls +1
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("收起回复面板").performTouchInput {
             down(center)
@@ -524,14 +527,14 @@ class U5aFocusAndOverlayTest {
         assertEquals("下拉关闭必须调用 hide()", hidesBeforeExpand + 1, kb.hideCalls.get())
 
         // 3. 系统返回关闭：hideCalls +1
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.runOnIdle { requireNotNull(backDispatcher).onBackPressed() }
         composeRule.waitForIdle()
         assertEquals("按返回关闭必须调用 hide()", hidesBeforeExpand + 2, kb.hideCalls.get())
 
         // 4. 点暗罩关闭：hideCalls +1
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onRoot().performTouchInput {
             click(Offset(with(composeRule.density) { 24.dp.toPx() }, with(composeRule.density) { 120.dp.toPx() }))
@@ -585,7 +588,7 @@ class U5aFocusAndOverlayTest {
         // 1. 打开帖子 → 正常三栏下打开快速回复，量宽度 = 411dp（右栏原宽不变）
         composeRule.onNodeWithText("测试帖子标题 1001").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val (normalLeftDp, normalWidthDp) = measureQuickReplySheetBoundsDp()
         assertEquals("749×559 正常态快速回复宽应等于右栏宽 411dp", 411f, normalWidthDp, 1.5f)
@@ -598,7 +601,7 @@ class U5aFocusAndOverlayTest {
         composeRule.waitForIdle()
         assertTrue(harness.hostViewModel.state.value.isFullScreenReading)
 
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val (fsLeftDp, fsWidthDp) = measureQuickReplySheetBoundsDp()
         assertEquals("749×559 全屏阅读下快速回复宽必须与正常态右栏 411dp 一致", 411f, fsWidthDp, 1.0f)
@@ -624,7 +627,7 @@ class U5aFocusAndOverlayTest {
         assertEquals("点面板左侧外部 x=24dp 暗罩必须关闭快速回复面板", 0, composeRule.onAllNodesWithContentDescription("收起回复面板").fetchSemanticsNodes().size)
 
         // 5. 全屏阅读态下再开快速回复 → 点「展开全屏」→ 完整编辑器必须是 CenteredModal（「关闭」按钮且居中卡片）
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("展开全屏").performClick()
         composeRule.waitForIdle()
@@ -666,7 +669,7 @@ class U5aFocusAndOverlayTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("全屏阅读").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("回复").performClick()
+            composeRule.onNodeWithContentDescription("回复主题").performClick()
             composeRule.waitForIdle()
 
             val sheet = composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(HiGlassBlurActive), useUnmergedTree = true)
@@ -713,7 +716,7 @@ class U5aFocusAndOverlayTest {
         composeRule.waitForIdle()
 
         // 1. BALANCED 正常态量宽（933 - 187 = 746, balanced middle = 373, right = 373）
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val balancedNormalWidthDp = with(density) {
             composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(HiGlassBlurActive), useUnmergedTree = true)
@@ -726,7 +729,7 @@ class U5aFocusAndOverlayTest {
         // 2. 进入全屏阅读后：快速回复宽仍为 373dp（与 BALANCED 正常态一致，而非 DEFAULT 的 448dp），全屏编辑仍为 CenteredModal
         composeRule.onNodeWithContentDescription("全屏阅读").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         val balancedFsWidthDp = with(density) {
             composeRule.onAllNodes(SemanticsMatcher.keyIsDefined(HiGlassBlurActive), useUnmergedTree = true)

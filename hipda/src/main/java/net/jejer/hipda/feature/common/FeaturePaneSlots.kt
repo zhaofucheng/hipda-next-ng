@@ -276,12 +276,14 @@ interface ImageViewerRenderer {
 }
 
 private val EMPTY_PREVIEW_DIGESTS_FLOW: StateFlow<Map<String, ThreadPreviewDigest>> = MutableStateFlow(emptyMap())
+private val EMPTY_PREFETCHED_TIDS_FLOW: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 
 /** 列表停滚后后台轻量预取帖子首页配置（由 `NextAppRoot` 下发，受设置开关与系统省流量约束）。 */
 @Immutable
 data class ThreadPrefetchConfig(
     val enabled: Boolean = false,
     val prefetchedTids: Set<String> = emptySet(),
+    val prefetchedTidsFlow: StateFlow<Set<String>> = EMPTY_PREFETCHED_TIDS_FLOW,
     val longPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
     val previewExpanded: Boolean = false,
     val previewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>> = EMPTY_PREVIEW_DIGESTS_FLOW,
@@ -318,4 +320,4 @@ data class ReadingTypographyController(
     val onResetDefaults: () -> Unit = {},
 )
 
-val LocalReadingTypographyController = staticCompositionLocalOf<ReadingTypographyController?> { null }
+val LocalReadingTypographyController = compositionLocalOf<ReadingTypographyController?> { null }

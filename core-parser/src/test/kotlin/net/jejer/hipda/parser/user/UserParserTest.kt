@@ -157,6 +157,31 @@ class UserParserTest {
         )
     }
 
+    @Test
+    fun parseBlacklist_gbkAmbiguousUtf8ChineseUsernames_decodesAsGb18030() {
+        val html = """
+            <html><body>
+              <div class="blacklist">
+                <ul class="commonlist">
+                  <li><a href="space.php?username=%C3%A8%C3%A8">猫猫</a></li>
+                  <li><a href="space.php?username=%C3%AB%C3%AB">毛毛</a></li>
+                  <li><a href="space.php?username=%C4%BE%C4%BE">木木</a></li>
+                  <li><a href="space.php?username=%C5%A3%C5%A3">牛牛</a></li>
+                  <li><a href="space.php?username=%C5%AF%C5%AF">暖暖</a></li>
+                  <li><a href="space.php?username=%C5%B5%C5%B5">诺诺</a></li>
+                </ul>
+              </div>
+            </body></html>
+        """.trimIndent()
+        assertEquals(
+            BlacklistParseResult.Success(
+                usernames = listOf("猫猫", "毛毛", "木木", "牛牛", "暖暖", "诺诺"),
+                isEmptyConfirmed = false,
+            ),
+            UserParser.parseBlacklist(html),
+        )
+    }
+
     companion object {
         private const val SAMPLE_USER_PROFILE = "user_info/user_profile.html"
     }

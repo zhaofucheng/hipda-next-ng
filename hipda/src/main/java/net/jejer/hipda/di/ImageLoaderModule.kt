@@ -66,9 +66,26 @@ object ImageLoaderModule {
             .apply {
                 networkInterceptors().remove(HttpClientModule.publicMediaCachePolicy)
                 val chain = interceptors()
+                // 图片请求显式声明 Accept: image/*，须插入到 BrowserHeaderInterceptor 之前以免误发 text/html。
+                val headerIdx = chain.indexOfFirst { it is net.jejer.hipda.data.network.BrowserHeaderInterceptor }.let { if (it >= 0) it else 0 }
+                chain.add(
+                    headerIdx,
+                    okhttp3.Interceptor { headerChain ->
+                        val req = headerChain.request()
+                        if (req.header("Accept") == null) {
+                            headerChain.proceed(req.newBuilder().header("Accept", "image/*,*/*;q=0.8").build())
+                        } else {
+                            headerChain.proceed(req)
+                        }
+                    },
+                )
                 val cookieIndex = chain.indexOfFirst { it is AppCookieInterceptor }
                 if (cookieIndex >= 0) {
-                    chain[cookieIndex] = AppCookieInterceptor(siteCookieStore, persistResponseCookies = false)
+                    chain[cookieIndex] = AppCookieInterceptor(
+                        siteCookieStore,
+                        persistResponseCookies = false,
+                        bypassOkHttpCache = false,
+                    )
                 }
                 // 每跳按实际 URL 和只读 Cookie 匹配断点，避免把上一跳的 If-Range 发给重定向目标。
                 chain.add(cookieIndex + 1, ImageTransfers)

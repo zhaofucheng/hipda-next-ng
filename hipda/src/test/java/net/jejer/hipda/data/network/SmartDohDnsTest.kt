@@ -212,4 +212,34 @@ class SmartDohDnsTest {
         assertEquals(listOf(fakeIp), dns.lookup("fake.test"))
         assertEquals(1, probeCalls.get())
     }
+
+    @Test
+    fun lookup_whenPrivateDnsActive_stillFiltersIpv4WhenIpv4OnlyEnabled() {
+        val v6 = InetAddress.getByName("2001:db8::2")
+        val v4 = InetAddress.getByName("192.0.2.1")
+        val dohCalls = AtomicInteger(0)
+
+        val privateDnsIpv4 = SmartDohDns(
+            isDirectConnectEnabled = { true },
+            ipv4Only = { true },
+            isVpnOrProxyActive = { true },
+            allowIpv4FilterWhenPaused = { true },
+            systemLookup = { if (it == "v6.test") listOf(v6) else listOf(v6, v4) },
+            dohResolver = { dohCalls.incrementAndGet(); null },
+        )
+        assertEquals(listOf(v4), privateDnsIpv4.lookup("dual.test"))
+        assertEquals(listOf(v6), privateDnsIpv4.lookup("v6.test"))
+        assertEquals(0, dohCalls.get())
+
+        val proxyPaused = SmartDohDns(
+            isDirectConnectEnabled = { true },
+            ipv4Only = { true },
+            isVpnOrProxyActive = { true },
+            allowIpv4FilterWhenPaused = { false },
+            systemLookup = { listOf(v6, v4) },
+            dohResolver = { dohCalls.incrementAndGet(); null },
+        )
+        assertEquals(listOf(v6, v4), proxyPaused.lookup("dual.test"))
+        assertEquals(0, dohCalls.get())
+    }
 }

@@ -18,7 +18,7 @@
     <string name="reader_button_hint">用于刷新、翻屏、翻页、回复与稍后待读悬浮按钮。按下时自动变清晰。</string>
     <string name="reader_preview_body">沿着海边的小路走到尽头，刚好赶上日落。带了相机，最后最喜欢的还是手机拍的这张。</string>
     <string name="reader_tips_page_arrows">底部翻页：点按 ↑/↓ 翻页，长按直达顶楼或最新回复；点中间页码可指定跳页。</string>
-    <string name="reader_tips_floating_dock">悬浮翻屏与刷新长按可拖到屏幕任意位置；稍后待读悬浮图标可直接拖到任意位置，列表点 ↑ 可调排位。</string>
+    <string name="reader_tips_floating_dock">悬浮翻屏、刷新与稍后待读按钮均可直接拖动停放到屏幕任意位置，待读列表点 ↑ 可调排位。</string>
     <string name="reader_ink_hint">墨水屏使用实色背景，退出后恢复透明度设置。</string>
     <string name="reader_less">减小%1$s</string>
     <string name="reader_more">增大%1$s</string>
@@ -26,7 +26,7 @@
     <string name="layout_single">单栏</string>
     <string name="layout_sidebar">侧栏单栏</string>
     <string name="layout_three">三栏</string>
-    <string name="layout_hint">自动适配按窗口尺寸自动切换：不足 600dp 用单栏、600–679dp 用侧栏单栏、≥ 680dp 用三栏；物理铰链半折时优先保护折痕。</string>
+    <string name="layout_hint">自动适配按屏幕宽度自动切换：窄屏用单栏、中等宽度用侧栏单栏、宽屏用三栏；物理铰链半折时优先保护折痕。</string>
     <string name="reader_reset">重置悬浮按钮</string>
     <string name="reader_toggle_floating_refresh">悬浮刷新</string>
     <string name="reader_toggle_floating_paging">悬浮翻屏</string>
@@ -126,7 +126,7 @@
     <string name="layout_orientation_section">屏幕方向与横屏配合</string>
     <string name="layout_orientation_apply_tip">切换后会立即旋转应用方向，竖屏手机也可直接体验横屏布局。</string>
     <string name="layout_badge_recommended">推荐</string>
-    <string name="layout_window_size">%1$d × %2$d dp · %3$s</string>
+    <string name="layout_window_size">窗口 %1$d × %2$d · %3$s</string>
     <string name="layout_orient_portrait">竖屏</string>
     <string name="layout_orient_landscape">横屏</string>
     <string name="layout_form_phone_portrait">竖屏手机 / 窄窗口</string>
@@ -143,22 +143,22 @@
     <string name="layout_effective_hinge_two">铰链双栏</string>
     <string name="layout_effective_hinge_single">铰链保护单栏</string>
     <string name="layout_advice_phone_portrait">建议保持「自动适配」或「单栏」，单手浏览更舒服。</string>
-    <string name="layout_advice_compact_landscape">横屏且宽度 ≥ 680dp 时默认启用「横屏紧凑三栏」并排浏览；偏好单栏可关闭下方开关或选「单栏」。</string>
+    <string name="layout_advice_compact_landscape">横屏且宽度足够时默认启用「横屏紧凑三栏」并排浏览；偏好单栏可关闭下方开关或选「单栏」。</string>
     <string name="layout_advice_hinge_folded">检测到物理铰链，已自动启用折痕保护，避免正文压在折痕上。</string>
     <string name="layout_advice_medium_foldable">推荐使用「自动适配」或「三栏」，左列列表、右读正文效率更高。</string>
-    <string name="layout_advice_wide_tablet">推荐使用「自动适配」或「三栏」；喜欢专注阅读也可选「侧栏单栏」（正文限宽 720dp）。</string>
+    <string name="layout_advice_wide_tablet">推荐使用「自动适配」或「三栏」；喜欢专注阅读也可选「侧栏单栏」（正文居中适中宽度）。</string>
     <string name="layout_fallback_hinge">当前处于物理铰链半折状态，已临时按自动策略保护折痕区域。</string>
-    <string name="layout_fallback_narrow_three">当前窗口不足 680dp，已自动减少栏数；展开或横屏后恢复三栏。</string>
+    <string name="layout_fallback_narrow_three">当前屏幕宽度不足以展示三栏，已自动减少栏数；展开或横屏后恢复三栏。</string>
     <string name="layout_three_auto_landscape_tip">已为你自动切换为横屏以直接体验三栏布局；切回「自动适配」或「单栏」将恢复原方向。</string>
-    <string name="layout_narrow_sidebar_tip">当前在窄屏下启用 64dp 紧凑侧栏供直接体验，随时可切回「自动适配」或「单栏」。</string>
+    <string name="layout_narrow_sidebar_tip">当前在窄屏下启用紧凑侧栏供直接体验，随时可切回「自动适配」或「单栏」。</string>
     <string name="layout_orientation_locked_tip">当前屏幕方向已锁定为%1$s，可在下方「屏幕方向」切回自动跟随系统。</string>
     <string name="layout_pane_nav">版块</string>
     <string name="layout_pane_list">列表</string>
     <string name="layout_pane_detail">正文</string>
-    <string name="layout_pane_limit_720">正文限宽 720dp</string>
+    <string name="layout_pane_limit_720">正文居中限宽</string>
     <string name="layout_forum_switch_tip">手机上切换「标签行 / 侧边栏」版块导航，请前往「设置 › 阅读与交互 › 版块切换」。</string>
     <string name="layout_desc_auto">按窗口宽度和折叠姿态自动选择单栏、侧栏单栏或三栏，省心推荐。</string>
-    <string name="layout_desc_single">始终单栏浏览，宽屏下正文居中限宽 720dp，减少视线来回移动。</string>
-    <string name="layout_desc_sidebar">左侧常驻导航栏，右侧专注单栏阅读；手机窄屏（≥ 360dp）使用 64dp 紧凑侧栏直接体验。</string>
+    <string name="layout_desc_single">始终单栏浏览，宽屏下正文居中限宽，减少视线来回移动。</string>
+    <string name="layout_desc_sidebar">左侧常驻导航栏，右侧专注单栏阅读；手机窄屏下启用紧凑侧栏直接体验。</string>
     <string name="layout_desc_three">宽度足够时并排显示导航、列表和正文，适合高频逛版与追长帖。</string>
 </resources>

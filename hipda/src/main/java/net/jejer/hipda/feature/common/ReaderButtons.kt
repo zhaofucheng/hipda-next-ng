@@ -367,9 +367,19 @@ internal fun ReaderButtonPanel(
             ) {
                 controller.onToggleFloatingRefresh?.let { onToggle ->
                     val enabled = controller.floatingRefreshEnabled == true
+                    val chipBorder = if (eInkMode) {
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = enabled,
+                            borderColor = HiEInkTokens.WireframeBorder,
+                            selectedBorderColor = HiEInkTokens.InkBlack,
+                            selectedBorderWidth = 1.5.dp,
+                        )
+                    } else FilterChipDefaults.filterChipBorder(enabled = true, selected = enabled)
                     FilterChip(
                         selected = enabled,
                         onClick = { onToggle(!enabled) },
+                        border = chipBorder,
                         leadingIcon = {
                             Icon(
                                 imageVector = if (enabled) Icons.Rounded.Check else Icons.Rounded.Refresh,
@@ -382,9 +392,19 @@ internal fun ReaderButtonPanel(
                 }
                 controller.onToggleFloatingPaging?.let { onToggle ->
                     val enabled = controller.floatingPagingEnabled == true
+                    val chipBorder = if (eInkMode) {
+                        FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = enabled,
+                            borderColor = HiEInkTokens.WireframeBorder,
+                            selectedBorderColor = HiEInkTokens.InkBlack,
+                            selectedBorderWidth = 1.5.dp,
+                        )
+                    } else FilterChipDefaults.filterChipBorder(enabled = true, selected = enabled)
                     FilterChip(
                         selected = enabled,
                         onClick = { onToggle(!enabled) },
+                        border = chipBorder,
                         leadingIcon = {
                             Icon(
                                 imageVector = if (enabled) Icons.Rounded.Check else Icons.Rounded.KeyboardArrowUp,
@@ -457,10 +477,12 @@ private fun PercentControl(label: String, value: Int, range: IntRange, enabled: 
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton({ change(value - 5); commit() }, Modifier.semantics { contentDescription = less }, enabled && value > range.first) { Text("−") }
+        val eInkMode = HiTheme.state.eInkMode
         Slider(
             state = state, enabled = enabled,
             onValueChange = { state.value = it; change(((it / 5).roundToInt() * 5).coerceIn(range)) },
             onValueChangeFinished = commit,
+            colors = if (eInkMode) SliderDefaults.colors(inactiveTrackColor = HiEInkTokens.SubtleDivider) else SliderDefaults.colors(),
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp).heightIn(min = 48.dp)
                 .semantics { contentDescription = label; stateDescription = "$value%" },
         )

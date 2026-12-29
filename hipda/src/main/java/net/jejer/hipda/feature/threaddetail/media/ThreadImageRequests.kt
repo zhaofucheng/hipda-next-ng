@@ -19,6 +19,7 @@ import coil3.Image
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.Disposable
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.size.Precision
@@ -77,7 +78,33 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
     val diskSlots = Semaphore(4)
     private val active = mutableMapOf<Key, Active>()
     private val pending = mutableMapOf<String, Disposable>()
+    private val permanentGoneUrls = mutableSetOf<String>()
     private var prefetchWidthPx = 0
+
+    fun isPermanentGone(url: String?): Boolean = url != null && url in permanentGoneUrls
+
+    fun clearPermanentGone(url: String?) {
+        if (url != null) permanentGoneUrls.remove(url)
+    }
+
+    fun recordError(url: String, error: ErrorResult) {
+        if (isPermanentImageError(error.throwable)) {
+            permanentGoneUrls.add(url)
+        }
+    }
+
+    private fun isPermanentImageError(throwable: Throwable): Boolean {
+        if (throwable is coil3.network.HttpException) {
+            val code = throwable.response.code
+            return code == 404 || code == 410 || code == 403 || code == 400
+        }
+        val name = throwable.javaClass.simpleName
+        val msg = throwable.message.orEmpty()
+        return (name == "IllegalStateException" && msg.contains("Unable to decode", ignoreCase = true)) ||
+            msg.contains("Unable to decode", ignoreCase = true) ||
+            msg.contains("Failed to create image decoder", ignoreCase = true) ||
+            throwable is java.net.UnknownHostException && msg.contains("hi-pda.com", ignoreCase = true)
+    }
 
     suspend fun load(
         url: String,

@@ -43,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import net.jejer.hipda.feature.common.RemarkBadge
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -325,17 +326,21 @@ private fun QuickSheetSmsRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MessageAvatar(item.avatarUrl, item.author, 36.dp)
+        if (HiTheme.state.showAvatars) {
+            MessageAvatar(item.avatarUrl, item.author, 36.dp)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = item.author,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                RemarkBadge(item.uid, item.author, 56.dp)
+                Spacer(Modifier.weight(1f))
                 if (timeText.isNotEmpty()) {
                     Text(
                         text = timeText,
@@ -376,16 +381,18 @@ private fun QuickSheetNotifyRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        if (item.author != null || item.avatarUrl != null) {
-            MessageAvatar(item.avatarUrl, item.author.orEmpty(), 36.dp)
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(HiShapeTokens.Full),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Notifications, null, tint = cs.primary, modifier = Modifier.size(20.dp))
+        if (HiTheme.state.showAvatars) {
+            if (item.author != null || item.avatarUrl != null) {
+                MessageAvatar(item.avatarUrl, item.author.orEmpty(), 36.dp)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(HiShapeTokens.Full),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Notifications, null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                }
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -405,18 +412,23 @@ private fun QuickSheetNotifyRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            val authorTrimmed = item.author?.trim().orEmpty()
             val meta = listOfNotNull(
-                item.author?.trim()?.takeIf { it.isNotEmpty() },
+                authorTrimmed.takeIf { it.isNotEmpty() },
                 timeText.takeIf { it.isNotEmpty() },
             ).joinToString(" · ")
             if (meta.isNotEmpty()) {
-                Text(
-                    text = meta,
-                    style = metaNumericStyle,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = meta,
+                        style = metaNumericStyle,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (authorTrimmed.isNotEmpty()) RemarkBadge(item.authorUid, authorTrimmed, 56.dp)
+                }
             }
         }
     }

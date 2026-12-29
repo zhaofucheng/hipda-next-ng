@@ -2,9 +2,11 @@ package net.jejer.hipda.feature.forum
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -33,6 +35,7 @@ fun NewThreadsPill(
     statusMessage: String? = null,
     statusToken: Long = 0L,
     onDismissStatus: (() -> Unit)? = null,
+    arrowDirection: Int = -1,
 ) {
     val showNewCount = count > 0
     val showStatus = !showNewCount && !statusMessage.isNullOrBlank()
@@ -64,18 +67,33 @@ fun NewThreadsPill(
         val inkBorder = if (themeState.eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
         if (showNewCount) {
             val interaction = remember { MutableInteractionSource() }
+            val pillBg = when {
+                themeState.eInkMode -> HiEInkTokens.PaperWhite
+                darkTheme -> cs.surfaceContainerHigh
+                else -> cs.surfaceContainerLowest
+            }
+            val pillBorder = inkBorder ?: BorderStroke(0.75.dp, cs.primary.copy(alpha = if (darkTheme) 0.55f else 0.35f))
             Surface(
                 onClick = onClick,
                 shape = HiShapeTokens.Full,
-                color = if (themeState.eInkMode) HiEInkTokens.PaperWhite else cs.primary,
-                contentColor = if (themeState.eInkMode) HiEInkTokens.InkBlack else cs.onPrimary,
-                border = inkBorder,
+                color = pillBg,
+                contentColor = if (themeState.eInkMode) HiEInkTokens.InkBlack else cs.onSurface,
+                border = pillBorder,
+                shadowElevation = if (themeState.eInkMode) 0.dp else 3.dp,
                 interactionSource = interaction,
                 modifier = Modifier.hiPressScale(interaction),
             ) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).background(if (themeState.eInkMode) HiEInkTokens.InkBlack else cs.primary, HiShapeTokens.Full))
                     Text(stringResource(R.string.forum_new_threads_pill, count), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    if (arrowDirection != 0) {
+                        Icon(
+                            if (arrowDirection > 0) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = if (themeState.eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         } else if (!statusMessage.isNullOrBlank()) {

@@ -28,13 +28,14 @@ class AppCookieInterceptor(
     private val siteCookieStore: SiteCookieStore,
     private val persistResponseCookies: Boolean = true,
     private val shouldPersistCookiesForUrl: (HttpUrl) -> Boolean = { true },
+    private val bypassOkHttpCache: Boolean = true,
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val cookies = siteCookieStore.loadForRequest(request.url)
         val requestWithCookies = request.newBuilder().apply {
-            if (cookies.isNotEmpty() || request.header("Authorization") != null || request.url.query != null) {
+            if (bypassOkHttpCache && (cookies.isNotEmpty() || request.header("Authorization") != null || request.url.query != null)) {
                 header("Cache-Control", "no-cache, no-store")
             }
             if (cookies.isNotEmpty()) {

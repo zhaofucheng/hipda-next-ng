@@ -92,6 +92,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -190,7 +191,7 @@ val LocalSidebarPaletteOpener = staticCompositionLocalOf<(() -> Unit)?> { null }
 val LocalSidebarNetworkOpener = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** 侧边栏顶栏屏幕方向快捷循环切换控制器（当前模式 + 点击切换下一模式回调），由 `NextAppRoot` 注入。 */
-val LocalSidebarOrientationControl = staticCompositionLocalOf<Pair<ScreenOrientationMode, () -> Unit>?> { null }
+val LocalSidebarOrientationControl = compositionLocalOf<Pair<ScreenOrientationMode, () -> Unit>?> { null }
 
 /** 侧边栏紧凑快捷开关组状态与回调（点击原地生效且不关闭侧栏），由 `NextAppRoot` 注入。 */
 @Immutable
@@ -213,7 +214,7 @@ data class SidebarQuickTogglesState(
     val onForumSwitchStyleChange: (ForumSwitchStyle) -> Unit = {},
 )
 
-val LocalSidebarQuickToggles = staticCompositionLocalOf<SidebarQuickTogglesState?> { null }
+val LocalSidebarQuickToggles = compositionLocalOf<SidebarQuickTogglesState?> { null }
 
 private val SidebarOrientationVectorIcon: ImageVector by lazy {
     ImageVector.Builder("HiSidebar.Orientation", 24.dp, 24.dp, 24f, 24f).apply {
@@ -418,6 +419,7 @@ internal fun HiNavigationSidebarModalOverlay(
 
     val isMounted = visible || controller.isMounted
     val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
     val sheetWidthPx = with(LocalDensity.current) { SHELL_SIDEBAR_MODAL_WIDTH_DP.dp.toPx() }
     val reducedMotion = HiTheme.isReducedMotion
     val drawerFocusRequester = remember { FocusRequester() }
@@ -460,7 +462,7 @@ internal fun HiNavigationSidebarModalOverlay(
                 .testTag(HiShellTestTags.SidebarModalScrim)
                 .fillMaxSize()
                 .drawBehind {
-                    val alpha = SidebarModalScrimAlpha * controller.progress
+                    val alpha = if (eInkMode) 0f else SidebarModalScrimAlpha * controller.progress
                     if (alpha > 0f) drawRect(cs.scrim.copy(alpha = alpha))
                 }
                 .then(dismissModifier)
@@ -902,7 +904,7 @@ private fun SidebarThemeQuickRow() {
                     )
                 }
             }
-            if (themeToggle != null) {
+            if (themeToggle != null && !HiTheme.state.eInkMode) {
                 val themeInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
@@ -1669,6 +1671,7 @@ private fun SidebarExpandedPillRow(
             .padding(horizontal = 8.dp, vertical = 2.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
+        val eInkMode = HiTheme.state.eInkMode
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1676,7 +1679,11 @@ private fun SidebarExpandedPillRow(
                 .hiPressScale(interaction)
                 .testTag(tag)
                 .clip(HiShapeTokens.Medium)
-                .background(if (selected) cs.secondaryContainer else Color.Transparent)
+                .background(if (selected && !eInkMode) cs.secondaryContainer else Color.Transparent)
+                .then(
+                    if (selected && eInkMode) Modifier.border(1.25.dp, HiEInkTokens.InkBlack, HiShapeTokens.Medium)
+                    else Modifier,
+                )
                 .then(
                     if (semanticsExtra != null) Modifier.semantics(mergeDescendants = true, semanticsExtra) else Modifier,
                 )
@@ -1736,11 +1743,16 @@ private fun SidebarCollapsedSlot(
                     .then(clickModifier),
                 contentAlignment = Alignment.Center,
             ) {
+                val eInkMode = HiTheme.state.eInkMode
                 Box(
                     modifier = Modifier
                         .size(SidebarPillSize)
                         .clip(HiShapeTokens.Medium)
-                        .background(if (selected) cs.secondaryContainer else Color.Transparent),
+                        .background(if (selected && !eInkMode) cs.secondaryContainer else Color.Transparent)
+                        .then(
+                            if (selected && eInkMode) Modifier.border(1.25.dp, HiEInkTokens.InkBlack, HiShapeTokens.Medium)
+                            else Modifier,
+                        ),
                     contentAlignment = Alignment.Center,
                     content = content,
                 )

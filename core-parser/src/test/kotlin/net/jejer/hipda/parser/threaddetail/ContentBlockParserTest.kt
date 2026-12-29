@@ -235,6 +235,46 @@ class ContentBlockParserTest {
     }
 
     @Test
+    fun images_stage1Hardening_filtersAttachIcons_migratesLegacyDomain_encodesSpaces_andPreservesSpanSibling() {
+        val html = """
+            <html><body><div id="wrap"><div id="postlist"><div id="post_90099"><table><tbody><tr>
+              <td class="postauthor"><div class="postinfo"><a href="space.php?uid=9099">ImgFix</a></div></td>
+              <td class="postcontent">
+                <div class="postinfo"><strong><a><em>1</em></a></strong><div class="posterinfo"><div class="authorinfo"><em>发表于 2026-12-29 10:00</em></div></div></div>
+                <div class="defaultpost"><div class="postmessage">
+                  <div class="t_msgfontfix">
+                    <table><tbody><tr><td class="t_msgfont">
+                      <img src="https://www.hi-pda.com/forum/attachments/day_171101/1711011022ebc2758f1b3fed16.jpg" width="600" />
+                      <img src="https://img02.4d4y.com/forum/attachments/day_200101/Screen Shot 2020.png" />
+                      <img src="images/common/loading.gif" data-original="https://cdn.example.com/lazy.webp" />
+                      <span>
+                        <img src="https://cdn.example.com/in_span_non_thumb.jpg" />
+                        <div class="t_attach"><a href="attachment.php?aid=777">popup_no_nothumb</a></div>
+                      </span>
+                    </td></tr></tbody></table>
+                  </div>
+                  <div class="postattachlist">
+                    <dl class="attachimg">
+                      <dt><img src="images/attachicons/image.gif" /></dt>
+                      <dd><p>restricted</p></dd>
+                    </dl>
+                  </div>
+                </div></div>
+              </td>
+            </tr></tbody></table></div></div></div></body></html>
+        """.trimIndent()
+        val page = ThreadDetailParser.parse(html, forumBaseUrl = "https://www.4d4y.com/forum/")
+        val images = page.floors.single().blocks.filterIsInstance<ContentBlock.Image>()
+        val attachments = page.floors.single().blocks.filterIsInstance<ContentBlock.Attachment>()
+        assertEquals(4, images.size)
+        assertEquals("https://www.4d4y.com/forum/attachments/day_171101/1711011022ebc2758f1b3fed16.jpg", images[0].fullUrl)
+        assertEquals("https://img02.4d4y.com/forum/attachments/day_200101/Screen%20Shot%202020.png", images[1].fullUrl)
+        assertEquals("https://cdn.example.com/lazy.webp", images[2].fullUrl)
+        assertEquals("https://cdn.example.com/in_span_non_thumb.jpg", images[3].fullUrl)
+        assertTrue(attachments.isEmpty(), "t_attach popup inside span must not emit duplicate attachment")
+    }
+
+    @Test
     fun attachments_coverInlineSpanDirectAnchorAndTailAttachListWithoutDomMutation() {
         val html = """
             <html><body><div id="wrap"><div id="postlist"><div id="post_90002"><table><tbody><tr>

@@ -25,7 +25,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.runtime.key
+import net.jejer.hipda.ui.designsystem.hiHorizontalSafeInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
@@ -154,7 +157,8 @@ fun InAppWebOverlay(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(cs.surface),
+            .background(cs.surface)
+            .windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets),
     ) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
         HiCappedFontScale {
@@ -274,6 +278,7 @@ fun InAppWebOverlay(
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            key(safeInitialUrl) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -356,6 +361,7 @@ fun InAppWebOverlay(
                     canGoBack = wv.canGoBack()
                 },
             )
+            }
         }
         Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
     }

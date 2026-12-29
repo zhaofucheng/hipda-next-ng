@@ -289,8 +289,8 @@ fun PostVideoCard(
     var retryNonce by remember(video) { mutableIntStateOf(0) }
     // null 表示短链仍在解析。失败时保留原链接，避免把未知页面直接交给播放器。
     val target = if (video.shortCode == null) video else {
-        var resolved by remember(video) { mutableStateOf<ParsedVideoLink?>(null) }
-        LaunchedEffect(video) { resolved = BilibiliShortLink.resolve(video) ?: video }
+        var resolved by remember(video, retryNonce) { mutableStateOf<ParsedVideoLink?>(null) }
+        LaunchedEffect(video, retryNonce) { resolved = BilibiliShortLink.resolve(video) ?: video }
         resolved
     }
     val player = target?.takeIf { it.supportsInlinePlay }?.let {
@@ -363,12 +363,15 @@ fun PostVideoCard(
                 SideEffect { controller.markFailed(slotKey) }
                 VideoFailurePanel(
                     video = video,
-                    onRetry = if (target.supportsInlinePlay) {
+                    onRetry = if (target.supportsInlinePlay || video.shortCode != null) {
                         { retryNonce++ }
                     } else {
                         null
                     },
-                    onOpen = openNativeOrWeb,
+                    onOpen = {
+                        val fallbackTarget = target.takeIf { it.originalUrl != video.originalUrl }
+                        if (fallbackTarget != null) openVideoLink(context, fallbackTarget, onFallbackOpenUrl) else openNativeOrWeb()
+                    },
                 )
             } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
@@ -376,7 +379,11 @@ fun PostVideoCard(
                         AndroidView(factory = { player.inlineHost }, modifier = Modifier.fillMaxSize())
                     }
                     if (player == null || player.loadState == VideoLoadState.Loading) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = Color.White)
+                        if (HiTheme.state.eInkMode) {
+                            Text(stringResource(R.string.state_loading), style = MaterialTheme.typography.bodySmall, color = Color.White)
+                        } else {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), color = Color.White)
+                        }
                     }
                 }
             }
@@ -473,6 +480,9 @@ private fun rememberInlineVideoPlayer(
         fullscreen
     }
 
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
     if (player.loadState == VideoLoadState.Failed) return player
     // Do not leave an endless spinner when a WebView never delivers its terminal callback.
     if (player.loadState == VideoLoadState.Loading) LaunchedEffect(player) {
@@ -491,9 +501,6 @@ private fun rememberInlineVideoPlayer(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    DisposableEffect(player) {
-        onDispose { player.release() }
     }
     return player
 }

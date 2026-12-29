@@ -107,20 +107,7 @@ internal fun isLayoutFallback(
     else -> false
 }
 
-internal val PageLayoutGroupIcon: ImageVector by lazy {
-    ImageVector.Builder("Settings.PageLayout", 24.dp, 24.dp, 24f, 24f).apply {
-        path(
-            stroke = SolidColor(androidx.compose.ui.graphics.Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 19f); lineTo(4f, 19f); close()
-            moveTo(8.5f, 5f); lineTo(8.5f, 19f)
-            moveTo(13.5f, 5f); lineTo(13.5f, 19f)
-        }
-    }.build()
-}
+internal val PageLayoutGroupIcon: ImageVector get() = net.jejer.hipda.feature.common.HiTopBarIcons.ThreePane
 
 internal fun LazyListScope.pageLayoutItems(
     settings: AppSettings,

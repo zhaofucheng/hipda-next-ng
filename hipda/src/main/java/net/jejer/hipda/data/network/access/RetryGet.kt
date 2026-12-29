@@ -8,6 +8,7 @@ import javax.net.ssl.SSLException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
+import net.jejer.hipda.data.network.isNonRetryableTransportError
 import okhttp3.Request
 import okhttp3.Response
 
@@ -28,7 +29,9 @@ internal suspend fun retryGet(
         try {
             return execute(remaining)
         } catch (e: IOException) {
-            if (e is SSLException || e is ProtocolException || e is UnknownHostException || e is SocketTimeoutException || attempt >= 1) {
+            if (e is SSLException || e is ProtocolException || e is UnknownHostException ||
+                e is SocketTimeoutException || isNonRetryableTransportError(e) || attempt >= 1
+            ) {
                 throw e
             }
             val waitMs = 300L

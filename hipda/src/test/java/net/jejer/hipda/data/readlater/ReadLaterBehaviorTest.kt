@@ -78,10 +78,10 @@ class ReadLaterBehaviorTest {
 
         assertEquals(
             listOf(
-                "已加入稍后待读" to null,
+                "已加入稍后待读" to "撤销",
                 "已更新待读位置" to null,
                 "已移出待读" to "撤销",
-                "已加入稍后待读" to null,
+                "已加入稍后待读" to "撤销",
                 "已清空待读" to "撤销",
             ),
             messages,

@@ -13,6 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -21,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.common.LocalRemarks
 import net.jejer.hipda.feature.common.applySearchHighlight
 import net.jejer.hipda.feature.common.rememberSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.interact.extractFloorPlainText
@@ -123,12 +126,18 @@ internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel
         }
         return
     }
-    ModalBottomSheet(onDismissRequest = { search.open = false; search.reset() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = { search.open = false; search.running = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(search.open) {
+            if (search.open && search.input.isEmpty()) {
+                runCatching { focusRequester.requestFocus() }
+            }
+        }
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = search.input, onValueChange = { search.reset(it) }, singleLine = true,
-                    modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.thread_find_hint)) },
+                    modifier = Modifier.weight(1f).focusRequester(focusRequester), label = { Text(stringResource(R.string.thread_find_hint)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); search.submit() }),
                 )
@@ -150,11 +159,22 @@ internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel
                 if (!search.running && results.isEmpty() && search.done.size == search.total && search.total > 0) Text(stringResource(R.string.thread_find_empty))
             }
             val highlight = rememberSearchHighlightStyle(MaterialTheme.colorScheme, HiTheme.state.eInkMode)
+            val remarksMap = LocalRemarks.current?.items
+            val remarksByName = remember(remarksMap) {
+                remarksMap?.values?.filter { it.username.isNotBlank() }?.associateBy { it.username.trim().lowercase() }.orEmpty()
+            }
             LazyColumn(Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 440.dp)) {
-                items(results, key = { it.pid }) { hit ->
+                items(results, key = { it.pid }, contentType = { "hit" }) { hit ->
+                    val displayAuthor = remarksByName[hit.author.trim().lowercase()]?.let { "${it.remark} (${hit.author})" } ?: hit.author
+                    val metaHighlighted = remember(hit.pid, hit.floor, displayAuthor, hit.page, search.query, highlight) {
+                        applySearchHighlight(AnnotatedString("${hit.floor}楼 · $displayAuthor · 第${hit.page}页"), listOf(search.query), highlight)
+                    }
+                    val snippetHighlighted = remember(hit.pid, hit.snippet, search.query, highlight) {
+                        applySearchHighlight(AnnotatedString(hit.snippet), listOf(search.query), highlight)
+                    }
                     Column(Modifier.fillMaxWidth().clickable { locate(hit) }.padding(vertical = 10.dp)) {
-                        Text(applySearchHighlight(AnnotatedString("${hit.floor}楼 · ${hit.author} · 第${hit.page}页"), listOf(search.query), highlight), style = MaterialTheme.typography.labelMedium)
-                        Text(applySearchHighlight(AnnotatedString(hit.snippet), listOf(search.query), highlight), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(metaHighlighted, style = MaterialTheme.typography.labelMedium)
+                        Text(snippetHighlighted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

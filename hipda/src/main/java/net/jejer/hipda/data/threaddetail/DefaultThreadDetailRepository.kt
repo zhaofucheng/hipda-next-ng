@@ -826,12 +826,12 @@ class DefaultThreadDetailRepository internal constructor(
             filterUserName = normalizedFilterUserName,
             updatedAt = clock(),
         )
-        synchronized(readingPositionCacheLock) {
-            readingPositionCache[normalizedTid] = entity
-        }
         withContext(NonCancellable) {
             readingPositionMutex.withLock {
                 readingPositionDao.upsert(entity)
+                synchronized(readingPositionCacheLock) {
+                    readingPositionCache[normalizedTid] = entity
+                }
                 if (++readingPositionWriteCount >= READING_POSITION_TRIM_INTERVAL) {
                     readingPositionWriteCount = 0
                     readingPositionDao.trimTo(MAX_READING_POSITIONS)

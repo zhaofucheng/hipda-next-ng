@@ -33,7 +33,8 @@ object FavoriteParser {
         val divPage = doc.firstMatch("div.pages")
         if (divPage != null) {
             for (el in divPage.select("a")) {
-                val page = DiscuzUrlHelper.extractFirstIntOrZero(el.text())
+                val hrefPage = DiscuzUrlHelper.extractQueryParam(el.attr("href"), "page")?.let(DiscuzUrlHelper::parseIntOrZero) ?: 0
+                val page = maxOf(hrefPage, DiscuzUrlHelper.extractFirstIntOrZero(el.text()))
                 if (page > lastPage) lastPage = page
             }
             for (el in divPage.select("strong")) {

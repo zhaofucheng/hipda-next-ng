@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.FilterChipDefaults
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -251,12 +254,19 @@ fun OnlineFontLibrarySheet(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     FontCategory.entries.forEach { category ->
+                        val chipSelected = activeCategory == category
                         FilterChip(
-                            selected = activeCategory == category,
+                            selected = chipSelected,
                             onClick = {
                                 haptics.tap()
                                 activeCategory = category
                             },
+                            border = if (HiTheme.state.eInkMode) FilterChipDefaults.filterChipBorder(
+                                enabled = true, selected = chipSelected,
+                                borderColor = HiEInkTokens.WireframeBorder,
+                                selectedBorderColor = HiEInkTokens.InkBlack,
+                                selectedBorderWidth = 1.5.dp,
+                            ) else FilterChipDefaults.filterChipBorder(enabled = true, selected = chipSelected),
                             label = { Text(category.label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                         )
                     }

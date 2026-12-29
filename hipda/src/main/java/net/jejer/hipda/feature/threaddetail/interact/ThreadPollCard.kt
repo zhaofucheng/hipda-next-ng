@@ -30,6 +30,7 @@ import net.jejer.hipda.parser.threaddetail.ThreadPoll
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
@@ -230,6 +231,7 @@ private fun PollLoginPromptRow(onOpenLogin: () -> Unit) {
                 onClick = onOpenLogin,
                 interactionSource = loginInteraction,
                 shape = HiShapeTokens.Small,
+                border = hiTonalButtonBorder(HiTheme.state.eInkMode),
                 modifier = Modifier.defaultMinSize(minWidth = 64.dp, minHeight = 48.dp).hiPressScale(loginInteraction),
             ) { Text(stringResource(R.string.common_action_login)) }
         }

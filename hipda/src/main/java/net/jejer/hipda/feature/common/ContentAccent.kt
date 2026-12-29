@@ -18,7 +18,16 @@ internal fun ColorScheme.contentAccentOn(background: Color, backdrop: Color = su
     val theme = HiTheme.state
     if (theme.isNgClassic && theme.seed is HiThemeSeed.ColorSeed &&
         LocalGlassEnvironmentState.current?.reasons?.contains(GlassDegradationReason.HIGH_CONTRAST_TEXT) != true
-    ) return primary
+    ) {
+        val resolvedBg = background.compositeOver(backdrop)
+        return remember(primary, resolvedBg) {
+            if (TextColorContrastAdjuster.wcagContrastRatio(primary, resolvedBg) >= 3.0f) {
+                primary
+            } else {
+                TextColorContrastAdjuster.adjustForBackground(primary, resolvedBg)
+            }
+        }
+    }
     return remember(primary, background, backdrop) {
         TextColorContrastAdjuster.adjustForBackground(primary, background.compositeOver(backdrop))
     }

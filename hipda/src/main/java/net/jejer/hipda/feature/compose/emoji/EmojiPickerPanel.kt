@@ -64,7 +64,7 @@ class EmojiPanelRendererImpl @Inject constructor() : QuickReplyEmojiPanelRendere
 }
 
 private val FORUM_EMOJI_CODES_BY_LENGTH: List<String> by lazy {
-    EmojiMap.groups.flatMap { it.codes }.sortedByDescending { it.length }
+    EmojiMap.codesByLengthDesc
 }
 
 /** 回删定位：光标前紧邻完整论坛表情代码（按 [EmojiMap] 最长优先匹配，含 `:)` 等短码）时整枚删除，否则按字形簇回退 1 格。 */

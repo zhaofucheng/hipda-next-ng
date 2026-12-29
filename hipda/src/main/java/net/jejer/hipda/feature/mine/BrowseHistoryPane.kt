@@ -137,19 +137,25 @@ internal fun BrowseHistoryScreenContent(
                     val layoutDir = LocalLayoutDirection.current
                     val rowWidth = (maxWidth - listBottomPadding.calculateStartPadding(layoutDir) - listBottomPadding.calculateEndPadding(layoutDir)).coerceAtLeast(0.dp)
                     val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowWidth, allowAvatarLayout = false)
+                    val remarksMap = LocalRemarks.current?.items
+                    val remarksByName = remember(remarksMap) {
+                        remarksMap?.values?.filter { it.username.isNotBlank() }?.associateBy { it.username.trim().lowercase() }.orEmpty()
+                    }
                     LazyColumn(state = activeListState, modifier = Modifier.fillMaxSize(), contentPadding = listBottomPadding) {
-                        itemsIndexed(items = results, key = { _, it -> it.tid }) { index, item ->
+                        itemsIndexed(items = results, key = { _, it -> it.tid }, contentType = { _, _ -> "history_row" }) { index, item ->
                             val formattedTime = remember(item.lastVisitedAt) { formatHistoryTimestamp(item.lastVisitedAt) }
                             val navArgs = ThreadNavArgs(item.tid, item.title, item.fid.toIntOrNull() ?: 0, item.forumName.takeIf(String::isNotBlank), item.author.takeIf(String::isNotBlank))
-                            val rowBg = resolveThreadRowZebraBackground(cs, index, pureBlack = false, zebraEnabled = themeState.threadListZebra)
+                            val rowBg = resolveThreadRowZebraBackground(cs, index, pureBlack = themeState.pureBlack || themeState.eInkMode, zebraEnabled = themeState.threadListZebra)
                             val rowModifier = if (searching || HiTheme.isReducedMotion) Modifier else {
                                 Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))
                             }
+                            val matchedRemark = remarksByName[item.author.trim().lowercase()]?.remark
+                            val displayAuthor = if (matchedRemark != null) "${item.author}（$matchedRemark）" else item.author
                             Column(rowModifier.fillMaxWidth().background(rowBg)) {
                                 MineThreadRow(
                                     title = item.title,
                                     forumName = item.forumName,
-                                    author = item.author,
+                                    author = displayAuthor,
                                     time = formattedTime,
                                     referenceDate = referenceDate,
                                     dismissDesc = deleteDesc,

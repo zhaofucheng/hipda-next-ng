@@ -16,6 +16,27 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import org.chromium.net.CronetEngine
 import org.chromium.net.CronetProvider
+import org.chromium.net.NetworkException
+
+/** Returns true when a transport failure reflects DNS/offline/timeout/TLS and should not trip breaker or retry. */
+internal fun isNonRetryableTransportError(e: IOException): Boolean {
+    if (e is SocketTimeoutException || e is UnknownHostException) return true
+    if (e is NetworkException) {
+        return when (e.errorCode) {
+            NetworkException.ERROR_HOSTNAME_NOT_RESOLVED,
+            NetworkException.ERROR_INTERNET_DISCONNECTED,
+            NetworkException.ERROR_NETWORK_CHANGED,
+            NetworkException.ERROR_TIMED_OUT,
+            NetworkException.ERROR_CONNECTION_TIMED_OUT,
+            NetworkException.ERROR_ADDRESS_UNREACHABLE,
+            NetworkException.ERROR_CONNECTION_REFUSED,
+            -> true
+            else -> e.message?.contains("ERR_CERT", ignoreCase = true) == true ||
+                e.message?.contains("ERR_SSL", ignoreCase = true) == true
+        }
+    }
+    return false
+}
 
 /**
  * Terminal application interceptor that lazily initializes a Chrome-compatible Cronet transport
@@ -31,6 +52,7 @@ class TransportInterceptor internal constructor(
     private val isDirectConnectEnabled: () -> Boolean = { false },
     internal val smartDohDns: SmartDohDns = SmartDohDns(isDirectConnectEnabled = { false }),
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+    private val isForumHost: (String) -> Boolean = { true },
 ) : Interceptor {
 
     private val initLock = Any()
@@ -67,12 +89,15 @@ class TransportInterceptor internal constructor(
             return chain.proceed(request)
         }
         val transport = resolveDelegate() ?: return chain.proceed(request)
+        val affectsBreaker = isForumHost(request.url.host)
         return try {
             val response = transport.intercept(chain)
-            synchronized(healthLock) { consecutiveCronetFailures = 0 }
+            if (affectsBreaker) {
+                synchronized(healthLock) { consecutiveCronetFailures = 0 }
+            }
             response
         } catch (e: IOException) {
-            if (chain.call().isCanceled() || e is SocketTimeoutException || e is UnknownHostException) throw e
+            if (chain.call().isCanceled() || isNonRetryableTransportError(e) || !affectsBreaker) throw e
             val tripped = recordCronetFailure()
             if (tripped && request.method == "GET" && request.body == null && !chain.call().isCanceled()) {
                 chain.proceed(request)
@@ -116,10 +141,18 @@ class TransportInterceptor internal constructor(
 
         fun create(context: Context): TransportInterceptor {
             val appContext = context.applicationContext ?: context
+            val dohDns = SmartDohDns.create(appContext)
             return TransportInterceptor(
                 delegateFactory = { createCronetEngine(appContext)?.let(::buildCronetInterceptor) },
                 isDirectConnectEnabled = { DirectConnectConfig.enabled },
-                smartDohDns = SmartDohDns.create(appContext),
+                smartDohDns = dohDns,
+                isForumHost = { host ->
+                    val route = ForumDoh.route
+                    if (route != null) route.isForumHost(host)
+                    else host.equals("www.4d4y.com", ignoreCase = true) ||
+                        host.endsWith(".4d4y.com", ignoreCase = true) ||
+                        host.endsWith(".hi-pda.com", ignoreCase = true)
+                },
             )
         }
     }

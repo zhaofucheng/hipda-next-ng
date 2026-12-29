@@ -117,12 +117,26 @@ object DiscuzUrlHelper {
 
     fun extractFirstIntOrZero(raw: String?): Int {
         if (raw.isNullOrEmpty()) return 0
-        val digits = buildString {
-            for (ch in raw) {
-                if (ch in '0'..'9') append(ch)
+        var start = -1
+        var end = raw.length
+        for (i in raw.indices) {
+            val ch = raw[i]
+            if (ch in '0'..'9') {
+                if (start == -1) start = i
+            } else if (start != -1) {
+                end = i
+                break
             }
         }
-        return digits.toIntOrNull() ?: 0
+        return if (start == -1) 0 else raw.substring(start, end).toIntOrNull() ?: 0
+    }
+
+    /** 校验并原样返回正整数 ID 字符串（拒绝前导/尾随非数字及 0 或负数）。 */
+    fun parsePositiveNumericId(raw: String?): String? {
+        val trimmed = raw?.trim() ?: return null
+        if (trimmed.isEmpty() || !trimmed.all { it in '0'..'9' }) return null
+        val numeric = trimmed.toLongOrNull() ?: return null
+        return if (numeric > 0L) trimmed else null
     }
 }
 

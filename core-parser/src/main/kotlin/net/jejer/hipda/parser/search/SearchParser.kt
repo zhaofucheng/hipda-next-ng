@@ -256,7 +256,8 @@ object SearchParser {
 
         var lastPage = 1
         for (el in links) {
-            val pageNum = DiscuzUrlHelper.extractFirstIntOrZero(el.text())
+            val hrefPage = DiscuzUrlHelper.extractQueryParam(el.attr("href"), "page")?.let(DiscuzUrlHelper::parseIntOrZero) ?: 0
+            val pageNum = maxOf(hrefPage, DiscuzUrlHelper.extractFirstIntOrZero(el.text()))
             if (pageNum > lastPage) lastPage = pageNum
         }
         for (el in strongs) {

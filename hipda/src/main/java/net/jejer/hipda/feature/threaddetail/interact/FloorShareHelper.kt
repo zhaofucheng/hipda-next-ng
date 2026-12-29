@@ -4,13 +4,14 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import net.jejer.hipda.feature.common.SafeLinkPolicy
+import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private const val MAX_FLOOR_SHARE_EXCERPT_LENGTH = 4_000
 
 internal fun isPositiveNumericId(raw: String): Boolean =
-    raw.isNotEmpty() && raw.all { it in '0'..'9' } && (raw.toLongOrNull() ?: 0L) > 0L
+    DiscuzUrlHelper.parsePositiveNumericId(raw) != null
 
 internal fun buildSafeForumEndpointUrl(
     forumServer: String,

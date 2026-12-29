@@ -275,12 +275,8 @@ object ForumLinkResolver {
         return trimmed.toIntOrNull()?.takeIf { it > 0 }
     }
 
-    private fun parsePositiveNumericId(raw: String?): String? {
-        val trimmed = raw?.trim() ?: return null
-        if (trimmed.isEmpty() || !trimmed.all { it in '0'..'9' }) return null
-        val numeric = trimmed.toLongOrNull() ?: return null
-        return if (numeric > 0L) trimmed else null
-    }
+    private fun parsePositiveNumericId(raw: String?): String? =
+        DiscuzUrlHelper.parsePositiveNumericId(raw)
 
     private data class ConfiguredServer(
         val host: String,

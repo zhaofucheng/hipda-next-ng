@@ -25,7 +25,7 @@ internal data class BbsRange(
 private val tagToken = Regex("""\[(/?)(b|i|u|s|url|color|size|quote|code|hide|img)(?:=([^\]\r\n]+))?]""", RegexOption.IGNORE_CASE)
 
 private val forumEmojiRegex: Regex by lazy {
-    val codes = EmojiMap.groups.flatMap { it.codes }.sortedByDescending { it.length }
+    val codes = EmojiMap.codesByLengthDesc
     Regex(codes.joinToString("|") { Regex.escape(it) })
 }
 

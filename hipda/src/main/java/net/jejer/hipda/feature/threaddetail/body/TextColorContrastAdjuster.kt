@@ -135,60 +135,22 @@ object TextColorContrastAdjuster {
         else -> null
     }
 
-    private fun Color.toOklch(): Triple<Float, Float, Float> {
-        val r = srgbToLinear(red)
-        val g = srgbToLinear(green)
-        val b = srgbToLinear(blue)
-        val l = cbrt((0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b).toDouble()).toFloat()
-        val m = cbrt((0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b).toDouble()).toFloat()
-        val s = cbrt((0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b).toDouble()).toFloat()
-        val okL = (0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s).coerceIn(0f, 1f)
-        val okA = 1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s
-        val okB = 0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s
-        return Triple(okL, hypot(okA, okB), ((Math.toDegrees(atan2(okB.toDouble(), okA.toDouble())).toFloat()) + 360f) % 360f)
-    }
+    private fun Color.toOklch(): Triple<Float, Float, Float> =
+        with(net.jejer.hipda.ui.designsystem.OklchColorMath) { toOklch().let { Triple(it.l, it.c, it.h) } }
 
     private fun colorAtOklch(okL: Float, targetChroma: Float, cosH: Float, sinH: Float): Color {
         if (okL <= 0f) return Color.Black
         if (okL >= 1f) return Color.White
         if (targetChroma <= 0f) {
-            val ch = quantizeSrgb(linearToSrgb(okL * okL * okL))
+            val ch = quantizeSrgb(net.jejer.hipda.ui.designsystem.OklchColorMath.linearToSrgb(okL * okL * okL))
             return Color(ch, ch, ch, 1f)
         }
-        val c = clampChromaToSrgb(okL, targetChroma, cosH, sinH)
-        val (r, g, b) = oklabToLinearRgb(okL, c * cosH, c * sinH)
-        return Color(quantizeSrgb(linearToSrgb(r)), quantizeSrgb(linearToSrgb(g)), quantizeSrgb(linearToSrgb(b)), 1f)
+        val math = net.jejer.hipda.ui.designsystem.OklchColorMath
+        val c = math.clampChromaToSrgb(okL, targetChroma, cosH, sinH, iterations = 14)
+        val (r, g, b) = math.oklabToLinearRgb(okL, c * cosH, c * sinH)
+        return Color(quantizeSrgb(math.linearToSrgb(r)), quantizeSrgb(math.linearToSrgb(g)), quantizeSrgb(math.linearToSrgb(b)), 1f)
     }
 
-    private fun clampChromaToSrgb(okL: Float, targetChroma: Float, cosH: Float, sinH: Float): Float {
-        if (inSrgbGamut(okL, targetChroma * cosH, targetChroma * sinH)) return targetChroma
-        var low = 0f
-        var high = targetChroma
-        repeat(14) {
-            val mid = (low + high) * 0.5f
-            if (inSrgbGamut(okL, mid * cosH, mid * sinH)) low = mid else high = mid
-        }
-        return low
-    }
-
-    private fun inSrgbGamut(okL: Float, okA: Float, okB: Float): Boolean {
-        val (r, g, b) = oklabToLinearRgb(okL, okA, okB)
-        return r in 0f..1f && g in 0f..1f && b in 0f..1f
-    }
-
-    private fun oklabToLinearRgb(okL: Float, okA: Float, okB: Float): Triple<Float, Float, Float> {
-        val l = (okL + 0.3963377774f * okA + 0.2158037573f * okB).let { it * it * it }
-        val m = (okL - 0.1055613458f * okA - 0.0638541728f * okB).let { it * it * it }
-        val s = (okL - 0.0894841775f * okA - 1.2914855480f * okB).let { it * it * it }
-        return Triple(
-            +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s,
-            -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s,
-            -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s,
-        )
-    }
-
-    private fun srgbToLinear(c: Float): Float = if (c <= 0.04045f) c / 12.92f else ((c + 0.055f) / 1.055f).pow(2.4f)
-    private fun linearToSrgb(c: Float): Float = c.coerceIn(0f, 1f).let { if (it <= 0.0031308f) it * 12.92f else 1.055f * it.pow(1f / 2.4f) - 0.055f }
     private fun quantizeSrgb(c: Float): Float = (c.coerceIn(0f, 1f) * 255f).roundToInt() / 255f
 
     private val NAMED_CSS_COLORS: Map<String, Long> = mapOf(

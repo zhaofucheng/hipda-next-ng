@@ -16,21 +16,38 @@ import net.jejer.hipda.data.local.BrowseHistoryDao
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.search.*
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 
 /** [SearchMinePaneRenderer] 生产实现：零改外壳自动承接搜索、单栏我的菜单及 3 个我的子页面。 */
 @Singleton
-class SearchMinePaneRendererImpl @Inject constructor(
+class SearchMinePaneRendererImpl(
     private val searchRepository: SearchRepository, private val favoriteRepository: FavoriteRepository,
     private val browseHistoryDao: BrowseHistoryDao, private val authRepository: AuthRepository,
     private val settingsRepository: SettingsRepository, private val siteAccessGateway: SiteAccessGateway,
+    private val blacklistRepository: BlacklistRepository?,
+    private val marker: Unit,
 ) : SearchMinePaneRenderer {
+
+    @Inject
+    constructor(
+        searchRepository: SearchRepository, favoriteRepository: FavoriteRepository,
+        browseHistoryDao: BrowseHistoryDao, authRepository: AuthRepository,
+        settingsRepository: SettingsRepository, siteAccessGateway: SiteAccessGateway,
+        blacklistRepository: BlacklistRepository,
+    ) : this(searchRepository, favoriteRepository, browseHistoryDao, authRepository, settingsRepository, siteAccessGateway, blacklistRepository, Unit)
+
+    constructor(
+        searchRepository: SearchRepository, favoriteRepository: FavoriteRepository,
+        browseHistoryDao: BrowseHistoryDao, authRepository: AuthRepository,
+        settingsRepository: SettingsRepository, siteAccessGateway: SiteAccessGateway,
+    ) : this(searchRepository, favoriteRepository, browseHistoryDao, authRepository, settingsRepository, siteAccessGateway, null, Unit)
 
     @Composable
     override fun SearchContent(showBack: Boolean, onBack: (() -> Unit)?, onOpenThread: (ThreadNavArgs) -> Unit, onOpenForum: (fid: Int) -> Unit, onOpenUserProfile: (uid: String, username: String) -> Unit, onOpenLogin: () -> Unit, contentPadding: PaddingValues, listState: LazyListState, searchFocusRequestToken: Long, onConsumeSearchFocusRequest: (Long) -> Boolean) =
-        SearchPane(rememberVm { SearchViewModel(searchRepository, settingsRepository, authRepository, siteAccessGateway) }, showBack, onBack, onOpenThread, onOpenForum, onOpenUserProfile, onOpenLogin, contentPadding = contentPadding, listState = listState, searchFocusRequestToken = searchFocusRequestToken, onConsumeSearchFocusRequest = onConsumeSearchFocusRequest)
+        SearchPane(rememberVm { SearchViewModel(searchRepository, settingsRepository, authRepository, siteAccessGateway, blacklistRepository) }, showBack, onBack, onOpenThread, onOpenForum, onOpenUserProfile, onOpenLogin, contentPadding = contentPadding, listState = listState, searchFocusRequestToken = searchFocusRequestToken, onConsumeSearchFocusRequest = onConsumeSearchFocusRequest)
 
     @Composable
     override fun MineMenuContent(account: SavedAccount?, onAccountClick: () -> Unit, onSelectSubEntry: (ShellSidebarEntry) -> Unit, contentPadding: PaddingValues) =

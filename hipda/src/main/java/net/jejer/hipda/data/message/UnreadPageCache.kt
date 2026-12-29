@@ -11,8 +11,13 @@ internal class UnreadPageCache<T>(
     private val scope: CoroutineScope,
     private val clockMs: () -> Long,
 ) {
-    private class Flight<T>(val version: Long, val result: Deferred<MessageResult<T>>, var waiters: Int = 0)
-    private var flight: Flight<T>? = null
+    private class Flight<T>(
+        val version: Long,
+        val lane: Int,
+        val result: Deferred<MessageResult<T>>,
+        var waiters: Int = 0,
+    )
+    private val flights = mutableMapOf<Int, Flight<T>>()
     private var snapshot: MessageResult.Success<T>? = null
     private var receivedAt = 0L
     private var revision = 0L
@@ -22,23 +27,24 @@ internal class UnreadPageCache<T>(
     fun invalidate() = synchronized(lock) {
         revision++
         snapshot = null
-        flight = null
+        flights.clear()
     }
 
     fun isCurrent(version: Long): Boolean = synchronized(lock) { version == revision }
 
     suspend fun load(
         reuseSnapshot: Boolean,
+        lane: Int = 0,
         fetch: suspend (version: Long) -> MessageResult<T>,
     ): MessageResult<T> {
         val request = synchronized(lock) {
-            val shared = flight ?: run {
+            val shared = flights[lane] ?: run {
                 if (reuseSnapshot && clockMs() - receivedAt in 0L until ForegroundUnreadPoller.FOREGROUND_POLL_INTERVAL_MS) {
                     snapshot?.let { return it }
                 }
                 snapshot = null
                 val version = revision
-                Flight(version, scope.async(start = CoroutineStart.LAZY) {
+                Flight(version, lane, scope.async(start = CoroutineStart.LAZY) {
                     val result = fetch(version)
                     synchronized(lock) {
                         if (version == revision && result is MessageResult.Success) {
@@ -47,7 +53,7 @@ internal class UnreadPageCache<T>(
                         }
                         result
                     }
-                }).also { flight = it }
+                }).also { flights[lane] = it }
             }
             shared.waiters++
             shared
@@ -58,7 +64,7 @@ internal class UnreadPageCache<T>(
         } finally {
             synchronized(lock) {
                 if (--request.waiters == 0) {
-                    if (flight === request) flight = null
+                    if (flights[request.lane] === request) flights.remove(request.lane)
                     request.result.cancel()
                 }
             }

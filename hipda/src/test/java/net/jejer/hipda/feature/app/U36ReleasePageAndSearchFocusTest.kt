@@ -171,7 +171,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance1b_aboutReleasePage_viaProductionChain_opensGithubReleasesUrl() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(openLinksInApp = false))
         val opener = RecordingExternalLinkOpener()
         composeRule.setContent { Root(harness, RecordingKeyboardController(), opener = opener) }
         composeRule.waitForIdle()
@@ -326,7 +326,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
     fun acceptance2e_expandedThreePaneTopBarSearch_focuses() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(openLinksInApp = false))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
@@ -359,7 +359,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun acceptance2f_searchDeepLink_focuses() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(openLinksInApp = false))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
@@ -377,7 +377,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun b1_unconsumedRequest_isInvalidatedWhenThreadOpensBeforeSearchRenders() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(openLinksInApp = false))
         val keyboard = RecordingKeyboardController()
         var dispatcher: OnBackPressedDispatcher? = null
         composeRule.setContent { Root(harness, keyboard, onBackDispatcher = { dispatcher = it }) }
@@ -405,7 +405,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun b1_unconsumedRequest_isInvalidatedBySmsConversationDeepLink() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(openLinksInApp = false))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()
@@ -451,7 +451,7 @@ class U36ReleasePageAndSearchFocusTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun b2_rapidDoubleRequest_getsDistinctNumbers_andOldTokenCannotClaimNewRequest() {
-        val harness = MultiPaneTestHarness()
+        val harness = MultiPaneTestHarness(AppSettings(openLinksInApp = false))
         val keyboard = RecordingKeyboardController()
         composeRule.setContent { Root(harness, keyboard) }
         composeRule.waitForIdle()

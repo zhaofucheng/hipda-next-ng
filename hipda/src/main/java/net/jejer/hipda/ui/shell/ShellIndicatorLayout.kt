@@ -7,6 +7,7 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -60,6 +61,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
@@ -73,8 +75,8 @@ private val BottomPillLineHeightStyle = LineHeightStyle(LineHeightStyle.Alignmen
 private const val IndicatorDragScale: Float = 1.05f
 internal const val PillRestingIndicatorAlpha: Float = 0.09f
 
-internal fun pillIndicatorColor(colorScheme: ColorScheme): Color =
-    colorScheme.onSurface.copy(alpha = PillRestingIndicatorAlpha)
+internal fun pillIndicatorColor(colorScheme: ColorScheme, eInkMode: Boolean = false): Color =
+    if (eInkMode) HiEInkTokens.PaperWhite else colorScheme.onSurface.copy(alpha = PillRestingIndicatorAlpha)
 
 internal class PillLayoutGeometry {
     var offsets: IntArray = IntArray(0)
@@ -185,7 +187,8 @@ internal fun ShellIndicatorLayout(
         animationSpec = HiMotion.spatialFast(),
         label = "ShellIndicatorDragScale",
     )
-    val indicatorColor = pillIndicatorColor(MaterialTheme.colorScheme)
+    val eInkMode = HiTheme.state.eInkMode
+    val indicatorColor = pillIndicatorColor(MaterialTheme.colorScheme, eInkMode)
 
     val dragGestureModifier = if (onCommitSelection != null) {
         Modifier.pointerInput(mode, guardLeftEdge) {
@@ -356,7 +359,8 @@ internal fun ShellIndicatorLayout(
                         }
                     }
                     .clip(HiShapeTokens.Full)
-                    .background(indicatorColor),
+                    .background(indicatorColor)
+                    .then(if (eInkMode) Modifier.border(1.25.dp, HiEInkTokens.InkBlack, HiShapeTokens.Full) else Modifier),
             )
             itemsContent()
         },

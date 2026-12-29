@@ -524,7 +524,7 @@ class DataStoreSettingsRepository(
         swipePagingMode = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.SWIPE_PAGING_MODE),
             entries = SwipePagingMode.entries,
-            default = SwipePagingMode.EINK_ONLY,
+            default = SwipePagingMode.OFF,
         ),
         volumeKeyPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED) ?: false,
         threadTopBarPinnedActions = ThreadTopBarAction.decode(

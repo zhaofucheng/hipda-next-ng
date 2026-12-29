@@ -125,6 +125,10 @@ object EmojiMap {
         ),
     )
 
+    val codesByLengthDesc: List<String> by lazy {
+        Collections.unmodifiableList(entriesByCode.keys.sortedByDescending { it.length })
+    }
+
     /**
      * Returns the drawable resource ID for the given forum emoji [code] in light (`dark = false`)
      * or dark (`dark = true`) theme, or `null` if [code] is not a known forum emoji code.

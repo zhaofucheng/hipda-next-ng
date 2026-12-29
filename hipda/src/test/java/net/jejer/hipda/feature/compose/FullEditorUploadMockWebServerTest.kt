@@ -317,5 +317,8 @@ class FullEditorUploadMockWebServerTest {
         override fun observe(key: String): Flow<DraftEntity?> = store.map { it[key] }
         override suspend fun upsert(draft: DraftEntity) { store.value = store.value + (draft.key to draft) }
         override suspend fun delete(key: String) { store.value = store.value - key }
+        override suspend fun trimTo(maxCount: Int) {
+            store.value = store.value.entries.sortedByDescending { it.value.updatedAt }.take(maxCount).associate { it.key to it.value }
+        }
     }
 }

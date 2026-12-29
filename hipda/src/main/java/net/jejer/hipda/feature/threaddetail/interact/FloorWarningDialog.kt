@@ -21,6 +21,8 @@ import net.jejer.hipda.feature.common.SafeLinkPolicy
 import net.jejer.hipda.parser.common.DiscuzTextDecoder
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -126,7 +128,7 @@ fun FloorWarningDialog(
             FloorWarningLoadState.Failed -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.common_error_load_failed), style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
                 Spacer(Modifier.height(14.dp))
-                FilledTonalButton({ retryKey++ }, shape = HiShapeTokens.Small, modifier = Modifier.defaultMinSize(88.dp, 48.dp)) {
+                FilledTonalButton({ retryKey++ }, shape = HiShapeTokens.Small, border = hiTonalButtonBorder(HiTheme.state.eInkMode), modifier = Modifier.defaultMinSize(88.dp, 48.dp)) {
                     Text(stringResource(R.string.common_action_retry))
                 }
             }

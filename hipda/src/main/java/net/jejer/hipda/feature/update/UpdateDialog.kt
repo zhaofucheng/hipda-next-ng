@@ -1,10 +1,9 @@
 package net.jejer.hipda.feature.update
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
+import net.jejer.hipda.ui.designsystem.findComponentActivity
 import android.net.Uri
 import android.provider.Settings
 import androidx.annotation.StringRes
@@ -267,7 +266,7 @@ private fun launchConfirmInstall(
     confirmIntent: Intent,
     controller: UpdateController,
 ) {
-    val intentToLaunch = if (context.findActivity() == null) {
+    val intentToLaunch = if (context.findComponentActivity() == null) {
         Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     } else {
         confirmIntent
@@ -282,7 +281,7 @@ private fun launchConfirmInstall(
 }
 
 private fun openUnknownAppSourcesSettings(context: Context): Boolean {
-    val addNewTask = context.findActivity() == null
+    val addNewTask = context.findComponentActivity() == null
     val primary = Intent(
         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
         Uri.fromParts("package", context.packageName, null),
@@ -299,12 +298,6 @@ private fun openUnknownAppSourcesSettings(context: Context): Boolean {
         }
     }
     return false
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 /** 按对象引用身份记录每个 [UpdateController] 已启动的 [UpdateState.ConfirmInstall]，避免旋转或 Activity 重建重复启动。 */

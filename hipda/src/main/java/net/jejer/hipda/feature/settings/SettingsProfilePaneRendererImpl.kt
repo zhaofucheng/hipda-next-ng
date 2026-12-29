@@ -18,6 +18,7 @@ import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.update.UpdateController
 import net.jejer.hipda.data.user.BlacklistRepository
+import net.jejer.hipda.data.user.BuddyListType
 import net.jejer.hipda.data.user.UserRepository
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.profile.UserProfileScreen
@@ -149,6 +150,12 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
         val blacklistFactory = remember(authRepository, blacklistRepository) {
             viewModelFactory { initializer { BlacklistViewModel(authRepository, blacklistRepository) } }
         }
+        val friendsFactory = remember(authRepository, userRepository) {
+            viewModelFactory { initializer { BuddyListViewModel(BuddyListType.FRIENDS, authRepository, userRepository) } }
+        }
+        val followingFactory = remember(authRepository, userRepository) {
+            viewModelFactory { initializer { BuddyListViewModel(BuddyListType.FOLLOWING, authRepository, userRepository) } }
+        }
         val settingsState by settingsVm.uiState.collectAsStateWithLifecycle()
         val opener = remember(appContext) { AndroidSystemNotificationSettingsOpener(appContext) }
         val updateState by updateController.state.collectAsStateWithLifecycle()
@@ -168,6 +175,28 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
                     contentPadding = padding,
                     blacklistDisplayMode = settingsState.settings.blacklistDisplayMode,
                     onSelectBlacklistDisplayMode = settingsVm::setBlacklistDisplayMode,
+                    forumServer = settingsState.settings.forumServer,
+                    onOpenUserProfile = onOpenUserProfile,
+                )
+            },
+            friendsContent = { onFriendsBack, padding ->
+                BuddyListScreen(
+                    type = BuddyListType.FRIENDS,
+                    viewModel = viewModel(key = "buddy_friends", factory = friendsFactory),
+                    onBack = onFriendsBack,
+                    onOpenLogin = onOpenLogin,
+                    contentPadding = padding,
+                    forumServer = settingsState.settings.forumServer,
+                    onOpenUserProfile = onOpenUserProfile,
+                )
+            },
+            followingContent = { onFollowingBack, padding ->
+                BuddyListScreen(
+                    type = BuddyListType.FOLLOWING,
+                    viewModel = viewModel(key = "buddy_following", factory = followingFactory),
+                    onBack = onFollowingBack,
+                    onOpenLogin = onOpenLogin,
+                    contentPadding = padding,
                     forumServer = settingsState.settings.forumServer,
                     onOpenUserProfile = onOpenUserProfile,
                 )

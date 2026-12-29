@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.forum
 
 import net.jejer.hipda.feature.common.RemarkBadge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -293,7 +294,7 @@ private fun ThreadListRowContent(
     val stickyLabel = stringResource(R.string.forum_badge_sticky)
     val summary = item.summary
     val rowBg = if (selected) {
-        resolveThreadRowSelectedBackground(cs, darkTheme)
+        if (eInkMode) HiEInkTokens.PaperWhite else resolveThreadRowSelectedBackground(cs, darkTheme)
     } else {
         resolveThreadRowZebraBackground(cs, rowIndex, pureBlack = themeState.pureBlack || eInkMode, zebraEnabled = themeState.threadListZebra)
     }
@@ -341,9 +342,17 @@ private fun ThreadListRowContent(
             drawCircle(color, radius = (3f + amount).dp.toPx(), center = Offset(x, size.height / 2), alpha = 1f - 0.4f * amount)
         }
     } else Modifier
+    val selectedEInkBar = if (selected && eInkMode) {
+        Modifier.drawBehind {
+            drawRect(HiEInkTokens.InkBlack, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+        }
+    } else {
+        Modifier
+    }
     val rowModifier = modifier
         .fillMaxWidth()
         .background(rowBg)
+        .then(selectedEInkBar)
         .then(newMarker)
         .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
         .threadRowClickable(onClick, onLongClickLabel = longClickLabel, onLongClick = onLongClick)
@@ -560,12 +569,13 @@ private fun ThreadRowMetadata(
 
 /** 帖子列表黑名单用户醒目警示徽标（仅在黑名单「明显标注」模式下展示）。 */
 @Composable
-private fun ThreadBlacklistBadge() {
+internal fun ThreadBlacklistBadge() {
     val cs = MaterialTheme.colorScheme
     Surface(
         shape = HiShapeTokens.Small,
         color = cs.errorContainer,
         contentColor = cs.onErrorContainer,
+        border = if (HiTheme.state.eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
     ) {
         Text(
             text = stringResource(R.string.common_blacklist_badge),

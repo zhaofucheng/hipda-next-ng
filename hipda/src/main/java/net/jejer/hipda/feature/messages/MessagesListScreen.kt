@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.messages
 
+import net.jejer.hipda.feature.common.AccountAvatarImage
+
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
@@ -20,7 +22,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -31,8 +32,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import java.time.LocalDate
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -204,7 +203,7 @@ fun MessagesListScreen(
                     val dividerThickness = hiListDividerThickness(themeState)
                     LazyColumn(state = tabState, modifier = Modifier.fillMaxSize(), contentPadding = listBottomPadding) {
                         if (isNotify) {
-                            items(uiState.notify.entries, key = { it.key }) { item ->
+                            items(uiState.notify.entries, key = { it.key }, contentType = { "notify_row" }) { item ->
                                 Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
                                     NotifyEntryRow(
                                         entry = item,
@@ -218,7 +217,11 @@ fun MessagesListScreen(
                                 }
                             }
                         } else {
-                            itemsIndexed(uiState.sms.items, key = { idx, item -> if (item.uid.isNotBlank() && uidCounts[item.uid] == 1) item.uid else "${item.uid}:${item.time}:$idx" }) { index, item ->
+                            itemsIndexed(
+                                uiState.sms.items,
+                                key = { idx, item -> if (item.uid.isNotBlank() && uidCounts[item.uid] == 1) item.uid else "${item.uid}:${item.time}:$idx" },
+                                contentType = { _, _ -> "sms_row" },
+                            ) { index, item ->
                                 val isSelected = !selectedConversationUid.isNullOrBlank() && item.uid == selectedConversationUid
                                 val nextIsSelected = !selectedConversationUid.isNullOrBlank() && uiState.sms.items.getOrNull(index + 1)?.uid == selectedConversationUid
                                 Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
@@ -237,7 +240,7 @@ fun MessagesListScreen(
                                 }
                             }
                         }
-                        item(key = if (isNotify) "notify_list_footer" else "sms_list_footer") { HiListFooter(HiFooterState.End) }
+                        item(key = if (isNotify) "notify_list_footer" else "sms_list_footer", contentType = "footer") { HiListFooter(HiFooterState.End) }
                     }
                 }
             }
@@ -377,7 +380,14 @@ internal fun MessagePaneStateBox(
     }
     HiContentState(
         state = loadState, modifier = Modifier.fillMaxSize(), passive = true, skeleton = skeleton,
-        empty = { Box(Modifier.padding(contentPadding)) { HiEmptyState(emptyMessage) } },
+        empty = {
+            Box(Modifier.padding(contentPadding)) {
+                HiEmptyState(
+                    emptyMessage,
+                    action = HiStateAction(stringResource(R.string.common_action_refresh)) { onRetry(AccessPriority.UserBlocking) },
+                )
+            }
+        },
         error = { err -> Box(Modifier.padding(contentPadding)) { HiErrorState(err.message, details = err.details, action = error?.toStateAction(onRetry, onOpenLogin)) } },
         content = { content() },
     )
@@ -430,7 +440,9 @@ private fun SmsConversationRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (compact && showAvatars) MessageAvatar(item.avatarUrl, item.author, 20.dp, onClick = avatarClick)
-                    Text(item.author, style = authorStyle, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(item.author, style = authorStyle, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    RemarkBadge(item.uid, item.author, 64.dp)
+                    Spacer(Modifier.weight(1f))
                     if (isClearing) {
                         HiLoadingSpinner(Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
@@ -551,8 +563,11 @@ private fun NotifyEntryRow(
                 if (compact || authorText.isNotEmpty() || timeText.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (compact && showAvatars) NotifyAvatar(item, 20.dp, onClick = avatarClick)
-                        if (authorText.isNotEmpty()) Text(authorText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        else Spacer(Modifier.weight(1f))
+                        if (authorText.isNotEmpty()) {
+                            Text(authorText, style = bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            RemarkBadge(item.authorUid, authorText, 56.dp)
+                            Spacer(Modifier.weight(1f))
+                        } else Spacer(Modifier.weight(1f))
                         if (timeText.isNotEmpty()) {
                             Text(timeText, style = metaNumericStyle, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
                         }
@@ -609,7 +624,7 @@ internal fun MessageAvatar(
     } else Modifier
     Box(modifier.size(size).clip(HiShapeTokens.Full).background(cs.secondaryContainer).then(clickMod), Alignment.Center) {
         Text(initial, style = if (size >= 32.dp) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelSmall, color = cs.onSecondaryContainer, maxLines = 1, softWrap = false)
-        if (safeUrl != null) AsyncImage(remember(context, safeUrl, sizePx) { ImageRequest.Builder(context).data(safeUrl).size(sizePx).build() }, null, imageLoader, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (safeUrl != null) AccountAvatarImage(safeUrl, size)
     }
 }
 

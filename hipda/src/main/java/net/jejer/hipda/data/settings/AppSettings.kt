@@ -60,9 +60,9 @@ enum class ThreadListLayout {
  * Reading body line spacing presets.
  */
 enum class LineSpacing(val multiplier: Float) {
-    COMPACT(1.5f),
-    STANDARD(1.65f),
-    LOOSE(1.8f),
+    COMPACT(1.45f),
+    STANDARD(1.60f),
+    LOOSE(1.85f),
 }
 
 enum class ShellLayoutMode { AUTO, SINGLE, SIDEBAR_SINGLE, THREE_PANE }
@@ -178,7 +178,7 @@ data class AppSettings(
     val floatingControlScalePercent: Int = 100,
     val floatingControlTransparencyPercent: Int = 50,
     val floatingPagingEnabled: Boolean = false,
-    val swipePagingMode: SwipePagingMode = SwipePagingMode.EINK_ONLY,
+    val swipePagingMode: SwipePagingMode = SwipePagingMode.OFF,
     val volumeKeyPagingEnabled: Boolean = false,
     val threadTopBarPinnedActions: List<ThreadTopBarAction> = ThreadTopBarAction.DEFAULT_PINNED,
     val threadLongPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
