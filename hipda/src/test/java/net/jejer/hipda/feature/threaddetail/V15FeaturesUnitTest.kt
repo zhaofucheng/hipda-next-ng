@@ -190,8 +190,10 @@ class V15FeaturesUnitTest {
         assertEquals(1, countAttempts(get.newBuilder().tag(AccessPriority::class.java, AccessPriority.BackgroundSilent).build()))
         assertEquals(1, countAttempts(get.newBuilder().post(okhttp3.FormBody.Builder().build()).build()))
         assertEquals(1, countAttempts(get, javax.net.ssl.SSLHandshakeException("rejected")))
-        assertEquals(3, countAttempts(get))
-        assertEquals(750L, testScheduler.currentTime)
+        assertEquals(1, countAttempts(get, java.net.UnknownHostException("offline")))
+        assertEquals(1, countAttempts(get, java.net.SocketTimeoutException("timeout")))
+        assertEquals(2, countAttempts(get))
+        assertEquals(300L, testScheduler.currentTime)
     }
 
     @Test

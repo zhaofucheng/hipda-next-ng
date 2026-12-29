@@ -82,7 +82,7 @@ class DataStoreSettingsRepositoryTest {
             assertEquals(ThreadListOrder.AUTHOR_TOP, settings.threadListOrder)
             assertEquals(ThreadListTime.LAST_REPLY, settings.threadListTime)
             assertFalse(settings.threadListZebra)
-            assertEquals(BlacklistDisplayMode.HIDE, settings.blacklistDisplayMode)
+            assertEquals(BlacklistDisplayMode.MARK, settings.blacklistDisplayMode)
             assertEquals(2, settings.fontStep)
             assertEquals(LineSpacing.STANDARD, settings.lineSpacing)
             assertTrue(settings.swipeBackEnabled)
@@ -158,8 +158,8 @@ class DataStoreSettingsRepositoryTest {
             repository.setNavBarTinted(true)
             assertTrue(awaitItem().navBarTinted)
 
-            repository.setBlacklistDisplayMode(BlacklistDisplayMode.MARK)
-            assertEquals(BlacklistDisplayMode.MARK, awaitItem().blacklistDisplayMode)
+            repository.setBlacklistDisplayMode(BlacklistDisplayMode.HIDE)
+            assertEquals(BlacklistDisplayMode.HIDE, awaitItem().blacklistDisplayMode)
 
             repository.setFontStep(4)
             assertEquals(4, awaitItem().fontStep)
@@ -724,5 +724,29 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(SwipePagingMode.ALWAYS, repository.settings.first().swipePagingMode)
         repository.setSwipePagingMode(SwipePagingMode.OFF)
         assertEquals(SwipePagingMode.OFF, repository.settings.first().swipePagingMode)
+    }
+
+    @Test
+    fun threadTopBarPinnedActions_defaultsPersistsCapsAtThreeAndAllowsEmpty() = runTest {
+        val dataStore = createDataStore(newSettingsFile(), backgroundScope)
+        val repository: SettingsRepository = DataStoreSettingsRepository(dataStore)
+        assertEquals(ThreadTopBarAction.DEFAULT_PINNED, repository.settings.first().threadTopBarPinnedActions)
+
+        repository.setThreadTopBarPinnedActions(
+            listOf(
+                ThreadTopBarAction.REFRESH,
+                ThreadTopBarAction.FAVORITE,
+                ThreadTopBarAction.AUTHOR_ONLY,
+                ThreadTopBarAction.SHARE,
+            ),
+        )
+        assertEquals(
+            listOf(ThreadTopBarAction.REFRESH, ThreadTopBarAction.FAVORITE, ThreadTopBarAction.AUTHOR_ONLY),
+            repository.settings.first().threadTopBarPinnedActions,
+        )
+
+        repository.setThreadTopBarPinnedActions(emptyList())
+        assertEquals(emptyList<ThreadTopBarAction>(), repository.settings.first().threadTopBarPinnedActions)
+        assertEquals(emptyList<ThreadTopBarAction>(), ThreadTopBarAction.decode(ThreadTopBarAction.encode(emptyList())))
     }
 }

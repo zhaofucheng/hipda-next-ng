@@ -9,6 +9,8 @@ import com.google.android.gms.tasks.Tasks
 import com.google.net.cronet.okhttptransport.CronetInterceptor
 import com.google.net.cronet.okhttptransport.RedirectStrategy
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -70,7 +72,7 @@ class TransportInterceptor internal constructor(
             synchronized(healthLock) { consecutiveCronetFailures = 0 }
             response
         } catch (e: IOException) {
-            if (chain.call().isCanceled()) throw e
+            if (chain.call().isCanceled() || e is SocketTimeoutException || e is UnknownHostException) throw e
             val tripped = recordCronetFailure()
             if (tripped && request.method == "GET" && request.body == null && !chain.call().isCanceled()) {
                 chain.proceed(request)

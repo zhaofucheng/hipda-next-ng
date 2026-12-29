@@ -12,22 +12,27 @@ class VideoLinkParserTest {
 
     @Test
     fun bilibili_playerAndShareUrlsPreservePartAndSecondsWithoutForwardingOtherOptions() {
-        for ((url, id) in listOf(
-            "https://WWW.BILIBILI.COM/video/$bv/?p=2&t=30&foo=1" to bv,
-            "https://m.bilibili.com/video/av42?p=2&t=30" to "42",
-            "https://PLAYER.BILIBILI.COM/player.html?bvid=$bv&aid=42&p=2&t=30&autoplay=0" to bv,
-            "https://player.bilibili.com/player.html?aid=42&page=2&t=30" to "42",
+        val av42Bv = VideoLinkParser.avToBv(42L)
+        assertEquals("BV17x411w7KC", VideoLinkParser.avToBv(170001L))
+        val av59285781Bv = VideoLinkParser.avToBv(59285781L)
+        assertEquals(12, av59285781Bv.length)
+        assertEquals("BV1", av59285781Bv.take(3))
+        for ((url, expectedParam, expectedEmbedId, expectedDeepLinkId) in listOf(
+            listOf("https://WWW.BILIBILI.COM/video/$bv/?p=2&t=30&foo=1", "bvid", bv, bv),
+            listOf("https://m.bilibili.com/video/av42?p=2&t=30", "bvid", av42Bv, "42"),
+            listOf("https://PLAYER.BILIBILI.COM/player.html?bvid=$bv&aid=42&p=2&t=30&autoplay=0", "bvid", bv, bv),
+            listOf("https://player.bilibili.com/player.html?aid=42&page=2&t=30", "bvid", av42Bv, "42"),
         )) {
             val video = requireNotNull(VideoLinkParser.parse(url))
             val embed = requireNotNull(video.embedUrl).toHttpUrl()
             assertEquals("player.bilibili.com", embed.host)
-            assertEquals(id, embed.queryParameter(if (id == bv) "bvid" else "aid"))
+            assertEquals(expectedEmbedId, embed.queryParameter(expectedParam))
             assertEquals("2", embed.queryParameter("p"))
             assertEquals("30", embed.queryParameter("t"))
             assertEquals(listOf("true"), embed.queryParameterValues("autoplay"))
             assertEquals("true", embed.queryParameter("danmakuClosed"))
             assertNull(embed.queryParameter("foo"))
-            assertEquals("bilibili://video/$id?p=2&t=30", video.appDeepLink)
+            assertEquals("bilibili://video/$expectedDeepLinkId?p=2&t=30", video.appDeepLink)
             assertEquals(url.toHttpUrl().toString(), video.originalUrl)
         }
     }

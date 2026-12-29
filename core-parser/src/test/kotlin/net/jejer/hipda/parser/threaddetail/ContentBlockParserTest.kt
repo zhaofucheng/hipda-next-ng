@@ -226,8 +226,8 @@ class ContentBlockParserTest {
         assertEquals("https://www.4d4y.com/forum/attachments/day_260101/tail.thumb.jpg", images[4].thumbUrl)
         assertEquals(2560L, images[4].fileSizeBytes)
 
-        // 空 src 产出 Notice
-        assertEquals(listOf(ContentBlock.Notice("[[ERROR:UNPARSED IMG:]]")), notices)
+        // 空 src 直接丢弃，不再误报异常图片提示
+        assertTrue(notices.isEmpty())
 
         // parseSizeText 边界
         assertEquals(-1L, ThreadDetailParser.parseSizeText("invalid"))
@@ -471,5 +471,50 @@ class ContentBlockParserTest {
             ),
             tableBlocks,
         )
+    }
+
+    @Test
+    fun images_ignoreNonContentPlaceholdersAndKeepRealFileAttachments() {
+        val html = """
+            <html><body><div id="wrap"><div id="postlist"><div id="post_90009"><table><tbody><tr>
+              <td class="postauthor"><div class="postinfo"><a href="space.php?uid=9009">NoImg</a></div></td>
+              <td class="postcontent">
+                <div class="postinfo"><strong><a><em>1</em></a></strong><div class="posterinfo"><div class="authorinfo"><em>发表于 2026-11-25 14:00</em></div></div></div>
+                <div class="defaultpost"><div class="postmessage"><div class="t_msgfontfix">
+                  <table><tbody><tr><td class="t_msgfont">
+                    纯文字正文
+                    <img src="images/common/none.gif" />
+                    <img src="static/image/common/spacer.gif" />
+                    <img src="uc_server/images/noavatar_small.gif" />
+                    <img src="https://cdn.example.invalid/pixel.gif" width="1" height="1" />
+                    <img src="cid:inline-mail-image" />
+                    <img src="about:blank" />
+                    <img src="images/common/none.gif" file="attachments/day_260101/real.jpg" />
+                  </td></tr></tbody></table>
+                </div></div></div>
+              </td>
+            </tr></tbody></table></div></div></div></body></html>
+        """.trimIndent()
+        val page = ThreadDetailParser.parse(html, forumBaseUrl = "https://www.4d4y.com/forum/")
+        val blocks = page.floors.single().blocks
+        val images = blocks.filterIsInstance<ContentBlock.Image>()
+        val notices = blocks.filterIsInstance<ContentBlock.Notice>()
+        assertEquals(listOf(ContentBlock.Image("https://www.4d4y.com/forum/attachments/day_260101/real.jpg", null, 0L)), images)
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test
+    fun fontSizes_mapToRelativeSizeWhileSize1RemainsSmallFont() {
+        val blocks = parseBody(
+            """<font size="1">一</font><font size="2">二</font><font size="4">四</font><font size="5">五</font><font size="6">六</font><font size="7">七</font>""",
+        )
+        val spans = (blocks.single() as ContentBlock.Text).spans.filterIsInstance<InlineSpan.Plain>()
+        assertEquals(true, spans[0].format.smallFont)
+        assertEquals(1f, spans[0].format.relativeSize)
+        assertEquals(0.88f, spans[1].format.relativeSize)
+        assertEquals(1.18f, spans[2].format.relativeSize)
+        assertEquals(1.38f, spans[3].format.relativeSize)
+        assertEquals(1.62f, spans[4].format.relativeSize)
+        assertEquals(1.90f, spans[5].format.relativeSize)
     }
 }

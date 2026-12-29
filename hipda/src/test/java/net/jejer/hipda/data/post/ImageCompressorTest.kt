@@ -451,6 +451,16 @@ class ImageCompressorTest {
         }
     }
 
+    @Test
+    fun prepare_contentUriReturningNullStreamLeavesNoTempFile() = runBlocking {
+        val result = compressor.prepare(
+            input = ImageUploadInput.ContentUri(android.net.Uri.parse("content://nonexistent.provider/missing.jpg")),
+            maxUploadBytes = 512 * 1024,
+        )
+        assertTrue("Expected failure for unreadable uri, got $result", result is ImageCompressionResult.Failure)
+        assertEquals("Unreadable ContentUri must not leak temp files", 0, workDir.listFiles()?.size ?: 0)
+    }
+
     private enum class QuadrantColor { RED, GREEN, BLUE, YELLOW }
 
     private fun classifyQuadrantColor(pixel: Int): QuadrantColor {

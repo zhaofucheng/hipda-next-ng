@@ -201,7 +201,7 @@ class ImageViewerHardeningRegressionTest {
         extCacheDir.mkdirs()
         val staleFile = File(extCacheDir, "share_stale_old.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val sourcePng = writeTempPngFile(tempDir, "to_share.png")
-        val fakeUri = Uri.parse("content://net.jejer.hipda.next.provider/external_storage_root/share.png")
+        val fakeUri = Uri.parse("content://net.jejer.hipda.next.provider/external_cache/share.png")
         var capturedShareFile: File? = null
 
         val mediaActions = AndroidImageViewerMediaActions(

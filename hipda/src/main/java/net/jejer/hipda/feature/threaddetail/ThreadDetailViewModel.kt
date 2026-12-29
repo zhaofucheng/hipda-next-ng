@@ -35,6 +35,7 @@ import net.jejer.hipda.data.post.PostSubmitResult
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.ThreadTopBarAction
 import net.jejer.hipda.data.threaddetail.*
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.feature.common.UiError
@@ -156,7 +157,7 @@ data class ThreadDetailUiState(
     val isFavorited: Boolean = false,
     val isAttention: Boolean = false,
     val forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
-    val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.HIDE,
+    val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.MARK,
     val snackbarEvent: ThreadDetailSnackbarEvent? = null,
     val snackbarResetSeq: Long = 0L,
     val deleteDialog: FloorDeleteDialogState? = null,
@@ -206,7 +207,7 @@ private data class DetailMetaState(
     val isFavorited: Boolean = false,
     val isAttention: Boolean = false,
     val forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
-    val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.HIDE,
+    val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.MARK,
     val snackbarEvent: ThreadDetailSnackbarEvent? = null,
     val snackbarResetSeq: Long = 0L,
     val deleteDialog: FloorDeleteDialogState? = null,
@@ -1749,7 +1750,39 @@ class ThreadDetailViewModel(
         }
     }
 
+    private val _threadTopBarPinnedActions = MutableStateFlow(ThreadTopBarAction.DEFAULT_PINNED)
+    val threadTopBarPinnedActions: StateFlow<List<ThreadTopBarAction>> = _threadTopBarPinnedActions.asStateFlow()
+
+    fun toggleThreadTopBarPinnedAction(action: ThreadTopBarAction): Boolean {
+        val current = _threadTopBarPinnedActions.value
+        val next = if (action in current) {
+            current - action
+        } else {
+            if (current.size >= ThreadTopBarAction.MAX_PINNED_COUNT) return false
+            current + action
+        }
+        _threadTopBarPinnedActions.value = next
+        val repo = settingsRepository
+        if (repo != null) {
+            viewModelScope.launch {
+                try {
+                    repo.setThreadTopBarPinnedActions(next)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return true
+    }
+
     private fun attachSettingsRepository(repo: SettingsRepository) {
+        viewModelScope.launch {
+            repo.settings
+                .map { s -> s.threadTopBarPinnedActions }
+                .distinctUntilChanged()
+                .collect { pinned -> _threadTopBarPinnedActions.value = pinned }
+        }
         viewModelScope.launch {
             repo.settings
                 .map { s -> Triple(s.forumServer.ifBlank { AppSettings.DEFAULT_FORUM_SERVER }, s.blacklistDisplayMode, s.threadPrefetchEnabled) }

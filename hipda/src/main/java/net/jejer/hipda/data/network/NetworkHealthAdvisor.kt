@@ -47,25 +47,25 @@ internal fun resolveNetworkSuggestion(
     settings.doh.selected != null && (dohStatus.failedHosts.isNotEmpty() || dohStatus.fallbackHosts.isNotEmpty()) ->
         NetworkSuggestion(
             action = NetworkQuickAction.RESET_DOH,
-            detail = "当前自选加密 DNS 出现异常，建议恢复默认解析或重新测速。",
-            actionLabel = "恢复默认 DNS",
+            detail = "当前自定义解析服务连接异常，建议恢复默认解析或重新测速。",
+            actionLabel = "恢复默认解析",
         )
     settings.directConnectMode == DirectConnectMode.SYSTEM && dohStatus.paused == null ->
         NetworkSuggestion(
             action = NetworkQuickAction.SWITCH_TO_IPV4,
-            detail = "当前为「跟随系统」。若当前网络访问论坛较慢或频繁超时，可尝试切换为「仅 IPv4」或测速加密 DNS。",
+            detail = "当前为「跟随系统」。若当前网络访问论坛较慢或频繁超时，可尝试切换为「仅 IPv4」或重新测速。",
             actionLabel = "切为仅 IPv4",
         )
     settings.directConnectMode == DirectConnectMode.IPV4_ONLY || settings.directConnectMode == DirectConnectMode.SMART ->
         NetworkSuggestion(
             action = NetworkQuickAction.SWITCH_TO_SYSTEM,
-            detail = "当前直连/DNS 策略连接异常，建议先切回「跟随系统」或打开网络设置测速对比。",
+            detail = "当前连接策略出现异常，建议先切回「跟随系统」或打开网络设置对比测速。",
             actionLabel = "切回跟随系统",
         )
     else ->
         NetworkSuggestion(
             action = NetworkQuickAction.OPEN_SETTINGS,
-            detail = "建议打开网络与 DNS 设置，检查连接方式或对可用节点测速对比。",
+            detail = "建议打开网络设置，检查连接方式或对比测速。",
             actionLabel = "打开网络设置",
         )
 }

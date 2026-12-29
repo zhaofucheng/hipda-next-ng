@@ -914,19 +914,11 @@ internal object ComposeVectorIcons {
         moveTo(7f, 5f); horizontalLineTo(13f); curveTo(18f, 5f, 18f, 12f, 13f, 12f)
         moveTo(8.3f, 5f); verticalLineTo(19f)
     }
-    val Strike = stroked("Strike") {
-        moveTo(16.5f, 7f); curveTo(15f, 3f, 7f, 4f, 7f, 8f); curveTo(7f, 13f, 17f, 11f, 17f, 16f)
-        curveTo(17f, 20f, 9f, 21f, 7f, 17f); moveTo(3f, 12f); horizontalLineTo(21f)
-    }
     val Quote = stroked("Quote") {
         for (x in listOf(5f, 14f)) {
             moveTo(x, 7f); horizontalLineTo(x + 5f); verticalLineTo(12f); lineTo(x + 2f, 17f)
             moveTo(x, 7f); verticalLineTo(12f); horizontalLineTo(x + 5f)
         }
-    }
-    val Code = stroked("Code") {
-        moveTo(7f, 7f); lineTo(2f, 12f); lineTo(7f, 17f)
-        moveTo(17f, 7f); lineTo(22f, 12f); lineTo(17f, 17f); moveTo(14f, 5f); lineTo(10f, 19f)
     }
     val Link = stroked("Link") {
         moveTo(10f, 7f); horizontalLineTo(7f); curveTo(0.5f, 7f, 0.5f, 17f, 7f, 17f); horizontalLineTo(10f)

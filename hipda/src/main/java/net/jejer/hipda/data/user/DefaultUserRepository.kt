@@ -6,6 +6,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.network.encodeGbkQueryValue
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.search.SearchParser
@@ -27,6 +28,41 @@ class DefaultUserRepository @Inject constructor(
         val response = try {
             forumHttpClient.getHtml(
                 relativePath = "$USER_INFO_PATH_PREFIX$normalizedUid",
+                priority = priority,
+                requireAuth = true,
+            )
+        } catch (e: IOException) {
+            return mapUserIoException(e)
+        }
+
+        val parsed = response.parseDocument(UserParser::parseUserInfo)
+        val siteError = parsed.meta.errorMessage
+        if (siteError != null) {
+            return UserError.SiteError(siteError.trim().ifEmpty { "获取用户资料失败" })
+        }
+
+        if (parsed.uid.isNullOrBlank() || parsed.username.isNullOrBlank()) {
+            return UserError.InvalidPage("用户资料页面解析失败")
+        }
+
+        val resolved = if (parsed.formhash.isNullOrBlank() && !parsed.meta.formhash.isNullOrBlank()) {
+            parsed.copy(formhash = parsed.meta.formhash)
+        } else {
+            parsed
+        }
+        return UserProfileResult.Success(profile = resolved)
+    }
+
+    override suspend fun getUserProfileByUsername(
+        username: String,
+        priority: AccessPriority,
+    ): UserProfileResult {
+        val trimmed = username.trim()
+        if (trimmed.isEmpty()) return UserError.InvalidInput("用户名无效")
+        val encoded = encodeGbkQueryValue(trimmed)
+        val response = try {
+            forumHttpClient.getHtml(
+                relativePath = "$USER_NAME_PATH_PREFIX$encoded",
                 priority = priority,
                 requireAuth = true,
             )
@@ -117,6 +153,7 @@ class DefaultUserRepository @Inject constructor(
 
     internal companion object {
         private const val USER_INFO_PATH_PREFIX = "space.php?uid="
+        private const val USER_NAME_PATH_PREFIX = "space.php?username="
         private const val SEARCH_USER_THREADS_PREFIX =
             "search.php?srchfid=all&srchfrom=0&searchsubmit=yes&srchuid="
         private const val SEARCH_BY_ID_PREFIX = "search.php?searchid="

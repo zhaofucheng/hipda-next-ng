@@ -97,6 +97,7 @@ class DefaultThreadDetailRepository internal constructor(
     )
 
     private val readingPositionMutex = Mutex()
+    private var readingPositionWriteCount = 0
     private val readingPositionCacheLock = Any()
     private val readingPositionCache = object : LinkedHashMap<String, Any>(MAX_READING_POSITION_CACHE_ENTRIES, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?): Boolean =
@@ -831,6 +832,10 @@ class DefaultThreadDetailRepository internal constructor(
         withContext(NonCancellable) {
             readingPositionMutex.withLock {
                 readingPositionDao.upsert(entity)
+                if (++readingPositionWriteCount >= READING_POSITION_TRIM_INTERVAL) {
+                    readingPositionWriteCount = 0
+                    readingPositionDao.trimTo(MAX_READING_POSITIONS)
+                }
             }
         }
     }
@@ -1350,9 +1355,11 @@ class DefaultThreadDetailRepository internal constructor(
         const val DEFAULT_MAX_BROWSE_HISTORY: Int = 500
         private const val MAX_PREFETCH_CACHE_ENTRIES: Int = 40
         private const val MAX_READING_POSITION_CACHE_ENTRIES: Int = 200
+        private const val MAX_READING_POSITIONS: Int = 2000
+        private const val READING_POSITION_TRIM_INTERVAL: Int = 32
         private const val PREFETCH_CACHE_FRESH_MS: Long = 90_000L
         private const val PREFETCH_CACHE_MAX_AGE_MS: Long = 300_000L
-        private const val READ_LATER_SNAPSHOT_TTL_MS: Long = 30_000L
+        private const val READ_LATER_SNAPSHOT_TTL_MS: Long = 60_000L
         private val READING_POSITION_EMPTY_SENTINEL = Any()
 
         private const val POST_LIST_SELECTOR = "div#wrap div#postlist"

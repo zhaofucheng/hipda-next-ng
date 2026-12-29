@@ -61,6 +61,17 @@ internal fun ReplyExcerptBar(text: String) {
 
 private val palette = listOf("C62828", "AD4800", "737000", "2E7D32", "00695C", "1565C0", "4527A0", "8E247B")
 
+internal fun normalizeLinkInput(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val candidate = if ("://" !in trimmed && !trimmed.startsWith("mailto:", ignoreCase = true)) {
+        "https://$trimmed"
+    } else {
+        trimmed
+    }
+    return SafeLinkPolicy.sanitizeHttpUrl(candidate)?.takeUnless { '[' in it || ']' in it }
+}
+
 @Composable
 internal fun BbsLinkInsertDialog(
     initialLabel: String,
@@ -69,7 +80,7 @@ internal fun BbsLinkInsertDialog(
 ) {
     var address by remember { mutableStateOf("") }
     var label by remember(initialLabel) { mutableStateOf(initialLabel) }
-    val url = SafeLinkPolicy.sanitizeHttpUrl(address)?.takeUnless { '[' in it || ']' in it }
+    val url = normalizeLinkInput(address)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.post_format_link)) },
@@ -103,38 +114,39 @@ internal fun EditorFormatDrawer(
     val activeColor = activeParams["color"]?.trim()
     val activeSize = activeParams["size"]?.trim()
     val tools = listOf(
-        BBCode.Bold to R.string.post_format_bold, BBCode.Italic to R.string.bbs_italic,
-        BBCode.Underline to R.string.bbs_underline, BBCode.Strike to R.string.post_format_strike,
-        BBCode.Link to R.string.post_format_link, BBCode.Code to R.string.post_format_code,
-        BBCode.Quote to R.string.post_format_quote, BBCode.Hide to R.string.bbs_hide,
+        BBCode.Bold to R.string.post_format_bold,
+        BBCode.Quote to R.string.post_format_quote,
+        BBCode.Link to R.string.post_format_link,
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        tools.chunked(4).forEach { group ->
-            Row(Modifier.fillMaxWidth()) {
-                group.forEach { (format, title) ->
-                    val isActive = format.tag in activeParams
-                    TextButton(
-                        onClick = {
-                            if (format == BBCode.Link && !isActive) link = true
-                            else onFormat(format)
-                        },
-                        modifier = Modifier.weight(1f).semantics { selected = isActive },
-                        contentPadding = PaddingValues(2.dp),
-                        colors = ButtonDefaults.textButtonColors(
-                            containerColor = if (isActive) cs.primaryContainer else Color.Transparent,
-                            contentColor = if (isActive) cs.onPrimaryContainer else cs.onSurface,
-                        ),
-                    ) { Text(stringResource(title), style = MaterialTheme.typography.labelMedium) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            tools.forEach { (format, title) ->
+                val isActive = format.tag in activeParams
+                TextButton(
+                    onClick = {
+                        if (format == BBCode.Link && !isActive) link = true
+                        else onFormat(format)
+                    },
+                    modifier = Modifier.weight(1f).semantics { selected = isActive },
+                    contentPadding = PaddingValues(2.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        containerColor = if (isActive) cs.primaryContainer else Color.Transparent,
+                        contentColor = if (isActive) cs.onPrimaryContainer else cs.onSurface,
+                    ),
+                ) { Text(stringResource(title), style = MaterialTheme.typography.labelMedium) }
+            }
+            if (onOpenPreview != null) {
+                TextButton(
+                    onClick = onOpenPreview,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(2.dp),
+                ) {
+                    Text(stringResource(R.string.bbs_preview), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.bbs_color), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-            if (onOpenPreview != null) {
-                TextButton(onClick = onOpenPreview, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text(stringResource(R.string.bbs_preview), style = MaterialTheme.typography.labelMedium)
-                }
-            }
             TextButton(
                 onClick = { onApplyTag("color", null, null, true) },
                 enabled = activeColor != null,
@@ -226,7 +238,9 @@ internal fun EditorTextPreviewSheet(
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
     val hasContent = subject.isNotBlank() || blocks.any { it is EditorBodyBlock.Image || (it is EditorBodyBlock.Text && it.text.isNotBlank()) }
-    ModalBottomSheet(onDismissRequest = dismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cardBg = if (eInkMode) HiEInkTokens.PaperWhite else cs.surface
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState) {
         val list = rememberLazyListState()
         CompositionLocalProvider(LocalVideoCardEnabled provides false) {
             LazyColumn(
@@ -241,35 +255,37 @@ internal fun EditorTextPreviewSheet(
                 item("card") {
                     Surface(
                         shape = HiShapeTokens.Medium,
-                        color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surface,
+                        color = cardBg,
                         border = BorderStroke(if (eInkMode) 1.dp else 0.5.dp, if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.65f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (!excerpt.isNullOrBlank()) {
-                                ReplyExcerptBar(excerpt)
-                            }
-                            if (subject.isNotBlank()) {
-                                Text(subject, style = HiTheme.typography.threadTitle, color = cs.onSurface)
-                                HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
-                            }
-                            if (!hasContent) {
-                                Text(stringResource(R.string.bbs_preview_empty), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                            } else {
-                                blocks.forEach { block ->
-                                    when (block) {
-                                        is EditorBodyBlock.Text -> {
-                                            if (block.text.isNotBlank()) {
-                                                val parsed = remember(block.text) { previewBlocks(block.text) }
-                                                PostBodyRenderer(parsed, "preview-${block.id}", list, {}, onLinkClick = {})
+                        MaterialTheme(colorScheme = cs.copy(background = cardBg)) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (!excerpt.isNullOrBlank()) {
+                                    ReplyExcerptBar(excerpt)
+                                }
+                                if (subject.isNotBlank()) {
+                                    Text(subject, style = HiTheme.typography.threadTitle, color = cs.onSurface)
+                                    HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.5f))
+                                }
+                                if (!hasContent) {
+                                    Text(stringResource(R.string.bbs_preview_empty), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                                } else {
+                                    blocks.forEach { block ->
+                                        when (block) {
+                                            is EditorBodyBlock.Text -> {
+                                                if (block.text.isNotBlank()) {
+                                                    val parsed = remember(block.text) { previewBlocks(block.text) }
+                                                    PostBodyRenderer(parsed, "preview-${block.id}", list, {}, onLinkClick = {})
+                                                }
                                             }
-                                        }
-                                        is EditorBodyBlock.Image -> {
-                                            val uri = images[block.imageId]
-                                            if (uri != null) {
-                                                AsyncImage(uri, null, currentHiImageLoader(), Modifier.fillMaxWidth().heightIn(max = 320.dp))
-                                            } else {
-                                                Text("【已上传图片 ${block.imageId}】", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                            is EditorBodyBlock.Image -> {
+                                                val uri = images[block.imageId]
+                                                if (uri != null) {
+                                                    AsyncImage(uri, null, currentHiImageLoader(), Modifier.fillMaxWidth().heightIn(max = 320.dp))
+                                                } else {
+                                                    Text("【已上传图片 ${block.imageId}】", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                                }
                                             }
                                         }
                                     }

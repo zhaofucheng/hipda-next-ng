@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -31,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -284,6 +286,7 @@ fun PostVideoCard(
         return
     }
 
+    var retryNonce by remember(video) { mutableIntStateOf(0) }
     // null 表示短链仍在解析。失败时保留原链接，避免把未知页面直接交给播放器。
     val target = if (video.shortCode == null) video else {
         var resolved by remember(video) { mutableStateOf<ParsedVideoLink?>(null) }
@@ -291,7 +294,9 @@ fun PostVideoCard(
         resolved
     }
     val player = target?.takeIf { it.supportsInlinePlay }?.let {
-        rememberInlineVideoPlayer(it, onFallbackOpenUrl) { controller.stop(slotKey) }
+        key(it, retryNonce) {
+            rememberInlineVideoPlayer(it, onFallbackOpenUrl) { controller.stop(slotKey) }
+        }
     }
     val failed = target != null && (player == null || player.loadState == VideoLoadState.Failed)
     val playerCardBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
@@ -356,7 +361,15 @@ fun PostVideoCard(
 
             if (failed) {
                 SideEffect { controller.markFailed(slotKey) }
-                VideoFailurePanel(video, openNativeOrWeb)
+                VideoFailurePanel(
+                    video = video,
+                    onRetry = if (target.supportsInlinePlay) {
+                        { retryNonce++ }
+                    } else {
+                        null
+                    },
+                    onOpen = openNativeOrWeb,
+                )
             } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
                     if (player != null) key(player) {
@@ -372,7 +385,11 @@ fun PostVideoCard(
 }
 
 @Composable
-private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
+private fun VideoFailurePanel(
+    video: ParsedVideoLink,
+    onRetry: (() -> Unit)?,
+    onOpen: () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
             .heightIn(min = 120.dp).padding(12.dp),
@@ -386,18 +403,23 @@ private fun VideoFailurePanel(video: ParsedVideoLink, onOpen: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Row {
+            if (onRetry != null) {
+                TextButton(onClick = onRetry) { Text(stringResource(R.string.common_action_retry)) }
+            }
             TextButton(onClick = onOpen) { Text(stringResource(R.string.thread_video_open_link)) }
             ShareCopyButton(video.originalUrl, video.platform.brandName, showText = true)
         }
     }
 }
 
-/** Only the YouTube embed needs an Android client identity. Never send a forum address. */
+/** YouTube requires package Referer; Bilibili requires its own Referer so first cold playback succeeds. */
 internal fun WebView.loadEmbed(video: ParsedVideoLink) {
     val url = video.embedUrl ?: return
-    if (video.platform == VideoPlatform.YOUTUBE) {
-        loadUrl(url, mapOf("Referer" to "https://${context.packageName}/"))
-    } else loadUrl(url)
+    when (video.platform) {
+        VideoPlatform.YOUTUBE -> loadUrl(url, mapOf("Referer" to "https://${context.packageName}/"))
+        VideoPlatform.BILIBILI -> loadUrl(url, mapOf("Referer" to "https://www.bilibili.com/"))
+        else -> loadUrl(url)
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -429,6 +451,10 @@ private fun rememberInlineVideoPlayer(
                 allowFileAccess = false
                 allowContentAccess = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(webView, true)
             }
             webViewClient = InlineVideoWebViewClient(
                 video = video,

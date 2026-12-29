@@ -676,10 +676,20 @@ object ThreadDetailParser {
             "em", "ol", "ul", "hr", "blockquote" -> inheritedFormat
             "font" -> {
                 val fontEl = node as Element
-                val isSmall = fontEl.attr("size").trim() == "1"
+                val sizeAttr = fontEl.attr("size").trim()
+                val isSmall = sizeAttr == "1"
+                val relativeSize = when (sizeAttr) {
+                    "2" -> 0.88f
+                    "4" -> 1.18f
+                    "5" -> 1.38f
+                    "6" -> 1.62f
+                    "7" -> 1.90f
+                    else -> inheritedFormat.relativeSize
+                }
                 val colorAttr = fontEl.attr("color").trim()
                 inheritedFormat.copy(
                     smallFont = inheritedFormat.smallFont || isSmall,
+                    relativeSize = relativeSize,
                     rawColor = if (colorAttr.isNotEmpty()) colorAttr else inheritedFormat.rawColor,
                 )
             }
@@ -1081,7 +1091,7 @@ object ThreadDetailParser {
                     size = parseSizeText(sizeText)
                 }
             }
-            builder.addBlock(buildInternalImage(imgEl, size, forumBaseUrl))
+            buildInternalImage(imgEl, size, forumBaseUrl)?.let(builder::addBlock)
             return
         }
 
@@ -1097,15 +1107,11 @@ object ThreadDetailParser {
             return
         }
 
-        if (isForumUiIcon(rawSrc, resolvedSrc, forumBaseUrl)) {
+        if (isNonContentImage(imgEl, rawSrc, resolvedSrc, forumBaseUrl)) {
             return
         }
 
-        if (rawSrc.contains("data:image/", ignoreCase = true)) {
-            return
-        }
-
-        if (resolvedSrc.isNotEmpty()) {
+        if (resolvedSrc.startsWith("http://", ignoreCase = true) || resolvedSrc.startsWith("https://", ignoreCase = true)) {
             builder.addBlock(
                 ContentBlock.Image(
                     fullUrl = resolvedSrc,
@@ -1115,17 +1121,16 @@ object ThreadDetailParser {
             )
             return
         }
-
-        builder.addBlock(ContentBlock.Notice("$NOTICE_UNPARSED_IMG_PREFIX$resolvedSrc]]"))
     }
 
     private fun buildInternalImage(
         imgEl: Element,
         size: Long,
         forumBaseUrl: String?,
-    ): ContentBlock.Image {
+    ): ContentBlock.Image? {
         val src = resolveForumUrl(imgEl.attr("src").trim(), forumBaseUrl)
         val file = resolveForumUrl(imgEl.attr("file").trim(), forumBaseUrl)
+        val zoomfile = resolveForumUrl(imgEl.attr("zoomfile").trim(), forumBaseUrl)
         val rawOnclick = imgEl.attr("onclick").trim()
 
         val onclickPath = extractZoomAttachmentUrl(rawOnclick)
@@ -1135,9 +1140,22 @@ object ThreadDetailParser {
             ""
         }
 
-        val source = src.takeUnless { it.substringBefore('?').endsWith("images/common/none.gif", ignoreCase = true) }.orEmpty()
+        val source = src.takeUnless {
+            val clean = it.substringBefore('?').lowercase(Locale.ROOT)
+            clean.endsWith("images/common/none.gif") ||
+                clean.endsWith("/spacer.gif") ||
+                clean.endsWith("/back.gif") ||
+                clean.endsWith("/loading.gif")
+        }.orEmpty()
         val thumbUrl = source.takeIf { it.substringBefore('?').contains("thumb.", ignoreCase = true) }
-        val fullUrl = onclickUrl.ifEmpty { file.ifEmpty { source } }
+        val fullUrl = zoomfile.ifEmpty { onclickUrl.ifEmpty { file.ifEmpty { source } } }
+        if (fullUrl.isBlank() && thumbUrl.isNullOrBlank()) return null
+        if (fullUrl.isNotBlank() &&
+            !fullUrl.startsWith("http://", ignoreCase = true) &&
+            !fullUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
 
         return ContentBlock.Image(
             fullUrl = fullUrl,
@@ -1158,13 +1176,53 @@ object ThreadDetailParser {
         return if (tail.isNotEmpty()) "attachment$tail" else ""
     }
 
-    private fun isForumUiIcon(rawSrc: String, resolvedSrc: String, forumBaseUrl: String?): Boolean {
+    private fun isNonContentImage(
+        imgEl: Element,
+        rawSrc: String,
+        resolvedSrc: String,
+        forumBaseUrl: String?,
+    ): Boolean {
         val checkRaw = rawSrc.lowercase(Locale.ROOT)
         val checkResolved = resolvedSrc.lowercase(Locale.ROOT)
-        if (checkRaw.startsWith("images/") || checkRaw.startsWith("/forum/images/")) {
+        val cleanResolved = checkResolved.substringBefore('?').substringBefore('#')
+        if (checkRaw.isEmpty() ||
+            checkRaw.contains("data:image/") ||
+            checkRaw.startsWith("about:") ||
+            checkRaw.startsWith("cid:") ||
+            checkRaw.startsWith("file:") ||
+            checkRaw.startsWith("javascript:")
+        ) {
             return true
         }
-        if (checkResolved.contains("4d4y.com/forum/images/") || checkResolved.contains("hi-pda.com/forum/images/")) {
+        val width = imgEl.attr("width").trim()
+        val height = imgEl.attr("height").trim()
+        if (width == "1" || height == "1") return true
+        if (checkRaw.startsWith("images/") ||
+            checkRaw.startsWith("/forum/images/") ||
+            checkRaw.startsWith("static/image/") ||
+            checkRaw.startsWith("/forum/static/image/") ||
+            checkRaw.startsWith("uc_server/images/") ||
+            checkRaw.startsWith("attachicons/") ||
+            checkRaw.startsWith("data/attachment/common/") ||
+            checkRaw.startsWith("smilies/")
+        ) {
+            return true
+        }
+        if (checkResolved.contains("4d4y.com/forum/images/") ||
+            checkResolved.contains("hi-pda.com/forum/images/") ||
+            checkResolved.contains("/static/image/") ||
+            checkResolved.contains("/uc_server/images/") ||
+            checkResolved.contains("/attachicons/") ||
+            checkResolved.contains("/data/attachment/common/") ||
+            checkResolved.contains("/smilies/")
+        ) {
+            return true
+        }
+        if (cleanResolved.endsWith("/none.gif") ||
+            cleanResolved.endsWith("/spacer.gif") ||
+            cleanResolved.endsWith("/back.gif") ||
+            cleanResolved.endsWith("/loading.gif")
+        ) {
             return true
         }
         val base = forumBaseUrl?.trim()?.lowercase(Locale.ROOT).orEmpty()

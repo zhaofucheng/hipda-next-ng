@@ -539,7 +539,7 @@ class TargetSdk36ManifestEdgeToEdgeAndBackTest {
         // 1. 依次叠加：帖子详情 -> 快速回复 -> 64dp 图标轨模态抽屉 -> 登录浮层 -> 看图浮层（同时打开看图与登录！）
         composeRule.runOnIdle { harness.hostViewModel.openThread(ThreadNavArgs("1001", "返回栈全链路帖", 2)) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("回复").performClick()
+        composeRule.onNodeWithContentDescription("回复主题").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
         composeRule.waitForIdle()

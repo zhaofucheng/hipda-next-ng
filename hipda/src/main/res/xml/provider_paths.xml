@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
 
-    <external-path
-        name="external_storage_root"
-        path="."/>
-
-    <external-path
+    <external-files-path
         name="my_images"
-        path="Android/data/${applicationId}/files/Pictures"/>
+        path="Pictures"/>
 
     <external-cache-path
         name="external_cache"

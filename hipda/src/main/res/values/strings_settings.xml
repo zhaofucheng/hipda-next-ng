@@ -9,6 +9,7 @@
     <string name="settings_group_typography">字号与排版</string>
     <string name="settings_group_reading_interaction">阅读与交互</string>
     <string name="settings_group_forum_post">论坛与发帖</string>
+    <string name="settings_group_users_filter">用户与过滤</string>
     <string name="settings_group_notification">通知与免打扰</string>
     <string name="settings_group_network_dns">网络与 DNS（DoH）</string>
     <string name="settings_group_network_cache">图片与存储</string>
@@ -321,7 +322,10 @@
     <string name="settings_about_release_page">发布页</string>
     <string name="settings_about_release_page_summary">查看全部正式版本与安装包（GitHub）</string>
     <string name="settings_reset_notice_title">v1.9 已完成设置初始化</string>
-    <string name="settings_reset_notice_body">为解决旧版本累计的设置冲突与状态脱节，本次升级已将全部应用设置重置为推荐默认值（连接方式默认「跟随系统」）。你的账号登录、用户备注、稍后待读列表、浏览记录与草稿均已完整保留，可随时在「设置」中按需调整。</string>
+    <string name="settings_reset_notice_body">为清理旧版本累计的设置混乱，本次升级已将应用设置恢复为推荐默认值（默认「跟随系统」联网）。你的账号登录、用户备注、稍后待读列表、浏览记录与草稿都已完整保留，随时可在「设置」里按需调整。</string>
+    <string name="post_update_recommend_title">感谢升级</string>
+    <string name="post_update_recommend_body">你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。</string>
+    <string name="post_update_recommend_ack">已知悉</string>
     <string name="settings_about_release_notes">更新记录</string>
     <string name="settings_about_license">开源许可</string>
     <string name="settings_support">支持开发</string>

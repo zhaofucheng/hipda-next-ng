@@ -80,6 +80,7 @@ enum class SettingsGroup {
     Typography,
     ReadingAndInteraction,
     ForumAndPost,
+    UsersAndFilter,
     Notification,
     NetworkAndDns,
     NetworkAndCache,

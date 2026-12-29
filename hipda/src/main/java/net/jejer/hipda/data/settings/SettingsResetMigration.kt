@@ -51,6 +51,7 @@ object SettingsResetMigration {
         if (isUpgradeFromOlderVersion) {
             deleteDataStoreFiles(dataStoreFile)
             snapshotPrefs.edit(commit = true) { clear() }
+            StartupSettingsSnapshotStore.peekActiveOrNull()?.invalidateCache()
             DirectConnectConfig.mode = DirectConnectMode.Default
 
             val readLaterPrefs = appContext.getSharedPreferences(READ_LATER_PREFS_NAME, Context.MODE_PRIVATE)

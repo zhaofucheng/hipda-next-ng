@@ -36,7 +36,7 @@ private data class PersistedStartupSnapshot(
     val showTodayInThreadList: Boolean = true,
     val threadListZebra: Boolean = false,
     val showAvatars: Boolean = true,
-    val blacklistDisplayMode: String = BlacklistDisplayMode.HIDE.name,
+    val blacklistDisplayMode: String = BlacklistDisplayMode.MARK.name,
     val fontStep: Int = AppSettings.DEFAULT_FONT_STEP,
     val titleFontSizeSp: Int? = null,
     val bodyFontSizeSp: Int? = null,
@@ -51,6 +51,7 @@ private data class PersistedStartupSnapshot(
     val floatingPagingEnabled: Boolean = false,
     val swipePagingMode: String = SwipePagingMode.EINK_ONLY.name,
     val volumeKeyPagingEnabled: Boolean = false,
+    val threadTopBarPinnedActions: String? = null,
     val threadLongPressAction: String = ThreadLongPressAction.PREVIEW.name,
     val hapticFeedbackLevel: String = HapticFeedbackLevel.STANDARD.name,
     val disabledHaptics: Set<String> = emptySet(),
@@ -134,6 +135,12 @@ class StartupSettingsSnapshotStore(context: Context) {
             val saved = prefs.edit().putBoolean(KEY_DOH_PENDING, true).commit()
             if (!saved) throw IOException("Failed to persist DoH startup marker")
             cached = cached?.copy(dohPending = true)
+        }
+    }
+
+    fun invalidateCache() {
+        synchronized(stateLock) {
+            cached = null
         }
     }
 
@@ -251,6 +258,7 @@ class WarmSettingsRepository(
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) = mutate { setFloatingPagingEnabled(enabled) }
     override suspend fun setSwipePagingMode(mode: SwipePagingMode) = mutate { setSwipePagingMode(mode) }
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) = mutate { setVolumeKeyPagingEnabled(enabled) }
+    override suspend fun setThreadTopBarPinnedActions(actions: List<ThreadTopBarAction>) = mutate { setThreadTopBarPinnedActions(actions) }
     override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) = mutate { setThreadLongPressAction(action) }
     override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = mutate { setHapticFeedbackLevel(level) }
     override suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) = mutate { setHapticActionEnabled(action, enabled) }
@@ -321,7 +329,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         showTodayInThreadList = showTodayInThreadList,
         threadListZebra = threadListZebra,
         showAvatars = showAvatars,
-        blacklistDisplayMode = enumOrDefault(blacklistDisplayMode, BlacklistDisplayMode.entries, BlacklistDisplayMode.HIDE),
+        blacklistDisplayMode = enumOrDefault(blacklistDisplayMode, BlacklistDisplayMode.entries, BlacklistDisplayMode.MARK),
         fontStep = resolvedFontStep,
         titleFontSizeSp = (titleFontSizeSp ?: migratedSp)
             .coerceIn(AppSettings.MIN_TITLE_FONT_SIZE_SP, AppSettings.MAX_TITLE_FONT_SIZE_SP),
@@ -339,6 +347,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         floatingPagingEnabled = floatingPagingEnabled,
         swipePagingMode = enumOrDefault(swipePagingMode, SwipePagingMode.entries, SwipePagingMode.EINK_ONLY),
         volumeKeyPagingEnabled = volumeKeyPagingEnabled,
+        threadTopBarPinnedActions = ThreadTopBarAction.decode(threadTopBarPinnedActions),
         threadLongPressAction = enumOrDefault(threadLongPressAction, ThreadLongPressAction.entries, ThreadLongPressAction.PREVIEW),
         hapticFeedbackLevel = enumOrDefault(hapticFeedbackLevel, HapticFeedbackLevel.entries, HapticFeedbackLevel.STANDARD),
         disabledHaptics = HapticAction.fromNames(disabledHaptics),
@@ -411,6 +420,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     floatingPagingEnabled = floatingPagingEnabled,
     swipePagingMode = swipePagingMode.name,
     volumeKeyPagingEnabled = volumeKeyPagingEnabled,
+    threadTopBarPinnedActions = ThreadTopBarAction.encode(threadTopBarPinnedActions),
     threadLongPressAction = threadLongPressAction.name,
     hapticFeedbackLevel = hapticFeedbackLevel.name,
     disabledHaptics = disabledHaptics.mapTo(mutableSetOf()) { it.name },

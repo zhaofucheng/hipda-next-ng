@@ -257,7 +257,7 @@ class ImageViewerSaveSharePolishTest {
         val downloader = FakeOriginalImageDownloader {
             throw AssertionError("已有 cachedFile 时严禁调用 OriginalImageDownloader")
         }
-        val fakeUri = Uri.parse("content://net.jejer.hipda.next.provider/external_storage_root/share.png")
+        val fakeUri = Uri.parse("content://net.jejer.hipda.next.provider/external_cache/share.png")
         val mediaActions = AndroidImageViewerMediaActions(
             context = app,
             originalDownloader = downloader,
@@ -307,7 +307,7 @@ class ImageViewerSaveSharePolishTest {
             val downloader = FakeOriginalImageDownloader {
                 throw AssertionError("命中 Coil 磁盘缓存时严禁再触发 OriginalImageDownloader 网络下载")
             }
-            val fakeUri = Uri.parse("content://net.jejer.hipda.next.provider/external_storage_root/share_coil.png")
+            val fakeUri = Uri.parse("content://net.jejer.hipda.next.provider/external_cache/share_coil.png")
             var copiedFile: File? = null
             val mediaActions = AndroidImageViewerMediaActions(
                 context = app,
@@ -398,7 +398,7 @@ class ImageViewerSaveSharePolishTest {
             mainDispatcher = Dispatchers.Unconfined,
             uriProvider = { _, _ ->
                 shareCallbacks++
-                Uri.parse("content://net.jejer.hipda.next.provider/external_storage_root/share.png")
+                Uri.parse("content://net.jejer.hipda.next.provider/external_cache/share.png")
             },
         )
         var dismissed = false

@@ -2,6 +2,7 @@ package net.jejer.hipda.feature.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -30,6 +32,9 @@ import net.jejer.hipda.data.user.RemarkJson
 import net.jejer.hipda.data.user.UserRemark
 import net.jejer.hipda.feature.common.LocalRemarks
 import net.jejer.hipda.feature.common.accountAvatarUrl
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
+import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 
 @Composable
 internal fun RemarksScreen(
@@ -109,7 +114,32 @@ internal fun RemarksScreen(
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), state = listState, contentPadding = padding) {
             item {
                 OutlinedTextField(keyword, { keyword = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.remark_search)) })
-                Text(stringResource(R.string.remark_hint), Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodySmall)
+                val cs = MaterialTheme.colorScheme
+                val eInkMode = HiTheme.state.eInkMode
+                Surface(
+                    shape = HiShapeTokens.Small,
+                    color = if (eInkMode) HiEInkTokens.PaperWhite else cs.secondaryContainer.copy(alpha = 0.55f),
+                    border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = if (eInkMode) HiEInkTokens.InkBlack else cs.onSecondaryContainer,
+                            modifier = Modifier.padding(top = 2.dp).size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.remark_hint),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.onSecondaryContainer,
+                        )
+                    }
+                }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (message != 0) Text(stringResource(message), color = MaterialTheme.colorScheme.primary)
                 Text(stringResource(R.string.remark_count, records.size), style = MaterialTheme.typography.labelLarge)

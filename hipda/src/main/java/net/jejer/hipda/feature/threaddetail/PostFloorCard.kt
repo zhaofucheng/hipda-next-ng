@@ -102,7 +102,7 @@ internal fun PostFloorCard(
     val eInkMode = themeState.eInkMode
     val showAvatars = themeState.showAvatars
     val floor = item.floor
-    var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked) { mutableStateOf(false) }
+    var temporarilyExpanded by remember(item.postId, item.isAuthorBlocked) { mutableStateOf(true) }
     var showExactTime by remember(item.postId) { mutableStateOf(false) }
     var showOriginalAuthor by remember(item.postId) { mutableStateOf(false) }
     val remarks = LocalRemarks.current

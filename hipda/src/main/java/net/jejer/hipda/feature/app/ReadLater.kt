@@ -37,6 +37,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.readlater.ReadLaterEntry
@@ -189,8 +190,11 @@ internal fun ReadLaterDock(
         if (entries.isEmpty()) return@LaunchedEffect
         refreshing = true
         try {
+            var requestCount = 0
             for (entry in entries) {
                 if (!ReadLaterStore.contains(entry.tid)) continue
+                if (requestCount > 0) delay(100L)
+                requestCount++
                 val savedPage = pages[entry.tid] ?: 0
                 when (val result = host.refreshReadLaterSnapshot(entry.tid, savedPage, entry.forumName)) {
                     is ReadLaterRefreshResult.Updated -> snapshots[entry.tid] = result.snapshot

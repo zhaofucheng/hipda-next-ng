@@ -31,7 +31,6 @@
     <string name="reader_toggle_floating_refresh">悬浮刷新</string>
     <string name="reader_toggle_floating_paging">悬浮翻屏</string>
     <string name="later_title">稍后待读</string>
-    <string name="later_exit">收进待读并退出</string>
     <string name="later_add">加入稍后待读</string>
     <string name="later_remove">移出稍后待读</string>
     <string name="later_saved">已加入稍后待读</string>
@@ -88,9 +87,6 @@
     <string name="bbs_image">转为图片</string>
     <string name="bbs_collapse">收起</string>
     <string name="bbs_expand">展开</string>
-    <string name="bbs_italic">斜体</string>
-    <string name="bbs_underline">下划线</string>
-    <string name="bbs_hide">回复可见</string>
     <string name="bbs_color">文字颜色</string>
     <string name="bbs_link_text">链接文字</string>
     <string name="bbs_link_address">链接地址</string>

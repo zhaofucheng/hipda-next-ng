@@ -164,14 +164,9 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-    // Large screen, Adaptive, Navigation 3 & Backdrop
+    // Large screen, Adaptive & Backdrop
     implementation(libs.androidx.compose.material3.adaptive)
-    implementation(libs.androidx.compose.material3.adaptive.layout)
-    implementation(libs.androidx.compose.material3.adaptive.navigation)
-    implementation(libs.androidx.compose.material3.adaptive.navigation3)
-    implementation(libs.androidx.window)
-    implementation(libs.androidx.navigation3.runtime)
-    implementation(libs.androidx.navigation3.ui)
+    debugImplementation(libs.androidx.window)
     implementation(libs.backdrop)
 
     // DI (Hilt + KSP)
@@ -188,7 +183,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.work.runtime.ktx)
 
     // Network & Parsing
@@ -198,7 +192,6 @@ dependencies {
     implementation(libs.okhttp.dnsoverhttps)
     implementation(libs.cronet.okhttp)
     implementation(libs.play.services.cronet)
-    implementation(libs.androidx.browser)
     implementation(libs.androidx.webkit)
     implementation(libs.jsoup)
 
@@ -206,7 +199,6 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.gif)
-    implementation(libs.telephoto.zoomable.image.coil3)
     implementation(libs.androidx.exifinterface)
 
     // Storage & Crypto
@@ -236,4 +228,5 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.room.testing)
     testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.androidx.window)
 }

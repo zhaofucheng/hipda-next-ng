@@ -500,4 +500,46 @@ class HiDatabaseDaoTest {
         }
         assertEquals(schemaHash, runtimeHash)
     }
+
+    @Test
+    fun readingPosition_trimToKeepsNewestEntries() = runTest {
+        readingPositionDao.upsert(ReadingPositionEntity("1", 1, "10", 0, updatedAt = 100L))
+        readingPositionDao.upsert(ReadingPositionEntity("2", 2, "20", 0, updatedAt = 300L))
+        readingPositionDao.upsert(ReadingPositionEntity("3", 3, "30", 0, updatedAt = 200L))
+
+        readingPositionDao.trimTo(2)
+
+        assertNull(readingPositionDao.get("1"))
+        assertNotNull(readingPositionDao.get("2"))
+        assertNotNull(readingPositionDao.get("3"))
+    }
+
+    @Test
+    fun upgradeFromV2_addsUpdatedAtIndexAndPreservesReadingPositions() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val name = "reading-pos-v2-migration.db"
+        val schema = File("schemas/${HiDatabase::class.java.name}/2.json").readText()
+        val entities = Json.parseToJsonElement(schema).jsonObject.getValue("database").jsonObject.getValue("entities").jsonArray
+        context.openOrCreateDatabase(name, 0, null).use { old ->
+            for (entity in entities.map { it.jsonObject }) {
+                val table = entity.getValue("tableName").jsonPrimitive.content
+                fun execute(template: String) = old.execSQL(template.replace("\${TABLE_NAME}", table))
+                execute(entity.getValue("createSql").jsonPrimitive.content)
+                entity["indices"]?.jsonArray?.forEach { execute(it.jsonObject.getValue("createSql").jsonPrimitive.content) }
+            }
+            old.execSQL("INSERT INTO reading_positions VALUES ('777', 3, '888', 42, 'NONE', NULL, NULL, 9999)")
+            old.version = 2
+        }
+        val migrated = Room.databaseBuilder(context, HiDatabase::class.java, name).allowMainThreadQueries().build()
+        try {
+            val saved = requireNotNull(migrated.readingPositionDao().get("777"))
+            assertEquals(3, saved.page)
+            assertEquals("888", saved.pid)
+            assertEquals(42, saved.offsetPx)
+            assertEquals(9999L, saved.updatedAt)
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
+    }
 }

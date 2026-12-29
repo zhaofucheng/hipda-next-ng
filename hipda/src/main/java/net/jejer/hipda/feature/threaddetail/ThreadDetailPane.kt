@@ -1227,6 +1227,7 @@ fun ThreadDetailPane(
             val entry = ReadLaterEntry(currentTid, resolvedTitle, resolvedFid, resolvedForumName, uiState.threadAuthorName ?: args.author)
 
             val latestVisiblePage by rememberUpdatedState(visiblePage)
+            val pinnedTopBarActions by viewModel.threadTopBarPinnedActions.collectAsStateWithLifecycle()
             val hasFloors = uiState.floors.isNotEmpty()
             val showAuthorOnlyAction = hasFloors || isAuthorOnly
             val topBarMenu = remember(
@@ -1319,6 +1320,8 @@ fun ThreadDetailPane(
                         }
                     },
                     moreMenu = topBarMenu,
+                    pinnedActions = pinnedTopBarActions,
+                    onTogglePinAction = viewModel::toggleThreadTopBarPinnedAction,
                     collapseOffsetPxProvider = topBarCollapseOffsetPx,
                     onMoreMenuExpandedChange = { isTopBarMoreMenuExpanded = it },
                 )

@@ -74,7 +74,7 @@ class InlineVideoWebViewClientTest {
             assertEquals(2, calls.size)
             assertEquals("https://www.youtube-nocookie.com/embed/abcdefghijk?autoplay=1&playsinline=1&start=42", calls.first().first)
             assertEquals(mapOf("Referer" to "https://${context.packageName}/"), calls.first().second)
-            assertTrue(calls.last().second.isEmpty())
+            assertEquals(mapOf("Referer" to "https://www.bilibili.com/"), calls.last().second)
         } finally {
             playerView.destroy()
         }
@@ -118,6 +118,32 @@ class InlineVideoWebViewClientTest {
         assertEquals(VideoLoadState.Ready, player.loadState)
         client.onReceivedError(webView, request(embed), null)
         assertEquals(VideoLoadState.Failed, player.loadState)
+    }
+
+    @Test
+    fun bilibiliPlayerPage_allowsMbplayerRedirectWithReorderedOrExtraParamsAndAidToBvid() {
+        createPlayer("https://www.bilibili.com/video/av59285781/")
+        val bv59285781 = VideoLinkParser.avToBv(59285781L)
+        assertTrue(
+            client.isPlayerPageForTest(
+                "https://www.bilibili.com/blackboard/webplayer/mbplayer.html?autoplay=true&bvid=$bv59285781&danmaku=0&spm_id=1",
+            ),
+        )
+        assertTrue(
+            client.isPlayerPageForTest(
+                "https://player.bilibili.com/player.html?aid=59285781&from=inline",
+            ),
+        )
+        assertFalse(
+            client.isPlayerPageForTest(
+                "https://www.bilibili.com/blackboard/webplayer/mbplayer.html?bvid=BV1xx411c7mD",
+            ),
+        )
+        assertFalse(
+            client.isPlayerPageForTest(
+                "https://www.bilibili.com/video/av59285781/",
+            ),
+        )
     }
 
     @Test

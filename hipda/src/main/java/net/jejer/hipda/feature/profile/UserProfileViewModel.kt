@@ -51,6 +51,7 @@ class UserProfileViewModel(
     initialTab: UserProfileTab = UserProfileTab.Info,
 ) : ViewModel() {
 
+    private var resolvedUid: String = uid.trim()
     private var profileFormhash: String? = null
     private var threadsSearchId: String? = null
     private var threadsPage = 0
@@ -91,21 +92,38 @@ class UserProfileViewModel(
             else it.copy(profileLoadState = HiLoadState.Loading, profileError = null)
         }
         viewModelScope.launch {
-            val res = runUserCall { userRepository.getUserProfile(uid, priority) }.also { loadingProfile = false }
+            val res = runUserCall {
+                if (resolvedUid.isNotEmpty()) {
+                    userRepository.getUserProfile(resolvedUid, priority)
+                } else {
+                    userRepository.getUserProfileByUsername(initialName, priority)
+                }
+            }.also { loadingProfile = false }
             when (res) {
                 is UserProfileResult.Success -> {
                     val p = res.profile
                     profileFormhash = p.formhash
+                    val wasUidBlank = resolvedUid.isEmpty()
+                    resolvedUid = p.uid?.trim()?.takeIf(String::isNotEmpty) ?: resolvedUid
                     val name = p.username?.trim()?.takeIf(String::isNotEmpty) ?: _uiState.value.displayUsername
                     val parsed = parseProfileDetails(p.detail)
                     _uiState.update {
                         it.copy(
+                            uid = resolvedUid,
                             displayUsername = name, avatarUrl = ProfileUrlSanitizer.sanitizeProfileImageUrl(p.avatarUrl),
                             isOnline = p.isOnline, headerStats = parsed.headerStats,
                             isRefreshingProfile = false,
                             profileLoadState = if (parsed.sections.isEmpty()) HiLoadState.Empty else HiLoadState.Content(parsed),
                             profileError = null, isBlocked = name.isNotEmpty() && name in blacklistRepository.blockedUsernames.value,
                         )
+                    }
+                    if (wasUidBlank &&
+                        resolvedUid.isNotEmpty() &&
+                        _uiState.value.selectedTab == UserProfileTab.Threads &&
+                        !_uiState.value.hasLoadedThreads &&
+                        !loadingThreads
+                    ) {
+                        loadThreadsFirstPage(priority)
                     }
                 }
                 is UserError -> {
@@ -123,6 +141,8 @@ class UserProfileViewModel(
 
     fun loadThreadsFirstPage(priority: AccessPriority = AccessPriority.UserBlocking) {
         if (loadingThreads) return
+        val targetUid = resolvedUid
+        if (targetUid.isEmpty()) return
         loadingThreads = true
         // 刷新成功后再替换分页游标，失败时已有列表仍可继续翻页。
         val refreshing = _uiState.value.threadsLoadState.let { it is HiLoadState.Content || it == HiLoadState.Empty }
@@ -131,7 +151,7 @@ class UserProfileViewModel(
             else it.copy(threadsLoadState = HiLoadState.Loading, threadsError = null)
         }
         viewModelScope.launch {
-            val res = runUserCall { userRepository.getUserThreads(uid, 1, null, priority) }.also { loadingThreads = false }
+            val res = runUserCall { userRepository.getUserThreads(targetUid, 1, null, priority) }.also { loadingThreads = false }
             when (res) {
                 is UserThreadsResult.Success -> {
                     threadsSearchId = res.searchId
@@ -163,10 +183,12 @@ class UserProfileViewModel(
         val s = _uiState.value
         val existing = (s.threadsLoadState as? HiLoadState.Content<List<SearchItem>>)?.value ?: return
         if (loadingThreads || s.isLoadingNextThreadsPage || !s.hasNextThreadsPage) return
+        val targetUid = resolvedUid
+        if (targetUid.isEmpty()) return
         loadingThreads = true
         _uiState.update { it.copy(isLoadingNextThreadsPage = true, nextThreadsPageFailed = false, autoLoadMoreThreadsPaused = false) }
         viewModelScope.launch {
-            val res = runUserCall { userRepository.getUserThreads(uid, threadsPage + 1, threadsSearchId) }.also { loadingThreads = false }
+            val res = runUserCall { userRepository.getUserThreads(targetUid, threadsPage + 1, threadsSearchId) }.also { loadingThreads = false }
             when (res) {
                 is UserThreadsResult.Success -> {
                     threadsSearchId = res.searchId ?: threadsSearchId; threadsPage = res.page

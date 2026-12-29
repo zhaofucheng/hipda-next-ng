@@ -729,7 +729,6 @@ private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boo
                     BBCode.Bold -> ComposeVectorIcons.Bold to R.string.post_format_bold
                     BBCode.Quote -> ComposeVectorIcons.Quote to R.string.post_format_quote
                     BBCode.Link -> ComposeVectorIcons.Link to R.string.post_format_link
-                    else -> continue
                 }
                 val interaction = remember { MutableInteractionSource() }
                 IconButton({ onFormat(format) }, Modifier.size(48.dp).semantics { selected = format.tag in activeTags }.hiPressScale(interaction), interactionSource = interaction) {

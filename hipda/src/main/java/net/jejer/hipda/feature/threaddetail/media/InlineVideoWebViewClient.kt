@@ -37,7 +37,12 @@ internal class InlineVideoWebViewClient(
 ) : WebViewClient() {
     private val embed = video.embedUrl?.toHttpUrlOrNull()
     private val bilibili = video.platform == VideoPlatform.BILIBILI
+    private val expectedBvid: String? = embed?.queryParameter("bvid")?.takeIf { it.isNotBlank() }
+    private val expectedAid: String? = embed?.queryParameter("aid")?.takeIf { it.isNotBlank() }
+        ?: if (bilibili) VideoLinkParser.extractBilibiliAid(video.originalUrl) else null
     private var mediaCheckId = 0
+
+    internal fun isPlayerPageForTest(safeUrl: String): Boolean = isPlayerPage(safeUrl)
 
     private fun isPlayerPage(safeUrl: String): Boolean {
         val expected = embed ?: return false
@@ -45,9 +50,19 @@ internal class InlineVideoWebViewClient(
         if (!url.isHttps || url.port != expected.port) return false
         val original = url.host == expected.host && url.encodedPath == expected.encodedPath
         if (!bilibili) return original
-        // 官方外链页会用 location.href 转到移动播放器，并原样传递查询参数。
+        // 官方外链页可能转到 mbplayer.html 并重排参数、追加跟踪参数或将 aid 转为 bvid。
         val mobile = url.host == "www.bilibili.com" && url.encodedPath == "/blackboard/webplayer/mbplayer.html"
-        return (original || mobile) && url.encodedQuery == expected.encodedQuery
+        if (!original && !mobile) return false
+        val targetBvid = url.queryParameter("bvid")
+        val targetAid = url.queryParameter("aid")
+        if (expectedBvid == null && expectedAid == null) return url.encodedQuery == expected.encodedQuery
+        val bvidMatch = expectedBvid != null && targetBvid != null && targetBvid.equals(expectedBvid, ignoreCase = true)
+        val aidMatch = expectedAid != null && targetAid != null && targetAid == expectedAid
+        if (!bvidMatch && !aidMatch) return false
+        val expectedPart = expected.queryParameter("p") ?: expected.queryParameter("page")
+        val targetParts = (url.queryParameterValues("p") + url.queryParameterValues("page")).filterNotNull()
+        if (expectedPart != null && targetParts.any { it != expectedPart }) return false
+        return true
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

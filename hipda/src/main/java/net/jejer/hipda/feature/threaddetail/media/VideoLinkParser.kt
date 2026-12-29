@@ -53,6 +53,32 @@ object VideoLinkParser {
         return ParsedVideoLink(VideoPlatform.DIRECT, safeUrl, path.substringAfterLast('/'), directVideoUrl = safeUrl)
     }
 
+    private const val BV_XOR_CODE = 23442827791579L
+    private const val BV_MAX_AID = 1L shl 51
+    private const val BV_BASE = 58L
+    private const val BV_ALPHABET = "FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf"
+
+    /** Pure local Bilibili av -> BV1 conversion (2023+ algorithm). */
+    internal fun avToBv(aid: Long): String {
+        val bytes = "BV1000000000".toCharArray()
+        var bvIdx = bytes.lastIndex
+        var tmp = (BV_MAX_AID or aid) xor BV_XOR_CODE
+        while (tmp != 0L && bvIdx >= 3) {
+            bytes[bvIdx--] = BV_ALPHABET[(tmp % BV_BASE).toInt()]
+            tmp /= BV_BASE
+        }
+        bytes[3] = bytes[9].also { bytes[9] = bytes[3] }
+        bytes[4] = bytes[7].also { bytes[7] = bytes[4] }
+        return String(bytes)
+    }
+
+    internal fun extractBilibiliAid(rawUrl: String?): String? {
+        val url = SafeLinkPolicy.sanitizeHttpUrl(rawUrl)?.toHttpUrlOrNull() ?: return null
+        val playerAid = url.queryParameter("aid")?.takeIf { it.isDecimal() && (it.toLongOrNull() ?: 0L) > 0 }
+        if (playerAid != null) return playerAid
+        return avPath.find(url.encodedPath)?.groupValues?.get(1)?.takeIf { it.isDecimal() && (it.toLongOrNull() ?: 0L) > 0 }
+    }
+
     private fun parseBilibili(url: HttpUrl): ParsedVideoLink? {
         val path = url.encodedPath
         if (url.host == "live.bilibili.com") {
@@ -68,9 +94,11 @@ object VideoLinkParser {
         } else {
             url.pathSegments.firstOrNull(bvId::matches)
         }
-        val aid = if (player) url.queryParameter("aid") else avPath.find(path)?.groupValues?.get(1)
-        val id = bvid ?: aid?.takeIf { it.isDecimal() && (it.toLongOrNull() ?: 0L) > 0 } ?: return null
-        val parameter = if (bvid != null) "bvid" else "aid"
+        val rawAid = if (player) url.queryParameter("aid") else avPath.find(path)?.groupValues?.get(1)
+        val aidLong = rawAid?.takeIf { it.isDecimal() }?.toLongOrNull()?.takeIf { it in 1L until BV_MAX_AID }
+        val resolvedBvid = bvid ?: aidLong?.let(::avToBv)
+        val id = resolvedBvid ?: rawAid?.takeIf { it.isDecimal() && (it.toLongOrNull() ?: 0L) > 0 } ?: return null
+        val parameter = if (resolvedBvid != null) "bvid" else "aid"
         val part = url.queryParameter("p").positiveInt()
             ?: if (player) url.queryParameter("page").positiveInt() else null
         val cid = if (player) url.queryParameter("cid")?.takeIf { it.isDecimal() && (it.toLongOrNull() ?: 0L) > 0 } else null
@@ -82,11 +110,11 @@ object VideoLinkParser {
         return ParsedVideoLink(
             platform = VideoPlatform.BILIBILI,
             originalUrl = url.toString(),
-            videoIdOrLabel = bvid ?: "av$id",
-            // 移动播放器只把字面量 true 识别为开启，弹幕开关也与桌面版不同。
+            videoIdOrLabel = bvid ?: rawAid?.let { "av$it" } ?: id,
+            // 移动播放器只把字面量 true 识别为开启，弹幕开关也与桌面版不同；av 统一转 bvid 减少重定向。
             embedUrl = "https://player.bilibili.com/player.html?$parameter=$id&danmaku=0&danmakuClosed=true&autoplay=true" +
                 if (options.isEmpty()) "" else "&$options",
-            appDeepLink = "bilibili://video/$id" + if (options.isEmpty()) "" else "?$options",
+            appDeepLink = "bilibili://video/${bvid ?: rawAid ?: id}" + if (options.isEmpty()) "" else "?$options",
         )
     }
 

@@ -136,6 +136,9 @@ class NextAppHostViewModel internal constructor(
     private val _showReleaseNotesPrompt = MutableStateFlow(false)
     val showReleaseNotesPrompt: StateFlow<Boolean> = _showReleaseNotesPrompt.asStateFlow()
 
+    private val _showPostUpdateRecommendPrompt = MutableStateFlow(false)
+    val showPostUpdateRecommendPrompt: StateFlow<Boolean> = _showPostUpdateRecommendPrompt.asStateFlow()
+
     private val _showSettingsResetNotice = MutableStateFlow(false)
     val showSettingsResetNotice: StateFlow<Boolean> = _showSettingsResetNotice.asStateFlow()
 
@@ -191,6 +194,13 @@ class NextAppHostViewModel internal constructor(
                     } catch (_: Exception) {
                         false
                     }
+                    val hasPendingRecommend = try {
+                        store.hasPendingPostUpdateRecommend()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
                     when {
                         hasResetNotice && !releaseNotesPromptDismissed -> {
                             _showSettingsResetNotice.value = true
@@ -198,6 +208,7 @@ class NextAppHostViewModel internal constructor(
                         }
                         lastSeen <= 0 -> {
                             try {
+                                store.setPendingPostUpdateRecommend(false)
                                 store.setLastSeenVersionCode(currentVersionCode)
                             } catch (e: CancellationException) {
                                 throw e
@@ -207,23 +218,47 @@ class NextAppHostViewModel internal constructor(
                         !releaseNotesPromptDismissed && lastSeen != currentVersionCode -> {
                             _showReleaseNotesPrompt.value = true
                         }
+                        hasPendingRecommend -> {
+                            _showPostUpdateRecommendPrompt.value = true
+                        }
                     }
                 }
             }
         }
     }
 
-    /** 关闭冷启动更新记录提示并立即持久化当前 `versionCode`，确保同版本后续冷启动与旋转不再重复弹出。 */
+    /** 关闭冷启动更新记录提示并立即持久化当前 `versionCode`，随后弹出一次性推荐提示。 */
     fun dismissReleaseNotesPrompt() {
+        val wasUpgradeNoticeVisible = _showReleaseNotesPrompt.value
         releaseNotesPromptDismissed = true
         _showReleaseNotesPrompt.value = false
         _showSettingsResetNotice.value = false
+        if (wasUpgradeNoticeVisible) {
+            _showPostUpdateRecommendPrompt.value = true
+        }
         val store = releaseNotesPromptStore ?: return
         if (currentVersionCode <= 0) return
         viewModelScope.launch {
             try {
                 store.clearPendingSettingsResetNotice()
+                if (wasUpgradeNoticeVisible) {
+                    store.setPendingPostUpdateRecommend(true)
+                }
                 store.setLastSeenVersionCode(currentVersionCode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** 用户确认「已知悉」后关闭一次性升级推荐弹窗，不再重复弹出。 */
+    fun dismissPostUpdateRecommendPrompt() {
+        _showPostUpdateRecommendPrompt.value = false
+        val store = releaseNotesPromptStore ?: return
+        viewModelScope.launch {
+            try {
+                store.setPendingPostUpdateRecommend(false)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

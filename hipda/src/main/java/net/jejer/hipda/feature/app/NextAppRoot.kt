@@ -53,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -237,6 +238,7 @@ fun NextAppRoot(
     val appState by hostViewModel.state.collectAsStateWithLifecycle()
     val searchFocusRequest by hostViewModel.pendingSearchFocusRequest.collectAsStateWithLifecycle()
     val showReleaseNotesPrompt by hostViewModel.showReleaseNotesPrompt.collectAsStateWithLifecycle()
+    val showPostUpdateRecommendPrompt by hostViewModel.showPostUpdateRecommendPrompt.collectAsStateWithLifecycle()
     val showSettingsResetNotice by hostViewModel.showSettingsResetNotice.collectAsStateWithLifecycle()
     SideEffect {
         if (savedAppState != appState) savedAppState = appState
@@ -566,7 +568,7 @@ fun NextAppRoot(
     }
     val isInAppWebOpen = activeInAppWebUrl != null
     val hasShellOtherOverlay = peekVisible || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-        showReleaseNotesPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet ||
+        showReleaseNotesPrompt || showPostUpdateRecommendPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet ||
         (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
     val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && !hasShellOtherOverlay && !isModalDrawerVisible
     val floatingRefreshConfig = remember(
@@ -1145,6 +1147,18 @@ fun NextAppRoot(
                         onDismiss = hostViewModel::dismissReleaseNotesPrompt,
                         topNoticeTitle = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_title) else null,
                         topNoticeMessage = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_body) else null,
+                    )
+                } else if (showPostUpdateRecommendPrompt) {
+                    AlertDialog(
+                        onDismissRequest = hostViewModel::dismissPostUpdateRecommendPrompt,
+                        properties = DialogProperties(dismissOnClickOutside = false),
+                        title = { Text(stringResource(R.string.post_update_recommend_title)) },
+                        text = { Text(stringResource(R.string.post_update_recommend_body)) },
+                        confirmButton = {
+                            TextButton(onClick = hostViewModel::dismissPostUpdateRecommendPrompt) {
+                                Text(stringResource(R.string.post_update_recommend_ack))
+                            }
+                        },
                     )
                 } else {
                     hostViewModel.updateController?.let { updateController ->

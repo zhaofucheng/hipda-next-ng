@@ -69,6 +69,7 @@ internal object SettingsPreferenceKeys {
     val FLOATING_TRANSPARENCY = intPreferencesKey("floating_control_transparency")
     val FLOATING_PAGING_ENABLED = booleanPreferencesKey("floating_paging_enabled")
     val SWIPE_PAGING_MODE = stringPreferencesKey("swipe_paging_mode")
+    val THREAD_TOP_BAR_PINNED_ACTIONS = stringPreferencesKey("thread_top_bar_pinned_actions")
     val VOLUME_KEY_PAGING_ENABLED = booleanPreferencesKey("volume_key_paging_enabled")
     val THREAD_LONG_PRESS_ACTION = stringPreferencesKey("thread_long_press_action")
     val HAPTIC_FEEDBACK_LEVEL = stringPreferencesKey("haptic_feedback_level")
@@ -264,6 +265,9 @@ class DataStoreSettingsRepository(
 
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED, enabled)
+
+    override suspend fun setThreadTopBarPinnedActions(actions: List<ThreadTopBarAction>) =
+        setPreference(SettingsPreferenceKeys.THREAD_TOP_BAR_PINNED_ACTIONS, ThreadTopBarAction.encode(actions))
 
     override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) =
         setPreference(SettingsPreferenceKeys.THREAD_LONG_PRESS_ACTION, action.name)
@@ -503,7 +507,7 @@ class DataStoreSettingsRepository(
             blacklistDisplayMode = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.BLACKLIST_DISPLAY_MODE),
                 entries = BlacklistDisplayMode.entries,
-                default = BlacklistDisplayMode.HIDE,
+                default = BlacklistDisplayMode.MARK,
             ),
         fontStep = resolvedFontStep,
         titleFontSizeSp = resolvedTitleSp,
@@ -523,6 +527,9 @@ class DataStoreSettingsRepository(
             default = SwipePagingMode.EINK_ONLY,
         ),
         volumeKeyPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED) ?: false,
+        threadTopBarPinnedActions = ThreadTopBarAction.decode(
+            prefs.safeString(SettingsPreferenceKeys.THREAD_TOP_BAR_PINNED_ACTIONS),
+        ),
         threadLongPressAction = parseEnumOrDefault(
             raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LONG_PRESS_ACTION),
             entries = ThreadLongPressAction.entries,

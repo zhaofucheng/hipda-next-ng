@@ -519,9 +519,9 @@ private fun ThreadRowMetadata(
                 }
                 if (item.isAuthorBlocked) ThreadBlacklistBadge()
                 if (authorText.isNotEmpty()) {
-                    Text(authorText, style = authorStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alpha(contentAlpha))
+                    Text(authorText, style = authorStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).alpha(contentAlpha))
                 }
-                if (contentWidth >= 300.dp && spareWidth >= 84.dp && !item.isAuthorBlocked) RemarkBadge(summary.authorId, author)
+                if (contentWidth >= 280.dp) RemarkBadge(summary.authorId, author)
             }
             Row(
                 modifier = Modifier.widthIn(max = rightWidth).alpha(contentAlpha),

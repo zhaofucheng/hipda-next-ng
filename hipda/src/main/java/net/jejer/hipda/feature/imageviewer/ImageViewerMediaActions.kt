@@ -83,7 +83,7 @@ class AndroidImageViewerMediaActions(
         val safeUrl = sanitizeViewerImageUrl(url) ?: return false
         val prepared = withContext(ioDispatcher) {
             withLocalSource(safeUrl, cachedFile) { file, mimeType ->
-                // 优先使用 externalCacheDir（受 provider_paths external_storage_root 覆盖）并清理过期分享缓存
+                // 优先使用 externalCacheDir（受 provider_paths external_cache 覆盖）并清理过期分享缓存
                 val shareDir = context.externalCacheDir ?: context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: return@withLocalSource null
                 if (!shareDir.exists()) shareDir.mkdirs()
                 shareDir.listFiles { _, name -> name.startsWith(SHARE_FILE_PREFIX) }?.forEach { it.delete() }

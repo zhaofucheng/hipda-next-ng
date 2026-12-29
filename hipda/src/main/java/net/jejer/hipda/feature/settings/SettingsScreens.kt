@@ -432,10 +432,14 @@ fun SettingsDetailPane(
                     SettingsGroup.ForumAndPost -> forumAndPostItems(
                         uiState.settings, viewModel,
                         onOpenManageForums = { subPage = SettingsSubPage.ManageForums },
-                        onOpenBlacklist = { subPage = SettingsSubPage.Blacklist },
-                        onOpenRemarks = { subPage = SettingsSubPage.Remarks },
                         onEditTailText = { activeDialog = SettingsDialogKind.TailText },
                         onEditTailUrl = { activeDialog = SettingsDialogKind.TailUrl },
+                    )
+                    SettingsGroup.UsersAndFilter -> usersAndFilterItems(
+                        settings = uiState.settings,
+                        vm = viewModel,
+                        onOpenBlacklist = { subPage = SettingsSubPage.Blacklist },
+                        onOpenRemarks = { subPage = SettingsSubPage.Remarks },
                     )
                     SettingsGroup.Notification -> notificationItems(
                         settings = uiState.settings,
@@ -786,8 +790,6 @@ private fun LazyListScope.forumAndPostItems(
     settings: AppSettings,
     vm: SettingsViewModel,
     onOpenManageForums: () -> Unit,
-    onOpenBlacklist: () -> Unit,
-    onOpenRemarks: () -> Unit,
     onEditTailText: () -> Unit,
     onEditTailUrl: () -> Unit,
 ) {
@@ -823,8 +825,16 @@ private fun LazyListScope.forumAndPostItems(
             }
         }
     }
+}
+
+private fun LazyListScope.usersAndFilterItems(
+    settings: AppSettings,
+    vm: SettingsViewModel,
+    onOpenBlacklist: () -> Unit,
+    onOpenRemarks: () -> Unit,
+) {
     item("section_users_filtering") {
-        SettingsSectionHeader(stringResource(R.string.settings_section_users_filtering), showTopDivider = true)
+        SettingsSectionHeader(stringResource(R.string.settings_section_users_filtering), showTopDivider = false)
     }
     item("remarks") {
         LocalRemarks.current?.let { remarks ->
@@ -1664,6 +1674,7 @@ internal fun settingsGroupTitle(group: SettingsGroup): String = stringResource(
         SettingsGroup.Typography -> R.string.settings_group_typography
         SettingsGroup.ReadingAndInteraction -> R.string.settings_group_reading_interaction
         SettingsGroup.ForumAndPost -> R.string.settings_group_forum_post
+        SettingsGroup.UsersAndFilter -> R.string.settings_group_users_filter
         SettingsGroup.Notification -> R.string.settings_group_notification
         SettingsGroup.NetworkAndDns -> R.string.settings_group_network_dns
         SettingsGroup.NetworkAndCache -> R.string.settings_group_network_cache
@@ -1677,6 +1688,7 @@ private fun settingsGroupIcon(group: SettingsGroup): ImageVector = when (group) 
     SettingsGroup.Typography -> HiTopBarIcons.TypographyAa
     SettingsGroup.ReadingAndInteraction -> Icons.Rounded.Edit
     SettingsGroup.ForumAndPost -> Icons.AutoMirrored.Rounded.List
+    SettingsGroup.UsersAndFilter -> Icons.Rounded.Person
     SettingsGroup.Notification -> Icons.Rounded.Notifications
     SettingsGroup.NetworkAndDns -> ForumVectorIcons.Globe
     SettingsGroup.NetworkAndCache -> Icons.Rounded.Build

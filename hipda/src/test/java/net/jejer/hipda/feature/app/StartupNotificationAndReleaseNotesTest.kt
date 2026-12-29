@@ -289,11 +289,16 @@ class StartupNotificationAndReleaseNotesTest {
         onNode(hasText("v0.5", substring = true) and hasScrollAction()).assertIsDisplayed()
         assertEquals(3, scheduler.syncFromSettingsCalls)
 
-        // 点击关闭 -> 对话框消失并持久化 lastSeenVersionCode = 5006
+        // 点击关闭 -> 更新记录消失并弹出一次「奔歌」推荐提示
         onNodeWithText("关闭").performClick()
         waitForIdle()
         onNodeWithText("更新记录").assertDoesNotExist()
         assertEquals(5006, promptStore.lastSeenVersionCode)
+        onNodeWithText("感谢升级").assertIsDisplayed()
+        onNodeWithText("你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。").assertIsDisplayed()
+        onNodeWithText("已知悉").performClick()
+        waitForIdle()
+        onNodeWithText("感谢升级").assertDoesNotExist()
 
         // 模拟配置变更旋转（同一 ViewModel 存活、组合树重建）：不重弹更新记录，也不重复调度通知
         val saved = registry.performSave()

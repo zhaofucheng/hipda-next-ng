@@ -34,8 +34,12 @@ import net.jejer.hipda.feature.common.LocalSearchHighlightKeywords
 import net.jejer.hipda.feature.common.applySearchHighlight
 import net.jejer.hipda.feature.common.contentAccentOn
 import net.jejer.hipda.feature.common.rememberSearchHighlightStyle
+import net.jejer.hipda.feature.threaddetail.body.buildInlineTextContentMap
+import net.jejer.hipda.feature.threaddetail.body.buildPostTextBlock
 import net.jejer.hipda.feature.threaddetail.body.sanitizePostUrl
 import net.jejer.hipda.parser.threaddetail.ContentBlock
+import net.jejer.hipda.parser.threaddetail.InlineSpan
+import androidx.compose.ui.unit.TextUnit
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
@@ -110,7 +114,23 @@ fun QuoteBlock(
         else -> cs.surfaceContainerLow
     }
     val linkColor = cs.contentAccentOn(quoteBg)
-    val annotatedContent = remember(content, linkColor, resolvedLinkHandler) { buildQuoteContentAnnotatedString(content, linkColor, resolvedLinkHandler) }
+    val quoteBodyColor = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface.copy(alpha = 0.86f)
+    val quoteBodyStyle = HiTheme.typography.postBody
+    val darkTheme = themeState.darkTheme
+    val builtSpans = remember(quote.spans, quoteBodyStyle.fontSize, quoteBg, quoteBodyColor, linkColor, cs.onSurfaceVariant, darkTheme, resolvedLinkHandler, eInkMode) {
+        if (quote.spans.isEmpty()) null
+        else buildPostTextBlock(quote.spans, quoteBodyStyle.fontSize, quoteBg, quoteBodyColor, linkColor, cs.onSurfaceVariant, darkTheme, resolvedLinkHandler, eInkMode)
+    }
+    val annotatedContent = builtSpans?.annotatedString
+        ?: remember(content, linkColor, resolvedLinkHandler) { buildQuoteContentAnnotatedString(content, linkColor, resolvedLinkHandler) }
+    val inlineContent = builtSpans?.let { remember(it.inlineSpecs, quoteBodyStyle.fontSize) { buildInlineTextContentMap(it.inlineSpecs, quoteBodyStyle.fontSize) } } ?: emptyMap()
+    val hasEnlargedSpan = remember(quote.spans) {
+        quote.spans.any {
+            (it is InlineSpan.Plain && it.format.relativeSize > 1.01f) ||
+                (it is InlineSpan.Link && it.format.relativeSize > 1.01f)
+        }
+    }
+    val effectiveQuoteStyle = if (hasEnlargedSpan) quoteBodyStyle.copy(lineHeight = TextUnit.Unspecified) else quoteBodyStyle
     val highlightKeywords = LocalSearchHighlightKeywords.current
     val highlightedContent = if (highlightKeywords.isEmpty()) annotatedContent else {
         val highlight = rememberSearchHighlightStyle(cs, eInkMode, quoteBg)
@@ -118,7 +138,6 @@ fun QuoteBlock(
     }
     val quoteBorder = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
     val accentBarColor = if (eInkMode) HiEInkTokens.InkBlack else cs.primary.copy(alpha = 0.55f)
-    val quoteBodyColor = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface.copy(alpha = 0.86f)
     val formattedHeader = remember(quote.authorAndTime) {
         quote.authorAndTime.replace(" 发表于 ", " · ").trim()
     }
@@ -185,10 +204,11 @@ fun QuoteBlock(
                         }
                     }
                 }
-                if (content.isNotEmpty()) {
+                if (content.isNotEmpty() || quote.spans.isNotEmpty()) {
                     Text(
                         text = highlightedContent,
-                        style = HiTheme.typography.postBody,
+                        inlineContent = inlineContent,
+                        style = effectiveQuoteStyle,
                         color = quoteBodyColor,
                         maxLines = if (expanded) Int.MAX_VALUE else QUOTE_COLLAPSED_MAX_LINES,
                         overflow = TextOverflow.Ellipsis,

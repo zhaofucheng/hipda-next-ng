@@ -51,6 +51,7 @@ interface SettingsRepository {
     suspend fun setFloatingPagingEnabled(enabled: Boolean) {}
     suspend fun setSwipePagingMode(mode: SwipePagingMode) {}
     suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
+    suspend fun setThreadTopBarPinnedActions(actions: List<ThreadTopBarAction>) {}
     suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}
     suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) {}
     suspend fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) {}

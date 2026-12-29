@@ -5,7 +5,7 @@ import androidx.compose.runtime.Immutable
 import net.jejer.hipda.feature.compose.emoji.previousEmojiOrGraphemeOffset
 
 internal enum class BBCode(val tag: String) {
-    Bold("b"), Strike("s"), Quote("quote"), Code("code"), Link("url"), Italic("i"), Underline("u"), Hide("hide"),
+    Bold("b"), Quote("quote"), Link("url"),
 }
 
 internal fun activeBbsRanges(text: String, selectionStart: Int, selectionEnd: Int): List<BbsRange> {

@@ -3,6 +3,7 @@ package net.jejer.hipda.data.local
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
@@ -13,7 +14,10 @@ enum class ReadingFilterMode {
     USER,
 }
 
-@Entity(tableName = "reading_positions")
+@Entity(
+    tableName = "reading_positions",
+    indices = [Index(value = ["updated_at"])],
+)
 data class ReadingPositionEntity(
     @PrimaryKey
     val tid: String,
@@ -41,4 +45,16 @@ interface ReadingPositionDao {
 
     @Upsert
     suspend fun upsert(position: ReadingPositionEntity)
+
+    @Query(
+        """
+        DELETE FROM reading_positions
+        WHERE tid NOT IN (
+            SELECT tid FROM reading_positions
+            ORDER BY updated_at DESC, tid ASC
+            LIMIT MAX(:max, 0)
+        )
+        """,
+    )
+    suspend fun trimTo(max: Int)
 }

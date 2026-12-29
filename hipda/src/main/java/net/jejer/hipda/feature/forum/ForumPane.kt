@@ -89,8 +89,8 @@ import net.jejer.hipda.ui.shell.ShellContentScope
 
 private const val NEW_THREAD_PULSE_PERIOD_MS = 700L
 private const val FORUM_PREFETCH_THRESHOLD: Int = 4
-private const val THREAD_PREFETCH_IDLE_DELAY_MS: Long = 200L
-private const val THREAD_PREFETCH_INTERVAL_MS: Long = 80L
+private const val THREAD_PREFETCH_IDLE_DELAY_MS: Long = 350L
+private const val THREAD_PREFETCH_INTERVAL_MS: Long = 150L
 private const val THREAD_PREFETCH_MAX_ITEMS: Int = 8
 private const val THREAD_PREFETCH_CONCURRENCY: Int = 2
 

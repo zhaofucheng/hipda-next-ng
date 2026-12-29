@@ -114,15 +114,30 @@ fun rememberConfiguredHapticFeedback(level: HapticFeedbackLevel, longPressEnable
     val base = LocalHapticFeedback.current
     val view = LocalView.current
     return remember(level, longPressEnabled, base, view) {
-        when {
-            level == HapticFeedbackLevel.OFF -> DisabledHapticFeedback
-            level == HapticFeedbackLevel.STANDARD && longPressEnabled -> base
-            else -> object : HapticFeedback {
+        when (level) {
+            HapticFeedbackLevel.OFF -> DisabledHapticFeedback
+            HapticFeedbackLevel.LIGHT -> object : HapticFeedback {
                 override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
-                    // combinedClickable also sends its own LongPress through this provider.
                     if (!longPressEnabled && hapticFeedbackType == HapticFeedbackType.LongPress) return
-                    if (level == HapticFeedbackLevel.LIGHT) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    else base.performHapticFeedback(hapticFeedbackType)
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
+            HapticFeedbackLevel.STANDARD -> object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                    if (!longPressEnabled && hapticFeedbackType == HapticFeedbackType.LongPress) return
+                    when (hapticFeedbackType) {
+                        // Android CONTEXT_CLICK is mouse/stylus-oriented and silent on many phones.
+                        HapticFeedbackType.ContextClick -> view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        HapticFeedbackType.Confirm -> {
+                            val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                HapticFeedbackConstants.CONFIRM
+                            } else {
+                                HapticFeedbackConstants.VIRTUAL_KEY
+                            }
+                            view.performHapticFeedback(constant)
+                        }
+                        else -> base.performHapticFeedback(hapticFeedbackType)
+                    }
                 }
             }
         }

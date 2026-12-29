@@ -4,13 +4,18 @@ import java.io.IOException
 import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.AuthCookieWriteGuard
 import net.jejer.hipda.data.network.ForumDoh
 import net.jejer.hipda.data.network.ForumResponseVisit
 import net.jejer.hipda.data.network.ReturnRedirect
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.network.access.ChallengeAbandonedException
+import net.jejer.hipda.data.network.access.ChallengeIncompleteException
+import net.jejer.hipda.data.network.access.ChallengeRejectedException
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.decodeBody
 import net.jejer.hipda.data.network.gbkFormBody
@@ -176,7 +181,16 @@ class ForumHttpClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            if (foreground) networkHealthAdvisor.recordForegroundNetworkError(ForumDoh.status.value.paused)
+            val isNonNetworkError = e is ForumHttpException ||
+                e is AuthRequiredException ||
+                e is ChallengeIncompleteException ||
+                e is ChallengeRejectedException ||
+                e is ChallengeAbandonedException ||
+                !currentCoroutineContext().isActive ||
+                e.message == "Canceled"
+            if (foreground && !isNonNetworkError) {
+                networkHealthAdvisor.recordForegroundNetworkError(ForumDoh.status.value.paused)
+            }
             throw e
         }
     }

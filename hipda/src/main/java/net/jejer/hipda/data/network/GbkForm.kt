@@ -56,6 +56,9 @@ fun gbkFormBody(fields: List<Pair<String, String>>): RequestBody {
     return encoded.toByteArray(Charsets.US_ASCII).toRequestBody(GBK_FORM_MEDIA_TYPE)
 }
 
+/** Encodes a single query parameter value using GBK percent-encoding (reusing [appendGbkFormComponent]). */
+fun encodeGbkQueryValue(raw: String): String = buildString { appendGbkFormComponent(raw) }
+
 private fun StringBuilder.appendGbkFormComponent(raw: String) {
     val bytes = toGbkSafe(raw).toByteArray(GBK)
     for (byte in bytes) {

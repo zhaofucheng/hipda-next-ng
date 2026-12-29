@@ -82,6 +82,7 @@ internal fun buildPostTextBlock(
     fallbackMutedColor: Color,
     darkTheme: Boolean,
     onLinkClick: ((String) -> Unit)? = null,
+    eInkMode: Boolean = false,
 ): BuiltPostTextBlock {
     val inlineSpecs = LinkedHashMap<String, InlineDrawableSpec>()
     val smallFontSize = (baseFontSize.value * SMALL_FONT_SCALE).sp
@@ -95,14 +96,30 @@ internal fun buildPostTextBlock(
                 is InlineSpan.Plain -> if (span.format.isPlain) {
                     append(span.text)
                 } else {
-                    withStyle(span.format.toSpanStyle(baseFontSize, smallFontSize, backgroundColor, defaultTextColor)) { append(span.text) }
+                    withStyle(span.format.toSpanStyle(baseFontSize, smallFontSize, backgroundColor, defaultTextColor, eInkMode)) { append(span.text) }
                 }
                 is InlineSpan.Link -> {
                     val safeUrl = sanitizePostUrl(span.url)
+                    val formatted = span.format.toSpanStyle(baseFontSize, smallFontSize, backgroundColor, defaultTextColor, eInkMode)
                     if (safeUrl == null) {
-                        if (span.isSmallFont) withStyle(SpanStyle(fontSize = smallFontSize)) { append(span.label) } else append(span.label)
+                        val fallbackStyle = if (span.isSmallFont) formatted.copy(fontSize = smallFontSize) else formatted
+                        if (fallbackStyle != SpanStyle()) withStyle(fallbackStyle) { append(span.label) } else append(span.label)
                     } else {
-                        val style = if (span.isSmallFont) linkStyle.copy(fontSize = smallFontSize) else linkStyle
+                        val style = formatted.copy(
+                            color = if (eInkMode || formatted.color == Color.Unspecified) linkColor else formatted.color,
+                            textDecoration = if (span.format.strikethrough) {
+                                TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                            } else {
+                                TextDecoration.Underline
+                            },
+                            fontSize = if (formatted.fontSize != TextUnit.Unspecified) {
+                                formatted.fontSize
+                            } else if (span.isSmallFont) {
+                                smallFontSize
+                            } else {
+                                TextUnit.Unspecified
+                            },
+                        )
                         val annotation = LinkAnnotation.Url(safeUrl, TextLinkStyles(style = style), LinkInteractionListener { onLinkClick?.invoke(safeUrl) })
                         withLink(annotation) { append(span.label) }
                     }
@@ -136,8 +153,18 @@ internal fun buildPostTextBlock(
     return BuiltPostTextBlock(annotated, inlineSpecs)
 }
 
-private fun TextFormat.toSpanStyle(baseFontSize: TextUnit, smallFontSize: TextUnit, backgroundColor: Color, defaultTextColor: Color): SpanStyle = SpanStyle(
-    color = if (rawColor != null) TextColorContrastAdjuster.resolveCssTextColor(rawColor, backgroundColor, defaultTextColor) else Color.Unspecified,
+private fun TextFormat.toSpanStyle(
+    baseFontSize: TextUnit,
+    smallFontSize: TextUnit,
+    backgroundColor: Color,
+    defaultTextColor: Color,
+    eInkMode: Boolean = false,
+): SpanStyle = SpanStyle(
+    color = when {
+        rawColor == null -> Color.Unspecified
+        eInkMode -> HiEInkTokens.InkBlack
+        else -> TextColorContrastAdjuster.resolveCssTextColor(rawColor, backgroundColor, defaultTextColor)
+    },
     fontWeight = if (bold) FontWeight.Bold else null,
     fontStyle = if (italic) FontStyle.Italic else null,
     textDecoration = when {
@@ -283,16 +310,23 @@ private fun PostTextBlockView(spans: List<InlineSpan>, onLinkClick: (String) -> 
     val bodyStyle = HiTheme.typography.postBody
     val highlightKeywords = LocalSearchHighlightKeywords.current
     val linkColor = cs.contentAccentOn(cs.background)
-    val built = remember(spans, bodyStyle.fontSize, cs.background, cs.onSurface, linkColor, cs.onSurfaceVariant, darkTheme, onLinkClick) {
-        buildPostTextBlock(spans, bodyStyle.fontSize, cs.background, cs.onSurface, linkColor, cs.onSurfaceVariant, darkTheme, onLinkClick)
+    val built = remember(spans, bodyStyle.fontSize, cs.background, cs.onSurface, linkColor, cs.onSurfaceVariant, darkTheme, onLinkClick, eInkMode) {
+        buildPostTextBlock(spans, bodyStyle.fontSize, cs.background, cs.onSurface, linkColor, cs.onSurfaceVariant, darkTheme, onLinkClick, eInkMode)
     }
     if (built.annotatedString.isEmpty()) return
     val displayAnnotated = if (highlightKeywords.isEmpty()) built.annotatedString else {
         val highlight = rememberSearchHighlightStyle(cs, eInkMode, cs.surface)
         remember(built.annotatedString, highlightKeywords, highlight) { applySearchHighlight(built.annotatedString, highlightKeywords, highlight) }
     }
+    val hasEnlargedSpan = remember(spans) {
+        spans.any {
+            (it is InlineSpan.Plain && it.format.relativeSize > 1.01f) ||
+                (it is InlineSpan.Link && it.format.relativeSize > 1.01f)
+        }
+    }
+    val effectiveStyle = if (hasEnlargedSpan) bodyStyle.copy(lineHeight = TextUnit.Unspecified) else bodyStyle
     val inlineContent = remember(built.inlineSpecs, bodyStyle.fontSize) { buildInlineTextContentMap(built.inlineSpecs, bodyStyle.fontSize) }
-    Text(text = displayAnnotated, inlineContent = inlineContent, style = bodyStyle, color = cs.onSurface, modifier = Modifier.fillMaxWidth())
+    Text(text = displayAnnotated, inlineContent = inlineContent, style = effectiveStyle, color = cs.onSurface, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable

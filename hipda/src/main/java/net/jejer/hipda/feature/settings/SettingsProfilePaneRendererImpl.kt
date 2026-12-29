@@ -168,6 +168,8 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
                     contentPadding = padding,
                     blacklistDisplayMode = settingsState.settings.blacklistDisplayMode,
                     onSelectBlacklistDisplayMode = settingsVm::setBlacklistDisplayMode,
+                    forumServer = settingsState.settings.forumServer,
+                    onOpenUserProfile = onOpenUserProfile,
                 )
             },
             contentPadding = contentPadding,

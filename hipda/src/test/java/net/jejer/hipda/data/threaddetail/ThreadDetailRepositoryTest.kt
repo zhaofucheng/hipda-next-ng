@@ -813,6 +813,7 @@ class ThreadDetailRepositoryTest {
 
         val serializedCheckingDao = object : ReadingPositionDao {
             override fun observeByTids(tids: List<String>) = readingPositionDao.observeByTids(tids)
+            override suspend fun trimTo(max: Int) = readingPositionDao.trimTo(max)
             override suspend fun get(tid: String): ReadingPositionEntity? {
                 val active = inFlight.incrementAndGet()
                 maxConcurrent.accumulateAndGet(active, Math::max)

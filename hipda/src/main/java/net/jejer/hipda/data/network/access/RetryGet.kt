@@ -2,6 +2,8 @@ package net.jejer.hipda.data.network.access
 
 import java.io.IOException
 import java.net.ProtocolException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -26,8 +28,11 @@ internal suspend fun retryGet(
         try {
             return execute(remaining)
         } catch (e: IOException) {
-            if (e is SSLException || e is ProtocolException || attempt >= 2) throw e
-            val waitMs = 250L * ++attempt
+            if (e is SSLException || e is ProtocolException || e is UnknownHostException || e is SocketTimeoutException || attempt >= 1) {
+                throw e
+            }
+            val waitMs = 300L
+            attempt++
             if ((timeout - start.elapsedNow()).inWholeMilliseconds <= waitMs) throw e
             delay(waitMs)
             remaining = timeout - start.elapsedNow()

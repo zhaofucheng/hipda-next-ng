@@ -235,9 +235,12 @@ val NextAppStateSaver: Saver<NextAppState, Any> = listSaver(
             }
         } else {
             rawDrilldown.chunked(3).mapIndexedNotNull { index, p ->
-                val id = p.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
-                val name = p.getOrNull(2).orEmpty()
                 val rawTag = p.getOrNull(0)
+                val id = p.getOrNull(1).orEmpty()
+                val name = p.getOrNull(2).orEmpty()
+                val isProfile = rawTag == "u" || rawTag == "ut" ||
+                    (rawTag != null && (rawTag.startsWith("u:") || rawTag.startsWith("ut:")))
+                if (id.isEmpty() && (!isProfile || name.isEmpty())) return@mapIndexedNotNull null
                 when {
                     rawTag == "t" -> DetailDrilldownEntry.Thread(ThreadNavArgs(id, name, titleColor = titleColor(index + 1)))
                     rawTag == "forums" -> DetailDrilldownEntry.ManageForums

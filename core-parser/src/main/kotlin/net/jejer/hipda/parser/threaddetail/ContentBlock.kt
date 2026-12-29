@@ -39,6 +39,7 @@ sealed interface InlineSpan {
         val label: String,
         val url: String,
         val isSmallFont: Boolean = false,
+        val format: TextFormat = TextFormat.PLAIN,
     ) : InlineSpan
 
     /** 行内邮箱地址。 */
@@ -94,6 +95,7 @@ sealed interface ContentBlock {
         val contentText: String,
         val targetTid: String?,
         val targetPid: String?,
+        val spans: List<InlineSpan> = emptyList(),
     ) : ContentBlock {
         /** 从 [authorAndTime] 中提取的原作者名（按 `"发表于"` 拆分），不存在时为 `null`。 */
         val author: String?

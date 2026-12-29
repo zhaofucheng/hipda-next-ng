@@ -66,7 +66,7 @@ object HttpClientModule {
     private const val READ_TIMEOUT_SECONDS = 20L
     private const val WRITE_TIMEOUT_SECONDS = 30L
     private const val MAX_CONCURRENT_REQUESTS = 64
-    private const val MAX_REQUESTS_PER_HOST = 12
+    private const val MAX_REQUESTS_PER_HOST = 6
     private const val CONNECTION_POOL_MAX_IDLE = 12
     private const val CONNECTION_POOL_KEEP_ALIVE_MINUTES = 5L
 

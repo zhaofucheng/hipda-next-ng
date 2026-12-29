@@ -59,12 +59,21 @@ class FullEditorViewModelTest {
         val at = raw.indexOf("文")
         val doc = EditorBodyDocument.parse(raw, at, at)
         assertEquals(setOf("b", "i"), doc.activeTags())
-        assertEquals("[table][b]中文[/b][/table]", doc.wrapSelection(BBCode.Italic).serialize())
+        assertEquals("[table][b]中文[/b][/table]", doc.applyTag("i", null).serialize())
         assertEquals(raw, doc.serialize())
         val paste = requireNotNull(suggestPaste(EditorBodyBlock.Text("t0", ""), "**粗体**", 6))
         assertEquals("[b]粗体[/b]", paste.replacement)
         assertEquals(listOf(net.jejer.hipda.parser.threaddetail.ContentBlock.Code("[b]x[/b]")), previewBlocks("[code][b]x[/b][/code]"))
         assertTrue(bbsRanges("[i]未关闭").isEmpty())
+        assertEquals("https://www.4d4y.com/", normalizeLinkInput("www.4d4y.com"))
+        val quotePreview = previewBlocks("[quote][b]加粗[/b][/quote]").single() as net.jejer.hipda.parser.threaddetail.ContentBlock.Quote
+        assertEquals(
+            listOf(net.jejer.hipda.parser.threaddetail.InlineSpan.Plain("加粗", net.jejer.hipda.parser.threaddetail.TextFormat(bold = true))),
+            quotePreview.spans,
+        )
+        val boldLink = (previewBlocks("[b][url=https://www.4d4y.com]链接[/url][/b]").single() as net.jejer.hipda.parser.threaddetail.ContentBlock.Text).spans.single()
+            as net.jejer.hipda.parser.threaddetail.InlineSpan.Link
+        assertTrue(boldLink.format.bold)
     }
 
 

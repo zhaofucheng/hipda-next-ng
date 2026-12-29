@@ -30,6 +30,12 @@ interface ReleaseNotesPromptStore {
 
     /** 清除一次性设置初始化提示标记。 */
     suspend fun clearPendingSettingsResetNotice() = Unit
+
+    /** 是否存在待展示的升级后推荐弹窗（仅升级关闭更新记录后弹一次）。 */
+    suspend fun hasPendingPostUpdateRecommend(): Boolean = false
+
+    /** 记录或清除升级后推荐弹窗待展示状态。 */
+    suspend fun setPendingPostUpdateRecommend(pending: Boolean) = Unit
 }
 
 @Singleton
@@ -63,11 +69,22 @@ class SharedPrefsReleaseNotesPromptStore internal constructor(
         }
     }
 
+    override suspend fun hasPendingPostUpdateRecommend(): Boolean = withContext(ioDispatcher) {
+        prefs().getBoolean(KEY_PENDING_POST_UPDATE_RECOMMEND, false)
+    }
+
+    override suspend fun setPendingPostUpdateRecommend(pending: Boolean) {
+        withContext(ioDispatcher) {
+            prefs().edit(commit = true) { putBoolean(KEY_PENDING_POST_UPDATE_RECOMMEND, pending) }
+        }
+    }
+
     private fun prefs() = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     companion object {
         internal const val PREFS_NAME: String = "hipda_next_release_notes"
         internal const val KEY_LAST_SEEN_VERSION_CODE: String = "last_seen_version_code"
+        internal const val KEY_PENDING_POST_UPDATE_RECOMMEND: String = "pending_post_update_recommend"
     }
 }
 

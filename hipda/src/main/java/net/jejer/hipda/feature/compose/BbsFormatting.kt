@@ -115,10 +115,9 @@ internal fun rememberBbsOutputTransformation(
 
         val underlineRanges = ArrayList<IntRange>()
         val strikeRanges = ArrayList<IntRange>()
+        val orderedRanges = ranges.sortedBy { it.start }
 
-        for (range in ranges) {
-            safeStyle(tagStyle, range.start, range.contentStart)
-            safeStyle(tagStyle, range.contentEnd, range.end)
+        for (range in orderedRanges) {
             if (range.contentStart >= range.contentEnd) continue
             when (range.tag) {
                 "b" -> safeStyle(boldStyle, range.contentStart, range.contentEnd)
@@ -144,6 +143,12 @@ internal fun rememberBbsOutputTransformation(
                 "quote" -> safeStyle(quoteStyle, range.contentStart, range.contentEnd)
                 "hide" -> safeStyle(hideStyle, range.contentStart, range.contentEnd)
             }
+        }
+
+        // Apply muted delimiter styling last so outer [size]/[color] cannot enlarge or tint inner tag markers.
+        for (range in orderedRanges) {
+            safeStyle(tagStyle, range.start, range.contentStart)
+            safeStyle(tagStyle, range.contentEnd, range.end)
         }
 
         if (underlineRanges.isNotEmpty() || strikeRanges.isNotEmpty()) {
@@ -234,7 +239,40 @@ internal fun previewBlocks(text: String): List<ContentBlock> {
             val inner = text.substring(pair.contentStart, pair.contentEnd)
             when (pair.tag) {
                 "code" -> { flush(); blocks += ContentBlock.Code(inner) }
-                "quote" -> { flush(); blocks += ContentBlock.Quote("", "", inner, null, null) }
+                "quote" -> {
+                    flush()
+                    val quoteSpans = mutableListOf<InlineSpan>()
+                    val innerBlocks = previewBlocks(inner)
+                    innerBlocks.forEachIndexed { idx, innerBlock ->
+                        if (idx > 0 && quoteSpans.isNotEmpty() && quoteSpans.last() != InlineSpan.LineBreak) {
+                            quoteSpans += InlineSpan.LineBreak
+                        }
+                        when (innerBlock) {
+                            is ContentBlock.Text -> quoteSpans += innerBlock.spans
+                            is ContentBlock.Code -> quoteSpans += InlineSpan.Plain(innerBlock.text)
+                            is ContentBlock.Quote -> quoteSpans += innerBlock.spans.ifEmpty {
+                                listOf(InlineSpan.Plain(innerBlock.contentText))
+                            }
+                            is ContentBlock.Notice -> quoteSpans += InlineSpan.Plain(innerBlock.message)
+                            is ContentBlock.Image -> quoteSpans += InlineSpan.Plain("[图片]")
+                            is ContentBlock.Attachment -> quoteSpans += InlineSpan.Plain(innerBlock.title)
+                            is ContentBlock.GoToFloor -> quoteSpans += InlineSpan.Plain(innerBlock.label)
+                        }
+                    }
+                    val plainText = buildString {
+                        quoteSpans.forEach { sp ->
+                            when (sp) {
+                                is InlineSpan.Plain -> append(sp.text)
+                                is InlineSpan.Link -> append(sp.label)
+                                is InlineSpan.Email -> append(sp.email)
+                                is InlineSpan.Emoji -> append(sp.rawSrc)
+                                is InlineSpan.SmallImage -> append(sp.rawSrc)
+                                InlineSpan.LineBreak -> append('\n')
+                            }
+                        }
+                    }
+                    blocks += ContentBlock.Quote("", "", plainText, null, null, spans = quoteSpans.toList())
+                }
                 "hide" -> {
                     flush()
                     blocks += ContentBlock.Notice("回复可见")
@@ -248,7 +286,7 @@ internal fun previewBlocks(text: String): List<ContentBlock> {
                 }
                 "url" -> {
                     val target = pair.parameter ?: inner
-                    spans += InlineSpan.Link(inner.ifBlank { target }, target)
+                    spans += InlineSpan.Link(inner.ifBlank { target }, target, isSmallFont = style.smallFont, format = style)
                 }
                 else -> {
                     val nested = when (pair.tag) {

@@ -238,9 +238,9 @@ class ImageCompressor internal constructor(
         }
 
         is ImageUploadInput.ContentUri -> {
+            val stream = openUriInputStream(input.uri) ?: return null
             val tempFile = createTempFile(workDir, "uri")
             try {
-                val stream = openUriInputStream(input.uri) ?: return null
                 stream.use { inputStream ->
                     FileOutputStream(tempFile).use { out ->
                         val buffer = ByteArray(COPY_BUFFER_BYTES)
@@ -259,6 +259,7 @@ class ImageCompressor internal constructor(
                     SourceHandle(file = tempFile, isTempFile = true)
                 }
             } catch (t: Throwable) {
+                runCatching { stream.close() }
                 tempFile.delete()
                 throw t
             }

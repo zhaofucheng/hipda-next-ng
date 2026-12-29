@@ -16,6 +16,14 @@ interface UserRepository {
     ): UserProfileResult
 
     /**
+     * Fetches and parses the profile page (`space.php?username={gbk-encoded}`).
+     */
+    suspend fun getUserProfileByUsername(
+        username: String,
+        priority: AccessPriority = AccessPriority.UserBlocking,
+    ): UserProfileResult = UserError.InvalidInput("暂不支持按用户名查询")
+
+    /**
      * Fetches a page of threads authored by [uid].
      *
      * When [searchId] is null/blank, queries `search.php?srchfid=all&srchfrom=0&searchsubmit=yes&srchuid={uid}`;

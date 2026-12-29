@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,9 +14,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.user.*
 import net.jejer.hipda.feature.common.*
@@ -182,6 +184,8 @@ fun BlacklistScreen(
     modifier: Modifier = Modifier,
     blacklistDisplayMode: BlacklistDisplayMode? = null,
     onSelectBlacklistDisplayMode: ((BlacklistDisplayMode) -> Unit)? = null,
+    forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
+    onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = LocalPaneSnackbarController.current
@@ -204,6 +208,8 @@ fun BlacklistScreen(
         contentPadding, modifier,
         blacklistDisplayMode = blacklistDisplayMode,
         onSelectBlacklistDisplayMode = onSelectBlacklistDisplayMode,
+        forumServer = forumServer,
+        onOpenUserProfile = onOpenUserProfile,
     )
 }
 
@@ -218,6 +224,8 @@ fun BlacklistScreenContent(
     modifier: Modifier = Modifier,
     blacklistDisplayMode: BlacklistDisplayMode? = null,
     onSelectBlacklistDisplayMode: ((BlacklistDisplayMode) -> Unit)? = null,
+    forumServer: String = AppSettings.DEFAULT_FORUM_SERVER,
+    onOpenUserProfile: ((uid: String, username: String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
@@ -273,17 +281,53 @@ fun BlacklistScreenContent(
             error = { err -> HiErrorState(err.message, action = uiState.error?.toStateAction(onRetry, onOpenLogin), details = err.details) },
         ) { ordered ->
             val lastVisible = ordered.lastOrNull { it in uiState.activeBlockedSet }
+            val remarksByUsername = LocalRemarks.current?.items?.values
+                ?.filter { it.username.isNotBlank() }
+                ?.associateBy { it.username.trim().lowercase() }
+                .orEmpty()
+            val openProfileLabel = stringResource(R.string.thread_detail_open_profile)
             LazyColumn(state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp), modifier = Modifier.fillMaxSize()) {
                 items(ordered, key = { it }) { username ->
                     HiExpandableSection(username in uiState.activeBlockedSet) {
                         val isRemoving = username in uiState.removingUsernames
                         val interaction = remember { MutableInteractionSource() }
+                        val matchedRemark = remarksByUsername[username.trim().lowercase()]
+                        val profileClick = if (onOpenUserProfile != null) {
+                            Modifier.clickable(role = Role.Button, onClickLabel = openProfileLabel) {
+                                onOpenUserProfile(matchedRemark?.uid.orEmpty(), username)
+                            }
+                        } else {
+                            Modifier
+                        }
                         Column {
-                            Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Box(Modifier.size(40.dp).clip(HiShapeTokens.Full).background(cs.secondaryContainer), Alignment.Center) {
-                                    Text(username.trim().firstOrNull()?.uppercase() ?: "?", style = MaterialTheme.typography.titleSmall, color = cs.onSecondaryContainer)
+                            Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 64.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 64.dp)
+                                        .then(profileClick)
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    UserAvatarCircle(
+                                        avatarUrl = matchedRemark?.uid?.let { accountAvatarUrl(it, forumServer) },
+                                        displayName = username,
+                                        size = 40.dp,
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(username, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (matchedRemark != null) {
+                                            Text(
+                                                text = stringResource(R.string.remark_short) + "：" + matchedRemark.remark,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cs.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
-                                Text(username, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 TextButton(
                                     { onRemoveUser(username) },
                                     Modifier.defaultMinSize(48.dp, 48.dp).hiPressScale(interaction).then(if (isRemoving) Modifier.semantics { contentDescription = removingCd } else Modifier),
