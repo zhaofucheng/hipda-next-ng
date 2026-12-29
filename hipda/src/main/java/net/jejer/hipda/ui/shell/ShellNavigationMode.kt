@@ -139,6 +139,7 @@ enum class ShellDestination(
 @Immutable
 sealed interface ShellSidebarEntry {
     data object TodayNew : ShellSidebarEntry
+    data object HotDay : ShellSidebarEntry
     data object Search : ShellSidebarEntry
     data object Sms : ShellSidebarEntry
     data object Notify : ShellSidebarEntry
@@ -161,6 +162,7 @@ val ShellSidebarEntrySaver: Saver<ShellSidebarEntry, String> = Saver(
     save = { entry ->
         when (entry) {
             ShellSidebarEntry.TodayNew -> "TodayNew"
+            ShellSidebarEntry.HotDay -> "HotDay"
             ShellSidebarEntry.Search -> "Search"
             ShellSidebarEntry.Sms -> "Sms"
             ShellSidebarEntry.Notify -> "Notify"
@@ -175,6 +177,7 @@ val ShellSidebarEntrySaver: Saver<ShellSidebarEntry, String> = Saver(
     restore = { raw ->
         when {
             raw == "TodayNew" -> ShellSidebarEntry.TodayNew
+            raw == "HotDay" -> ShellSidebarEntry.HotDay
             raw == "Search" -> ShellSidebarEntry.Search
             raw == "Sms" -> ShellSidebarEntry.Sms
             raw == "Notify" -> ShellSidebarEntry.Notify
@@ -194,6 +197,7 @@ val ShellSidebarEntrySaver: Saver<ShellSidebarEntry, String> = Saver(
 /** 宽 → 窄映射：将左侧栏入口确定性地映射回底部胶囊 4 个一级目的地。 */
 fun ShellSidebarEntry.toShellDestination(): ShellDestination = when (this) {
     ShellSidebarEntry.TodayNew,
+    ShellSidebarEntry.HotDay,
     is ShellSidebarEntry.Forum,
     -> ShellDestination.Forum
 
@@ -225,12 +229,12 @@ fun resolveDefaultMessageEntry(
 
 fun mapDestinationToSidebarEntry(
     destination: ShellDestination,
-    activeForumFid: Int? = null,
+    activeForumEntry: ShellSidebarEntry = ShellSidebarEntry.TodayNew,
     activeMessageEntry: ShellSidebarEntry = ShellSidebarEntry.Notify,
     activeMineSubPage: ShellSidebarEntry? = null,
     lastVisitedMineEntry: ShellSidebarEntry? = null,
 ): ShellSidebarEntry = when (destination) {
-    ShellDestination.Forum -> activeForumFid?.let(ShellSidebarEntry::Forum) ?: ShellSidebarEntry.TodayNew
+    ShellDestination.Forum -> activeForumEntry
     ShellDestination.Messages -> if (activeMessageEntry == ShellSidebarEntry.Sms) {
         ShellSidebarEntry.Sms
     } else {
@@ -295,7 +299,7 @@ fun calculateShellPaneLayout(
         widthDp >= SHELL_NARROW_MANUAL_SIDEBAR_MIN_WIDTH_DP
 
     // 1. 矮屏（高 < 480dp；横屏启用紧凑三栏且宽 >= 680dp 时转入折叠屏紧凑三栏，手动侧栏单栏且宽 >= 600dp 时转入图标轨单栏）
-    if (heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP && !useLandscapeCompactThreePane && !useLandscapeCompactSidebar) {
+    if (hingeBoundsDp == null && heightDp < SHELL_COMPACT_HEIGHT_BREAKPOINT_DP && !useLandscapeCompactThreePane && !useLandscapeCompactSidebar) {
         return ShellPaneLayout(
             layoutMode = ShellPaneLayoutMode.CompactSinglePane,
             navigationMode = ShellNavigationMode.CompactPill,
@@ -337,13 +341,9 @@ fun calculateShellPaneLayout(
             )
         }
 
-        val anchor = when {
-            leftFloat >= rightFloat && leftFloat >= HINGE_LEFT_MIN_WIDTH_DP && leftW >= HINGE_LEFT_MIN_WIDTH_DP ->
-                ShellPillAnchor(startDp = 0, widthDp = leftW)
-            rightFloat > leftFloat && rightFloat >= HINGE_LEFT_MIN_WIDTH_DP && rightW >= HINGE_LEFT_MIN_WIDTH_DP ->
-                ShellPillAnchor(startDp = hingeRightInt, widthDp = rightW)
-            else -> ShellPillAnchor(startDp = 0, widthDp = w)
-        }
+        // 即使两边都不足以布置双栏，也不能把底部控件放到物理分隔线上。
+        val anchor = if (leftW >= rightW) ShellPillAnchor(startDp = 0, widthDp = leftW)
+        else ShellPillAnchor(startDp = hingeRightInt, widthDp = rightW)
         return ShellPaneLayout(
             layoutMode = ShellPaneLayoutMode.HingeFallbackSinglePane,
             navigationMode = ShellNavigationMode.CompactPill,
@@ -461,6 +461,7 @@ object HiShellTestTags {
 
     fun sidebarEntry(entry: ShellSidebarEntry): String = when (entry) {
         ShellSidebarEntry.TodayNew -> "hi_shell_sidebar_entry_TodayNew"
+        ShellSidebarEntry.HotDay -> "hi_shell_sidebar_entry_HotDay"
         ShellSidebarEntry.Search -> "hi_shell_sidebar_entry_Search"
         ShellSidebarEntry.Sms -> "hi_shell_sidebar_entry_Sms"
         ShellSidebarEntry.Notify -> "hi_shell_sidebar_entry_Notify"

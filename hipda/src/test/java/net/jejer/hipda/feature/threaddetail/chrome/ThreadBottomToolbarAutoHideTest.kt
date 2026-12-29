@@ -1591,7 +1591,27 @@ class ThreadBottomToolbarAutoHideTest {
         override suspend fun trySilentRelogin(failedEpoch: Long, priority: AccessPriority) = SilentReloginResult.NotLoggedIn
     }
 
-    private class RecordingFavoriteRepository : FavoriteRepository {
+    @Test
+    fun idempotentFavoriteAndAttention_doNotLeaveUndoTokens() = withAnimatorDurationScale(0f) {
+        val repo = AutoHideFakeRepository(floorsPerPage = 4, totalPages = 1)
+        val account = SavedAccount(uid = "10000", username = "HiUser", passwordMd5 = "0".repeat(32), lastLoginAt = 100L)
+        val favorites = RecordingFavoriteRepository(alreadyApplied = true)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway(), StaticAuthRepository(account), favorites)
+        runOnIdle { vm.bindArgs(ThreadNavArgs("111")) }
+        waitForIdle()
+        runOnIdle { vm.toggleFavorite() }
+        waitForIdle()
+        runOnIdle {
+            vm.undoFavoriteMutation(1L)
+            vm.toggleAttention()
+        }
+        waitForIdle()
+        runOnIdle { vm.undoFavoriteMutation(2L) }
+        waitForIdle()
+        assertEquals(2, favorites.mutationCount)
+    }
+
+    private class RecordingFavoriteRepository(private val alreadyApplied: Boolean = false) : FavoriteRepository {
         var mutationCount: Int = 0
         override val favoriteTids: StateFlow<Set<String>> = MutableStateFlow(emptySet())
         override val attentionTids: StateFlow<Set<String>> = MutableStateFlow(emptySet())
@@ -1603,7 +1623,7 @@ class ThreadBottomToolbarAutoHideTest {
             FavoriteSyncResult.Success(kind, emptySet(), 1, 1, 0L)
         override suspend fun add(kind: FavoriteKind, tid: String, priority: AccessPriority): FavoriteMutationResult {
             mutationCount++
-            return FavoriteMutationResult.Success(kind, tid, "ok")
+            return FavoriteMutationResult.Success(kind, tid, "ok", alreadyApplied = alreadyApplied)
         }
         override suspend fun remove(kind: FavoriteKind, tid: String, priority: AccessPriority): FavoriteMutationResult {
             mutationCount++

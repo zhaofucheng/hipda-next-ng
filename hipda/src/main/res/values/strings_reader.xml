@@ -155,6 +155,10 @@
     <string name="layout_fallback_hinge">当前处于物理铰链半折状态，已临时按自动策略保护折痕区域。</string>
     <string name="layout_fallback_narrow_three">当前屏幕宽度不足以展示三栏，已自动减少栏数；展开或横屏后恢复三栏。</string>
     <string name="layout_three_auto_landscape_tip">已为你自动切换为横屏以直接体验三栏布局；切回「自动适配」或「单栏」将恢复原方向。</string>
+    <string name="thread_page_load_failed">无法打开第 %1$d 页</string>
+    <string name="thread_page_load_options">可重试指定页，或按平时的阅读位置打开帖子。返回可留在当前页面。</string>
+    <string name="thread_page_open_normal">正常打开</string>
+    <string name="layout_fallback_narrow_sidebar">窗口空间不足，当前使用单栏。</string>
     <string name="layout_narrow_sidebar_tip">当前在窄屏下启用紧凑侧栏供直接体验，随时可切回「自动适配」或「单栏」。</string>
     <string name="layout_orientation_locked_tip">当前屏幕方向已锁定为%1$s，可在下方「屏幕方向」切回自动跟随系统。</string>
     <string name="layout_pane_nav">版块</string>

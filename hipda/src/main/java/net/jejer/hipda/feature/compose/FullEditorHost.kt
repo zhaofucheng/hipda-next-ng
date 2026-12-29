@@ -111,6 +111,8 @@ data class FullEditorSavedState(
     val editOriginalImageIds: List<String> = emptyList(),
     val ownerUid: String? = null,
     val isFeedback: Boolean = false,
+    val deletedIds: List<String> = emptyList(),
+    val draftUpdatedAt: Long? = null,
 )
 
 val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
@@ -125,7 +127,7 @@ val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
             s.selectedFid ?: -1, s.selectedTypeId, s.subject, s.serializedBody, s.selectionStart, s.selectionEnd,
             s.uploadedImageIds, s.hadPersistedDraft, s.showDraftRestoredBanner, s.activeTextBlockOrdinal,
             s.editOriginalSubject.orEmpty(), s.editOriginalSubject != null, s.editOriginalTypeId, s.editOriginalSerializedBody, s.editOriginalImageIds, s.ownerUid.orEmpty(), s.isFeedback,
-            ((s.mode as? FullEditorMode.ReplyPost)?.targetExcerpt ?: (s.mode as? FullEditorMode.QuotePost)?.targetExcerpt).orEmpty(),
+            ((s.mode as? FullEditorMode.ReplyPost)?.targetExcerpt ?: (s.mode as? FullEditorMode.QuotePost)?.targetExcerpt).orEmpty(), s.deletedIds, s.draftUpdatedAt ?: -1L,
         )
     },
     restore = { r ->
@@ -152,6 +154,8 @@ val FullEditorSavedStateSaver: Saver<FullEditorSavedState, Any> = listSaver(
                 if (hasOrig) (r.getOrNull(17) as? String).orEmpty() else null, (r.getOrNull(19) as? String) ?: "0",
                 (r.getOrNull(20) as? String).orEmpty(), (r.getOrNull(21) as? List<String>).orEmpty(), (r.getOrNull(22) as? String)?.ifBlank { null },
                 isFeedback = r.getOrNull(23) == true,
+                deletedIds = (r.getOrNull(25) as? List<String>).orEmpty(),
+                draftUpdatedAt = (r.getOrNull(26) as? Long)?.takeIf { it >= 0 },
             )
         }
     },

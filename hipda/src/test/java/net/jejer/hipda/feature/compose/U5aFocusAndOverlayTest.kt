@@ -377,9 +377,6 @@ class U5aFocusAndOverlayTest {
                 override fun observe(key: String): Flow<DraftEntity?> = store.map { it[key] }
                 override suspend fun upsert(draft: DraftEntity) { store.value = store.value + (draft.key to draft) }
                 override suspend fun delete(key: String) { store.value = store.value - key }
-                override suspend fun trimTo(maxCount: Int) {
-                    store.value = store.value.entries.sortedByDescending { it.value.updatedAt }.take(maxCount).associate { it.key to it.value }
-                }
             }
             val postRepo = DefaultPostRepository(ForumHttpClient(primaryGw, settingsRepo, authRepo), authRepo, settingsRepo, draftDao, { clock.get() }, scope)
             val uploadRepo = DefaultImageUploadRepository(primaryGw, settingsRepo, authRepo, ImageCompressor(context, { File(tempFolder.root, "work") }, Dispatchers.IO), { clock.get() })

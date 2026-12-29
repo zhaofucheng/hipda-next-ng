@@ -100,6 +100,7 @@ internal fun UnreadQuickSheetOverlay(
     val notify = remember { QuickSection(accountUid != null && notifyUnreadCount > 0) }
     var unreadSmsItems by remember { mutableStateOf<List<SmsConversationItem>>(emptyList()) }
     var isMarkingAll by remember { mutableStateOf(false) }
+    var markIncomplete by remember { mutableStateOf(false) }
     var isNavigating by remember { mutableStateOf(false) }
 
     LaunchedEffect(smsRepository, sms.attempt) {
@@ -154,10 +155,20 @@ internal fun UnreadQuickSheetOverlay(
                     TextButton(
                         onClick = {
                             if (isMarkingAll) return@TextButton
+                            val confirmed = notifyRepository.unreadBatchForMarking()
                             isMarkingAll = true
+                            markIncomplete = false
                             scope.launch {
-                                notifyRepository.markAllNotificationsRead()
-                                isMarkingAll = false
+                                markIncomplete = try {
+                                    !notifyRepository.markNotificationsRead(confirmed)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    true
+                                } finally {
+                                    isMarkingAll = false
+                                }
+                                if (markIncomplete) return@launch
                                 onAllNotificationsMarkedRead()
                                 if (smsUnreadCount <= 0 && unreadSmsItems.isEmpty()) {
                                     onDismiss()
@@ -188,6 +199,10 @@ internal fun UnreadQuickSheetOverlay(
                 if (batch != null && (shownSms || shownNotify)) {
                     notifyRepository.onUnreadBatchOpened(batch.id, sms = shownSms, notify = shownNotify)
                 }
+            }
+            if (markIncomplete) {
+                Text(stringResource(R.string.messages_mark_all_incomplete),
+                    modifier = Modifier.padding(horizontal = 16.dp), color = cs.error, style = MaterialTheme.typography.bodySmall)
             }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),

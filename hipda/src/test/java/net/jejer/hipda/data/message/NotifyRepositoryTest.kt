@@ -447,10 +447,11 @@ class NotifyRepositoryTest {
         assertEquals(6, stack.notifyRepo.notifyUnreadCount.value)
         assertEquals("/forum/pm.php?filter=newpm", server.takeRequest().target)
 
-        // Now load notice.php (5 items), then poll with prompt_threads=0 -> unopened local 5 MUST NOT be cleared!
+        // A five-row page cannot account for six header prompts. The following zero header
+        // clears only that estimate, preserving all five known unread rows.
         server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
         stack.notifyRepo.getNotifications()
-        assertEquals(5, stack.notifyRepo.notifyUnreadCount.value)
+        assertEquals(6, stack.notifyRepo.notifyUnreadCount.value)
 
         val zeroPromptPollHtml = """
             <html><head><meta http-equiv="Content-Type" content="text/html; charset=gbk"></head><body>
@@ -754,24 +755,47 @@ class NotifyRepositoryTest {
     }
 
     @Test
-    fun markAllNotificationsRead_beforeNoticeLoad_suppressesStaleServerCountAndShowsOnlyNewArrivals() = runBlocking {
+    fun markAllNotificationsRead_beforeNoticeLoad_verifiesDetailsAndPreservesArrivals() = runBlocking {
         val stack = createStack()
-        // Wait for auth hydration so account 10000 is active
         withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateFromPageMeta(PromptCounts(thread = 5))
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
+        assertTrue(repo.markNotificationsRead(repo.unreadBatchForMarking()))
+        assertEquals(0, repo.notifyUnreadCount.value)
+        repo.updateFromPageMeta(PromptCounts(thread = 5))
+        assertEquals(0, repo.notifyUnreadCount.value)
+        repo.updateFromPageMeta(PromptCounts(thread = 6))
+        assertEquals(1, repo.notifyUnreadCount.value)
+    }
 
-        stack.notifyRepo.updateFromPageMeta(PromptCounts(thread = 3))
-        assertEquals(3, stack.notifyRepo.notifyUnreadCount.value)
+    @Test
+    fun confirmedBatch_doesNotConsumeNewRowOrMoveOldMarker() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        val feed = syntheticNotifyFeedHtml(includeNewMarkers = true)
+        server.enqueue(gbkHtmlResponse(feed))
+        assertTrue(repo.getNotifications() is MessageResult.Success)
+        val batch = repo.unreadBatchForMarking()
+        server.enqueue(gbkHtmlResponse(feed.replace("9001", "9010")))
+        assertTrue(repo.getNotifications() is MessageResult.Success)
+        assertFalse(repo.markNotificationsRead(batch))
+        val newKey = repo.notifications.value.single { !it.isRead }.key
+        assertFalse(newKey in batch.keys)
+        assertEquals(listOf(newKey), stack.readStateStore.getState("10000").unreadKeys)
+        assertEquals(1, repo.notifyUnreadCount.value)
+    }
 
-        stack.notifyRepo.markAllNotificationsRead()
-        assertEquals(0, stack.notifyRepo.notifyUnreadCount.value)
-
-        // Same server prompt count stays suppressed at 0
-        stack.notifyRepo.updateFromPageMeta(PromptCounts(thread = 3))
-        assertEquals(0, stack.notifyRepo.notifyUnreadCount.value)
-
-        // New notification arrives on server (3 -> 4) -> delta 1 appears immediately
-        stack.notifyRepo.updateFromPageMeta(PromptCounts(thread = 4))
-        assertEquals(1, stack.notifyRepo.notifyUnreadCount.value)
+    @Test
+    fun markAllNotificationsRead_partialDetailsRemainUnread() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateFromPageMeta(PromptCounts(thread = 7))
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
+        assertFalse(repo.markNotificationsRead(repo.unreadBatchForMarking()))
+        assertEquals(7, repo.notifyUnreadCount.value)
+        assertEquals(5, repo.notifications.value.count { !it.isRead })
     }
 
     @Test
@@ -782,10 +806,10 @@ class NotifyRepositoryTest {
             val stack1 = createStack(storeFile = sharedFile, repoScope = scope1)
             withTimeout(3.seconds) { stack1.authRepo.currentAccount.first { it?.uid == "10000" } }
 
-            // Mark all read before loading notice.php -> persists suppressedServerNotifyCount = 3
-            stack1.notifyRepo.updateFromPageMeta(PromptCounts(thread = 3))
+            stack1.notifyRepo.updateFromPageMeta(PromptCounts(thread = 5))
+            server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
             stack1.notifyRepo.markAllNotificationsRead()
-            assertEquals(3, stack1.readStateStore.getState("10000").suppressedServerNotifyCount)
+            assertEquals(5, stack1.readStateStore.getState("10000").suppressedServerNotifyCount)
 
             // Server header drops to 0 via another page load -> must also clear persisted watermark to 0
             stack1.notifyRepo.updateFromPageMeta(PromptCounts(thread = 0))
@@ -857,9 +881,9 @@ class NotifyRepositoryTest {
             nowMs = { virtualClockMs.get() },
             scope = scope,
         )
-        // Set suppressedServerNotifyCount > 0 in memory so pollUnreadCounts(notifyTotal=0) attempts disk clear
-        ioFailingRepo.updateFromPageMeta(PromptCounts(thread = 2))
-        ioFailingRepo.markAllNotificationsRead()
+        ioFailingRepo.updateFromPageMeta(PromptCounts(thread = 5))
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = true)))
+        assertFalse(ioFailingRepo.markNotificationsRead(ioFailingRepo.unreadBatchForMarking()))
 
         val zeroPromptHtml = """
             <!DOCTYPE html>
@@ -919,8 +943,7 @@ class NotifyRepositoryTest {
         try {
             val stackB1 = createStack(storeFile = suppressedFile, repoScope = scopeB1)
             withTimeout(3.seconds) { stackB1.authRepo.currentAccount.first { it?.uid == "10000" } }
-            stackB1.notifyRepo.updateFromPageMeta(PromptCounts(thread = 3))
-            stackB1.notifyRepo.markAllNotificationsRead()
+            stackB1.readStateStore.markAllRead("10000", emptySet(), 3, 1L)
             assertEquals(3, stackB1.readStateStore.getState("10000").suppressedServerNotifyCount)
         } finally {
             scopeB1.cancel()
@@ -1008,6 +1031,7 @@ class NotifyRepositoryTest {
             ),
         )
         val snapT2 = snapT1.copy(latestUnreadSms = snapT1.latestUnreadSms?.copy(time = "5分钟前"))
+        assertFalse(stack.notifyRepo.postNotificationIfChanged(snapT1) { false })
         assertTrue("First unread snapshot must alert", stack.notifyRepo.consumeNotificationAlertIfChanged(snapT1))
         assertFalse(
             "Changing only volatile relative time must NOT re-trigger alert",

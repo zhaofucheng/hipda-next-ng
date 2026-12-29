@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -26,10 +25,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.SafeLinkPolicy
-import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.media.LocalVideoCardEnabled
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
@@ -283,11 +280,7 @@ internal fun EditorTextPreviewSheet(
                                             }
                                             is EditorBodyBlock.Image -> {
                                                 val uri = images[block.imageId]
-                                                if (uri != null) {
-                                                    AsyncImage(uri, null, currentHiImageLoader(), Modifier.fillMaxWidth().heightIn(max = 320.dp))
-                                                } else {
-                                                    Text("【已上传图片 ${block.imageId}】", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                                }
+                                                ThumbnailPreviewImage(uri, 320, Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 320.dp), androidx.compose.ui.layout.ContentScale.Fit)
                                             }
                                         }
                                     }

@@ -22,7 +22,19 @@ internal data class BbsRange(
     val tag: String, val parameter: String?, val start: Int, val contentStart: Int, val contentEnd: Int, val end: Int,
 )
 
-private val tagToken = Regex("""\[(/?)(b|i|u|s|url|color|size|quote|code|hide|img)(?:=([^\]\r\n]+))?]""", RegexOption.IGNORE_CASE)
+private val tagToken = Regex("""\[(/?)(b|i|u|s|url|color|size|quote|code|hide|img|indent|align|font|p)(?:=([^\]\r\n]+))?]""", RegexOption.IGNORE_CASE)
+
+// 论坛可视化编辑器写入的段落与字号。字体参数可能包含转义实体，绝不对正文重复解码。
+private val webSize = Regex("""([0-9]{1,3}(?:\.[0-9]+)?)(px|pt)""", RegexOption.IGNORE_CASE)
+private val webLayoutTags = setOf("p", "indent", "align", "font")
+private const val FORMAT_SLOT_COUNT = 5
+
+private fun webSizeScale(parameter: String): Float? {
+    val size = webSize.matchEntire(parameter) ?: return null
+    val points = size.groupValues[2].equals("pt", ignoreCase = true)
+    val value = size.groupValues[1].toFloatOrNull()?.takeIf { it > 0 } ?: return null
+    return (value / if (points) 12f else 16f).coerceIn(0.78f, 2f)
+}
 
 private val forumEmojiRegex: Regex by lazy {
     val codes = EmojiMap.codesByLengthDesc
@@ -38,7 +50,7 @@ sealed interface RichFormatKind {
         override val slotOrder: Int = 0
     }
 
-    data class Size(val level: Int) : RichFormatKind {
+    data class Size(val level: Int, val parameter: String = level.toString()) : RichFormatKind {
         override val slotOrder: Int = 1
     }
 
@@ -50,7 +62,7 @@ sealed interface RichFormatKind {
         override val slotOrder: Int = 3
     }
 
-    data class Link(val url: String) : RichFormatKind {
+    data class Link(val url: String, val originalTag: String? = null) : RichFormatKind {
         override val slotOrder: Int = 4
     }
 }
@@ -94,6 +106,7 @@ internal data class RichTextParseResult(
     val spans: List<RichFormatSpan>,
     val selectionStart: Int,
     val selectionEnd: Int,
+    val importedLayout: Boolean = false,
 )
 
 @Immutable
@@ -113,7 +126,7 @@ internal fun bbsRelativeFontScale(parameter: String?): Float = when (parameter?.
     "5" -> 1.48f
     "6" -> 1.75f
     "7" -> 2.0f
-    else -> 1f
+    else -> parameter?.trim()?.let(::webSizeScale) ?: 1f
 }
 
 /** 只识别完整配对，代码块原样处理。未闭合的内部孤立标签不会清除外层合法配对。 */
@@ -136,6 +149,13 @@ internal fun bbsRanges(text: String): List<BbsRange> {
             }
         }
     }
+    // 截断的网页源码可能只缺最外层 [/indent]，仅在包含实际段落时识别。
+    val indent = stack.firstOrNull()
+    if (indent != null && indent.groupValues[2].equals("indent", ignoreCase = true) &&
+        ranges.any { it.tag == "p" && it.start > indent.range.last }
+    ) {
+        ranges += BbsRange("indent", null, indent.range.first, indent.range.last + 1, text.length, text.length)
+    }
     return ranges
 }
 
@@ -146,7 +166,7 @@ private fun sameRichKind(a: RichFormatKind, b: RichFormatKind): Boolean = when {
 
 internal fun normalizeRichSpans(textLength: Int, spans: List<RichFormatSpan>): List<RichFormatSpan> {
     if (textLength <= 0 || spans.isEmpty()) return emptyList()
-    val bySlot = Array(5) { mutableListOf<RichFormatSpan>() }
+    val bySlot = Array(FORMAT_SLOT_COUNT) { mutableListOf<RichFormatSpan>() }
     for (raw in spans) {
         val s = raw.start.coerceIn(0, textLength)
         val e = raw.end.coerceIn(0, textLength)
@@ -157,9 +177,21 @@ internal fun normalizeRichSpans(textLength: Int, spans: List<RichFormatSpan>): L
     val out = ArrayList<RichFormatSpan>(spans.size)
     for (slot in bySlot) {
         if (slot.isEmpty()) continue
-        // Later spans win on overlaps within the same slot.
-        val resolved = mutableListOf<RichFormatSpan>()
+        // 已排序的不相交区间和网页中同区间的内外字号都可直接追加或覆盖。
+        val resolved = ArrayList<RichFormatSpan>(slot.size)
+        var maxEnd = 0
         for (incoming in slot) {
+            val last = resolved.lastOrNull()
+            if (incoming.start >= maxEnd) {
+                resolved += incoming
+                maxEnd = incoming.end
+                continue
+            }
+            if (last != null && last.start == incoming.start && last.end == incoming.end) {
+                resolved[resolved.lastIndex] = incoming
+                continue
+            }
+            maxEnd = maxOf(maxEnd, incoming.end)
             val nextResolved = ArrayList<RichFormatSpan>(resolved.size + 1)
             for (existing in resolved) {
                 if (existing.end <= incoming.start || existing.start >= incoming.end) {
@@ -204,37 +236,35 @@ private fun toRichFormatKind(range: BbsRange, rawText: String): RichFormatKind? 
     "b" -> if (range.parameter == null) RichFormatKind.Bold else null
     "quote" -> if (range.parameter == null) RichFormatKind.Quote else null
     "color" -> range.parameter?.trim()?.takeIf { it.isNotEmpty() }?.let { RichFormatKind.Color(it) }
-    "size" -> range.parameter?.trim()?.toIntOrNull()?.takeIf { it in 1..7 }?.let { RichFormatKind.Size(it) }
+    "size" -> range.parameter?.trim()?.let { parameter ->
+        parameter.toIntOrNull()?.takeIf { it in 1..7 }?.let { RichFormatKind.Size(it) }
+            ?: webSizeScale(parameter)?.let { scale ->
+                val nearest = (1..7).minBy { kotlin.math.abs(bbsRelativeFontScale(it.toString()) - scale) }
+                RichFormatKind.Size(nearest, parameter)
+            }
+    }
     "url" -> {
         val target = range.parameter?.trim()?.takeIf { it.isNotEmpty() }
             ?: rawText.substring(range.contentStart, range.contentEnd).trim()
-        SafeLinkPolicy.sanitizeHttpUrl(target)?.let { RichFormatKind.Link(it) }
+        SafeLinkPolicy.sanitizeHttpUrl(target)?.let { RichFormatKind.Link(it, rawText.substring(range.start, range.contentStart)) }
     }
     else -> null
 }
 
-/** 将 BBCode 解析为纯可见文本 + 样式区间（仅剥离 5 类所见即所得标签，其余标签如 `[code]`/`[hide]`/`[img]`/`[table]` 原样保留）。 */
+/** 网页排版转换为段落和样式，代码示例及未识别的标签保持原文。 */
 internal fun parseBbcodeToRichText(
     raw: String,
     rawSelectionStart: Int? = null,
     rawSelectionEnd: Int? = null,
 ): RichTextParseResult {
-    if ('[' !in raw) {
-        val s = (rawSelectionStart ?: raw.length).coerceIn(0, raw.length)
-        val e = (rawSelectionEnd ?: s).coerceIn(0, raw.length)
-        return RichTextParseResult(raw, emptyList(), s, e)
-    }
-    val allRanges = bbsRanges(raw)
-    if (allRanges.isEmpty()) {
-        val s = (rawSelectionStart ?: raw.length).coerceIn(0, raw.length)
-        val e = (rawSelectionEnd ?: s).coerceIn(0, raw.length)
-        return RichTextParseResult(raw, emptyList(), s, e)
-    }
-    val rangeByStart = allRanges.associateBy { it.start }
-    val sb = StringBuilder(raw.length)
-    val spans = mutableListOf<RichFormatSpan>()
     val rawS = (rawSelectionStart ?: raw.length).coerceIn(0, raw.length)
     val rawE = (rawSelectionEnd ?: rawS).coerceIn(0, raw.length)
+    val allRanges = if ('[' in raw) bbsRanges(raw) else emptyList()
+    if (allRanges.isEmpty()) return RichTextParseResult(raw, emptyList(), rawS, rawE)
+    val rangeByStart = allRanges.associateBy { it.start }
+    var importedLayout = false
+    val sb = StringBuilder(raw.length)
+    val spans = mutableListOf<RichFormatSpan>()
     var mappedS: Int? = null
     var mappedE: Int? = null
 
@@ -251,7 +281,11 @@ internal fun parseBbcodeToRichText(
         sb.append(raw, from, to)
     }
 
-    fun visit(from: Int, to: Int) {
+    fun visit(from: Int, to: Int, depth: Int = 0) {
+        if (depth >= 64) {
+            emitLiteral(from, to)
+            return
+        }
         var pos = from
         while (pos < to) {
             recordSelectionAt(pos, sb.length)
@@ -264,21 +298,29 @@ internal fun parseBbcodeToRichText(
                 continue
             }
             val kind = toRichFormatKind(pair, raw)
-            if (kind != null) {
+            val layout = pair.tag in webLayoutTags
+            if (kind != null || layout) {
+                if (layout || kind is RichFormatKind.Size && kind.parameter != kind.level.toString()) importedLayout = true
+                if (pair.tag == "p" && sb.isNotEmpty() && sb.last() != '\n' && raw.getOrNull(pair.contentStart) != '\n') {
+                    sb.append('\n')
+                }
                 val plainStart = sb.length
                 if (mappedS == null && rawS in pair.start until pair.contentStart) mappedS = plainStart
                 if (mappedE == null && rawE in pair.start until pair.contentStart) mappedE = plainStart
-                visit(pair.contentStart, pair.contentEnd)
+                val spanIndex = spans.size
+                if (kind != null) spans += RichFormatSpan(plainStart, plainStart, kind)
+                visit(pair.contentStart, pair.contentEnd, depth + 1)
                 val plainEnd = sb.length
                 if (mappedS == null && rawS in pair.contentEnd until pair.end) mappedS = plainEnd
                 if (mappedE == null && rawE in pair.contentEnd until pair.end) mappedE = plainEnd
-                if (plainStart < plainEnd) {
-                    spans += RichFormatSpan(plainStart, plainEnd, kind)
-                }
+                // 先登记外层，再填终点，使嵌套 size/color 的内层覆盖外层。
+                if (kind != null) spans[spanIndex] = RichFormatSpan(plainStart, plainEnd, kind)
+                if (pair.tag == "p" && sb.isNotEmpty() && sb.last() != '\n' &&
+                    pair.end < to && raw[pair.end] != '\n' && raw[pair.end] != '\r'
+                ) sb.append('\n')
             } else {
-                // 非所见即所得标签（如 [code]、[hide]、[img]、[table]、[i]）原样保留。
                 emitLiteral(pair.start, pair.contentStart)
-                visit(pair.contentStart, pair.contentEnd)
+                visit(pair.contentStart, pair.contentEnd, depth + 1)
                 emitLiteral(pair.contentEnd, pair.end)
             }
             pos = pair.end
@@ -290,15 +332,15 @@ internal fun parseBbcodeToRichText(
     val plain = sb.toString()
     val finalS = (mappedS ?: plain.length).coerceIn(0, plain.length)
     val finalE = (mappedE ?: finalS).coerceIn(0, plain.length)
-    return RichTextParseResult(plain, normalizeRichSpans(plain.length, spans), finalS, finalE)
+    return RichTextParseResult(plain, normalizeRichSpans(plain.length, spans), finalS, finalE, importedLayout)
 }
 
 private fun openingTag(kind: RichFormatKind): String = when (kind) {
     RichFormatKind.Quote -> "[quote]"
-    is RichFormatKind.Size -> "[size=${kind.level}]"
+    is RichFormatKind.Size -> "[size=${kind.parameter}]"
     is RichFormatKind.Color -> "[color=${kind.hex}]"
     RichFormatKind.Bold -> "[b]"
-    is RichFormatKind.Link -> "[url=${kind.url}]"
+    is RichFormatKind.Link -> kind.originalTag ?: "[url=${kind.url}]"
 }
 
 private fun closingTag(kind: RichFormatKind): String = when (kind) {
@@ -332,6 +374,11 @@ internal fun serializeRichTextToBbcodeWithSelection(
     val points = boundaries.toList()
     val sb = StringBuilder(text.length + normalized.size * 12)
     val openStack = mutableListOf<RichFormatKind>()
+    // 同一槽的区间已互斥。按起点推进一次，避免每个段落反复扫描整帖样式。
+    val ordered = normalized.sortedBy { it.start }
+    val active = arrayOfNulls<RichFormatSpan>(FORMAT_SLOT_COUNT)
+    val desired = ArrayList<RichFormatKind>(FORMAT_SLOT_COUNT)
+    var next = 0
     var outS: Int? = null
     var outE: Int? = null
 
@@ -339,10 +386,12 @@ internal fun serializeRichTextToBbcodeWithSelection(
         val segStart = points[i]
         val segEnd = points[i + 1]
         if (segStart >= segEnd) continue
-        val desired = normalized
-            .filter { it.start <= segStart && it.end >= segEnd }
-            .sortedBy { it.kind.slotOrder }
-            .map { it.kind }
+        while (next < ordered.size && ordered[next].start <= segStart) {
+            val span = ordered[next++]
+            active[span.kind.slotOrder] = span
+        }
+        desired.clear()
+        for (span in active) if (span != null && span.end >= segEnd) desired += span.kind
         var common = 0
         while (common < openStack.size && common < desired.size && sameRichKind(openStack[common], desired[common])) {
             common++
@@ -374,7 +423,7 @@ internal fun serializeRichTextToBbcodeWithSelection(
 private fun spansCoveringRange(spans: List<RichFormatSpan>, start: Int, end: Int): List<RichFormatSpan> {
     if (start >= end) return emptyList()
     val result = mutableListOf<RichFormatSpan>()
-    for (slot in 0..4) {
+    for (slot in 0 until FORMAT_SLOT_COUNT) {
         val inSlot = spans.filter { it.kind.slotOrder == slot && it.end > start && it.start < end }
             .sortedBy { it.start }
         if (inSlot.isEmpty()) continue
@@ -452,16 +501,34 @@ internal fun applyPlainTextEdit(
     newSelStart: Int,
     newSelEnd: Int,
     explicitTypingStyle: RichTypingStyle?,
+    oldSelStart: Int = 0,
+    oldSelEnd: Int = oldSelStart,
 ): RichTextEditResult {
     val s = newSelStart.coerceIn(0, newText.length)
     val e = newSelEnd.coerceIn(0, newText.length)
     if (oldText == newText) {
         return RichTextEditResult(newText, normalizeRichSpans(newText.length, oldSpans), s, e, explicitTypingStyle)
     }
-    val prefixLen = oldText.commonPrefixWith(newText).length
+    // Equal neighbours make the longest common prefix ambiguous. Prefer the actual selection
+    // or caret when it describes an exact replacement, otherwise fall back to the text diff.
+    val oldStart = minOf(oldSelStart, oldSelEnd).coerceIn(0, oldText.length)
+    val oldLimit = maxOf(oldSelStart, oldSelEnd).coerceIn(0, oldText.length)
+    val selected = oldLimit > oldStart && s == e && s >= oldStart &&
+        oldText.length - oldLimit == newText.length - s &&
+        oldText.regionMatches(0, newText, 0, oldStart) &&
+        oldText.regionMatches(oldLimit, newText, s, newText.length - s)
+    val caretStart = s - (newText.length - oldText.length).coerceAtLeast(0)
+    val prefixLen = when {
+        selected -> oldStart
+        s == e && caretStart in 0..minOf(oldText.length, newText.length) &&
+            oldText.regionMatches(0, newText, 0, caretStart) &&
+            oldText.regionMatches(oldText.length - (newText.length - s), newText, s, newText.length - s) -> caretStart
+        else -> oldText.commonPrefixWith(newText).length
+    }
     var oldEnd = oldText.length
     var newEnd = newText.length
-    while (oldEnd > prefixLen && newEnd > prefixLen && oldText[oldEnd - 1] == newText[newEnd - 1]) {
+    val suffixLimit = if (selected) oldLimit else prefixLen
+    while (oldEnd > suffixLimit && newEnd > prefixLen && oldText[oldEnd - 1] == newText[newEnd - 1]) {
         oldEnd--
         newEnd--
     }
@@ -491,7 +558,7 @@ internal fun applyPlainTextEdit(
         } else if (oldEnd > editStart) {
             spansCoveringRange(oldSpans, editStart, oldEnd).map { it.kind }
         } else {
-            styleStrictlyEnclosing(oldSpans, editStart).toKinds()
+            oldSpans.filter { it.start < editStart && editStart < it.end }.map { it.kind }
         }
         for (kind in inheritKinds) {
             adjusted += RichFormatSpan(editStart, newEnd, kind)
@@ -682,7 +749,7 @@ internal fun rememberRichTextOutputTransformation(
                     addStyle(SpanStyle(color = color), s, e)
                 }
                 is RichFormatKind.Size -> {
-                    val scale = bbsRelativeFontScale(k.level.toString())
+                    val scale = bbsRelativeFontScale(k.parameter)
                     if (scale != 1f) {
                         addStyle(SpanStyle(fontSize = (baseFontSizeSp * scale).sp), s, e)
                     }

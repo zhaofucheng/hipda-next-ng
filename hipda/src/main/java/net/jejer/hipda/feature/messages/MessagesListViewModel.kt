@@ -310,12 +310,20 @@ class MessagesListViewModel internal constructor(
     fun markAllNotificationsRead() {
         if (notifyState.value.isMarkingAllRead || !isSignedIn) return
         val gen = authGeneration
+        val batch = notifyRepository.unreadBatchForMarking()
         notifyState.update { it.copy(isMarkingAllRead = true) }
         viewModelScope.launch {
-            notifyRepository.markAllNotificationsRead()
+            val complete = try {
+                notifyRepository.markNotificationsRead(batch)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
             if (authGeneration != gen) return@launch
             notifyState.update { it.copy(isMarkingAllRead = false) }
-            _events.tryEmit(MessagesListEvent.AllNotificationsMarkedRead)
+            _events.tryEmit(if (complete) MessagesListEvent.AllNotificationsMarkedRead
+            else MessagesListEvent.ShowError(UiError(R.string.messages_mark_all_incomplete)))
         }
     }
 

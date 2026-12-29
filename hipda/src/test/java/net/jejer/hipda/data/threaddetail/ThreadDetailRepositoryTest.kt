@@ -624,6 +624,8 @@ class ThreadDetailRepositoryTest {
         open(86, 120)
         open(0, 120, result.copy(page = result.page.copy(lastPage = 1)))
         open(130, 130)
+        val latest = result.page.floors.single().copy(floor = 133)
+        open(130, 130, result.copy(page = result.page.copy(page = 4, floors = listOf(latest))))
         server.enqueue(page(1))
         repo.loadPage(tid, page = 1)
         assertEquals(0, browseHistoryDao.get(tid)?.lastReadReplies)

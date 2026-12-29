@@ -335,8 +335,15 @@
     <string name="settings_about_guides_summary">查看四张高清图文上手指南</string>
     <string name="settings_about_release_page">发布页</string>
     <string name="settings_about_release_page_summary">查看全部正式版本与安装包（GitHub）</string>
-    <string name="settings_reset_notice_title">v1.9 已完成设置初始化</string>
-    <string name="settings_reset_notice_body">为清理旧版本累计的设置混乱，本次升级已将应用设置恢复为推荐默认值（默认「跟随系统」联网）。你的账号登录、用户备注、稍后待读列表、浏览记录与草稿都已完整保留，随时可在「设置」里按需调整。</string>
+    <string name="settings_keep_current">保留设置并继续</string>
+    <string name="settings_reset_all_action">恢复所有设置…</string>
+    <string name="settings_reset_all">恢复所有设置</string>
+    <string name="settings_reset_all_confirm">恢复默认</string>
+    <string name="settings_reset_all_body">外观、布局、版块、阅读、小尾巴、网络和桌面图标等将恢复默认。应用内通知将开启，免打扰将关闭，系统权限不变。\n\n保留登录账号、草稿、历史、收藏、关注和待读列表。</string>
+    <string name="settings_reset_all_failed">恢复未完成，请重试。</string>
+    <string name="settings_reset_icon_failed">设置已恢复，桌面图标恢复失败。可单独重试。</string>
+    <string name="settings_reset_all_done">已恢复默认设置</string>
+    <string name="settings_reset_saving">正在恢复…</string>
     <string name="post_update_recommend_title">感谢升级</string>
     <string name="post_update_recommend_body">感谢升级使用，你有遇到什么问题吗？若觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。也可以直接前往发布帖留言反馈或查看更新讨论。（本提示仅在版本更新后弹出一次）</string>
     <string name="post_update_recommend_ack">已知悉</string>
@@ -394,4 +401,10 @@
     <string name="network_advice_ignore">暂不处理</string>
     <string name="network_advice_open_settings">网络设置</string>
     <string name="network_advice_relogin">重新登录</string>
+    <string name="history_clear_confirm">清空此设备的全部浏览历史？</string>
+    <string name="settings_read_failed">暂时无法读取设置，正在保留上次的设置。请重试。</string>
+    <string name="settings_recovered">设置文件损坏，已恢复默认设置。账号和帖子数据已保留。</string>
+    <string name="settings_invalid_forum">论坛地址无效，请检查网络设置。</string>
+    <string name="settings_retry">重试</string>
+    <string name="settings_check_network">去检查</string>
 </resources>

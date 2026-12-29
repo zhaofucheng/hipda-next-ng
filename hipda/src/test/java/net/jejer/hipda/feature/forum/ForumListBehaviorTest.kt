@@ -1267,6 +1267,43 @@ class ForumListBehaviorTest {
         composeRule.onNodeWithContentDescription("管理版块").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun newThreadsPill_reducedMotionJumpsToFirstNewRowWithoutScrollingAnimation() {
+        val harness = UiHarness(totalBatches = 1)
+        lateinit var list: LazyListState
+        composeRule.setContent {
+            HiTheme(animationsEnabled = false) {
+                list = rememberLazyListState()
+                ForumPane(
+                    source = ForumListSource.Forum(2),
+                    chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = false),
+                    selectedTid = null, onSelectSource = {}, onOpenLogin = {}, onOpenThread = {},
+                    listState = list, viewModel = harness.viewModel,
+                )
+            }
+        }
+        composeRule.runOnIdle { list.requestScrollToItem(12) }
+        composeRule.runOnIdle {
+            harness.prependNewThreadsOnNextRefresh(1)
+            harness.viewModel.refresh()
+        }
+        val pill = composeRule.onNodeWithText("有 1 条新帖").assertIsDisplayed()
+        assertTrue(list.firstVisibleItemIndex >= 12)
+        val clock = composeRule.mainClock
+        clock.autoAdvance = false
+        try {
+            pill.performClick()
+            clock.advanceTimeByFrame()
+            composeRule.runOnIdle {
+                assertEquals(0, list.firstVisibleItemIndex)
+                assertFalse(list.isScrollInProgress)
+            }
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
+
     /** 验收 4：刷新顶部新增 3 条新帖展示「有 3 条新帖」胶囊，点击滚回顶部并清除胶囊；底部自动续载与重试脚部正常。 */
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")

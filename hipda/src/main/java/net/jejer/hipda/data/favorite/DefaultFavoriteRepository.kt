@@ -4,6 +4,9 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +57,22 @@ class DefaultFavoriteRepository internal constructor(
     private val kindMutationVersions = HashMap<Pair<String, FavoriteKind>, Long>()
 
     private val _activeSnapshot = MutableStateFlow(FavoriteCacheSnapshot())
+    override val activeSnapshot = _activeSnapshot.asStateFlow()
+    private val firstPages = mutableMapOf<Pair<String, FavoriteKind>, Deferred<FavoriteListResult>>()
+    private val warmed = mutableSetOf<Pair<String, FavoriteKind>>()
+    private data class PartialList(val uid: String, val version: Long?, val page: Int, val last: Int, val ids: List<String>)
+    private val partialLists = mutableMapOf<FavoriteKind, PartialList>()
+
+    override suspend fun warmEmptyLists(uid: String) {
+        val cached = favoriteCacheStore.read(uid)
+        for (kind in FavoriteKind.entries) {
+            if (currentActiveUid() != uid) return
+            val synced = if (kind == FavoriteKind.FAVORITE) cached.lastFavoriteSyncedAtMs else cached.lastAttentionSyncedAtMs
+            if (synced == null && cached.tidsFor(kind).isEmpty() && synchronized(stateLock) { warmed.add(uid to kind) }) {
+                getList(kind, 1, AccessPriority.BackgroundSilent)
+            }
+        }
+    }
     private val _favoriteTids = MutableStateFlow<Set<String>>(emptySet())
     private val _attentionTids = MutableStateFlow<Set<String>>(emptySet())
 
@@ -66,6 +85,7 @@ class DefaultFavoriteRepository internal constructor(
                 .map { it?.uid?.trim()?.takeIf(String::isNotEmpty) }
                 .distinctUntilChanged()
                 .collectLatest { uid ->
+                    synchronized(stateLock) { warmed.removeAll { it.first != uid } }
                     if (uid == null) {
                         synchronized(stateLock) {
                             publishSnapshotLocked(FavoriteCacheSnapshot())
@@ -114,6 +134,27 @@ class DefaultFavoriteRepository internal constructor(
         page: Int,
         priority: AccessPriority,
     ): FavoriteListResult {
+        val uid = currentActiveUid()
+        if (page != 1 || uid == null) return fetchList(kind, page, priority)
+        val key = uid to kind
+        val task = synchronized(stateLock) {
+            firstPages[key] ?: scope.async(start = CoroutineStart.LAZY) {
+                if (currentActiveUid() != uid) return@async accountChanged()
+                fetchList(kind, page, priority)
+            }.also { deferred ->
+                firstPages[key] = deferred
+                deferred.invokeOnCompletion { synchronized(stateLock) { firstPages.remove(key, deferred) } }
+            }
+        }
+        return task.await()
+    }
+
+    private fun accountChanged() = FavoriteError.AuthRequired(
+        reason = AuthRequiredReason.SESSION_STILL_UNAUTHENTICATED,
+        message = "账号已切换，请重试",
+    )
+
+    private suspend fun fetchList(kind: FavoriteKind, page: Int, priority: AccessPriority): FavoriteListResult {
         if (page < 1) {
             return FavoriteError.InvalidInput("页码必须大于等于 1")
         }
@@ -149,7 +190,7 @@ class DefaultFavoriteRepository internal constructor(
         }
 
         val validPageTids = parsed.items.mapNotNull { normalizeFavoriteTid(it.tid) }
-        if (validPageTids.isNotEmpty()) {
+        if (validPageTids.isNotEmpty() || (page == 1 && confirmedEmpty(response.html, kind))) {
             operationMutex.withLock {
                 val shouldMerge = synchronized(stateLock) {
                     currentActiveUid() == targetUid &&
@@ -157,12 +198,23 @@ class DefaultFavoriteRepository internal constructor(
                             kindMutationVersionLocked(targetUid, kind) == mutationVersionBefore)
                 }
                 if (shouldMerge) {
+                    // Only a continuous traversal of the same list may evict unseen IDs.
+                    val previous = partialLists.remove(kind)
+                    val ids = when {
+                        page == 1 -> validPageTids
+                        previous?.uid == targetUid && previous.version == mutationVersionBefore &&
+                            previous.last == parsed.maxPage && previous.page + 1 == page -> previous.ids + validPageTids
+                        else -> null
+                    }
+                    if (ids != null && page < parsed.maxPage) {
+                        partialLists[kind] = PartialList(targetUid, mutationVersionBefore, page, parsed.maxPage, ids)
+                    }
                     val updated = try {
-                        favoriteCacheStore.merge(
-                            ownerUid = targetUid,
-                            kind = kind,
-                            tids = validPageTids,
-                        )
+                        if (ids != null && page == parsed.maxPage && ids.distinct().size == ids.size) {
+                            favoriteCacheStore.replace(targetUid, kind, ids, clock())
+                        } else {
+                            favoriteCacheStore.merge(targetUid, kind, validPageTids)
+                        }
                     } catch (_: IOException) {
                         // Best-effort cache merge on list load: never fail a completed list fetch on disk I/O error.
                         null
@@ -230,7 +282,7 @@ class DefaultFavoriteRepository internal constructor(
             }
 
             val parsed = FavoriteParser.parseFavoriteIdsPage(response.html)
-            if (parsed.tids.isEmpty() && !hasFavoritesPageStructure(response.html)) {
+            if (parsed.tids.isEmpty() && (page != 1 || !confirmedEmpty(response.html, kind))) {
                 return FavoriteError.InvalidPage("收藏列表页面解析失败")
             }
 
@@ -271,12 +323,16 @@ class DefaultFavoriteRepository internal constructor(
             }
 
             val updated = try {
-                favoriteCacheStore.replace(
-                    ownerUid = accountUidBefore,
-                    kind = kind,
-                    tids = collectedTids,
-                    syncedAtMs = syncedAtMs,
-                )
+                if (pagesSynced < lastPage) {
+                    favoriteCacheStore.merge(accountUidBefore, kind, collectedTids)
+                } else {
+                    favoriteCacheStore.replace(
+                        ownerUid = accountUidBefore,
+                        kind = kind,
+                        tids = collectedTids,
+                        syncedAtMs = syncedAtMs,
+                    )
+                }
             } catch (e: IOException) {
                 return@withLock FavoriteError.StorageError(
                     message = e.message ?: "本地收藏缓存写入失败",
@@ -336,12 +392,16 @@ class DefaultFavoriteRepository internal constructor(
             return FavoriteError.InvalidInput("缺少操作令牌 formhash")
         }
 
+        val requestedUid = currentActiveUid()
         return operationMutex.withLock {
             val accountUidBefore = currentActiveUid()
                 ?: return@withLock FavoriteError.AuthRequired(
                     reason = AuthRequiredReason.NOT_LOGGED_IN,
                     message = "当前未登录",
                 )
+            if (requestedUid != accountUidBefore) {
+                return@withLock accountChanged()
+            }
 
             val response = try {
                 forumHttpClient.postGbkForm(
@@ -407,12 +467,16 @@ class DefaultFavoriteRepository internal constructor(
         val normalizedTid = normalizeFavoriteTid(rawTid)
             ?: return FavoriteError.InvalidInput("帖子 ID 无效")
 
+        val requestedUid = currentActiveUid()
         return operationMutex.withLock {
             val accountUidBefore = currentActiveUid()
                 ?: return@withLock FavoriteError.AuthRequired(
                     reason = AuthRequiredReason.NOT_LOGGED_IN,
                     message = "当前未登录",
                 )
+            if (requestedUid != accountUidBefore) {
+                return@withLock accountChanged()
+            }
 
             val response = try {
                 forumHttpClient.getHtml(
@@ -674,6 +738,11 @@ class DefaultFavoriteRepository internal constructor(
             }
             return AjaxOutcome.APPLIED
         }
+
+        private fun confirmedEmpty(html: String, kind: FavoriteKind): Boolean =
+            html.contains("item=${kind.itemParam}", ignoreCase = true) &&
+                (html.contains("nodata", ignoreCase = true) || html.contains("暂无数据") ||
+                    Regex("""<table[^>]*datatable[^>]*>\s*(?:<tbody>\s*</tbody>)?\s*</table>""", RegexOption.IGNORE_CASE).containsMatchIn(html))
 
         private fun hasFavoritesPageStructure(html: String): Boolean =
             html.contains("datatable", ignoreCase = true) ||

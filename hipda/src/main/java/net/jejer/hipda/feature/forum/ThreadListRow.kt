@@ -3,10 +3,10 @@ package net.jejer.hipda.feature.forum
 import net.jejer.hipda.feature.common.RemarkBadge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.InlineTextContent
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -245,15 +245,16 @@ fun ThreadListRow(
     timeMode: ThreadListTime = ThreadListTime.LAST_REPLY,
     todayLabel: String? = null,
     newThreadPulse: FloatState? = null,
+    onNewReplies: (() -> Unit)? = null,
 ) {
     val timeText = remember(item.summary, timeMode, firstPostTime, referenceDate, todayLabel) {
         AnnotatedString(item.summary.listTime(timeMode, firstPostTime, referenceDate, todayLabel))
     }
     if (availableWidth != Dp.Unspecified) {
-        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest, newThreadPulse)
+        ThreadListRowContent(item, rowIndex, selected, compactLayout, availableWidth, onClick, modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest, newThreadPulse, onNewReplies)
     } else {
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest, newThreadPulse)
+            ThreadListRowContent(item, rowIndex, selected, compactLayout, maxWidth, onClick, Modifier, onLongClick, onLongClickLabelRes, isPrefetched, timeText, previewDigest, newThreadPulse, onNewReplies)
         }
     }
 }
@@ -273,6 +274,7 @@ private fun ThreadListRowContent(
     timeText: AnnotatedString,
     previewDigest: ThreadPreviewDigest?,
     newThreadPulse: FloatState?,
+    onNewReplies: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -323,12 +325,6 @@ private fun ThreadListRowContent(
             },
         )
     }
-    val titleAnnotated = remember(summary.title, summary.isSticky) {
-        buildAnnotatedString {
-            if (summary.isSticky) { appendInlineContent(STICKY_PIN_INLINE_ID, " "); append(" ") }
-            append(summary.title)
-        }
-    }
     val trimmedAuthor = remember(summary.author) { summary.author.trim() }
     // 只用起始侧留白，不参与标题测量，已读时也不会引起行高或断行变化。
     val newMarker = if (newThreadPulse != null && !item.isVisited && !summary.isSticky) {
@@ -362,13 +358,14 @@ private fun ThreadListRowContent(
     val contentWidth = availableWidth - horizontalPadding * 2 -
         (if (largeAvatarColumn) THREAD_ROW_LARGE_AVATAR_SIZE + avatarColumnGap else 0.dp)
     val titleAndPreview: @Composable () -> Unit = {
-        Text(
-            text = titleAnnotated,
-            inlineContent = inlineContent,
+        net.jejer.hipda.feature.common.ThreadTitle(
+            tid = item.tid,
+            title = remember(summary.title) { AnnotatedString(summary.title) },
+            pin = inlineContent,
+            rowBackground = rowBg,
             style = titleStyle,
             color = titleColor,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
             modifier = if (isAuthorTop) Modifier.fillMaxWidth() else Modifier,
         )
         if (previewDigest != null && !isBlockedAuthor) ThreadListDigestPreview(previewDigest)
@@ -386,6 +383,7 @@ private fun ThreadListRowContent(
             isPrefetched = isPrefetched,
             timeText = timeText,
             contentAlpha = blockedContentAlpha,
+            onNewReplies = onNewReplies,
         )
         if (isAuthorTop) titleAndPreview()
     }
@@ -425,6 +423,7 @@ private fun ThreadRowMetadata(
     isPrefetched: Boolean,
     timeText: AnnotatedString,
     contentAlpha: Float,
+    onNewReplies: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     val theme = HiTheme.state
@@ -466,6 +465,13 @@ private fun ThreadRowMetadata(
         }
     }
     val delta = item.newReplies
+    val countAction = if (delta > 0 && onNewReplies != null) {
+        val haptics = rememberHiHaptics(HapticAction.OPEN_THREAD)
+        Modifier.clickable(onClickLabel = stringResource(R.string.reading_new_count, delta)) {
+            haptics.tap()
+            onNewReplies()
+        }
+    } else Modifier
     val replies = remember(summary.replyCountText, delta, accentColor, eInkMode) {
         buildAnnotatedString {
             append(summary.replyCountText.trim())
@@ -556,13 +562,13 @@ private fun ThreadRowMetadata(
                         if (showBubble) {
                             Icon(ForumVectorIcons.ChatBubble, contentDescription = null, modifier = Modifier.size(ReplyIconSize), tint = iconTint)
                         }
-                        Text(count, style = numericStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                        Text(count, style = numericStyle, color = cs.onSurfaceVariant, maxLines = 1, modifier = countAction)
                     }
                 }
                 if (timeText.isNotEmpty() && !timeBelow) Text(timeText, style = numericStyle, color = cs.onSurfaceVariant, maxLines = 1)
             }
         }
-        if (countBelow) Text(count, style = numericStyle, color = cs.onSurfaceVariant, modifier = Modifier.alpha(contentAlpha))
+        if (countBelow) Text(count, style = numericStyle, color = cs.onSurfaceVariant, modifier = countAction.alpha(contentAlpha))
         if (timeBelow) Text(timeText, style = numericStyle, color = cs.onSurfaceVariant, modifier = Modifier.alpha(contentAlpha))
     }
 }

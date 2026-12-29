@@ -245,6 +245,7 @@ class NotificationPollingWorkerTest {
         stack: WorkerTestStack,
         notifyRepository: NotifyRepository = stack.notifyRepo,
         workerCredentialsStore: CredentialsStore = credentialsStore,
+        workerSettings: SettingsRepository = settingsRepository,
         poster: NotificationPoster = stack.poster,
         appVisible: () -> Boolean = { false },
         currentMinutesOfDay: () -> Int = { QuietHoursChecker.minutesOfDay(12, 0) },
@@ -258,7 +259,7 @@ class NotificationPollingWorkerTest {
                 ): ListenableWorker = NotificationPollingWorker(
                     appContext = appContext,
                     workerParams = workerParameters,
-                    settingsRepository = settingsRepository,
+                    settingsRepository = workerSettings,
                     authRepository = stack.authRepo,
                     credentialsStore = workerCredentialsStore,
                     notifyRepository = notifyRepository,
@@ -279,6 +280,19 @@ class NotificationPollingWorkerTest {
 
         assertEquals(ListenableWorker.Result.success(), result)
         assertEquals("App visible must issue 0 network requests", 0, server.requestCount)
+        assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
+    }
+
+    @Test
+    fun preGate2_unconfirmedStartupSettings_skipThisPollWithoutUsingMirror() = kotlinx.coroutines.test.runTest {
+        val waiting = object : SettingsRepository by settingsRepository {
+            override val confirmedSettings = kotlinx.coroutines.flow.flow<AppSettings> {
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val worker = buildWorker(createStack(), workerSettings = waiting)
+        assertEquals(ListenableWorker.Result.success(), worker.doWork())
+        assertEquals(0, server.requestCount)
         assertTrue(shadowOf(notificationManager).allNotifications.isEmpty())
     }
 

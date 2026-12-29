@@ -155,7 +155,7 @@ class DefaultThreadDetailRepository internal constructor(
         if (pruneExpired) pruneExpiredPrefetchEntriesLocked(storedAt)
         val resolvedFingerprint = listFingerprint ?: prefetchCache[key]?.listFingerprint
         prefetchCache[key] = PrefetchCacheEntry(
-            result = result,
+            result = if (result.verifiedTailSince == null) result else result.copy(verifiedTailSince = null),
             cachedAtMs = storedAt,
             listFingerprint = resolvedFingerprint,
             fromPrefetch = fromPrefetch,
@@ -188,6 +188,7 @@ class DefaultThreadDetailRepository internal constructor(
         scheduleBrowseHistoryRecord(
             parsed = result.page,
             filter = result.filter,
+            verifiedTailSince = result.verifiedTailSince,
             replyCountAtOpen = replyCountAtOpen,
             forumName = resolvedForumName,
             fallbackOpAuthor = null,
@@ -200,8 +201,10 @@ class DefaultThreadDetailRepository internal constructor(
         forumName: String,
         fallbackOpAuthor: String?,
         replyCountAtOpen: Int? = null,
+        verifiedTailSince: Long? = null,
     ) {
-        prefetchScope.launch {
+        // 在调用顺序中进入历史互斥队列，避免旧请求晚于新一轮确认落库。
+        prefetchScope.launch(start = CoroutineStart.UNDISPATCHED) {
             runCatching {
                 recordBrowseHistoryIfValid(
                     parsed = parsed,
@@ -209,6 +212,7 @@ class DefaultThreadDetailRepository internal constructor(
                     forumName = forumName,
                     fallbackOpAuthor = fallbackOpAuthor,
                     freshPage = false,
+                    verifiedTailSince = verifiedTailSince,
                     replyCountAtOpen = replyCountAtOpen,
                 )
             }
@@ -1028,6 +1032,7 @@ class DefaultThreadDetailRepository internal constructor(
     ): ThreadDetailLoadResult {
         val forumServer = settingsRepository.settings.first().forumServer
         val accountUidAtStart = authRepository.currentAccount.value?.uid
+        val startedAt = clock()
         val response = try {
             forumHttpClient.getHtml(
                 relativePath = relativePath,
@@ -1088,6 +1093,9 @@ class DefaultThreadDetailRepository internal constructor(
             threadAuthorId = resolvedThreadAuthorId,
             forumName = resolvedForumName,
             targetPostId = targetPostId,
+            verifiedTailSince = startedAt.takeIf {
+                priority != AccessPriority.BackgroundSilent && filter == ThreadDetailFilter.All && parsed.page == parsed.lastPage
+            },
         )
     }
 
@@ -1100,6 +1108,7 @@ class DefaultThreadDetailRepository internal constructor(
         fallbackOpAuthor: String?,
         freshPage: Boolean,
         replyCountAtOpen: Int? = null,
+        verifiedTailSince: Long? = null,
     ): Unit = historyMutex.withLock {
         val validTid = parsed.tid?.let(::validatePositiveId) ?: return
         val normalizedTitle = parsed.title.trim()
@@ -1123,8 +1132,11 @@ class DefaultThreadDetailRepository internal constructor(
             parsed.floors.maxOfOrNull { it.floor }?.takeIf { it > 0 }?.minus(1)
         } else null
         // 旧列表或缓存页会比已读记录更早。只允许直接拉取的末页确认删楼后的总数。
-        val replies = if (freshPage && atEnd != null) atEnd else {
-            listOfNotNull(existing?.lastReadReplies, replyCountAtOpen, atEnd).maxOrNull()
+        // 带入有效计数时只确认这一批。更晚进入的回复不能被连续翻页一并消费。
+        val verified = verifiedTailSince != null && (existing == null || existing.lastVisitedAt < verifiedTailSince) &&
+            (replyCountAtOpen == null || replyCountAtOpen == atEnd)
+        val replies = if ((freshPage || verified) && atEnd != null) atEnd else {
+            listOfNotNull(existing?.lastReadReplies, replyCountAtOpen ?: atEnd).maxOrNull()
         }
         val author = verifiedOpAuthor ?: existing?.author?.trim().orEmpty()
         val effectiveForumName = forumName.ifEmpty { existing?.forumName.orEmpty() }

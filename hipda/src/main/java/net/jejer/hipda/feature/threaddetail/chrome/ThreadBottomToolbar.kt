@@ -53,7 +53,6 @@ import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassRegion
@@ -156,6 +155,7 @@ fun ThreadBottomToolbar(
     scrollController: ScrollHideBarController? = null,
     buttons: ReaderButtons = ReaderButtons(),
     preview: Boolean = false,
+    latestFirst: Boolean = false,
 ) {
     if (suppressBottomGlass) return
 
@@ -314,9 +314,9 @@ fun ThreadBottomToolbar(
                                         ) {
                                             ToolbarPageButton(
                                                 scale = scale,
-                                                adjacentPage = if (safePage > 1) safePage - 1 else null,
+                                                adjacentPage = (safePage + if (latestFirst) 1 else -1).takeIf { it in 1..safeLastPage },
                                                 pageIcon = ToolbarVectorIcons.ArrowUpward,
-                                                pageLabel = stringResource(R.string.thread_detail_toolbar_previous_page),
+                                                pageLabel = stringResource(if (latestFirst) R.string.reading_newer else R.string.thread_detail_toolbar_previous_page),
                                                 edgeIcon = ToolbarVectorIcons.QuickJumpToTop,
                                                 edgeLabel = firstFloorDesc,
                                                 isFullyHidden = isFullyHidden,
@@ -367,14 +367,14 @@ fun ThreadBottomToolbar(
 
                                             ToolbarPageButton(
                                                 scale = scale,
-                                                adjacentPage = if (safePage < safeLastPage) safePage + 1 else null,
+                                                adjacentPage = (safePage + if (latestFirst) -1 else 1).takeIf { it in 1..safeLastPage },
                                                 pageIcon = ToolbarVectorIcons.ArrowDownward,
-                                                pageLabel = stringResource(R.string.thread_detail_toolbar_next_page),
+                                                pageLabel = stringResource(if (latestFirst) R.string.reading_older else R.string.thread_detail_toolbar_next_page),
                                                 edgeIcon = ToolbarVectorIcons.QuickJumpToBottom,
                                                 edgeLabel = latestReplyDesc,
                                                 isFullyHidden = isFullyHidden,
                                                 onJumpToPage = onJumpToPage,
-                                                onJumpToEdge = if (isAtBottom) null else onJumpToLatestReply,
+                                                onJumpToEdge = if (isAtBottom && !latestFirst) null else onJumpToLatestReply,
                                             )
                                         }
                                     }

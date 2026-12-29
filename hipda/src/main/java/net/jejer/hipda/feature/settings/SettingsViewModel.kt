@@ -40,8 +40,9 @@ data class SettingsUiState(
     val isClearingWebCache: Boolean = false,
     val errorLogsText: String? = null,
     val isLoadingLogs: Boolean = false,
-    val autoSwitchedLandscapeForThreePane: Boolean = false,
-)
+) {
+    val autoSwitchedLandscapeForThreePane: Boolean get() = settings.autoOrientationReturnTarget != null
+}
 
 /** 设置与版块管理 ViewModel：所有更改实时写入 [SettingsRepository]，通知开关联动 [NotificationScheduler]。 */
 class SettingsViewModel(
@@ -54,7 +55,6 @@ class SettingsViewModel(
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
-    private var autoOrientationReturnTarget: ScreenOrientationMode? = null
 
     init {
         viewModelScope.launch { settingsRepository.settings.collect { s -> _uiState.update { it.copy(settings = s) } } }
@@ -67,38 +67,11 @@ class SettingsViewModel(
     fun setThemeSeed(seed: String) = persist { settingsRepository.setThemeSeed(seed) }
     fun setNavBarTinted(enabled: Boolean) = persist { settingsRepository.setNavBarTinted(enabled) }
     fun setEInkModeEnabled(enabled: Boolean) = persist { settingsRepository.setEInkModeEnabled(enabled) }
-    fun setScreenOrientation(mode: ScreenOrientationMode) {
-        autoOrientationReturnTarget = null
-        _uiState.update { it.copy(autoSwitchedLandscapeForThreePane = false) }
-        persist { settingsRepository.setScreenOrientation(mode) }
-    }
+    fun setScreenOrientation(mode: ScreenOrientationMode) = persist { settingsRepository.setScreenOrientation(mode) }
 
-    fun setShellLayoutMode(mode: ShellLayoutMode) = persist { settingsRepository.setShellLayoutMode(mode) }
+    fun applyShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean) =
+        persist { settingsRepository.setShellLayoutMode(mode, canRotateToThreePane) }
 
-    fun applyShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean) {
-        persist { settingsRepository.setShellLayoutMode(mode) }
-        val currentOrientation = _uiState.value.settings.screenOrientation
-        when (mode) {
-            ShellLayoutMode.THREE_PANE -> {
-                if (canRotateToThreePane && currentOrientation != ScreenOrientationMode.LANDSCAPE) {
-                    autoOrientationReturnTarget = currentOrientation
-                    _uiState.update { it.copy(autoSwitchedLandscapeForThreePane = true) }
-                    persist { settingsRepository.setScreenOrientation(ScreenOrientationMode.LANDSCAPE) }
-                }
-            }
-            ShellLayoutMode.AUTO, ShellLayoutMode.SINGLE, ShellLayoutMode.SIDEBAR_SINGLE -> {
-                val restore = autoOrientationReturnTarget
-                if (restore != null && currentOrientation == ScreenOrientationMode.LANDSCAPE) {
-                    autoOrientationReturnTarget = null
-                    _uiState.update { it.copy(autoSwitchedLandscapeForThreePane = false) }
-                    persist { settingsRepository.setScreenOrientation(restore) }
-                } else {
-                    autoOrientationReturnTarget = null
-                    _uiState.update { it.copy(autoSwitchedLandscapeForThreePane = false) }
-                }
-            }
-        }
-    }
     fun setLandscapeCompactThreePane(enabled: Boolean) = persist { settingsRepository.setLandscapeCompactThreePane(enabled) }
     fun setThreadListLayout(layout: ThreadListLayout) = persist { settingsRepository.setThreadListLayout(layout) }
     fun setThreadListOrder(order: ThreadListOrder) = persist { settingsRepository.setThreadListOrder(order) }

@@ -103,6 +103,7 @@ private data class FavoriteUndoToken(
     val id: Long,
     val kind: FavoriteKind,
     val tid: String,
+    val ownerUid: String,
     val previousActive: Boolean,
     val targetActive: Boolean,
 )
@@ -167,10 +168,18 @@ data class ThreadDetailUiState(
     val refreshFeedback: ThreadRefreshFeedback? = null,
     val newReplyPostIds: Set<String> = emptySet(),
     val replyCheck: ReplyCheckState = ReplyCheckState.Idle,
+    val latestFirst: Boolean = false,
+    val replyTotal: Int? = null,
+    val replyDelta: Int = 0,
+    val canReturn: Boolean = false,
+    val modeLoading: Boolean = false,
+    val failedOrder: ReadingOrder? = null,
+    val awaitingContent: Boolean = false,
+    val landingPid: String? = null,
     val revealedBlockedPids: Set<String> = emptySet(),
 ) {
-    val hasPreviousPage: Boolean get() = floors.isNotEmpty() && firstLoadedPage > 1
-    val hasNextPage: Boolean get() = floors.isNotEmpty() && lastLoadedPage < lastPage
+    val hasPreviousPage: Boolean get() = floors.isNotEmpty() && (if (latestFirst) lastLoadedPage < lastPage else firstLoadedPage > 1)
+    val hasNextPage: Boolean get() = floors.isNotEmpty() && (if (latestFirst) firstLoadedPage > 1 else lastLoadedPage < lastPage)
     val showPrependHeader: Boolean get() = floors.isNotEmpty() && (isPrepending || prependError != null)
     val isLoggedIn: Boolean get() = !currentUserUid.isNullOrBlank()
 }
@@ -191,6 +200,8 @@ private data class DetailMetaState(
     val lastPage: Int = 1,
     val filter: ThreadDetailFilterUi = ThreadDetailFilterUi.All,
     val rawFloors: List<PostFloor> = emptyList(),
+    val independentFirst: PostFloor? = null,
+    val requestedOrder: ReadingOrder? = null,
     val isLoading: Boolean = false,
     val isPrepending: Boolean = false,
     val isAppending: Boolean = false,
@@ -218,6 +229,14 @@ private data class DetailMetaState(
     val refreshFeedback: ThreadRefreshFeedback? = null,
     val newReplyPostIds: Set<String> = emptySet(),
     val replyCheck: ReplyCheckState = ReplyCheckState.Idle,
+    val latestFirst: Boolean = false,
+    val replyTotal: Int? = null,
+    val replyDelta: Int = 0,
+    val canReturn: Boolean = false,
+    val modeLoading: Boolean = false,
+    val failedOrder: ReadingOrder? = null,
+    val awaitingContent: Boolean = false,
+    val landingPid: String? = null,
     val revealedBlockedPids: Set<String> = emptySet(),
 )
 
@@ -273,6 +292,12 @@ class ThreadDetailViewModel(
     private var pendingReplyNavigation: ThreadNavArgs? = null
     private var boundListFingerprint: String? = null
     private var pendingReplyCount: Int? = null
+    private var estimatedCount = false
+    private var chasingOnOpen = false
+    private var previousReading: ReadingPositionAnchor? = null
+    private var pendingHistory: ThreadDetailLoadResult.Success? = null
+    private var currentPageResult: ThreadDetailLoadResult.Success? = null
+    private var removeOnDisplay: (() -> Unit)? = null
     private var boundOpenLastPage: Boolean = false
     private var boundNavSeq: Long = 0L
     private var bindJob: Job? = null
@@ -310,10 +335,16 @@ class ThreadDetailViewModel(
 
     private val metaState = MutableStateFlow(DetailMetaState())
     private val observedFloors: Flow<List<ThreadDetailFloorItem>> =
-        threadDetailRepository.observeFloors(metaState.map { it.rawFloors }.distinctUntilChanged())
+        threadDetailRepository.observeFloors(metaState.map { Triple(it.rawFloors, it.latestFirst, it.independentFirst) }
+            .distinctUntilChanged().map { (raw, latest, op) -> if (latest) displayLatest(raw, op) else raw })
 
     val uiState: StateFlow<ThreadDetailUiState> = combine(metaState, observedFloors, siteAccessGateway.challengeState) { m, floors, challenge ->
-        val synced = floors.size == m.rawFloors.size &&
+        val extra = m.latestFirst && m.independentFirst != null && m.firstLoadedPage > 1
+        val synced = if (m.latestFirst) {
+            floors.size == m.rawFloors.size + (if (extra) 1 else 0) &&
+                floors.getOrNull(if (extra || m.rawFloors.firstOrNull()?.floor == 1) 1 else 0)?.postId ==
+                m.rawFloors.lastOrNull()?.takeIf { it.floor != 1 }?.postId
+        } else floors.size == m.rawFloors.size &&
             floors.firstOrNull()?.postId == m.rawFloors.firstOrNull()?.postId &&
             floors.lastOrNull()?.postId == m.rawFloors.lastOrNull()?.postId
         if (!synced) return@combine null
@@ -327,6 +358,9 @@ class ThreadDetailViewModel(
             floors
         }
         ThreadDetailUiState(
+            latestFirst = m.latestFirst, replyTotal = m.replyTotal, replyDelta = m.replyDelta,
+            canReturn = m.canReturn, modeLoading = m.modeLoading, failedOrder = m.failedOrder,
+            awaitingContent = m.awaitingContent, landingPid = m.landingPid,
             tid = m.tid, title = m.title, threadAuthorId = m.threadAuthorId, threadAuthorName = m.threadAuthorName,
             page = m.page, lastPage = m.lastPage, filter = m.filter, floors = visibleFloors,
             isLoading = m.isLoading, error = m.error, challengeFailure = m.challengeFailure, challengeState = challenge,
@@ -372,8 +406,34 @@ class ThreadDetailViewModel(
         val incomingPid = args.targetPid?.trim()?.takeIf { it.isNotEmpty() }
         if (boundTid == args.tid) {
             val isNewNavEvent = args.navSeq != 0L && args.navSeq != boundNavSeq
-            if (isNewNavEvent) pendingReplyNavigation = null
+            if (isNewNavEvent) {
+                pendingReplyNavigation = null
+                boundListFingerprint = args.listFingerprint
+                if (metaState.value.modeLoading) {
+                    loadJob?.cancel()
+                    sessionGeneration++
+                    chasingOnOpen = false
+                    metaState.update { it.copy(modeLoading = false, isLoading = false, landingPid = null, awaitingContent = false) }
+                }
+                if (args.replyCountAtOpen != null) {
+                    pendingReplyCount = args.replyCountAtOpen
+                    estimatedCount = args.estimatedReplyCount
+                    metaState.update { it.copy(replyTotal = pendingReplyCount.takeUnless { estimatedCount }, replyDelta = args.replyDelta()) }
+                }
+            }
             when {
+                isNewNavEvent && args.openNewReplies && args.replyDelta() > 0 -> {
+                    boundNavSeq = args.navSeq
+                    boundTargetPid = null
+                    boundOpenLastPage = false
+                    openNewReplies()
+                }
+                isNewNavEvent && args.authorOnly && incomingPid == null && !args.openLastPage -> {
+                    boundNavSeq = args.navSeq
+                    boundTargetPid = null
+                    boundOpenLastPage = false
+                    switchOrder(ReadingOrder.Author)
+                }
                 isNewNavEvent && args.openFirstFloor -> {
                     boundNavSeq = args.navSeq
                     boundTargetPid = null
@@ -405,6 +465,9 @@ class ThreadDetailViewModel(
                     if (incomingPid == null) boundTargetPid = null
                     if (!args.openLastPage) boundOpenLastPage = false
                     boundNavSeq = args.navSeq
+                    if (isNewNavEvent && metaState.value.rawFloors.isEmpty() && !metaState.value.isLoading) {
+                        loadInternal(1, ThreadDetailFilterUi.All, AccessPriority.UserBlocking)
+                    }
                 }
             }
             return
@@ -417,6 +480,14 @@ class ThreadDetailViewModel(
         boundTargetPid = incomingPid
         boundListFingerprint = args.listFingerprint
         pendingReplyCount = args.replyCountAtOpen
+        estimatedCount = args.estimatedReplyCount
+        chasingOnOpen = args.openNewReplies && args.replyDelta() > 0
+        previousReading = null
+        currentPageResult = null
+        pendingHistory = null
+        removeOnDisplay = net.jejer.hipda.data.readlater.ReadLaterStore.run {
+            if (autoRemoveOnOpen.value) removalForCurrent(args.tid) else null
+        }
         boundOpenLastPage = args.openLastPage
         boundNavSeq = args.navSeq
         preFilterAnchor = null
@@ -437,7 +508,7 @@ class ThreadDetailViewModel(
         val initialFavorited = favoriteRepository?.isFavorite(args.tid) == true
         val initialAttention = favoriteRepository?.isAttention(args.tid) == true
         val isRestoredInitialBind = !isRebind && args.navSeq == 0L
-        val canUsePage1Cache = !isRestoredInitialBind && !args.openFirstFloor && args.replyAuthorUid == null && incomingPid == null && !args.openLastPage && !args.authorOnly
+        val canUsePage1Cache = !chasingOnOpen && !isRestoredInitialBind && !args.openFirstFloor && args.replyAuthorUid == null && incomingPid == null && !args.openLastPage && !args.authorOnly
         val cachedPage1 = if (canUsePage1Cache) {
             threadDetailRepository.peekCachedPage1(args.tid, args.listFingerprint)
         } else {
@@ -466,6 +537,7 @@ class ThreadDetailViewModel(
                 ?.let { PendingScrollTarget(++scrollTokenSeq, it.pid, it.offsetPx.coerceAtLeast(0)) }
             metaState.update { prev ->
                 DetailMetaState(
+                    replyTotal = pendingReplyCount.takeUnless { estimatedCount }, replyDelta = args.replyDelta(),
                     tid = args.tid,
                     fid = res.fid.takeIf { f -> f > 0 } ?: args.fid,
                     title = res.title.ifBlank { args.title },
@@ -529,6 +601,7 @@ class ThreadDetailViewModel(
         // 只有上面的可用快照能直接展示。仍在途的预取由仓库合并，等待时按正常加载处理。
         metaState.update { prev ->
             DetailMetaState(
+                replyTotal = pendingReplyCount.takeUnless { estimatedCount }, replyDelta = args.replyDelta(),
                 tid = args.tid, fid = args.fid, title = args.title, forumName = args.forumName,
                 threadAuthorName = args.author?.takeIf { it.isNotBlank() },
                 isLoading = true,
@@ -540,7 +613,9 @@ class ThreadDetailViewModel(
                 blacklistDisplayMode = prev.blacklistDisplayMode,
             )
         }
-        if (!isRestoredInitialBind && args.openFirstFloor) {
+        if (chasingOnOpen) {
+            openNewReplies()
+        } else if (!isRestoredInitialBind && args.openFirstFloor) {
             openFirstFloor()
         } else if (!isRestoredInitialBind && args.replyAuthorUid != null) {
             openSubmittedReply(args)
@@ -610,7 +685,8 @@ class ThreadDetailViewModel(
     fun retry(priority: AccessPriority = AccessPriority.UserBlocking) {
         val cur = metaState.value
         val reply = pendingReplyNavigation
-        if (reply != null && cur.rawFloors.isEmpty()) openSubmittedReply(reply)
+        if (chasingOnOpen && cur.rawFloors.isEmpty()) openNewReplies()
+        else if (reply != null && cur.rawFloors.isEmpty()) openSubmittedReply(reply)
         else loadInternal(cur.requestedPage, cur.filter, priority)
     }
 
@@ -626,8 +702,8 @@ class ThreadDetailViewModel(
             combine(uiState, prefetchEnabled) { state, enabled ->
                 if (!enabled || state.tid != tid || !state.hasNextPage || state.isLoading ||
                     state.pendingScroll != null || state.isAppending || state.appendError != null ||
-                    state.page != state.lastLoadedPage || state.challengeState !is ChallengeState.Idle
-                ) null else Triple(state.resetEpoch, state.lastLoadedPage, state.lastPage)
+                    state.page != (if (state.latestFirst) state.firstLoadedPage else state.lastLoadedPage) || state.challengeState !is ChallengeState.Idle
+                ) null else Triple(state.resetEpoch, if (state.latestFirst) state.firstLoadedPage else state.lastLoadedPage, state.lastPage)
             }.distinctUntilChanged().collect { if (it != null) prefetchReadingPages() }
         } finally {
             readingPrefetch.clear()
@@ -637,10 +713,11 @@ class ThreadDetailViewModel(
     internal fun prefetchReadingPages() {
         val cur = metaState.value
         if (!prefetchEnabled.value || cur.isLoading || cur.isAppending || cur.appendError != null ||
-            cur.rawFloors.isEmpty() || cur.lastLoadedPage >= cur.lastPage || cur.pendingScroll != null
+            cur.rawFloors.isEmpty() || (if (cur.latestFirst) cur.firstLoadedPage <= 1 else cur.lastLoadedPage >= cur.lastPage) || cur.pendingScroll != null
         ) return
         val filter = cur.filter.toRepositoryFilter()
-        readingPrefetch.prepare(cur.lastLoadedPage + 1, cur.lastPage) { page ->
+        val next = if (cur.latestFirst) cur.firstLoadedPage - 1 else cur.lastLoadedPage + 1
+        readingPrefetch.prepare(next, if (cur.latestFirst) next else cur.lastPage) { page ->
             threadDetailRepository.loadPage(
                 tid = cur.tid, page = page, filter = filter,
                 recordHistory = false, forumName = cur.forumName, priority = AccessPriority.BackgroundSilent,
@@ -652,7 +729,7 @@ class ThreadDetailViewModel(
     internal fun checkNewReplies() {
         val cur = metaState.value
         val tail = cur.rawFloors.lastOrNull() ?: return
-        if (cur.lastLoadedPage != cur.lastPage || cur.isLoading || cur.isPrepending ||
+        if (cur.latestFirst || cur.lastLoadedPage != cur.lastPage || cur.isLoading || cur.isPrepending ||
             cur.isAppending || cur.error != null || cur.appendError != null || cur.prependError != null ||
             cur.pendingScroll != null || cur.replyCheck != ReplyCheckState.Idle
         ) return
@@ -694,7 +771,11 @@ class ThreadDetailViewModel(
                     )
                 }
             }
-            if (result is ThreadDetailLoadResult.Success) recordOpenedThread(result, cur.forumName)
+            if (result is ThreadDetailLoadResult.Success && !result.hasNextPage) {
+                // 主动检查允许更新历史，仍保留本次点击快照供尚未使用的文内入口。
+                currentPageResult = result
+                threadDetailRepository.scheduleRecordBrowseHistory(result, cur.forumName, null)
+            }
             delay(2_500L)
             metaState.update { it.copy(replyCheck = ReplyCheckState.Idle) }
         }
@@ -716,6 +797,7 @@ class ThreadDetailViewModel(
     /** 仅在首轮恢复完成且无待落地滚动时登记当前阅读锚点并驱动去抖保存（闭合 B4-E4 ①）。 */
     fun onReadingPositionChanged(page: Int, postId: String, scrollOffsetPx: Int) {
         val cur = metaState.value
+        if (cur.latestFirst || cur.landingPid != null || cur.modeLoading) return
         if (cur.tid.isBlank() || cur.isLoading || cur.pendingScroll != null || cur.rawFloors.isEmpty()) return
         val cleanPid = postId.trim()
         if (cleanPid.isEmpty()) return
@@ -751,6 +833,10 @@ class ThreadDetailViewModel(
         val cur = metaState.value
         if (cur.tid.isBlank()) return
         threadDetailRepository.invalidatePrefetchCache(cur.tid)
+        if (cur.latestFirst) {
+            switchOrder(ReadingOrder.Latest, restoreAnchor, refresh = true)
+            return
+        }
         val filterAnchor = (restoreAnchor ?: latestObservedAnchor)
             ?.takeIf { it.filter == cur.filter && !it.postId.isNullOrBlank() }
             ?.let { it.copy(page = it.page.coerceIn(1, cur.lastPage.coerceAtLeast(1)), scrollOffsetPx = it.scrollOffsetPx.coerceAtLeast(0)) }
@@ -871,7 +957,7 @@ class ThreadDetailViewModel(
             cur.firstLoadedPage - 1, cur.lastLoadedPage + 1 -> {
                 // 与触底、触顶共用请求，相邻页合入后再定位。
                 pendingPageJump = PendingPageJump(target)
-                launchDirectionalPage(prepend = target < cur.firstLoadedPage, isRetry = true, priority = AccessPriority.UserBlocking)
+                launchDirectionalPage(prepend = (target < cur.firstLoadedPage) != cur.latestFirst, isRetry = true, priority = AccessPriority.UserBlocking)
             }
             else -> loadInternal(
                 target, cur.filter, AccessPriority.UserBlocking, scrollToTop = true, isPageJump = true,
@@ -880,8 +966,11 @@ class ThreadDetailViewModel(
     }
 
     private fun landOnLoadedPage(target: Int) {
-        val firstPid = metaState.value.rawFloors.firstOrNull { it.page == target }?.postId ?: return
-        landInPlace(target, PendingScrollTarget(++scrollTokenSeq, firstPid, startOfPage = target))
+        val state = metaState.value
+        val firstPid = if (state.latestFirst) {
+            state.rawFloors.lastOrNull { it.page == target && it.floor != 1 }
+        } else state.rawFloors.firstOrNull { it.page == target }
+        if (firstPid != null) landInPlace(target, PendingScrollTarget(++scrollTokenSeq, firstPid.postId, startOfPage = target))
     }
 
     /** 翻页和跳楼共用原地定位，避免旧请求结束后覆盖当前阅读位置。 */
@@ -894,7 +983,7 @@ class ThreadDetailViewModel(
             it.copy(
                 page = page.coerceIn(1, it.lastPage.coerceAtLeast(1)),
                 resetEpoch = nextEpoch,
-                isLoading = false,
+                isLoading = false, isPollSubmitting = false, modeLoading = false,
                 isPrepending = false, isAppending = false,
                 prependError = null, appendError = null,
                 pendingScroll = scroll,
@@ -952,6 +1041,178 @@ class ThreadDetailViewModel(
         )
     }
 
+    internal fun openNewReplies() {
+        val cur = metaState.value
+        val total = pendingReplyCount ?: return
+        if (cur.replyDelta <= 0 || (cur.modeLoading && cur.requestedOrder == null)) return
+        bindJob?.cancel()
+        val canReuse = cur.filter == ThreadDetailFilterUi.All
+        val cached = currentPageResult?.takeIf { canReuse && it.filter == ThreadDetailFilter.All && it.tid == cur.tid }
+            ?.let { result ->
+                val candidate = cur.rawFloors.firstOrNull { it.floor == total - cur.replyDelta + 2 }
+                if (candidate == null || candidate.page == result.pageNumber) result else result.copy(
+                    page = result.page.copy(
+                        page = candidate.page, lastPage = cur.lastPage,
+                        floors = cur.rawFloors.filter { it.page == candidate.page },
+                    ),
+                    verifiedTailSince = null,
+                )
+            }
+        var origin = if (cur.latestFirst) preFilterAnchor else latestObservedAnchor
+        var landing: ReplyLanding? = null
+        launchSinglePageLoad(
+            keepExistingFloorsOnError = true, chase = true, reusePrefetch = canReuse,
+            fetch = {
+                if (origin == null) {
+                    origin = threadDetailRepository.getReadingPosition(cur.tid)?.let { saved ->
+                        ReadingPositionAnchor(saved.page, saved.pid, saved.offsetPx, saved.toThreadDetailFilterUi())
+                    }
+                }
+                landing = threadDetailRepository.findNewReplies(
+                    cur.tid, cur.forumName, total, cur.replyDelta, estimatedCount, cached,
+                    readingPrefetch.takeIf { canReuse },
+                )
+                landing?.page ?: ThreadDetailError.InvalidPage("未找到可查看的新增回复")
+            },
+            onSuccess = { _, result ->
+                val match = checkNotNull(landing)
+                val pid = match.target.postId
+                val token = ++scrollTokenSeq
+                previousReading = origin?.takeUnless { it.postId == pid && it.scrollOffsetPx == 0 && it.filter == ThreadDetailFilterUi.All }
+                preFilterAnchor = null
+                commitSinglePageSuccess(
+                    cur.tid, result, ThreadDetailFilterUi.All,
+                    PendingScrollTarget(token, pid, highlightPostId = pid), HighlightedFloor(pid, token),
+                )
+                metaState.update {
+                    it.copy(
+                        landingPid = pid, canReturn = previousReading != null,
+                        notice = if (match.approximate) ThreadDetailNotice(++noticeSeq, UiError(R.string.reading_recent)) else null,
+                    )
+                }
+            },
+        )
+    }
+
+    internal fun returnToPreviousReading() {
+        val anchor = previousReading ?: return
+        launchSinglePageLoad(
+            keepExistingFloorsOnError = true,
+            fetch = { cur ->
+                threadDetailRepository.loadPage(
+                    cur.tid, anchor.page, anchor.filter.toRepositoryFilter(), recordHistory = false, forumName = cur.forumName,
+                )
+            },
+            onSuccess = { cur, page ->
+                commitSinglePageSuccess(
+                    cur.tid, page, anchor.filter,
+                    PendingScrollTarget(++scrollTokenSeq, anchor.postId, anchor.scrollOffsetPx),
+                )
+                previousReading = null
+                metaState.update { it.copy(canReturn = false) }
+            },
+        )
+    }
+
+    /** 分段与菜单共享取数。切换成功前维持旧窗口、筛选和可见锚点。 */
+    internal fun switchOrder(
+        order: ReadingOrder,
+        anchor: ReadingPositionAnchor? = latestObservedAnchor,
+        refresh: Boolean = false,
+    ) {
+        val cur = metaState.value
+        if (cur.tid.isBlank() || (cur.modeLoading && cur.requestedOrder == order)) return
+        val current = when {
+            cur.latestFirst -> ReadingOrder.Latest
+            cur.filter is ThreadDetailFilterUi.AuthorOnly -> ReadingOrder.Author
+            else -> ReadingOrder.Default
+        }
+        if (current == order && !refresh && cur.filter !is ThreadDetailFilterUi.UserOnly) {
+            if (cur.modeLoading) {
+                loadJob?.cancel()
+                sessionGeneration++
+                metaState.update { it.copy(modeLoading = false, isLoading = false) }
+            }
+            return
+        }
+        bindJob?.cancel()
+        val saved = if (current == ReadingOrder.Default && cur.filter == ThreadDetailFilterUi.All) anchor else preFilterAnchor
+        var first = cur.rawFloors.firstOrNull { it.floor == 1 } ?: cur.independentFirst
+        val atFirst = anchor?.postId != null && anchor.postId == first?.postId
+        val filter = if (order == ReadingOrder.Author) ThreadDetailFilterUi.AuthorOnly(cur.threadAuthorId) else ThreadDetailFilterUi.All
+        val reverse = order == ReadingOrder.Latest
+        val restore = when {
+            order == ReadingOrder.Default -> saved
+            atFirst || refresh -> anchor
+            else -> null
+        }
+        val target = if (order == ReadingOrder.Default) restore?.page ?: 1 else 1
+        val reuse = !refresh && cur.filter == ThreadDetailFilterUi.All && reverse
+        // 单页帖的两种顺序共用原始升序楼层，切回默认时不再联网，也不回滚已更新的投票。
+        val cachedTail = currentPageResult?.takeIf {
+            it.tid == cur.tid && it.filter == ThreadDetailFilter.All && !it.hasNextPage && it.pageNumber == cur.lastPage
+        }?.let { result ->
+            if (cur.lastPage == 1 && cur.rawFloors.isNotEmpty()) result.copy(page = result.page.copy(floors = cur.rawFloors))
+            else result
+        }
+        val reusableTail = cachedTail?.takeIf {
+            reuse && (cur.replyTotal == null || (it.page.floors.lastOrNull()?.floor ?: 0) > cur.replyTotal)
+        }
+        launchSinglePageLoad(
+            keepExistingFloorsOnError = true, order = order, reusePrefetch = reuse,
+            fetch = {
+                if (reverse) {
+                    val preloaded = if (reuse && reusableTail == null) readingPrefetch.take(cur.lastPage, requireLast = true) else null
+                    val tail = reusableTail ?: preloaded?.takeIf {
+                        cur.replyTotal == null || (it.page.floors.lastOrNull()?.floor ?: 0) > cur.replyTotal
+                    } ?: threadDetailRepository.loadLastPage(cur.tid, recordHistory = false, forumName = cur.forumName)
+                    // 中途续读不额外取首页。仅显式进入整帖倒序且首楼不在本地时补一次。
+                    if (first == null && tail is ThreadDetailLoadResult.Success && tail.pageNumber > 1) {
+                        val head = threadDetailRepository.peekCachedPage1(cur.tid, boundListFingerprint)?.result
+                            ?: threadDetailRepository.loadPage(cur.tid, 1, recordHistory = false, forumName = cur.forumName)
+                        if (head is ThreadDetailLoadResult.Success && head.tid == cur.tid && head.pageNumber == 1) {
+                            first = head.page.floors.firstOrNull { it.floor == 1 }
+                        }
+                    }
+                    tail
+                } else if (!refresh && order == ReadingOrder.Default && cur.latestFirst &&
+                    target == 1 && cur.lastPage == 1 && cachedTail != null
+                ) {
+                    cachedTail
+                } else {
+                    threadDetailRepository.loadPageFresh(
+                        cur.tid, target, filter.toRepositoryFilter(), recordHistory = false, forumName = cur.forumName,
+                        priority = AccessPriority.UserBlocking, bypassCache = false,
+                        expectedFingerprint = if (target == 1 && filter == ThreadDetailFilterUi.All) boundListFingerprint else null,
+                    )
+                }
+            },
+            onSuccess = { _, result ->
+                preFilterAnchor = if (order == ReadingOrder.Default) null else saved
+                val page = result.page
+                val op = if (reverse && page.page > 1) first else null
+                val matching = restore?.takeIf { original ->
+                    original.postId == op?.postId || page.floors.any { it.postId == original.postId }
+                }
+                val start = matching?.postId ?: if (reverse && !atFirst) {
+                    page.floors.lastOrNull { it.floor != 1 }?.postId
+                } else null
+                val scroll = if (page.floors.isEmpty() || (refresh && matching == null)) null else PendingScrollTarget(
+                    ++scrollTokenSeq, start, matching?.scrollOffsetPx ?: 0,
+                )
+                commitSinglePageSuccess(
+                    cur.tid, result, filter, scroll, latest = reverse, independentFirst = op,
+                    keepEarlierPages = refresh && reverse,
+                )
+                if (refresh && reverse) {
+                    val newIds = page.floors.asSequence().filter { it.floor > (cur.rawFloors.lastOrNull()?.floor ?: 0) }
+                        .map { it.postId }.toSet()
+                    metaState.update { it.copy(newReplyPostIds = newIds) }
+                }
+            },
+        )
+    }
+
     fun toggleAuthorOnly(anchorPostId: String? = null, anchorScrollOffset: Int = 0) {
         val cur = metaState.value
         if (cur.tid.isBlank()) return
@@ -960,7 +1221,7 @@ class ThreadDetailViewModel(
             return
         }
         savePreFilterAnchorIfAll(cur, anchorPostId, anchorScrollOffset)
-        loadInternal(1, ThreadDetailFilterUi.AuthorOnly(cur.threadAuthorId), AccessPriority.UserBlocking, scrollToTop = true)
+        switchOrder(ReadingOrder.Author, if (cur.latestFirst) latestObservedAnchor else preFilterAnchor)
     }
 
     fun filterByUser(uid: String, username: String, anchorPostId: String? = null, anchorScrollOffset: Int = 0) {
@@ -974,6 +1235,10 @@ class ThreadDetailViewModel(
     fun clearFilter() {
         val cur = metaState.value
         if (cur.tid.isBlank() || cur.filter is ThreadDetailFilterUi.All) return
+        if (cur.filter is ThreadDetailFilterUi.AuthorOnly) {
+            switchOrder(ReadingOrder.Default)
+            return
+        }
         val anchor = preFilterAnchor
         preFilterAnchor = null
         loadInternal(anchor?.page ?: 1, ThreadDetailFilterUi.All, AccessPriority.UserBlocking, scrollToTop = anchor == null, restoreAnchor = anchor)
@@ -996,7 +1261,11 @@ class ThreadDetailViewModel(
     ) {
         val cur = metaState.value
         val cleanPid = targetPid.trim()
-        if (cur.tid.isBlank() || cleanPid.isBlank()) return
+        if (cur.tid.isBlank() || cleanPid.isBlank() || (!targetTid.isNullOrBlank() && targetTid.trim() != cur.tid)) return
+        if (cur.latestFirst) {
+            loadByPostIdInternal(cleanPid)
+            return
+        }
         val loaded = cur.rawFloors.firstOrNull { it.postId == cleanPid }
         if (loaded != null) {
             landInPlace(
@@ -1005,12 +1274,17 @@ class ThreadDetailViewModel(
             )
             return
         }
-        val cleanTid = targetTid?.trim()?.takeIf { it.isNotEmpty() }
-        if (cleanTid != null && cleanTid != cur.tid) return
         loadByPostIdInternal(cleanPid)
     }
 
-    fun jumpToFirstFloor() = jumpToPage(1)
+    fun jumpToFirstFloor() {
+        val state = metaState.value
+        if (state.latestFirst && (state.independentFirst != null || state.firstLoadedPage == 1)) {
+            landInPlace(state.lastLoadedPage, PendingScrollTarget(++scrollTokenSeq, null))
+        } else if (state.latestFirst) {
+            loadInternal(1, ThreadDetailFilterUi.All, AccessPriority.UserBlocking, scrollToTop = true)
+        } else jumpToPage(1)
+    }
 
     /** 单页或已加载区间内按楼层号原地跳转（匹配该楼层或最近的后续楼层并短暂高亮）。 */
     fun jumpToFloorNumber(targetFloor: Int) {
@@ -1024,6 +1298,10 @@ class ThreadDetailViewModel(
     fun jumpToLastPage() {
         val cur = metaState.value
         if (cur.tid.isBlank() || cur.isLoading) return
+        if (cur.latestFirst) {
+            jumpToPage(cur.lastPage)
+            return
+        }
         if (cur.lastLoadedPage >= cur.lastPage && cur.rawFloors.isNotEmpty()) {
             jumpToFloorInternal(cur.rawFloors.last().postId, cur.tid, alignToEnd = true)
             return
@@ -1082,13 +1360,12 @@ class ThreadDetailViewModel(
     fun undoFavoriteMutation(tokenId: Long) {
         val token = activeUndoToken?.takeIf { it.id == tokenId } ?: return
         val cur = metaState.value
-        if (cur.tid != token.tid || token.tid.isBlank()) return
-        if (cur.currentUserUid.isNullOrBlank()) {
-            activeUndoToken = null
-            emitLoginNotice()
-            return
-        }
+        if (cur.tid != token.tid || token.tid.isBlank() || cur.currentUserUid != token.ownerUid) return
         enqueueFavoriteMutation(kind = token.kind, tid = token.tid, targetActive = token.previousActive, undoToken = null)
+    }
+
+    internal fun expireFavoriteUndo(tokenId: Long) {
+        if (activeUndoToken?.id == tokenId) activeUndoToken = null
     }
 
     fun consumeSnackbarEvent(eventId: Long) {
@@ -1129,10 +1406,12 @@ class ThreadDetailViewModel(
         val cleanPid = pid.trim(); val cur = metaState.value
         if (cleanPid.isEmpty() || cur.tid.isBlank()) return
         readingPrefetch.clear()
+        currentPageResult = null
         threadDetailRepository.invalidatePrefetchCache(cur.tid)
         redirectedPage?.floors?.firstOrNull { it.postId == cleanPid }?.let { applyEditedFloorInPlace(cleanPid, it, redirectedPage.title); return }
         val gen = sessionGeneration
-        val targetPage = cur.rawFloors.firstOrNull { it.postId == cleanPid }?.page?.takeIf { it > 0 } ?: page?.takeIf { it > 0 } ?: cur.page
+        val targetPage = if (cur.independentFirst?.postId == cleanPid) 1
+        else cur.rawFloors.firstOrNull { it.postId == cleanPid }?.page?.takeIf { it > 0 } ?: page?.takeIf { it > 0 } ?: cur.page
         editRefreshJob?.cancel()
         editRefreshJob = viewModelScope.launch {
             val fromPage = (threadDetailRepository.loadPageFresh(cur.tid, targetPage, cur.filter.toRepositoryFilter(), recordHistory = false, forumName = cur.forumName, priority = AccessPriority.UserBlocking, bypassCache = true) as? ThreadDetailLoadResult.Success)
@@ -1145,7 +1424,9 @@ class ThreadDetailViewModel(
     }
 
     private fun applyEditedFloorInPlace(pid: String, updated: PostFloor, refreshedTitle: String) = metaState.update { s ->
-        if (s.rawFloors.none { it.postId == pid }) s else s.copy(
+        if (s.independentFirst?.postId == pid) {
+            s.copy(independentFirst = updated, title = refreshedTitle.ifBlank { s.title })
+        } else if (s.rawFloors.none { it.postId == pid }) s else s.copy(
             title = if (updated.floor == 1 && refreshedTitle.isNotBlank()) refreshedTitle else s.title,
             rawFloors = s.rawFloors.map { if (it.postId == pid) updated.copy(page = it.page.takeIf { p -> p > 0 } ?: updated.page) else it },
         )
@@ -1196,6 +1477,7 @@ class ThreadDetailViewModel(
         readingPrefetch.clear()
         cancelReplyCheck()
         threadDetailRepository.invalidatePrefetchCache(metaState.value.tid)
+        currentPageResult = null
         if (result.threadDeleted) {
             metaState.update { it.copy(deleteDialog = null, isThreadDeleted = true) }
             return
@@ -1327,6 +1609,13 @@ class ThreadDetailViewModel(
                     if (generation != sessionGeneration) return@launch
                     metaState.update { state ->
                         val refreshed = res.refreshedPage
+                        if (state.latestFirst && state.firstLoadedPage > 1) {
+                            val poll = res.poll ?: refreshed.floors.firstOrNull { it.floor == 1 }?.poll
+                            return@update state.copy(
+                                independentFirst = state.independentFirst?.let { it.copy(poll = poll ?: it.poll) },
+                                isPollSubmitting = false, pollError = null,
+                            )
+                        }
                         val updatedFloors = mergeRefreshedPage1Floors(state.rawFloors, refreshed.floors, res.poll, state.filter)
                         state.copy(
                             fid = refreshed.fid.takeIf { it > 0 } ?: state.fid,
@@ -1359,7 +1648,7 @@ class ThreadDetailViewModel(
     }
 
     private fun savePreFilterAnchorIfAll(cur: DetailMetaState, anchorPostId: String?, anchorScrollOffset: Int) {
-        if (cur.filter !is ThreadDetailFilterUi.All) return
+        if (cur.latestFirst || cur.filter !is ThreadDetailFilterUi.All) return
         val anchorFloor = anchorPostId?.let { pid -> cur.rawFloors.firstOrNull { it.postId == pid } } ?: cur.rawFloors.firstOrNull()
         preFilterAnchor = ReadingPositionAnchor(
             page = anchorFloor?.page ?: cur.page,
@@ -1418,7 +1707,8 @@ class ThreadDetailViewModel(
         if (cur.tid.isBlank() || cur.isLoading || cur.rawFloors.isEmpty()) return
         if (prepend && (cur.isPrepending || prependJob?.isActive == true || (!isRetry && cur.prependError != null))) return
         if (!prepend && (cur.isAppending || appendJob?.isActive == true || (!isRetry && cur.appendError != null))) return
-        val targetPage = if (prepend) cur.firstLoadedPage - 1 else cur.lastLoadedPage + 1
+        val towardsLower = prepend != cur.latestFirst
+        val targetPage = if (towardsLower) cur.firstLoadedPage - 1 else cur.lastLoadedPage + 1
         val generation = sessionGeneration
         val flightKey = generation to targetPage
         if (targetPage !in 1..cur.lastPage || targetPage in cur.firstLoadedPage..cur.lastLoadedPage || !inFlightPages.add(flightKey)) return
@@ -1435,8 +1725,19 @@ class ThreadDetailViewModel(
                 if (generation != sessionGeneration) return@launch
                 when (res) {
                     is ThreadDetailLoadResult.Success -> {
+                        if (res.tid != cur.tid || (cur.latestFirst && res.pageNumber != targetPage)) {
+                            val error = UiError(R.string.common_error_load_failed)
+                            metaState.update {
+                                if (prepend) it.copy(isPrepending = false, prependError = error)
+                                else it.copy(isAppending = false, appendError = error)
+                            }
+                            return@launch
+                        }
                         mergeDirectionalSuccess(prepend, targetPage, res)
-                        if (!prepend && !res.hasNextPage) recordOpenedThread(res, cur.forumName)
+                        if (!res.hasNextPage) currentPageResult = res
+                        if (!prepend && !cur.latestFirst && !res.hasNextPage && pendingReplyCount == null && !chasingOnOpen) {
+                            threadDetailRepository.scheduleRecordBrowseHistory(res, cur.forumName, null)
+                        }
                         pendingPageJump?.takeIf { it.page == targetPage }?.let { jump ->
                             if (jump.toEnd) jumpToLastPage() else landOnLoadedPage(res.pageNumber)
                         }
@@ -1463,9 +1764,14 @@ class ThreadDetailViewModel(
             val incoming = res.page.floors
             val existingIds = cur.rawFloors.mapTo(HashSet(cur.rawFloors.size + incoming.size)) { it.postId }
             val uniqueNew = incoming.filter { existingIds.add(it.postId) }
+            if (cur.latestFirst && uniqueNew.isEmpty()) {
+                val error = UiError(R.string.common_error_load_failed)
+                return@update if (prepend) cur.copy(isPrepending = false, prependError = error)
+                else cur.copy(isAppending = false, appendError = error)
+            }
             val merged = when {
                 uniqueNew.isEmpty() -> cur.rawFloors
-                prepend -> uniqueNew + cur.rawFloors
+                prepend != cur.latestFirst -> uniqueNew + cur.rawFloors
                 else -> cur.rawFloors + uniqueNew
             }
             val firstFloor = incoming.firstOrNull { it.floor == 1 }
@@ -1474,7 +1780,17 @@ class ThreadDetailViewModel(
             val resolvedLastPage = maxOf(cur.lastPage, res.lastPage).coerceAtLeast(1)
             val resolvedFid = res.fid.takeIf { it > 0 } ?: cur.fid
             val resolvedUserUid = resolvePageUserUid(res)
-            if (prepend) {
+            if (cur.latestFirst) {
+                cur.copy(
+                    firstLoadedPage = minOf(cur.firstLoadedPage, res.pageNumber),
+                    lastLoadedPage = maxOf(cur.lastLoadedPage, res.pageNumber),
+                    lastPage = resolvedLastPage, rawFloors = merged,
+                    independentFirst = cur.independentFirst.takeUnless { res.pageNumber == 1 },
+                    isPrepending = if (prepend) false else cur.isPrepending,
+                    isAppending = if (prepend) cur.isAppending else false,
+                    prependGeneration = cur.prependGeneration + if (prepend) 1 else 0,
+                )
+            } else if (prepend) {
                 cur.copy(
                     fid = resolvedFid, title = res.title.ifBlank { cur.title },
                     threadAuthorId = opUid ?: cur.threadAuthorId, threadAuthorName = opName ?: cur.threadAuthorName,
@@ -1505,6 +1821,40 @@ class ThreadDetailViewModel(
                 .collect { (account, state) ->
                     val epoch = auth.sessionEpoch
                     val activeUid = resolveAuthUid(account, state)
+                    if (account?.uid != prevAccount?.uid) {
+                        val current = metaState.value
+                        activeUndoToken = null
+                        if (prevAccount != null) {
+                            cancelPagingJobs()
+                            revalidateJob?.cancel()
+                            if (current.isLoading) {
+                                loadJob?.cancel()
+                                sessionGeneration++
+                            }
+                        }
+                        pendingHistory = null
+                        pendingReplyCount = null
+                        currentPageResult = null
+                        previousReading = null
+                        removeOnDisplay = null
+                        chasingOnOpen = false
+                        metaState.update {
+                            it.copy(
+                                replyDelta = 0, canReturn = false, awaitingContent = false, landingPid = null,
+                                isLoading = it.isLoading && prevAccount == null,
+                                isPrepending = false, isAppending = false,
+                                snackbarEvent = null, snackbarResetSeq = ++snackbarResetSeq,
+                            )
+                        }
+                        if (current.tid.isNotBlank() && (current.latestFirst || current.modeLoading ||
+                                (prevAccount != null && account != null))
+                        ) {
+                            preFilterAnchor = null
+                            bindJob?.cancel()
+                            metaState.update { it.copy(rawFloors = emptyList(), independentFirst = null, latestFirst = false) }
+                            loadInternal(1, ThreadDetailFilterUi.All, AccessPriority.UserBlocking, scrollToTop = true, bypassCache = true)
+                        }
+                    }
                     if (account?.uid != prevAccount?.uid || epoch != prevEpoch || state != prevState) {
                         previewFloors.clear()
                         readingPrefetch.clear()
@@ -1630,7 +1980,15 @@ class ThreadDetailViewModel(
                     scrollToTop -> PendingScrollTarget(++scrollTokenSeq, null, 0)
                     else -> null
                 }
-                commitSinglePageSuccess(cur.tid, res, resolvedFilter, scrollTarget)
+                val reverse = isPageJump && cur.latestFirst
+                commitSinglePageSuccess(
+                    cur.tid, res, resolvedFilter,
+                    if (reverse) PendingScrollTarget(++scrollTokenSeq, null, startOfPage = res.pageNumber) else scrollTarget,
+                    latest = reverse,
+                    independentFirst = if (reverse && res.pageNumber > 1) {
+                        cur.independentFirst ?: cur.rawFloors.firstOrNull { it.floor == 1 }
+                    } else null,
+                )
                 if (refreshSnapshot != null) {
                     val addedFloors = floors.filter { it.postId !in refreshSnapshot.floorIds && it.floor > refreshSnapshot.maxFloor }
                     val newReplies = addedFloors.size
@@ -1662,9 +2020,27 @@ class ThreadDetailViewModel(
     }
 
     private fun recordOpenedThread(result: ThreadDetailLoadResult.Success, forumName: String?) {
-        if (result.page.floors.isEmpty()) return
-        threadDetailRepository.scheduleRecordBrowseHistory(result, forumName, pendingReplyCount)
-        pendingReplyCount = null
+        if (result.page.floors.isEmpty() || result.tid != metaState.value.tid) return
+        currentPageResult = result
+        pendingHistory = result.copy(forumName = forumName ?: result.forumName)
+        metaState.update { it.copy(awaitingContent = true) }
+    }
+
+    /** 由真实可见楼层确认，不能把滚动命令消费、预读或仅有标题当作阅读成功。 */
+    internal fun confirmVisible(tid: String, epoch: Long, visiblePids: Set<String>) {
+        val state = metaState.value
+        val page = pendingHistory ?: return
+        if (state.tid != tid || state.resetEpoch != epoch || state.isLoading || state.pendingScroll != null ||
+            state.latestFirst || !state.awaitingContent || state.landingPid?.let { it !in visiblePids } == true ||
+            page.page.floors.none { it.postId in visiblePids }) return
+        pendingHistory = null
+        threadDetailRepository.scheduleRecordBrowseHistory(page, page.forumName, pendingReplyCount)
+        if (state.landingPid != null) chasingOnOpen = false
+        metaState.update {
+            it.copy(awaitingContent = false, landingPid = null, replyDelta = if (state.landingPid != null) 0 else state.replyDelta)
+        }
+        removeOnDisplay?.invoke()
+        removeOnDisplay = null
     }
 
     private fun launchSinglePageLoad(
@@ -1675,10 +2051,13 @@ class ThreadDetailViewModel(
         fetch: suspend (DetailMetaState) -> ThreadDetailLoadResult,
         onSuccess: (DetailMetaState, ThreadDetailLoadResult.Success) -> Unit,
         onAuthRetry: (() -> Boolean)? = null,
+        order: ReadingOrder? = null,
+        chase: Boolean = false,
+        reusePrefetch: Boolean = false,
     ) {
         val cur = metaState.value
         if (cur.tid.isBlank()) return
-        cancelPagingJobs(keepPrefetch = prefetchedPage != null)
+        cancelPagingJobs(keepPrefetch = prefetchedPage != null || reusePrefetch)
         revalidateJob?.cancel(); revalidateJob = null
         loadJob?.cancel()
         val generation = ++sessionGeneration
@@ -1686,6 +2065,8 @@ class ThreadDetailViewModel(
             it.copy(
                 requestedPage = requestedPage ?: it.requestedPage,
                 filter = requestedFilter ?: it.filter,
+                modeLoading = order != null || chase, requestedOrder = order, failedOrder = null, isPollSubmitting = false,
+                awaitingContent = false, landingPid = null,
                 isLoading = true, isPrepending = false, isAppending = false, isAuthRequired = false,
                 error = if (keepExistingFloorsOnError && it.rawFloors.isNotEmpty()) it.error else null,
                 prependError = null, appendError = null, challengeFailure = null,
@@ -1696,8 +2077,15 @@ class ThreadDetailViewModel(
             val cached = prefetchedPage?.let { readingPrefetch.take(it, requireLast = requestedPage == null) }
             when (val res = cached ?: fetch(cur)) {
                 is ThreadDetailLoadResult.Success -> if (generation == sessionGeneration) {
+                    if (res.tid != cur.tid || (order == ReadingOrder.Latest && (res.hasNextPage || res.page.floors.isEmpty())) ||
+                        (cur.latestFirst && requestedPage != null && requestedPage != res.pageNumber && res.hasNextPage)
+                    ) {
+                        metaState.update { it.copy(isLoading = false, modeLoading = false, error = UiError(R.string.common_error_load_failed)) }
+                        return@launch
+                    }
                     onSuccess(cur, res)
-                    recordOpenedThread(res, cur.forumName)
+                    currentPageResult = res
+                    if (order == null && !metaState.value.latestFirst) recordOpenedThread(res, cur.forumName)
                 }
                 is ThreadDetailError -> {
                     if (generation != sessionGeneration) return@launch
@@ -1708,10 +2096,10 @@ class ThreadDetailViewModel(
                     }
                     metaState.update { state ->
                         if (keepExistingFloorsOnError && state.rawFloors.isNotEmpty()) {
-                            state.copy(isLoading = false, notice = ThreadDetailNotice(++noticeSeq, mapped))
+                            state.copy(isLoading = false, modeLoading = false, failedOrder = order, notice = ThreadDetailNotice(++noticeSeq, mapped))
                         } else {
                             state.copy(
-                                rawFloors = emptyList(), isLoading = false, isPrepending = false, isAppending = false,
+                                rawFloors = emptyList(), isLoading = false, modeLoading = false, isPrepending = false, isAppending = false,
                                 isAuthRequired = res is ThreadDetailError.AuthRequired, error = mapped,
                                 prependError = null, appendError = null, challengeFailure = challengeFail,
                             )
@@ -1733,6 +2121,8 @@ class ThreadDetailViewModel(
         highlightedFloor: HighlightedFloor? = null,
         revealBlockedPid: String? = null,
         keepEarlierPages: Boolean = false,
+        latest: Boolean = false,
+        independentFirst: PostFloor? = null,
     ) {
         val floors = res.page.floors
         val opUid = resolveAuthorUid(res, floors)
@@ -1753,6 +2143,9 @@ class ThreadDetailViewModel(
                 page = resolvedPage, requestedPage = resolvedPage, lastLoadedPage = resolvedPage,
                 firstLoadedPage = if (keepEarlier) it.firstLoadedPage else resolvedPage,
                 lastPage = resolvedLastPage, filter = resolvedFilter, rawFloors = visibleFloors, pollError = null,
+                latestFirst = latest,
+                independentFirst = independentFirst.takeUnless { _ -> keepEarlier && it.firstLoadedPage == 1 },
+                modeLoading = false, failedOrder = null,
                 isLoading = false, isPrepending = false, isAppending = false, isAuthRequired = false,
                 error = null, prependError = null, appendError = null, challengeFailure = null,
                 pendingScroll = pendingScroll, highlightedFloor = highlightedFloor, currentUserUid = resolvePageUserUid(res),
@@ -1843,7 +2236,7 @@ class ThreadDetailViewModel(
         }
         val previousActive = if (kind == FavoriteKind.FAVORITE) cur.isFavorited else cur.isAttention
         val targetActive = !previousActive
-        val token = FavoriteUndoToken(++undoTokenSeq, kind, tid, previousActive, targetActive)
+        val token = FavoriteUndoToken(++undoTokenSeq, kind, tid, cur.currentUserUid, previousActive, targetActive)
         enqueueFavoriteMutation(kind = kind, tid = tid, targetActive = targetActive, undoToken = token)
     }
 
@@ -1855,7 +2248,7 @@ class ThreadDetailViewModel(
     ) {
         val repo = favoriteRepository ?: return
         // 发起新可撤销操作或执行撤销：替换当前有效令牌，旧操作即刻确认并立即关闭上一条 Snackbar
-        activeUndoToken = undoToken
+        activeUndoToken = null
         val nextReset = ++snackbarResetSeq
         metaState.update { state ->
             state.copy(
@@ -1865,17 +2258,21 @@ class ThreadDetailViewModel(
                 snackbarResetSeq = nextReset,
             )
         }
+        val owner = metaState.value.currentUserUid ?: return
         val prevJob = if (kind == FavoriteKind.FAVORITE) favoriteJob else attentionJob
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             prevJob?.join()
+            if (metaState.value.currentUserUid != owner || metaState.value.tid != tid) return@launch
             val res = if (targetActive) repo.add(kind, tid) else repo.remove(kind, tid)
+            if (metaState.value.currentUserUid != owner || metaState.value.tid != tid) return@launch
             val thisJob = coroutineContext.job
             val isLatestForKind = if (kind == FavoriteKind.FAVORITE) favoriteJob === thisJob else attentionJob === thisJob
-            val isCurrentToken = undoToken != null && activeUndoToken?.id == undoToken.id
+            val isCurrentToken = undoToken != null && nextReset == snackbarResetSeq
             when (res) {
                 is FavoriteMutationResult.Success -> {
                     if (isLatestForKind) syncFavoriteKindFromRepository(kind, tid)
-                    if (isCurrentToken) {
+                    if (isCurrentToken && !res.alreadyApplied) {
+                        activeUndoToken = undoToken
                         metaState.update {
                             it.copy(
                                 snackbarEvent = ThreadDetailSnackbarEvent.FavoriteUndoable(
@@ -1979,7 +2376,8 @@ class ThreadDetailViewModel(
             if (page in search.done) return true
             val result = readExtraPage(snap, page, ThreadDetailFilter.All, cached[page], AccessPriority.BackgroundSilent)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (generation != sessionGeneration || result == null) {
+            if (generation != sessionGeneration || !search.running || keyword != search.query) return false
+            if (result == null) {
                 search.failedPage = page
                 return false
             }
@@ -2019,7 +2417,9 @@ class ThreadDetailViewModel(
         val collected = ArrayList<PostFloor>(cap * 50)
         val failedPages = ArrayList<Int>()
         val seenPids = HashSet<String>()
+        val generation = sessionGeneration
         for (p in 1..cap) {
+            if (generation != sessionGeneration) throw CancellationException("阅读会话已改变")
             onProgress(p, cap)
             val cachedPageFloors = if (p in snap.firstLoadedPage..snap.lastLoadedPage) {
                 byPageLoaded[p]?.takeIf { it.isNotEmpty() }
@@ -2027,7 +2427,8 @@ class ThreadDetailViewModel(
                 null
             }
             val pageFloors = readExtraPage(snap, p, repoFilter, cachedPageFloors, AccessPriority.UserBlocking)?.first
-            if (pageFloors == null) {
+            if (generation != sessionGeneration) throw CancellationException("阅读会话已改变")
+            if (pageFloors.isNullOrEmpty()) {
                 failedPages.add(p)
                 continue
             }

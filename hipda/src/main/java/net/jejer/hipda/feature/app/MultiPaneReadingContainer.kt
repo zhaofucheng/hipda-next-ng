@@ -356,7 +356,7 @@ fun MultiPaneReadingContainer(
     } else {
         mapDestinationToSidebarEntry(
             destination = destination,
-            activeForumFid = (appState.activeForumSource as? ForumListSource.Forum)?.fid,
+            activeForumEntry = appState.activeForumSource.toSidebarEntry(),
             activeMessageEntry = appState.activeMessageEntry,
             activeMineSubPage = appState.activeMineSubPage,
             lastVisitedMineEntry = appState.lastVisitedMineEntry,
@@ -919,8 +919,11 @@ fun MultiPaneReadingContainer(
     }
 }
 
-internal fun forumSaveableKey(source: ForumListSource): String =
-    if (source is ForumListSource.Forum) "forum:${source.fid}" else "forum:today_new"
+internal fun forumSaveableKey(source: ForumListSource): String = when (source) {
+    is ForumListSource.Forum -> "forum:${source.fid}"
+    ForumListSource.TodayNew -> "forum:today_new"
+    ForumListSource.HotDay -> "forum:hot_day"
+}
 
 internal fun detailSaveableKey(tid: String): String = "detail:$tid"
 

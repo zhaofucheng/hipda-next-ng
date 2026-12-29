@@ -11,6 +11,47 @@ import org.junit.jupiter.api.Test
 class PostFavoriteUploadParserTest {
 
     @Test
+    fun editFormScopesFieldsAndPreservesWhitespaceAndEntities() {
+        val search = """<form><input name="formhash" value="wrong"><textarea>search</textarea></form>"""
+        val edit = """<form id="postform"><input name="formhash" value="right">
+            <input name="subject" value="甲"><textarea name="message">  中文 &#128512;
+
+繁體 &amp;amp;  </textarea>
+            <div class="upfilelist"><img id="image_7" src="attachments/a.jpg"></div></form>"""
+        val info = (PrePostParser.parse(search + edit, PrePostMode.EDIT_POST) as PrePostParseResult.Success).info
+        assertEquals("right", info.formhash)
+        assertEquals("甲", info.subject)
+        assertEquals("  中文 😀\n\n繁體 &amp;  ", info.text)
+        assertEquals("attachments/a.jpg", info.imageSources["7"])
+        assertTrue(PrePostParser.parse(search, PrePostMode.EDIT_POST) is PrePostParseResult.Error)
+        assertTrue(PrePostParser.parse(edit + edit, PrePostMode.EDIT_POST) is PrePostParseResult.Error)
+        val empty = """<form><input name=formhash value=x><textarea id=e_textarea></textarea></form>"""
+        assertEquals("", (PrePostParser.parse(empty, PrePostMode.EDIT_POST) as PrePostParseResult.Success).info.text)
+    }
+
+    @Test
+    fun editFormImageSources_preserveLazyAttachmentsWithoutChangingSubmittedIds() {
+        val html = """
+            <form><img id="image_1" src="attachments/other.jpg"></form>
+            <form id="postform"><input name="formhash" value="fh"><textarea name="message">[attachimg]2[/attachimg]</textarea>
+                <img id="aimg_2" src="images/common/none.gif" file="attachments/a.jpg">
+                <div class="upfilelist">
+                    <img id="image_3" data-original="//img02.4d4y.com/forum/attachments/b.jpg">
+                    <img id="image_4" data-src="attachment.php?aid=opaque&amp;size=small">
+                    <img id="image_5" src="images/common/none.gif">
+                </div>
+                <img id="aimg_6_menu" src="attachments/icon.jpg">
+            </form>
+        """.trimIndent()
+        val info = (PrePostParser.parse(html, PrePostMode.EDIT_POST) as PrePostParseResult.Success).info
+        assertEquals(listOf("3", "4", "5"), info.existingImages)
+        assertEquals(
+            mapOf("2" to "attachments/a.jpg", "3" to "//img02.4d4y.com/forum/attachments/b.jpg", "4" to "attachment.php?aid=opaque&size=small"),
+            info.imageSources,
+        )
+    }
+
+    @Test
     fun prePostParser_realNewThreadSampleParsesFormFieldsUploadLimitAndOrderedTypeOptions() {
         val doc = SampleFixtures.parseSampleDocument(SAMPLE_NEWTHREAD_FID2)
         val before = doc.outerHtml()

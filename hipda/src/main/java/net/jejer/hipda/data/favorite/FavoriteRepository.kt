@@ -9,6 +9,8 @@ import net.jejer.hipda.data.network.access.AccessPriority
  * thread ID caching (`E11`, thread detail favorite button).
  */
 interface FavoriteRepository {
+    val activeSnapshot: StateFlow<FavoriteCacheSnapshot>? get() = null
+    suspend fun warmEmptyLists(uid: String) = Unit
 
     /** Reactive set of favorited thread IDs for the currently active account (empty when signed out). */
     val favoriteTids: StateFlow<Set<String>>

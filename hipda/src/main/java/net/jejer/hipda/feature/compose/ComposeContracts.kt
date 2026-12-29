@@ -112,6 +112,8 @@ data class FullEditorHandoff(
     val isFeedback: Boolean = false,
     val targetExcerpt: String? = null,
     val uploadedImageIds: List<String> = emptyList(),
+    val editImageSources: Map<String, String> = emptyMap(),
+    val restoredVersion: net.jejer.hipda.data.local.DraftEntity? = null,
 )
 
 /** 零耦合完整编辑器交接插槽：由 [ComposeSlotBindingModule] `@BindsOptionalOf` 暴露，`E6` 绑定后启用「展开全屏」与「插入图片」。 */

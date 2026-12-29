@@ -83,6 +83,7 @@ class ThreadDetailParserTest {
             "https://img02.4d4y.com/forum/attachments/day_191007/19100712232dcaeb32ca60666a.png",
             floor1.images[0].fullUrl,
         )
+        assertEquals("4134918", floor1.images[0].attachmentId)
         assertNull(floor1.images[0].thumbUrl)
         assertEquals(3604L, floor1.images[0].fileSizeBytes)
         val redSpans = floor1.blocks

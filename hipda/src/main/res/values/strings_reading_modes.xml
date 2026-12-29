@@ -1,0 +1,20 @@
+<resources>
+    <string name="reading_new_count">查看新增 %1$d 条</string>
+    <string name="reading_count">%1$d 条回复</string>
+    <string name="reading_no_count">回复</string>
+    <string name="reading_default">默认</string>
+    <string name="reading_latest">最新</string>
+    <string name="reading_op">楼主</string>
+    <string name="reading_order_default">恢复默认顺序</string>
+    <string name="reading_order_latest">最新回复优先</string>
+    <string name="reading_order_op">只看楼主</string>
+    <string name="reading_previous">回到上次阅读</string>
+    <string name="reading_recent">查看最近回复</string>
+    <string name="reading_none_op">楼主暂无其他回复</string>
+    <string name="reading_export_filtered">按当前筛选导出</string>
+    <string name="reading_export_missing">第 %1$s 页未能加载</string>
+    <string name="reading_export_continue">继续部分导出</string>
+    <string name="reading_retry_mode">切换失败，点此重试</string>
+    <string name="reading_older">更早回复</string>
+    <string name="reading_newer">更新回复</string>
+</resources>

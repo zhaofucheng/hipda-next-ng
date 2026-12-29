@@ -200,6 +200,18 @@ class NotificationSchedulerTest {
     }
 
     @Test
+    fun syncFromSettings_repairsOldIntervalOnlyOnce() = runBlocking {
+        scheduler.schedule()
+        settingsRepository.setNotificationPollIntervalMinutes(60)
+        scheduler.syncFromSettings()
+        fun scheduled() = workManager.getWorkInfosForUniqueWork(WorkManagerNotificationScheduler.WORK_NAME).get().single()
+        val repaired = scheduled()
+        assertEquals(TimeUnit.MINUTES.toMillis(60L), repaired.periodicityInfo?.repeatIntervalMillis)
+        scheduler.syncFromSettings()
+        assertEquals(repaired.generation, scheduled().generation)
+    }
+
+    @Test
     fun cancelSyncScheduleAndSyncFromSettings_controlUniqueWorkLifecycle() = runBlocking {
         scheduler.syncSchedule(notificationsEnabled = true)
         val enqueued = workManager.getWorkInfosForUniqueWork(WorkManagerNotificationScheduler.WORK_NAME).get()

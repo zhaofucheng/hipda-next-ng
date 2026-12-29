@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.compose
 
 import android.net.Uri
+import net.jejer.hipda.feature.common.SafeLinkPolicy
 import androidx.compose.runtime.Immutable
 import net.jejer.hipda.feature.compose.emoji.previousEmojiOrGraphemeOffset
 
@@ -17,7 +18,13 @@ sealed interface EditorBodyBlock {
         val text: String,
         val spans: List<RichFormatSpan> = emptyList(),
     ) : EditorBodyBlock
-    @Immutable data class Image(override val id: String, val imageId: String) : EditorBodyBlock
+    @Immutable data class Image(
+        override val id: String,
+        val imageId: String,
+        val markup: String? = null,
+        val spans: List<RichFormatSpan> = emptyList(),
+        val externalUrl: String? = null,
+    ) : EditorBodyBlock
 }
 
 /** 编辑器正文不可变文档（首尾必为 [EditorBodyBlock.Text]，BBCode / `[attachimg]` 无损双射解析与序列化）。 */
@@ -29,7 +36,12 @@ data class EditorBodyDocument(
     val activeSelectionEnd: Int,
     val nextBlockSeq: Int,
     val typingStyle: RichTypingStyle? = null,
+    private val imported: ImportedBody? = null,
 ) {
+    /** 共用原文和首次解析的不可变块。只改标题、分类、选区时，原网页的字体和段落设置原样提交。 */
+    @Immutable
+    data class ImportedBody(val raw: String, val blocks: List<EditorBodyBlock>)
+
     val firstTextBlockId: String get() = (blocks.first() as EditorBodyBlock.Text).id
     val lastTextBlockId: String get() = (blocks.last() as EditorBodyBlock.Text).id
 
@@ -41,43 +53,52 @@ data class EditorBodyDocument(
         return updateSelection(target.id, selectionStart, selectionEnd)
     }
 
-    fun insertedImageIds(): Set<String> = blocks.mapNotNullTo(LinkedHashSet()) { (it as? EditorBodyBlock.Image)?.imageId }
+    fun insertedImageIds(): Set<String> = blocks.mapNotNullTo(LinkedHashSet()) { (it as? EditorBodyBlock.Image)?.takeIf { image -> image.externalUrl == null }?.imageId }
 
     fun plainTextTrimmedCodePoints(): Int = buildString { blocks.forEach { if (it is EditorBodyBlock.Text) append(it.text) } }.trim().let { if (it.isEmpty()) 0 else it.codePointCount(0, it.length) }
 
     fun isVisuallyEmpty(): Boolean = blocks.all { it is EditorBodyBlock.Text && it.text.isBlank() }
 
+    internal fun matchesSource(raw: String): Boolean =
+        if (imported != null && imported.raw == raw) blocks == imported.blocks else serialize() == raw
+
     /** 透明序列化为含 BBCode 与 `[attachimg]{imageId}[/attachimg]` 的 Discuz! 正文。 */
-    fun serialize(): String = buildString {
+    fun serialize(): String {
+        if (imported != null && blocks == imported.blocks) return imported.raw
+        val source = StringBuilder()
+        val styles = mutableListOf<RichFormatSpan>()
+        fun append(text: String, spans: List<RichFormatSpan>) {
+            val offset = source.length
+            source.append(text)
+            spans.forEach { styles += it.copy(start = it.start + offset, end = it.end + offset) }
+        }
         blocks.forEachIndexed { i, block ->
             when (block) {
-                is EditorBodyBlock.Text -> {
-                    val encoded = serializeRichTextToBbcode(block.text, block.spans)
-                    if (encoded.isNotEmpty()) {
-                        if (i > 0 && blocks[i - 1] is EditorBodyBlock.Image) append('\n')
-                        append(encoded)
-                    }
-                }
+                is EditorBodyBlock.Text -> append(block.text, block.spans)
                 is EditorBodyBlock.Image -> {
-                    val prevNonEmptyText = i > 0 && (blocks[i - 1] as? EditorBodyBlock.Text)?.text?.isNotEmpty() == true
-                    val prevImage = i > 1 && blocks[i - 2] is EditorBodyBlock.Image && (blocks[i - 1] as? EditorBodyBlock.Text)?.text.isNullOrEmpty()
-                    if (prevNonEmptyText || prevImage) append('\n')
-                    append("[attachimg]").append(block.imageId).append("[/attachimg]")
+                    if (block.markup != null) append(block.markup, block.spans)
+                    else {
+                        if (source.isNotEmpty() && !source.endsWith("\n")) source.append('\n')
+                        source.append("[attachimg]").append(block.imageId).append("[/attachimg]")
+                        if ((blocks.getOrNull(i + 1) as? EditorBodyBlock.Text)?.text?.isNotEmpty() == true) source.append('\n')
+                    }
                 }
             }
         }
+        return serializeRichTextToBbcode(source.toString(), styles)
     }
 
     fun updateTextBlock(blockId: String, newText: String, selectionStart: Int, selectionEnd: Int): EditorBodyDocument {
         val idx = blocks.indexOfFirst { it.id == blockId && it is EditorBodyBlock.Text }
         if (idx < 0) return this
-        if (ATTACH_IMG_REGEX.containsMatchIn(newText)) {
+        if ('[' in newText && ATTACH_IMG_REGEX.findAll(newText).any { it.groups[1] != null || it.groups[2] != null }) {
             val parsed = parse(newText, selectionStart, selectionEnd, seqStart = nextBlockSeq)
             return normalize(blocks.subList(0, idx) + parsed.blocks + blocks.subList(idx + 1, blocks.size), parsed.activeTextBlockId, parsed.activeSelectionStart, parsed.activeSelectionEnd, parsed.nextBlockSeq)
         }
         val existing = blocks[idx] as EditorBodyBlock.Text
         val edited = applyPlainTextEdit(
             oldText = existing.text,
+            oldSelStart = activeSelectionStart, oldSelEnd = activeSelectionEnd,
             oldSpans = existing.spans,
             newText = newText,
             newSelStart = selectionStart,
@@ -221,61 +242,44 @@ data class EditorBodyDocument(
     private fun activeTextBlockIndex(): Int = blocks.indexOfFirst { it.id == activeTextBlockId && it is EditorBodyBlock.Text }.takeIf { it >= 0 } ?: blocks.lastIndex
 
     companion object {
-        private val ATTACH_IMG_REGEX = Regex("""\[attachimg\](\d+)\[/attachimg\]""", RegexOption.IGNORE_CASE)
+        private val ATTACH_IMG_REGEX = Regex("""\[code(?:=[^\]]*)?\][\s\S]*?\[/code\]|\[attachimg\](\d+)\[/attachimg\]|\[img(?:=[^\]]+)?\](https?://[^\s\[\]]+)\[/img\]""", RegexOption.IGNORE_CASE)
 
         fun empty(): EditorBodyDocument = EditorBodyDocument(listOf(EditorBodyBlock.Text("t0", "")), "t0", 0, 0, 1)
 
         fun parse(raw: String, selectionStart: Int? = null, selectionEnd: Int? = null, seqStart: Int = 0): EditorBodyDocument {
-            val matches = ATTACH_IMG_REGEX.findAll(raw).toList()
+            // Parse styles once across the whole post. Slice both text and media from the same
+            // coordinates, including the original line separators and any spanning styles.
+            val parsed = parseBbcodeToRichText(raw, selectionStart, selectionEnd)
+            val text = parsed.text
+            val out = mutableListOf<EditorBodyBlock>()
             var seq = seqStart
-            if (matches.isEmpty()) {
-                val id = "t${seq++}"
-                val parsed = parseBbcodeToRichText(raw, selectionStart, selectionEnd)
-                return EditorBodyDocument(
-                    listOf(EditorBodyBlock.Text(id, parsed.text, parsed.spans)),
-                    id,
-                    parsed.selectionStart,
-                    parsed.selectionEnd,
-                    seq,
-                )
-            }
-            val out = ArrayList<EditorBodyBlock>(matches.size * 2 + 1)
-            val rawStart = selectionStart?.coerceIn(0, raw.length)
-            val rawEnd = selectionEnd?.coerceIn(0, raw.length)
-            var activeId: String? = null
-            var activeStart = 0
-            var activeEnd = 0
             var cursor = 0
-            matches.forEachIndexed { i, match ->
-                val segStart = if (i > 0) trimLeadingNl(raw, cursor, match.range.first) else cursor
-                val segEnd = trimTrailingNl(raw, segStart, match.range.first)
-                val segRaw = raw.substring(segStart, segEnd)
-                val localRawS = if (rawStart != null && rawStart in cursor..match.range.first) (rawStart - segStart).coerceIn(0, segRaw.length) else null
-                val localRawE = if (localRawS != null) ((rawEnd ?: rawStart!!) - segStart).coerceIn(0, segRaw.length) else null
-                val parsed = parseBbcodeToRichText(segRaw, localRawS, localRawE)
-                val textId = "t${seq++}"
-                out += EditorBodyBlock.Text(textId, parsed.text, parsed.spans)
-                if (activeId == null && localRawS != null) {
-                    activeId = textId
-                    activeStart = parsed.selectionStart
-                    activeEnd = parsed.selectionEnd
+            var active: EditorBodyBlock.Text? = null
+            var start = 0
+            var end = 0
+            fun addText(limit: Int, last: Boolean) {
+                val block = EditorBodyBlock.Text("t${seq++}", text.substring(cursor, limit), shiftAndSliceRichSpans(parsed.spans, cursor, limit))
+                out += block
+                if (active == null && (last || parsed.selectionStart <= limit)) {
+                    active = block
+                    start = (parsed.selectionStart - cursor).coerceIn(0, block.text.length)
+                    end = (parsed.selectionEnd - cursor).coerceIn(0, block.text.length)
                 }
-                out += EditorBodyBlock.Image("i${seq++}", match.groupValues[1])
-                cursor = match.range.last + 1
             }
-            val tailStart = trimLeadingNl(raw, cursor, raw.length)
-            val tailRaw = raw.substring(tailStart)
-            val localTailS = if (activeId == null && rawStart != null) (rawStart - tailStart).coerceIn(0, tailRaw.length) else null
-            val localTailE = if (localTailS != null) ((rawEnd ?: rawStart!!) - tailStart).coerceIn(0, tailRaw.length) else null
-            val parsedTail = parseBbcodeToRichText(tailRaw, localTailS, localTailE)
-            val tailId = "t${seq++}"
-            out += EditorBodyBlock.Text(tailId, parsedTail.text, parsedTail.spans)
-            val resolvedId = activeId ?: tailId
-            if (activeId == null) {
-                activeStart = parsedTail.selectionStart
-                activeEnd = parsedTail.selectionEnd
+            for (match in ATTACH_IMG_REGEX.findAll(text)) {
+                val id = match.groupValues[1]
+                val external = match.groups[2]?.value?.let { SafeLinkPolicy.sanitizeHttpUrl(it) }
+                if (id.isEmpty() && external == null) continue
+                val from = trimTrailingNl(text, cursor, match.range.first)
+                val to = trimLeadingNl(text, match.range.last + 1, text.length)
+                addText(from, false)
+                out += EditorBodyBlock.Image("i${seq++}", external ?: id, text.substring(from, to),
+                    shiftAndSliceRichSpans(parsed.spans, from, to), external)
+                cursor = to
             }
-            return EditorBodyDocument(out, resolvedId, activeStart, activeEnd, seq)
+            addText(text.length, true)
+            val imported = if (parsed.importedLayout) ImportedBody(raw, out) else null
+            return EditorBodyDocument(out, checkNotNull(active).id, start, end, seq, imported = imported)
         }
 
         private fun normalize(rawBlocks: List<EditorBodyBlock>, preferredId: String, selStart: Int, selEnd: Int, seqStart: Int): EditorBodyDocument {

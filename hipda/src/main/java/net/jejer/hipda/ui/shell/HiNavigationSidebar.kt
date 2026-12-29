@@ -47,6 +47,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -59,7 +60,6 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -85,7 +85,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -123,8 +122,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -164,6 +161,7 @@ private val SidebarFixedBarHeight: Dp = 48.dp
 private val SidebarBottomFixedBarHeight: Dp = 48.dp
 private val SidebarSlotSize: Dp = 48.dp
 private val SidebarPillSize: Dp = 44.dp
+internal val SidebarNavigationIconSize: Dp = 22.dp
 private val SidebarDividerSectionHeight: Dp = 9.dp
 private val SidebarAccountAvatarSize: Dp = 28.dp
 private const val SidebarAccountAvatarFontRatio: Float = 0.55f
@@ -335,19 +333,21 @@ fun HiNavigationSidebar(
     val expandedListState = if (initialExpanded) listState else alternateListState
     val collapsedListState = if (initialExpanded) alternateListState else listState
     var previousExpanded by remember { mutableStateOf(expanded) }
+    val hasQuickToggles = LocalSidebarQuickToggles.current != null
     LaunchedEffect(expanded) {
         if (expanded == previousExpanded) return@LaunchedEffect
         previousExpanded = expanded
-        if (expanded) {
-            expandedListState.scrollToItem(
-                collapsedListState.firstVisibleItemIndex,
-                collapsedListState.firstVisibleItemScrollOffset,
-            )
+        val from = if (expanded) collapsedListState else expandedListState
+        val to = if (expanded) expandedListState else collapsedListState
+        val firstKey = from.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
+        // 展开态独有快捷区和版块标题，直接复用行号会让当前版块偏移一至两行。
+        if (!from.canScrollBackward || firstKey == "quick_toggles") {
+            to.scrollToItem(0)
         } else {
-            collapsedListState.scrollToItem(
-                expandedListState.firstVisibleItemIndex,
-                expandedListState.firstVisibleItemScrollOffset,
-            )
+            val extraRows = (if (hasQuickToggles) 1 else 0) +
+                (if (firstKey?.startsWith("forum_") == true) 1 else 0)
+            val index = from.firstVisibleItemIndex + if (expanded) extraRows else -extraRows
+            to.scrollToItem(index.coerceAtLeast(0), from.firstVisibleItemScrollOffset)
         }
     }
     HiCappedFontScale {
@@ -670,6 +670,21 @@ private fun SidebarColumnBody(
                     onClick = { selectForum(ShellSidebarEntry.TodayNew) },
                 )
             }
+            item(key = "hot_day") {
+                val selected = state.selectedEntry == ShellSidebarEntry.HotDay
+                SidebarNavigationRow(
+                    label = stringResource(R.string.shell_sidebar_hot_day),
+                    description = stringResource(R.string.shell_sidebar_hot_day_description),
+                    selectedIcon = SidebarHotDayVectorIcon,
+                    unselectedIcon = SidebarHotDayVectorIcon,
+                    selected = selected,
+                    expanded = expanded,
+                    unreadCount = 0,
+                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.HotDay),
+                    onClick = { selectForum(ShellSidebarEntry.HotDay) },
+                    iconColor = sidebarHotDayTint(selected),
+                )
+            }
             item(key = "history") {
                 SidebarNavigationRow(
                     label = stringResource(R.string.shell_sidebar_history),
@@ -904,7 +919,7 @@ private fun SidebarThemeQuickRow() {
                     )
                 }
             }
-            if (themeToggle != null && !HiTheme.state.eInkMode) {
+            if (themeToggle != null && !eInkMode) {
                 val themeInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
@@ -953,6 +968,7 @@ private fun SidebarThemeQuickRow() {
                         eInkMode = eInkMode,
                         haptics = haptics,
                         modifier = Modifier.weight(1f),
+                        showPrefix = quickToggles?.showLandscapeToggle != true,
                     )
                 }
                 if (quickToggles?.showLandscapeToggle == true) {
@@ -961,8 +977,8 @@ private fun SidebarThemeQuickRow() {
                     val threePaneLabel = stringResource(R.string.shell_sidebar_toggle_landscape_three_pane)
                     Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(32.dp)
+                            .weight(1.4f)
+                            .height(36.dp)
                             .hiPressScale(threePaneInteraction)
                             .clip(HiShapeTokens.Full)
                             .background(
@@ -981,12 +997,16 @@ private fun SidebarThemeQuickRow() {
                                     )
                                 } else Modifier,
                             )
-                            .clickable(threePaneInteraction, LocalIndication.current, role = Role.Switch) {
+                            .toggleable(
+                                value = threePaneActive,
+                                interactionSource = threePaneInteraction,
+                                indication = LocalIndication.current,
+                                role = Role.Switch,
+                            ) {
                                 haptics.tap()
                                 quickToggles.onToggleLandscapeThreePane()
                             }
-                            .semantics { selected = threePaneActive }
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                     ) {
@@ -1020,6 +1040,7 @@ private fun SidebarOrientationChip(
     eInkMode: Boolean,
     haptics: net.jejer.hipda.ui.designsystem.feedback.HiHaptics,
     modifier: Modifier = Modifier,
+    showPrefix: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val orientInteraction = remember { MutableInteractionSource() }
@@ -1030,12 +1051,12 @@ private fun SidebarOrientationChip(
             ScreenOrientationMode.LANDSCAPE -> R.string.shell_sidebar_orientation_landscape
         },
     )
-    val modeChipLabel = stringResource(R.string.shell_sidebar_orientation_chip, modeShortLabel)
+    val modeChipLabel = if (showPrefix) stringResource(R.string.shell_sidebar_orientation_chip, modeShortLabel) else modeShortLabel
     val cd = stringResource(R.string.shell_sidebar_orientation_cd, modeShortLabel)
     val activeLock = mode != ScreenOrientationMode.AUTO
     Row(
         modifier = modifier
-            .height(32.dp)
+            .height(36.dp)
             .hiPressScale(orientInteraction)
             .clip(HiShapeTokens.Full)
             .background(
@@ -1059,7 +1080,7 @@ private fun SidebarOrientationChip(
                 onCycle()
             }
             .semantics { contentDescription = cd }
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
     ) {
@@ -1188,7 +1209,7 @@ private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
                         label = hapticChipText,
                         checked = state.hapticFeedbackLevel != HapticFeedbackLevel.OFF,
                         onClick = state.onCycleHapticFeedback,
-                        hapticOnClick = false,
+                        cycleButton = true,
                         modifier = Modifier.weight(1f),
                     )
                     val isSidebarMode = state.forumSwitchStyle == ForumSwitchStyle.SIDEBAR
@@ -1262,7 +1283,7 @@ private fun SidebarQuickToggleChip(
     checked: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    hapticOnClick: Boolean = true,
+    cycleButton: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val haptics = rememberHiHaptics()
@@ -1283,13 +1304,20 @@ private fun SidebarQuickToggleChip(
         checked -> BorderStroke(0.75.dp, cs.primary.copy(alpha = 0.32f))
         else -> BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.45f))
     }
-    Surface(
-        checked = checked,
-        onCheckedChange = {
-            if (hapticOnClick) haptics.tap()
+    val action = if (cycleButton) {
+        Modifier.clickable(interaction, LocalIndication.current, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier.toggleable(
+            value = checked,
+            interactionSource = interaction,
+            indication = LocalIndication.current,
+            role = Role.Switch,
+        ) {
+            haptics.tap()
             onClick()
-        },
-        interactionSource = interaction,
+        }
+    }
+    Surface(
         shape = HiShapeTokens.Small,
         color = bgColor,
         contentColor = fgColor,
@@ -1297,12 +1325,13 @@ private fun SidebarQuickToggleChip(
         modifier = modifier
             .height(34.dp)
             .hiPressScale(interaction)
-            .semantics { role = Role.Switch },
+            .clip(HiShapeTokens.Small)
+            .then(action),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
         ) {
             Box(
                 modifier = Modifier
@@ -1335,6 +1364,15 @@ internal fun sidebarIconTint(selected: Boolean): Color {
 }
 
 @Composable
+internal fun sidebarHotDayTint(selected: Boolean): Color {
+    val colors = MaterialTheme.colorScheme
+    val foreground = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
+    if (HiTheme.state.eInkMode) return HiEInkTokens.InkBlack
+    val gray = foreground.red * 0.2126f + foreground.green * 0.7152f + foreground.blue * 0.0722f
+    return Color(gray, gray, gray)
+}
+
+@Composable
 private fun SidebarNavigationRow(
     label: String,
     selectedIcon: ImageVector,
@@ -1345,10 +1383,11 @@ private fun SidebarNavigationRow(
     tag: String,
     onClick: () -> Unit,
     indented: Boolean = false,
+    description: String = label,
+    iconColor: Color = sidebarIconTint(selected),
 ) {
     val cs = MaterialTheme.colorScheme
-    val accessibleDesc = if (unreadCount > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unreadCount) else label
-    val iconColor = sidebarIconTint(selected)
+    val accessibleDesc = if (unreadCount > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unreadCount) else description
     val textColor = if (selected) cs.onSecondaryContainer else cs.onSurface
 
     if (expanded) {
@@ -1357,10 +1396,10 @@ private fun SidebarNavigationRow(
             selected = selected,
             isTab = true,
             startPadding = if (indented) 24.dp else 12.dp,
-            semanticsExtra = { if (unreadCount > 0) contentDescription = accessibleDesc },
+            semanticsExtra = { if (accessibleDesc != label) contentDescription = accessibleDesc },
             onClick = onClick,
         ) {
-            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(22.dp))
+            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(SidebarNavigationIconSize))
             Text(
                 text = label,
                 style = if (indented) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium,
@@ -1376,7 +1415,7 @@ private fun SidebarNavigationRow(
         }
     } else {
         SidebarCollapsedSlot(tag = tag, tooltip = accessibleDesc, selected = selected, isTab = true, onClick = onClick) {
-            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(22.dp))
+            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(SidebarNavigationIconSize))
             if (unreadCount > 0) {
                 SidebarUnreadBadge(
                     count = unreadCount,
@@ -1773,6 +1812,26 @@ internal val SidebarHistoryVectorIcon: ImageVector by lazy {
             curveTo(17.97f, 21f, 22f, 16.97f, 22f, 12f); reflectiveCurveTo(17.97f, 3f, 13f, 3f); close()
             moveTo(12f, 8f); verticalLineTo(13f); lineTo(16.28f, 15.54f); lineTo(17f, 14.33f)
             lineTo(13.5f, 12.25f); verticalLineTo(8f); horizontalLineTo(12f); close()
+        }
+    }.build()
+}
+
+internal val SidebarHotDayVectorIcon: ImageVector by lazy {
+    ImageVector.Builder("HiSidebar.HotDay", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd) {
+            moveTo(10f, 1.5f)
+            curveTo(11f, 7f, 4f, 8.5f, 4f, 14f)
+            curveTo(4f, 18.5f, 7.5f, 22f, 12f, 22f)
+            curveTo(16.5f, 22f, 20f, 18.5f, 20f, 14f)
+            curveTo(20f, 11.5f, 18.8f, 9f, 17f, 7f)
+            curveTo(17f, 9f, 16.2f, 10f, 15.4f, 10.6f)
+            curveTo(15.8f, 6.6f, 13.4f, 3.5f, 10f, 1.5f)
+            close()
+            moveTo(12.3f, 11.2f)
+            curveTo(11.8f, 13.3f, 8.7f, 14.4f, 8.7f, 16.9f)
+            curveTo(8.7f, 21f, 15.3f, 21f, 15.3f, 16.9f)
+            curveTo(15.3f, 14.8f, 14f, 12.7f, 12.3f, 11.2f)
+            close()
         }
     }.build()
 }

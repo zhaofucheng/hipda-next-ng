@@ -2,7 +2,6 @@ package net.jejer.hipda.feature.settings
 
 import android.content.Context
 import androidx.annotation.StringRes
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,8 +79,7 @@ fun AboutAssetDocumentDialog(
     document: AboutAssetDocument,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    topNoticeTitle: String? = null,
-    topNoticeMessage: String? = null,
+    onRestoreDefaults: (() -> Unit)? = null,
     assetLoader: (suspend (Context, String) -> String?)? = null,
 ) {
     val context = LocalContext.current
@@ -129,34 +126,6 @@ fun AboutAssetDocumentDialog(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            if (!topNoticeTitle.isNullOrBlank() || !topNoticeMessage.isNullOrBlank()) {
-                                Surface(
-                                    shape = HiShapeTokens.Medium,
-                                    color = if (eInkMode) HiEInkTokens.PaperWhite else colors.primaryContainer.copy(alpha = 0.6f),
-                                    border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (!topNoticeTitle.isNullOrBlank()) {
-                                            Text(
-                                                text = topNoticeTitle,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (eInkMode) HiEInkTokens.InkBlack else colors.onPrimaryContainer,
-                                            )
-                                        }
-                                        if (!topNoticeMessage.isNullOrBlank()) {
-                                            Text(
-                                                text = topNoticeMessage,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (eInkMode) HiEInkTokens.InkBlack else colors.onPrimaryContainer,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                             Text(
                                 text = if (document == AboutAssetDocument.Help) helpText(cur.text, accent) else AnnotatedString(cur.text),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -168,9 +137,14 @@ fun AboutAssetDocumentDialog(
                 }
             }
         },
+        dismissButton = {
+            if (onRestoreDefaults != null) {
+                TextButton(onClick = onRestoreDefaults) { Text(stringResource(R.string.settings_reset_all_action)) }
+            }
+        },
         confirmButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) {
-                Text(stringResource(R.string.settings_action_close), color = accent)
+                Text(stringResource(if (onRestoreDefaults == null) R.string.settings_action_close else R.string.settings_keep_current), color = accent)
             }
         },
     )

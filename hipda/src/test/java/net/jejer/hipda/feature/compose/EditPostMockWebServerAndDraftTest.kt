@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -64,6 +65,9 @@ import net.jejer.hipda.data.post.PrePostResult
 import net.jejer.hipda.data.post.TestImageFactory
 import net.jejer.hipda.data.post.gbkHtmlResponse
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.feature.threaddetail.editImageSources
+import net.jejer.hipda.parser.threaddetail.ContentBlock
+import net.jejer.hipda.parser.threaddetail.PostFloor
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -102,6 +106,7 @@ class EditPostMockWebServerAndDraftTest {
     private lateinit var server: MockWebServer
     private lateinit var workDir: File
     private lateinit var scope: CoroutineScope
+    private var realEditor: FullEditorViewModel? = null
     private lateinit var virtualClockMs: AtomicLong
     private val clientsToClose = mutableListOf<OkHttpClient>()
 
@@ -118,6 +123,8 @@ class EditPostMockWebServerAndDraftTest {
 
     @After
     fun tearDown() {
+        // 真实仓库的冷却计时使用固定测试时钟，必须先于下一用例的 Main 调度器结束。
+        realEditor?.viewModelScope?.cancel()
         scope.cancel()
         clientsToClose.forEach { client ->
             client.dispatcher.cancelAll()
@@ -169,6 +176,7 @@ class EditPostMockWebServerAndDraftTest {
         val compressor = ImageCompressor(context, { workDir }, Dispatchers.IO)
         val uploadRepo = DefaultImageUploadRepository(primaryGw, settingsRepo, authRepo, compressor, { virtualClockMs.get() })
         val vm = FullEditorViewModel(postRepo, uploadRepo, authRepo, settingsRepo, { virtualClockMs.get() })
+        realEditor = vm
         return RealStack(vm, postRepo, draftDao)
     }
 
@@ -180,6 +188,18 @@ class EditPostMockWebServerAndDraftTest {
         val newUri = Uri.parse("content://net.jejer.hipda.test/media/edit_new.png")
         shadowOf(context.contentResolver).registerInputStream(newUri, ByteArrayInputStream(newPhotoBytes))
 
+        val originalPhoto = "https://img02.4d4y.com/forum/attachments/day_191007/random.png"
+        val formPhoto = "https://img02.4d4y.com/forum/attachments/day_191007/other.jpg"
+        val floor = PostFloor(
+            postId = "53529001", floor = 1, page = 1, uid = "10000", author = "HiUser",
+            avatarUrl = null, timePost = "", isWarned = false, postStatus = null, signature = null, poll = null,
+            blocks = listOf(
+                ContentBlock.Image(originalPhoto, null, 0L, attachmentId = "9001"),
+                ContentBlock.Image("https://www.4d4y.com/forum/attachment.php?aid=9003", null, 0L),
+                ContentBlock.Image("https://img02.4d4y.com/forum/attachments/9002.jpg", null, 0L),
+            ),
+        )
+        assertEquals(setOf("9001", "9003"), floor.editImageSources().keys)
         val editPostTargets = CopyOnWriteArrayList<String>()
         val editPostBodies = CopyOnWriteArrayList<String>()
         val editSubmitAttempts = AtomicInteger(0)
@@ -206,7 +226,8 @@ class EditPostMockWebServerAndDraftTest {
                                 typeOptions = listOf("0" to "分类", "56" to "Discovery", "19" to "站务"),
                                 selectedTypeId = "56",
                                 existingImages = listOf("9001", "9002"),
-                            ),
+                            ).replace("attachments/9001.jpg", "https://img02.4d4y.com.invalid/forum/attachments/other.png")
+                                .replace("""src="attachments/9002.jpg"""", """src="images/common/none.gif" file="$formPhoto""""),
                         )
 
                     target.contains("misc.php?action=swfupload") ->
@@ -245,7 +266,8 @@ class EditPostMockWebServerAndDraftTest {
             val eventJob = scope.launch { stack.vm.events.collect { events += it } }
 
             // 2. 打开编辑态：拉取线上原文，反向解析 [attachimg]9001[/attachimg]（文本块 0 源码标签）
-            stack.vm.open(FullEditorRequest.EditPost(fid = 2, tid = "2607001", pid = "53529001", page = 1, isFirstFloor = true, floorNumber = 1, author = "HiUser"))
+            stack.vm.open(FullEditorRequest.EditPost(fid = 2, tid = "2607001", pid = floor.postId, page = 1, isFirstFloor = true,
+                floorNumber = 1, author = "HiUser", imageSources = floor.editImageSources()))
             awaitCondition { stack.vm.uiState.value.editOriginal != null }
 
             val loaded = stack.vm.uiState.value
@@ -253,6 +275,9 @@ class EditPostMockWebServerAndDraftTest {
             assertEquals("56", loaded.selectedTypeId)
             assertEquals(setOf("9001"), loaded.insertedImageIds)
             assertEquals(listOf("9001", "9002"), loaded.uploadedImageIds)
+            assertEquals(mapOf("9001" to Uri.parse(originalPhoto), "9002" to Uri.parse(formPhoto)), loaded.previewImageUris())
+            assertTrue(loaded.uploads.all { it.contentUri == null })
+            assertTrue(loaded.deletedEditAttachmentIds.isEmpty())
             assertTrue("编辑正文文本块严禁暴露 [attachimg]", loaded.body.blocks.filterIsInstance<EditorBodyBlock.Text>().none { it.text.contains("[attachimg]") })
             assertFalse("与线上原文一致时「还原原文」必须彻底隐藏", loaded.canRestoreOriginal)
             assertEquals("编辑态有效冷却必须为 0（免 30s 冷却）", 0, loaded.effectiveCooldownSeconds)
@@ -292,13 +317,13 @@ class EditPostMockWebServerAndDraftTest {
             assertEquals("19", stack.vm.uiState.value.selectedTypeId)
             assertEquals(listOf("9001"), stack.vm.uiState.value.deletedEditAttachmentIds)
 
-            // 4. 在编辑态新增上传一张图片 9009，并先存一份 edit:53529001 草稿验证提交成功后自动清理
+            // 4. 在编辑态新增上传一张图片 9009，并先存一份 edit:53529001 草稿验证提交成功后不会清理未采用的新版本
             stack.vm.onPickImages(listOf(newUri))
             awaitCondition { "9009" in stack.vm.uiState.value.uploadedImageIds }
             assertEquals(listOf("9009"), stack.vm.uiState.value.newEditAttachmentIds)
             assertEquals(listOf("9001"), stack.vm.uiState.value.deletedEditAttachmentIds)
             stack.postRepo.saveDraft(editKey, subject = "编辑第二版最终标题", content = stack.vm.uiState.value.body.serialize(), attachments = stack.vm.uiState.value.uploadedImageIds)
-            assertNotNull(stack.draftDao.observe(editKey.value).first())
+            assertNotNull(stack.postRepo.observeDraft(editKey).first())
 
             // 5. 第一次提交失败 -> 留在本页保留全部编辑内容且草稿不被误删
             stack.vm.submit()
@@ -307,14 +332,14 @@ class EditPostMockWebServerAndDraftTest {
             assertEquals("编辑频率异常请重试", stack.vm.uiState.value.inlineError?.customMessage)
             assertEquals("编辑第二版最终标题", stack.vm.uiState.value.subject)
             assertEquals(listOf("9001"), stack.vm.uiState.value.deletedEditAttachmentIds)
-            assertNotNull("失败时不得删除 edit:<pid> 草稿", stack.draftDao.observe(editKey.value).first())
+            assertNotNull("失败时不得删除 edit:<pid> 草稿", stack.postRepo.observeDraft(editKey).first())
 
-            // 6. 重试提交成功 -> 删除 edit:53529001 草稿、关闭编辑器、不刷新冷却、0 小尾巴、表单精准含 attachdel[] 与 attachnew
+            // 6. 重试提交成功 -> 保留期间另存的草稿、关闭编辑器、不刷新冷却、0 小尾巴、表单精准含 attachdel[] 与 attachnew
             virtualClockMs.addAndGet(5_000L)
             stack.vm.submit()
             awaitCondition { !stack.vm.uiState.value.isOpen }
 
-            assertNull("编辑成功后必须删除 edit:<pid> 草稿", stack.draftDao.observe(editKey.value).first())
+            assertNotNull("编辑成功后不得删除编辑期间另存的草稿", stack.postRepo.observeDraft(editKey).first())
             assertEquals("编辑成功绝不得刷新/启动 30s 冷却", cooldownDeadlineBeforeEdit, stack.postRepo.cooldownUntilMs.value)
             awaitCondition { events.any { it is FullEditorEvent.PostEdited } }
             val postEdited = events.filterIsInstance<FullEditorEvent.PostEdited>().single()
@@ -385,6 +410,9 @@ class EditPostMockWebServerAndDraftTest {
         // 3. R-D6 S2 路径 A：重开恢复旧 edit:<pid> 草稿 -> 手动删空文字与图片 -> 退出必须显式 deleteDraft，重开绝不复活
         vm.open(FullEditorRequest.EditPost(fid = 2, tid = "2607001", pid = pid, page = 2, isFirstFloor = false))
         advanceUntilIdle()
+        assertEquals("线上原始楼层正文内容", vm.uiState.value.body.serialize())
+        assertEquals(DraftPrompt.RestoreEdit, vm.uiState.value.draftPrompt)
+        vm.confirmDraftPrompt()
         assertTrue(vm.uiState.value.hadPersistedDraft)
         assertTrue(vm.uiState.value.showDraftRestoredBanner)
         assertEquals("已修改待存草稿的正文内容", vm.uiState.value.body.serialize())
@@ -412,6 +440,7 @@ class EditPostMockWebServerAndDraftTest {
         postRepo.deleteDraftCalls.clear()
         vm.open(FullEditorRequest.EditPost(fid = 2, tid = "2607001", pid = pid, page = 2, isFirstFloor = false))
         advanceUntilIdle()
+        vm.confirmDraftPrompt()
         assertTrue(vm.uiState.value.showDraftRestoredBanner)
         vm.clearRestoredDraft()
         advanceUntilIdle()
@@ -433,6 +462,7 @@ class EditPostMockWebServerAndDraftTest {
         events.clear()
         vm.open(FullEditorRequest.EditPost(fid = 2, tid = "2607001", pid = pid, page = 2, isFirstFloor = false))
         advanceUntilIdle()
+        vm.confirmDraftPrompt()
         vm.restoreOriginal()
         assertFalse(vm.uiState.value.canRestoreOriginal)
         vm.requestClose()
@@ -535,8 +565,5 @@ class EditPostMockWebServerAndDraftTest {
         override fun observe(key: String): Flow<DraftEntity?> = store.map { it[key] }
         override suspend fun upsert(draft: DraftEntity) { store.value = store.value + (draft.key to draft) }
         override suspend fun delete(key: String) { store.value = store.value - key }
-        override suspend fun trimTo(maxCount: Int) {
-            store.value = store.value.entries.sortedByDescending { it.value.updatedAt }.take(maxCount).associate { it.key to it.value }
-        }
     }
 }

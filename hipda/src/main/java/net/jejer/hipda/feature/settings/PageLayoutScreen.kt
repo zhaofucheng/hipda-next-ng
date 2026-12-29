@@ -16,11 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -159,18 +155,19 @@ private fun PageLayoutSettingsContent(
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
     val currentSnapshot = rememberCurrentWindowSnapshot()
-    val effectiveSnapshot = orientedSnapshotFor(currentSnapshot, settings.screenOrientation)
-    val effectiveIsLandscape = effectiveSnapshot.widthDp >= effectiveSnapshot.heightDp
-    val collapsedPref = if (effectiveIsLandscape) settings.sidebarCollapsedLandscape else settings.sidebarCollapsedPortrait
-    val resolved = calculateShellPaneLayout(
-        widthDp = effectiveSnapshot.widthDp,
-        heightDp = effectiveSnapshot.heightDp,
-        hingeBoundsDp = effectiveSnapshot.hingeBoundsDp,
-        leftCollapsedPref = collapsedPref,
+    val previewSnapshot = orientedSnapshotFor(currentSnapshot, settings.screenOrientation)
+    val effectiveIsLandscape = currentSnapshot.widthDp >= currentSnapshot.heightDp
+    fun resolve(snapshot: DeviceWindowSnapshot, mode: ShellLayoutMode) = calculateShellPaneLayout(
+        widthDp = snapshot.widthDp,
+        heightDp = snapshot.heightDp,
+        hingeBoundsDp = snapshot.hingeBoundsDp,
+        leftCollapsedPref = if (snapshot.widthDp >= snapshot.heightDp) settings.sidebarCollapsedLandscape else settings.sidebarCollapsedPortrait,
         hasDetailContent = true,
         preferLandscapeCompactThreePane = settings.landscapeCompactThreePane,
-        layoutPreference = settings.shellLayoutMode,
+        layoutPreference = mode,
     )
+    val resolved = resolve(currentSnapshot, settings.shellLayoutMode)
+    val automatic = resolve(currentSnapshot, ShellLayoutMode.AUTO)
     val currentFormFactor = classifyDeviceFormFactor(currentSnapshot)
     val recommended = recommendedLayoutModes(currentFormFactor, currentSnapshot.widthDp)
 
@@ -179,7 +176,7 @@ private fun PageLayoutSettingsContent(
         currentSnapshot.heightDp >= SHELL_THREE_PANE_WIDTH_BREAKPOINT_DP
     val isNarrowManualSidebar = currentSnapshot.hingeBoundsDp == null &&
         settings.shellLayoutMode == ShellLayoutMode.SIDEBAR_SINGLE &&
-        effectiveSnapshot.widthDp < SHELL_SIDEBAR_COLLAPSED_WIDTH_BREAKPOINT_DP &&
+        currentSnapshot.widthDp < SHELL_SIDEBAR_COLLAPSED_WIDTH_BREAKPOINT_DP &&
         resolved.layoutMode == ShellPaneLayoutMode.SidebarSinglePane
 
     fun applyLayoutMode(mode: ShellLayoutMode) {
@@ -210,8 +207,8 @@ private fun PageLayoutSettingsContent(
                     Text(
                         text = stringResource(
                             R.string.layout_window_size,
-                            effectiveSnapshot.widthDp.roundToInt(),
-                            effectiveSnapshot.heightDp.roundToInt(),
+                            currentSnapshot.widthDp.roundToInt(),
+                            currentSnapshot.heightDp.roundToInt(),
                             orientText,
                         ),
                         style = MaterialTheme.typography.bodySmall,
@@ -242,8 +239,8 @@ private fun PageLayoutSettingsContent(
                     )
                 }
                 LayoutPreviewStage(
-                    snapshot = effectiveSnapshot,
-                    resolved = resolved,
+                    snapshot = previewSnapshot,
+                    resolved = resolve(previewSnapshot, settings.shellLayoutMode),
                     forumSwitchStyle = settings.forumSwitchStyle,
                 )
                 val cardTipText = when {
@@ -251,8 +248,8 @@ private fun PageLayoutSettingsContent(
                         stringResource(R.string.layout_three_auto_landscape_tip) to true
                     isNarrowManualSidebar ->
                         stringResource(R.string.layout_narrow_sidebar_tip) to true
-                    isLayoutFallback(settings.shellLayoutMode, resolved, effectiveSnapshot.hingeBoundsDp != null) ->
-                        fallbackNotice(settings.shellLayoutMode, effectiveSnapshot.hingeBoundsDp != null) to true
+                    isLayoutFallback(settings.shellLayoutMode, resolved, currentSnapshot.hingeBoundsDp != null) ->
+                        fallbackNotice(settings.shellLayoutMode, currentSnapshot.hingeBoundsDp != null) to true
                     settings.screenOrientation != ScreenOrientationMode.AUTO -> {
                         val lockedOrient = stringResource(
                             if (settings.screenOrientation == ScreenOrientationMode.LANDSCAPE) {
@@ -295,7 +292,7 @@ private fun PageLayoutSettingsContent(
                     selected = selected,
                     recommended = mode in recommended,
                     forumSwitchStyle = settings.forumSwitchStyle,
-                    autoIsSingle = !resolved.isSidebar,
+                    autoIsSingle = !automatic.isSidebar,
                     onClick = { applyLayoutMode(mode) },
                 )
             }
@@ -999,7 +996,7 @@ private fun fallbackNotice(selected: ShellLayoutMode, hingePresent: Boolean): St
     when {
         hingePresent -> R.string.layout_fallback_hinge
         selected == ShellLayoutMode.THREE_PANE -> R.string.layout_fallback_narrow_three
-        else -> R.string.layout_narrow_sidebar_tip
+        else -> R.string.layout_fallback_narrow_sidebar
     },
 )
 

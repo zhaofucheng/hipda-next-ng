@@ -107,6 +107,16 @@ object DiscuzUrlHelper {
         return trimmed.replace("small", "middle")
     }
 
+    /** 正文 aimg_ 与编辑表单 image_ 指向同一个附件，CDN 文件名不含可靠的附件编号。 */
+    internal fun imageAttachmentId(elementId: String): String? {
+        val id = when {
+            elementId.startsWith("aimg_") -> elementId.removePrefix("aimg_")
+            elementId.startsWith("image_") -> elementId.removePrefix("image_")
+            else -> return null
+        }
+        return id.takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
+    }
+
     fun isValidId(id: String?): Boolean {
         val trimmed = id?.trim() ?: return false
         val value = trimmed.toIntOrNull() ?: return false

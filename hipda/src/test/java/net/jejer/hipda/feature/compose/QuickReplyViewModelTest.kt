@@ -85,6 +85,26 @@ class QuickReplyViewModelTest {
 
     /** 必修 `R-D6 S2`（撤回必红）：恢复旧草稿后手动删空文字退出，必须显式调用 `deleteDraft` 杜绝旧草稿复活。 */
     @Test
+    fun dismissalWaitsForDraftStorageAndRetryPreservesInput() = runTest(testDispatcher) {
+        val posts = FakePostRepository().apply { failSave = true }
+        val vm = QuickReplyViewModel(posts, FakeQuickReplyAuthRepository(), clockMs = { 10_000L })
+        vm.open(QuickReplyTarget("123", fid = 2))
+        advanceUntilIdle()
+        vm.onTextChanged("未保存的回复")
+        var closed = false
+        vm.onDismissSession { closed = true }
+        advanceUntilIdle()
+        assertFalse(closed)
+        assertTrue(vm.uiState.value.saveFailed)
+        assertEquals("未保存的回复", vm.uiState.value.text)
+        posts.failSave = false
+        vm.onDismissSession { closed = true }
+        advanceUntilIdle()
+        assertTrue(closed)
+        assertEquals("未保存的回复", posts.draftFor(DraftKey.reply("123"))?.content)
+    }
+
+    @Test
     fun rd6S2_restoredDraftManuallyClearedAndDismissed_explicitlyDeletesDraftAndNeverResurrects() = runTest(testDispatcher) {
         val draftKey = DraftKey.reply("2605001")
         val repo = FakePostRepository(
@@ -470,6 +490,7 @@ class QuickReplyViewModelTest {
                 selectionStart = 2, selectionEnd = 5, quotePid = "808", quoteAuthor = "alice", quoteFloor = 8,
                 hadPersistedDraft = true, showDraftRestoredBanner = true,
                 openImagePickerImmediately = false, ownerUid = "1001",
+                restoredVersion = requireNotNull(repo.draftFor(key)),
             ),
             handoffFull,
         )

@@ -35,10 +35,11 @@ internal class UnreadPageCache<T>(
     suspend fun load(
         reuseSnapshot: Boolean,
         lane: Int = 0,
+        joinLane: Int? = null,
         fetch: suspend (version: Long) -> MessageResult<T>,
     ): MessageResult<T> {
         val request = synchronized(lock) {
-            val shared = flights[lane] ?: run {
+            val shared = flights[lane] ?: joinLane?.let(flights::get) ?: run {
                 if (reuseSnapshot && clockMs() - receivedAt in 0L until ForegroundUnreadPoller.FOREGROUND_POLL_INTERVAL_MS) {
                     snapshot?.let { return it }
                 }

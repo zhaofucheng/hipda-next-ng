@@ -64,6 +64,36 @@ class DataStoreSettingsRepositoryTest {
     private val selectedDoh = DohSettings(custom = listOf(customDoh)).select(customDoh)
 
     @Test
+    fun explicitResetPreservesPermissionPromptOnly() = runTest {
+        val repository = DataStoreSettingsRepository(createDataStore(newSettingsFile(), backgroundScope))
+        repository.setNotificationsEnabled(false)
+        repository.setNotificationPermissionPrompted(true)
+        repository.setTailText("custom")
+        repository.setFollowedForums(emptyList())
+        val expected = AppSettings(notificationPermissionPrompted = true)
+        assertEquals(expected, repository.restoreDefaults())
+        assertEquals(expected, repository.settings.first())
+    }
+
+    @Test
+    fun temporaryLandscape_survivesRepositoryRecreationAndManualOverride() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val first = DataStoreSettingsRepository(store)
+        first.setScreenOrientation(ScreenOrientationMode.PORTRAIT)
+        first.setShellLayoutMode(ShellLayoutMode.THREE_PANE, canRotateToThreePane = true)
+        val recreated = DataStoreSettingsRepository(store)
+        assertEquals(ScreenOrientationMode.PORTRAIT, recreated.settings.first().autoOrientationReturnTarget)
+        assertEquals(ScreenOrientationMode.LANDSCAPE, recreated.settings.first().screenOrientation)
+        recreated.setShellLayoutMode(ShellLayoutMode.SIDEBAR_SINGLE)
+        assertEquals(ScreenOrientationMode.PORTRAIT, recreated.settings.first().screenOrientation)
+        recreated.setShellLayoutMode(ShellLayoutMode.THREE_PANE, canRotateToThreePane = true)
+        recreated.setScreenOrientation(ScreenOrientationMode.LANDSCAPE)
+        recreated.setShellLayoutMode(ShellLayoutMode.AUTO)
+        assertEquals(ScreenOrientationMode.LANDSCAPE, recreated.settings.first().screenOrientation)
+        assertEquals(null, recreated.settings.first().autoOrientationReturnTarget)
+    }
+
+    @Test
     fun freshInstall_emitsAllDefaultSettings() = runTest {
         val dataStore = createDataStore(newSettingsFile(), backgroundScope)
         val repository: SettingsRepository = DataStoreSettingsRepository(dataStore)
@@ -631,7 +661,7 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun ioExceptionFromDataStore_emitsDefaultsWithoutThrowing() = runTest {
+    fun ioExceptionFromDataStore_neverEmitsInventedDefaults() = runTest {
         val failingDataStore = object : DataStore<Preferences> {
             override val data: Flow<Preferences> = flow {
                 throw IOException("Simulated disk read error")
@@ -642,8 +672,8 @@ class DataStoreSettingsRepositoryTest {
             ): Preferences = emptyPreferences()
         }
 
-        val repository: SettingsRepository = DataStoreSettingsRepository(failingDataStore)
-        assertEquals(AppSettings(), repository.settings.first())
+        val failure = runCatching { DataStoreSettingsRepository(failingDataStore).settings.first() }.exceptionOrNull()
+        assertTrue(failure is IOException)
     }
 
     @Test

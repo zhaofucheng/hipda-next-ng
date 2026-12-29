@@ -130,6 +130,7 @@ sealed interface ContentBlock {
         val fullUrl: String,
         val thumbUrl: String?,
         val fileSizeBytes: Long,
+        val attachmentId: String? = null,
     ) : ContentBlock
 
     /** 附件块（覆盖行内 `span a[href*=attachment.php?]` 非 `nothumb`、直出 `a[href^=attachment.php?]` 及文末 `dl.t_attachlist p.attachname`）。 */

@@ -21,6 +21,7 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.routing.DeepLinkTarget
 import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
@@ -42,6 +43,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class OpenThreadLastPageRoutingTest {
+
+    @Test
+    fun failedExplicitPage_preservesSourceAndDoesNotReplayAfterAccountChange() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val repo = RecordingThreadDetailRepo { ThreadDetailError.InvalidPage("unused") }
+            val vm = NextAppHostViewModel(MultiPaneTestHarness().settingsRepo, repo)
+            vm.syncAccountUid("100")
+            vm.openThread(ThreadNavArgs("1001"))
+            vm.applyInDetailLink(DeepLinkTarget.Thread("2002", page = 3))
+            advanceUntilIdle()
+            assertEquals("1001", vm.state.value.visibleThread?.tid)
+            val failure = requireNotNull(vm.failedPage.value)
+            assertEquals(3, failure.target.page)
+            vm.openFailedPage(failure, retry = true)
+            advanceUntilIdle()
+            val later = requireNotNull(vm.failedPage.value)
+            vm.syncAccountUid("101")
+            vm.openFailedPage(later, retry = false)
+            assertNull(vm.failedPage.value)
+            assertEquals("1001", vm.state.value.visibleThread?.tid)
+            vm.applyInDetailLink(DeepLinkTarget.Thread("2002", page = 3))
+            advanceUntilIdle()
+            vm.openFailedPage(requireNotNull(vm.failedPage.value), retry = false)
+            assertEquals("2002", vm.state.value.visibleThread?.tid)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     fun feedback_returnsToAbout_andChangingSettingsReplacesRightPane() = runTest {

@@ -212,12 +212,10 @@ fun ForumPane(
             listState.requestScrollToItem(0)
         }
     }
-    val resolvedForumMeta = when (source) {
-        ForumListSource.TodayNew -> null
-        is ForumListSource.Forum -> ForumMetadataRegistry.resolve(source.fid)
-    }
+    val resolvedForumMeta = source.fid?.let { ForumMetadataRegistry.resolve(it) }
     val headerTitle = resolvedForumMeta?.fullName ?: stringResource(R.string.shell_sidebar_today_new)
-    val topBarTitle = resolvedForumMeta?.topBarTitle ?: headerTitle
+    val topBarTitle = if (source == ForumListSource.HotDay) stringResource(R.string.forum_hot_day_title)
+    else resolvedForumMeta?.topBarTitle ?: headerTitle
 
     val snackbarController = LocalPaneSnackbarController.current
     val resources = LocalResources.current
@@ -313,7 +311,7 @@ fun ForumPane(
                     if (aborted.get()) break
                     if (index > 0) delay(THREAD_PREFETCH_INTERVAL_MS)
                     val item = candidates[index]
-                    val forumName = if (source is ForumListSource.Forum) latestHeaderTitle else item.summary.typeName
+                    val forumName = if (source.fid != null) latestHeaderTitle else item.summary.typeName
                     val fingerprint = threadListFingerprint(item)
                     launch {
                         val outcome = semaphore.withPermit {
@@ -526,7 +524,7 @@ fun ForumPane(
                         state = pullState,
                         modifier = Modifier.fillMaxSize(),
                         indicator = {
-                            if (HiTheme.state.eInkMode) {
+                            if (eInkMode) {
                                 if (pullRefreshing) {
                                     Surface(
                                         shape = HiShapeTokens.Full,
@@ -557,7 +555,7 @@ fun ForumPane(
                         val newTids = uiState.refreshBatch?.newTids.orEmpty()
                         val floatingConfig = LocalFloatingRefreshConfig.current
                         val swipePagingActive = floatingConfig.isSwipePagingActive(themeState.eInkMode)
-                        val instantPaging = HiTheme.isReducedMotion
+                        val instantPaging = latestReducedMotion
                         val swipePagingModifier = Modifier.hiSwipePaging(
                             enabled = swipePagingActive,
                             canScrollBackward = { listState.canScrollBackward },
@@ -621,7 +619,7 @@ fun ForumPane(
                                     fadeOutSpec = null,
                                 )
                                 Column(rowModifier) {
-                                    val fid = (uiState.source as? ForumListSource.Forum)?.fid ?: 0
+                                    val fid = uiState.source.fid ?: 0
                                     val navArgs = ThreadNavArgs(
                                         tid = item.tid,
                                         title = item.summary.title,
@@ -631,6 +629,7 @@ fun ForumPane(
                                         author = item.summary.author,
                                         listFingerprint = threadListFingerprint(item),
                                         replyCountAtOpen = item.replyCount,
+                                        previousReplies = item.lastReadReplies.takeIf { item.newReplies > 0 },
                                     )
                                     val isSelected = item.tid == highlightedTid
                                     val isPrefetched = threadPrefetchConfig.enabled && (item.tid in prefetchedTids || item.tid in threadPrefetchConfig.prefetchedTids)
@@ -662,6 +661,12 @@ fun ForumPane(
                                             lastInteractedTid = item.tid
                                             viewModel.onThreadOpened(item.tid)
                                             onOpenThread(navArgs)
+                                        },
+                                        onNewReplies = {
+                                            if (viewModel.isCurrentSession(uiState)) {
+                                                lastInteractedTid = item.tid
+                                                onOpenThread(navArgs.copy(openNewReplies = true))
+                                            }
                                         },
                                         onLongClickLabelRes = longPressLabelRes,
                                         isPrefetched = isPrefetched,
@@ -748,7 +753,10 @@ fun ForumPane(
                 dismissFeedback()
                 if (firstNewListIndex >= 0) {
                     barState.expand()
-                    coroutineScope.launch { listState.animateScrollToItem(firstNewListIndex) }
+                    coroutineScope.launch {
+                        if (latestReducedMotion) listState.scrollToItem(firstNewListIndex)
+                        else listState.animateScrollToItem(firstNewListIndex)
+                    }
                 } else {
                     scrollToTop()
                 }

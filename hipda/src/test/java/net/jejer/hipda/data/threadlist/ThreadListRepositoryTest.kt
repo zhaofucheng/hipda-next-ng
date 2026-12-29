@@ -52,6 +52,7 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.user.BlacklistMutationResult
 import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.feature.messages.FakeNotifyRepository
@@ -298,6 +299,7 @@ class ThreadListRepositoryTest {
     @Test
     fun autoBackfill_exceedsLegacyFivePageLimitAcrossSevenPagesAndSucceedsWithoutError() = runBlocking {
         settingsRepository.setShowStickyThreads(false)
+        settingsRepository.setBlacklistDisplayMode(BlacklistDisplayMode.HIDE)
         blacklistRepository.setBlocked(setOf("SpamBot"))
 
         // Pages 1..6: all threads are either sticky or authored by SpamBot (0 visible items across 6 pages > legacy 5-page cap!)
@@ -352,6 +354,7 @@ class ThreadListRepositoryTest {
 
     @Test
     fun defaultRefreshStopsAfterTwentyFilteredPagesUntilAnotherAction() = runBlocking {
+        settingsRepository.setBlacklistDisplayMode(BlacklistDisplayMode.HIDE)
         blacklistRepository.setBlocked(setOf("FloodUser"))
         for (page in 1..21) {
             val row = syntheticRowHtml(
@@ -437,6 +440,7 @@ class ThreadListRepositoryTest {
         assertEquals(ThreadListBackfillStopReason.EMPTY_PAGE, separatorOnlyBatch.stopReason)
 
         // 3. Hard stop: SAFETY_LIMIT_REACHED (all pages filtered out, server reports lastPage=100)
+        settingsRepository.setBlacklistDisplayMode(BlacklistDisplayMode.HIDE)
         blacklistRepository.setBlocked(setOf("FloodUser"))
         val safetyCap = 8
         for (page in 1..12) {
@@ -628,8 +632,13 @@ class ThreadListRepositoryTest {
             assertEquals(12, showSticky.items.size)
             assertEquals("201", showSticky.items.first().tid)
 
-            // 3. Add TrollUser to blacklist (0 network requests)
+            // 3. 默认标注保留原位，切换到隐藏才移除该行，两种模式都不重新请求列表。
             blacklistRepository.setBlocked(setOf("TrollUser"))
+            val marked = awaitItem()
+            assertEquals(12, marked.items.size)
+            assertEquals("202", marked.items[1].tid)
+            assertTrue(marked.items[1].isAuthorBlocked)
+            settingsRepository.setBlacklistDisplayMode(BlacklistDisplayMode.HIDE)
             val blockedState = awaitItem()
             assertEquals(11, blockedState.items.size)
             assertFalse(blockedState.items.any { it.tid == "202" })
@@ -761,6 +770,37 @@ class ThreadListRepositoryTest {
         assertTrue(state.items.isEmpty())
         assertFalse(state.isLoading || state.hasMore)
         assertNull(state.error)
+    }
+
+    @Test
+    fun hotDay_keepsServerOrderAndDoesNotReplaceCacheWithDefaultForum() = runBlocking {
+        val repo = createRepository()
+        val ordinary = ThreadListQuery(2, sortByPostTime = false)
+        val hot = ordinary.copy(hotDay = true)
+        fun page(number: Int, ids: List<Int>, ranked: Boolean): String {
+            val html = syntheticForumHtml(
+                rows = ids.map { syntheticRowHtml(rawHref = "viewthread.php?tid=$it", title = "主题$it") },
+                currentPage = number,
+                lastPage = 2,
+            )
+            return if (!ranked) html else html.replace("<body>", """<body><ul><li class="current">一天</li></ul><a class="order_active">热门</a>""")
+        }
+        val normalPage = page(1, listOf(600), ranked = false)
+        server.enqueue(gbkHtmlResponse(normalPage))
+        server.enqueue(gbkHtmlResponse(page(1, listOf(902, 801), ranked = true)))
+        server.enqueue(gbkHtmlResponse(page(2, listOf(801, 906), ranked = true)))
+        server.enqueue(gbkHtmlResponse(normalPage))
+        repo.refresh(ordinary, minVisibleItems = 1)
+        repo.refresh(hot, minVisibleItems = 1)
+        repo.loadMore(hot, minVisibleItems = 1)
+        assertTrue(repo.refresh(hot, minVisibleItems = 1) is ThreadListError.SiteError)
+        assertEquals(listOf("600"), repo.observeThreadList(ordinary).first().items.map { it.tid })
+        assertEquals(listOf("902", "801", "906"), repo.observeThreadList(hot).first().items.map { it.tid })
+        val path = "/forum/forumdisplay.php?fid=2&orderby=heats&filter=86400"
+        assertEquals("/forum/forumdisplay.php?fid=2&page=1", server.takeRequest().target)
+        assertEquals(path, server.takeRequest().target)
+        assertEquals("$path&page=2", server.takeRequest().target)
+        assertEquals(path, server.takeRequest().target)
     }
 
     @Test

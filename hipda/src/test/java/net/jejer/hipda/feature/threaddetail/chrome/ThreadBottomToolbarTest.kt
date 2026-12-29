@@ -977,6 +977,8 @@ class ThreadBottomToolbarTest {
                     onAction: (() -> Unit)?,
                 ) {
                     snackbars += SnackRecord(message, target, actionLabel, onAction)
+                    // 与真实宿主一致，撤销条仍可点时 show 尚未返回。
+                    if (actionLabel == "撤销") kotlinx.coroutines.awaitCancellation()
                 }
             }
 

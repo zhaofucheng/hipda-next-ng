@@ -347,7 +347,7 @@ class EditAndDeletePostIntegrationTest {
         composeRule.waitForIdle()
         composeRule.onNode(hasText("无权删除已锁定楼层") and dialogPane).assertIsDisplayed()
         assertTrue("删除失败时目标楼层 5007 必须保留在列表中", vm.uiState.value.floors.any { it.postId == "5007" })
-        assertNotNull("删除失败不得误删 edit:5007 草稿", runBlocking { realStack.draftDao.observe(floor7DraftKey.value).first() })
+        assertNotNull("删除失败不得误删 edit:5007 草稿", runBlocking { realStack.postRepo.observeDraft(floor7DraftKey).first() })
 
         // 再试一次 -> HTTP 500 映射为「网络连接失败」（绝不泄漏 HTTP 500）
         composeRule.onNode(hasText("删除") and dialogPane).performClick()
@@ -368,7 +368,7 @@ class EditAndDeletePostIntegrationTest {
         assertFalse("删除成功后 5007 必须从列表移除", vm.uiState.value.floors.any { it.postId == "5007" })
         assertEquals("删除下方楼层后当前首可见楼层索引必须保持不变", anchorIndexBefore, listState.firstVisibleItemIndex)
         assertEquals("删除下方楼层后当前首可见楼层像素偏移必须保持不变", anchorOffsetBefore, listState.firstVisibleItemScrollOffset)
-        assertNull("删除楼层成功后其 edit:<pid> 草稿必须一并清理", runBlocking { realStack.draftDao.observe(floor7DraftKey.value).first() })
+        assertNull("删除楼层成功后其 edit:<pid> 草稿必须一并清理", runBlocking { realStack.postRepo.observeDraft(floor7DraftKey).first() })
         assertTrue("删除不可撤销，严禁弹出任何撤销 Snackbar", recordedSnackbars.events.none { it.actionLabel == "撤销" || it.message.contains("撤销") })
         assertTrue("POST 表单必须含 delete=1", postRequests.last().contains("delete=1"))
 
@@ -481,12 +481,14 @@ class EditAndDeletePostIntegrationTest {
         composeRule.onNodeWithText("已保存草稿").assertIsDisplayed()
         composeRule.onNodeWithText("放弃").assertIsDisplayed()
 
-        // 待「已保存草稿」Snackbar 自然收起后，重新从楼层菜单点「编辑」自动恢复草稿并提交 -> 原地刷新第 7 楼不跳位
+        // 待「已保存草稿」Snackbar 自然收起后，重新从楼层菜单点「编辑」确认恢复草稿并提交 -> 原地刷新第 7 楼不跳位
         composeRule.mainClock.advanceTimeBy(11_000L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("第 7 楼本人正文内容", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("编辑").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("恢复草稿").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("已恢复上次草稿").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("发送").performClick()
@@ -726,9 +728,6 @@ class EditAndDeletePostIntegrationTest {
         override fun observe(key: String): Flow<DraftEntity?> = store.map { it[key] }
         override suspend fun upsert(draft: DraftEntity) { store.value = store.value + (draft.key to draft) }
         override suspend fun delete(key: String) { store.value = store.value - key }
-        override suspend fun trimTo(maxCount: Int) {
-            store.value = store.value.entries.sortedByDescending { it.value.updatedAt }.take(maxCount).associate { it.key to it.value }
-        }
     }
 
     private fun createIdleGateway() = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled })

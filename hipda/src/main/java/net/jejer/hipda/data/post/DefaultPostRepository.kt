@@ -7,14 +7,13 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -130,7 +129,17 @@ class DefaultPostRepository internal constructor(
 
         return when (val parsed = response.parseDocument { doc, meta -> PrePostParser.parse(doc, request.mode, meta) }) {
             is PrePostParseResult.Success -> {
-                val decoded = decodePrePostInfoForEditor(parsed.info)
+                val base = response.url.toHttpUrlOrNull()
+                val decoded = decodePrePostInfoForEditor(parsed.info).copy(
+                    imageSources = parsed.info.imageSources.mapNotNull { (id, path) ->
+                        val url = base?.resolve(path) ?: return@mapNotNull null
+                        val sameOrigin = url.host == base.host && url.scheme == base.scheme && url.port == base.port
+                        val forumCdn = url.isHttps && url.port == 443 && url.host.endsWith(".4d4y.com") &&
+                            url.encodedPath.startsWith("/forum/attachments/")
+                        if ((!sameOrigin && !forumCdn) || url.username.isNotEmpty() || url.password.isNotEmpty()) return@mapNotNull null
+                        id to url.toString()
+                    }.toMap(),
+                )
                 if (decoded.formhash.isNotBlank()) {
                     synchronized(prePostOrigins) {
                         prePostOrigins[decoded.formhash] = authRepository.currentAccount.value?.uid to authRepository.sessionEpoch
@@ -199,6 +208,10 @@ class DefaultPostRepository internal constructor(
                 }
 
             val settings = settingsRepository.settings.first()
+            if (request is PostSubmitRequest.EditPost &&
+                (activeUidAtStart != authRepository.currentAccount.value?.uid ||
+                    prePostInfo.meta.session.uid?.takeIf { it.isNotBlank() }?.let { it != activeUidAtStart } == true)
+            ) return@withLock sessionChanged()
             val message = buildFinalMessage(request, prePostInfo, cleanedNewAttachments, settings)
             val postPath = buildSubmitPath(request, prePostInfo)
             val fields = buildSubmitFields(request, prePostInfo, message, cleanedNewAttachments, cleanedDeletedAttachments, nowMs())
@@ -257,29 +270,12 @@ class DefaultPostRepository internal constructor(
 
     private fun sessionChanged() = PostSubmitResult.AuthRequired(AuthRequiredReason.SESSION_STILL_UNAUTHENTICATED)
 
-    // Keep public DraftKey values stable. New threads and replies use account-specific Room slots.
-    private fun storageKey(key: DraftKey, uid: String? = null): String = when (key.kind) {
-        DraftKey.Kind.EDIT -> key.value
-        else -> "${uid ?: authRepository.currentAccount.value?.uid ?: "guest"}:${key.value}"
-    }
+    // Unscoped legacy rows have no trustworthy owner. Never claim, overwrite or evict them.
+    private fun storageKey(key: DraftKey, uid: String? = authRepository.currentAccount.value?.uid): String =
+        "${uid ?: "guest"}:${key.value}"
 
-    override fun observeDraft(key: DraftKey): Flow<DraftEntity?> {
-        val owner = authRepository.currentAccount.value?.uid
-        val slot = storageKey(key, owner)
-        return flow {
-            if (owner != null && key.kind != DraftKey.Kind.EDIT) {
-                // Adopt pre-upgrade, unscoped drafts once, without replacing a newer scoped draft.
-                draftMutex.withLock {
-                    val legacy = draftDao.observe(key.value).first()
-                    if (legacy != null) {
-                        if (draftDao.observe(slot).first() == null) draftDao.upsert(legacy.copy(key = slot))
-                        draftDao.delete(key.value)
-                    }
-                }
-            }
-            emitAll(draftDao.observe(slot).map { it?.copy(key = key.value) })
-        }
-    }
+    override fun observeDraft(key: DraftKey): Flow<DraftEntity?> =
+        draftDao.observe(storageKey(key)).map { it?.copy(key = key.value) }
 
     override suspend fun saveDraft(
         key: DraftKey,
@@ -291,16 +287,15 @@ class DefaultPostRepository internal constructor(
     ) {
         val cleanedAttachments = attachments.map { it.trim() }.filter { it.isNotEmpty() }
         if (subject.isBlank() && content.isBlank() && cleanedAttachments.isEmpty()) return
-        stageDraft(key, DraftEntity(key.value, subject, typeId.trim(), content, quotePid?.trim()?.ifEmpty { null }, cleanedAttachments, 0L))
+        stageDraft(key, DraftEntity(key.value, subject, typeId.trim(), content, quotePid?.trim()?.ifEmpty { null }, cleanedAttachments, 0L), authRepository.currentAccount.value?.uid)
     }
 
     override suspend fun stageDraft(key: DraftKey, draft: DraftEntity, ownerUid: String?): DraftEntity {
-        val slot = storageKey(key, ownerUid)
+        val slot = storageKey(key, ownerUid ?: authRepository.currentAccount.value?.uid)
         return draftMutex.withLock {
             lastDraftVersion = maxOf(nowMs(), lastDraftVersion + 1L)
             val staged = draft.copy(key = key.value, updatedAt = lastDraftVersion)
             draftDao.upsert(staged.copy(key = slot))
-            draftDao.trimTo(50)
             staged
         }
     }
@@ -311,7 +306,7 @@ class DefaultPostRepository internal constructor(
     }
 
     override suspend fun deleteDraftIfUnchanged(key: DraftKey, expected: DraftEntity, ownerUid: String?) {
-        val slot = storageKey(key, ownerUid)
+        val slot = storageKey(key, ownerUid ?: authRepository.currentAccount.value?.uid)
         draftMutex.withLock {
             if (draftDao.observe(slot).first() == expected.copy(key = slot)) draftDao.delete(slot)
         }
@@ -592,7 +587,7 @@ class DefaultPostRepository internal constructor(
         internal fun appendUninsertedImages(content: String, newAttachments: List<String>): String {
             if (newAttachments.isEmpty()) return content
             val uninserted = newAttachments.filter { imgId ->
-                !content.contains("[attachimg]$imgId[/attachimg]")
+                !content.contains("[attachimg]$imgId[/attachimg]", ignoreCase = true)
             }
             if (uninserted.isEmpty()) return content
 
@@ -756,7 +751,9 @@ class DefaultPostRepository internal constructor(
                 request.fid < 0 -> "无效的版块编号"
                 !DiscuzUrlHelper.isValidId(request.tid) -> "无效的帖子编号"
                 !DiscuzUrlHelper.isValidId(request.pid) -> "无效的楼层编号"
-                request.content.isBlank() && cleanedNewAttachments.isEmpty() -> "正文不能为空"
+                request.content.isBlank() && cleanedNewAttachments.isEmpty() &&
+                    request.prePostInfo?.existingAttachments.isNullOrEmpty() &&
+                    request.prePostInfo?.existingImages.orEmpty().all { it in request.deletedAttachments } -> "正文不能为空"
                 else -> null
             }
 
@@ -788,7 +785,7 @@ class DefaultPostRepository internal constructor(
             }
 
             var body = appendUninsertedImages(rawContent, newAttachments)
-            body = wrapBareUrlsWithBbcode(body)
+            if (request !is PostSubmitRequest.EditPost) body = wrapBareUrlsWithBbcode(body)
 
             if (request !is PostSubmitRequest.EditPost) {
                 val tail = buildTailBbcode(settings)

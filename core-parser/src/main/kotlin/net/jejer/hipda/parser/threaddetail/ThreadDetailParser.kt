@@ -1176,6 +1176,7 @@ object ThreadDetailParser {
             fullUrl = fullUrl,
             thumbUrl = thumbUrl,
             fileSizeBytes = size,
+            attachmentId = DiscuzUrlHelper.imageAttachmentId(imgEl.id().trim()),
         )
     }
 

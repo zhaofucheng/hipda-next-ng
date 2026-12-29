@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -61,6 +62,32 @@ class StartupSettingsSnapshotTest {
         assertEquals(HapticFeedbackLevel.LIGHT, edited.hapticFeedbackLevel)
         assertFalse(edited.animationsEnabled)
         assertEquals(edited.disabledHaptics, HapticAction.fromNames(setOf("SWITCH_FORUM", "UNKNOWN")))
+    }
+
+    @Test
+    fun failedRead_preservesMirrorAndWaitsForSuccessfulReadEvenWhenEqual() = runTest {
+        val mirror = StartupSettingsSnapshotStore(context)
+        val trusted = AppSettings(themeMode = ThemeMode.DARK)
+        mirror.write(trusted)
+        var attempts = 0
+        val delegate = object : FakeSettingsRepository() {
+            override val confirmedSettings = flow {
+                if (++attempts == 1) throw java.io.IOException("temporarily unavailable")
+                emit(trusted)
+            }
+        }
+        val repo = WarmSettingsRepository(delegate, mirror, backgroundScope)
+        val actual = async { repo.confirmedSettings.first() }
+        runCurrent()
+        assertEquals(SettingsIssue.ReadFailed, repo.readIssue.value)
+        assertFalse(actual.isCompleted)
+        assertEquals(trusted, repo.settings.value)
+        assertEquals(trusted, StartupSettingsSnapshotStore(context).read())
+        repo.acknowledgeIssue()
+        runCurrent()
+        assertEquals(trusted, actual.await())
+        assertEquals(null, repo.readIssue.value)
+        assertEquals(2, attempts)
     }
 
     @Test

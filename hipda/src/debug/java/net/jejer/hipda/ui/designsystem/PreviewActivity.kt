@@ -898,10 +898,10 @@ fun ShellPreviewScreen(
             selected = selected,
             onSelect = { dest ->
                 selected = dest
-                val activeFid = (selectedSidebarEntry as? ShellSidebarEntry.Forum)?.fid
+                val activeForum = selectedSidebarEntry.takeIf { it is ShellSidebarEntry.Forum || it == ShellSidebarEntry.HotDay }
                 selectedSidebarEntry = mapDestinationToSidebarEntry(
                     destination = dest,
-                    activeForumFid = activeFid,
+                    activeForumEntry = activeForum ?: ShellSidebarEntry.TodayNew,
                     lastVisitedMineEntry = lastMineEntry,
                 )
             },
@@ -1250,6 +1250,7 @@ fun ShellPreviewScreen(
 @Composable
 private fun sidebarEntryTitle(entry: ShellSidebarEntry): String = when (entry) {
     ShellSidebarEntry.TodayNew -> stringResource(R.string.shell_sidebar_today_new)
+    ShellSidebarEntry.HotDay -> stringResource(R.string.shell_sidebar_hot_day)
     ShellSidebarEntry.Search -> stringResource(R.string.shell_sidebar_search)
     ShellSidebarEntry.Sms -> stringResource(R.string.shell_sidebar_sms)
     ShellSidebarEntry.Notify -> stringResource(R.string.shell_sidebar_notify)

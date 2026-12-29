@@ -388,6 +388,9 @@ internal fun MineThreadRow(
     trailingStats: String? = null,
     hasImage: Boolean = false,
     hasAttachment: Boolean = false,
+    tid: String? = null,
+    omit: net.jejer.hipda.data.favorite.FavoriteKind? = null,
+    authorBadges: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val allowAvatarLayout = LocalMineListRowContext.current.allowAvatarLayout
@@ -396,7 +399,7 @@ internal fun MineThreadRow(
             title, preview, forumName, author, time, dismissDesc, onDismiss,
             onLongClickLabel, onLongClick, referenceDate, enabled, titleColor,
             isTitleBold, rowBackground, avatarUrl, allowAvatarLayout, availableWidth,
-            highlightedTitle, trailingStats, hasImage, hasAttachment, onClick,
+            highlightedTitle, trailingStats, hasImage, hasAttachment, tid, omit, authorBadges, onClick,
         )
     } else {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -404,7 +407,7 @@ internal fun MineThreadRow(
                 title, preview, forumName, author, time, dismissDesc, onDismiss,
                 onLongClickLabel, onLongClick, referenceDate, enabled, titleColor,
                 isTitleBold, rowBackground, avatarUrl, allowAvatarLayout, maxWidth,
-                highlightedTitle, trailingStats, hasImage, hasAttachment, onClick,
+                highlightedTitle, trailingStats, hasImage, hasAttachment, tid, omit, authorBadges, onClick,
             )
         }
     }
@@ -433,6 +436,9 @@ private fun MineThreadRowContent(
     trailingStats: String?,
     hasImage: Boolean,
     hasAttachment: Boolean,
+    tid: String?,
+    omit: net.jejer.hipda.data.favorite.FavoriteKind?,
+    authorBadges: (@Composable () -> Unit)?,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -482,17 +488,16 @@ private fun MineThreadRowContent(
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val label = highlightedTitle ?: remember(title) { AnnotatedString(title) }
             if (hasImage || hasAttachment) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (highlightedTitle != null) {
-                        Text(highlightedTitle, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    } else {
-                        Text(title, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    }
+                    net.jejer.hipda.feature.common.ThreadTitle(
+                        tid, label, titleStyle, resolvedTitleColor, Modifier.weight(1f, fill = false), rowBackground, omit = omit,
+                    )
                     Icon(
                         imageVector = if (hasImage) MineImageBadgeIcon else MineAttachmentBadgeIcon,
                         contentDescription = null,
@@ -500,10 +505,8 @@ private fun MineThreadRowContent(
                         modifier = Modifier.size(14.dp),
                     )
                 }
-            } else if (highlightedTitle != null) {
-                Text(highlightedTitle, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             } else {
-                Text(title, style = titleStyle, color = resolvedTitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                net.jejer.hipda.feature.common.ThreadTitle(tid, label, titleStyle, resolvedTitleColor, rowBackground = rowBackground, omit = omit)
             }
             preview?.trim()?.takeIf(String::isNotEmpty)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             val rightMetaText = remember(timeText, trailingStats) {
@@ -521,6 +524,7 @@ private fun MineThreadRowContent(
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
+                    authorBadges?.invoke()
                     if (rightMetaText.isNotEmpty()) {
                         val reservedLeftDp = if (meta.isEmpty()) 0.dp else with(LocalDensity.current) {
                             val avatarAndGap = if (showInlineAvatar && trimmedAuthor.isNotEmpty()) THREAD_ROW_AVATAR_SIZE + 6.dp else 0.dp

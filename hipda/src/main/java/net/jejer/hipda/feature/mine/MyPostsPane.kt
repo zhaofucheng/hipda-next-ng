@@ -94,6 +94,7 @@ fun MyPostsPane(
                 val firstPost = digests?.value?.get(item.tid)?.firstPostTime
                 val time = remember(firstPost, item.time) { formatFullThreadDate(firstPost ?: item.time) }
                 MineThreadRow(
+                    tid = item.tid,
                     title = item.title,
                     preview = item.preview,
                     forumName = item.forumName,

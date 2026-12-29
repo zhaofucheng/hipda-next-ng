@@ -30,6 +30,10 @@ fun hasNotificationPermission(
 ): Boolean = !requiresNotificationPermission(sdkInt) ||
     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+/** Runtime permission alone does not reflect the app-wide notification switch. */
+fun canPostNotifications(context: Context): Boolean =
+    hasNotificationPermission(context) && androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+
 /**
  * Rendered title and body copy for a system notification derived from an [UnreadSnapshot].
  */
@@ -43,6 +47,10 @@ data class NotificationDisplayContent(
  */
 interface NotificationPoster {
     fun postUnread(snapshot: UnreadSnapshot)
+    fun tryPostUnread(snapshot: UnreadSnapshot): Boolean {
+        postUnread(snapshot)
+        return true
+    }
     fun cancel()
 }
 
@@ -52,20 +60,25 @@ class AndroidNotificationPoster @Inject constructor(
 ) : NotificationPoster {
 
     override fun postUnread(snapshot: UnreadSnapshot) {
+        tryPostUnread(snapshot)
+    }
+
+    override fun tryPostUnread(snapshot: UnreadSnapshot): Boolean {
         if (snapshot.smsUnreadCount <= 0 && snapshot.notifyUnreadCount <= 0) {
             cancel()
-            return
+            return false
         }
-        if (!hasNotificationPermission(context)) {
-            return
-        }
-        val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (!canPostNotifications(context)) return false
+        val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return false
         val channelId = if (snapshot.smsUnreadCount <= 0 && snapshot.notifyUnreadCount > 0) {
             CHANNEL_ID_REPLY
         } else {
             CHANNEL_ID
         }
         ensureChannels(notificationManager)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            notificationManager.getNotificationChannel(channelId)?.importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
 
         val content = formatNotificationContent(context, snapshot)
         val singleSms = snapshot.latestUnreadSms
@@ -114,10 +127,11 @@ class AndroidNotificationPoster @Inject constructor(
             .setPublicVersion(publicNotification)
             .build()
 
-        try {
+        return try {
             notificationManager.notify(NOTIFICATION_ID, notification)
+            true
         } catch (_: SecurityException) {
-            // Notification permission revoked on API 33+; fail quietly without crashing worker.
+            false
         }
     }
 

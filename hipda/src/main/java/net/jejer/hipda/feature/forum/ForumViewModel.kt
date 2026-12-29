@@ -134,7 +134,7 @@ class ForumViewModel internal constructor(
 
     // 服务器、版块、排序和分类决定数据源。外观及触感设置不会重新订阅列表和已读记录。
     private val selection = combine(activeSource, latestSettings, buyAndSellTypeId) { src, settings, typeId ->
-        val query = (src as? ForumListSource.Forum)?.let { forumQuery(it.fid, settings.isSortByPostTime(it.fid), typeId) }
+        val query = forumQuery(src, settings, typeId)
         ForumSelection(src, query, settings.threadListServer)
     }.distinctUntilChanged()
 
@@ -171,7 +171,7 @@ class ForumViewModel internal constructor(
                     scrollResetToken = aux.scrollResetToken,
                 )
             }
-            is ForumListSource.Forum -> {
+            is ForumListSource.Forum, ForumListSource.HotDay -> {
                 val q = requireNotNull(query)
                 combine(threadListRepository.observeThreadList(q), auxState, siteAccessGateway.challengeState) { load, aux, ch ->
                     val switching = aux.switchRefreshingSource == src
@@ -189,7 +189,7 @@ class ForumViewModel internal constructor(
                         sessionGeneration = generation,
                         sortByPostTime = load.query.sortByPostTime ?: (q.sortByPostTime == true),
                         items = items,
-                        stickyCollapsed = src.fid in aux.collapsedStickyForums,
+                        stickyCollapsed = src is ForumListSource.Forum && src.fid in aux.collapsedStickyForums,
                         isLoading = loading && items.isEmpty(),
                         isRefreshing = loading && items.isNotEmpty(),
                         isSwitchRefresh = switching,
@@ -321,8 +321,8 @@ class ForumViewModel internal constructor(
                 if (tn.isLoading || tn.isLoadingMore || !tn.hasMore) return
                 activeRefreshJob = viewModelScope.launch { loadTodayNew(tn.page + 1, true, priority, emptyList()) }
             }
-            is ForumListSource.Forum -> {
-                val q = forumQuery(src.fid)
+            is ForumListSource.Forum, ForumListSource.HotDay -> {
+                val q = requireNotNull(forumQuery(src))
                 auxState.update { it.copy(loadingMoreQuery = q) }
                 activeRefreshJob = viewModelScope.launch {
                     try {
@@ -377,12 +377,12 @@ class ForumViewModel internal constructor(
     private fun ForumUiState.matchesSelection(): Boolean {
         if (source != activeSource.value || !isCurrentSession(this)) return false
         val forum = source as? ForumListSource.Forum ?: return true
-        return forumQuery(forum.fid) == ThreadListQuery(forum.fid, sortByPostTime, selectedTypeId)
+        return forumQuery(forum) == ThreadListQuery(forum.fid, sortByPostTime, selectedTypeId)
     }
 
     private fun refreshInternal(priority: AccessPriority, computeDiff: Boolean) {
         val src = activeSource.value
-        val query = (src as? ForumListSource.Forum)?.let { forumQuery(it.fid) }
+        val query = forumQuery(src)
         val previous = if (computeDiff) uiState.value.takeIf { it.matchesSelection() }?.items.orEmpty() else emptyList()
         startRefresh(src, query, priority, previous)
     }
@@ -406,7 +406,7 @@ class ForumViewModel internal constructor(
                 val notifyOnFallback = switching && hasPreviousResult
                 when (src) {
                     ForumListSource.TodayNew -> loadTodayNew(1, false, priority, previous, notifyOnFallback)
-                    is ForumListSource.Forum -> executeForumRefresh(requireNotNull(query), priority, previous, notifyOnFallback)
+                    is ForumListSource.Forum, ForumListSource.HotDay -> executeForumRefresh(requireNotNull(query), priority, previous, notifyOnFallback)
                 }
                 currentCoroutineContext().ensureActive()
                 completedQueries.add(query)
@@ -517,14 +517,18 @@ class ForumViewModel internal constructor(
     }
 
     private fun forumQuery(
-        fid: Int,
-        sortByPostTime: Boolean = latestSettings.value.isSortByPostTime(fid),
+        source: ForumListSource,
+        settings: AppSettings = latestSettings.value,
         bsTypeId: String? = buyAndSellTypeId.value,
-    ) = ThreadListQuery(
-        fid = fid,
-        sortByPostTime = sortByPostTime,
-        typeId = if (fid == BUY_AND_SELL_FID) bsTypeId else null,
-    )
+    ): ThreadListQuery? = when (source) {
+        ForumListSource.TodayNew -> null
+        ForumListSource.HotDay -> ThreadListQuery(ForumListSource.HotDay.fid, sortByPostTime = false, hotDay = true)
+        is ForumListSource.Forum -> ThreadListQuery(
+            fid = source.fid,
+            sortByPostTime = settings.isSortByPostTime(source.fid),
+            typeId = if (source.fid == BUY_AND_SELL_FID) bsTypeId else null,
+        )
+    }
 }
 
 /** 沿用旧首个普通帖作为锚点。被顶起的旧帖、置顶和已读帖不计入本批。 */

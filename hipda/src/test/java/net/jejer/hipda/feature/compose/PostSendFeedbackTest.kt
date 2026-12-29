@@ -153,6 +153,20 @@ class PostSendFeedbackTest {
     }
 
     @Test
+    fun dismissingUnconfirmedNeverResendsOrDeletesStagedDraft() {
+        mount()
+        posts.submitHandler = { PostSubmitResult.Unconfirmed }
+        val pending = reply("42")
+        enqueue(pending)
+        compose.runOnIdle { requireNotNull(host.currentSnackbarData).dismiss() }
+        compose.waitForIdle()
+        assertEquals(pending.draft.content, posts.draftFor(pending.key)?.content)
+        assertEquals(1, posts.submitRequests.size)
+        assertTrue(opened.isEmpty())
+        assertTrue(queue.attempts.value.isEmpty())
+    }
+
+    @Test
     fun missingReceipt_explainsHowToCheckInsteadOfOfferingResend() {
         mount()
         posts.submitHandler = { PostSubmitResult.Unconfirmed }

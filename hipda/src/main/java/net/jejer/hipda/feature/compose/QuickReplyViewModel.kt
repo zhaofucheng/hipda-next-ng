@@ -43,11 +43,14 @@ data class QuickReplyUiState(
     val hadPersistedDraft: Boolean = false,
     internal val restoredAttachments: List<String> = emptyList(),
     val inlineError: QuickReplyInlineError? = null,
+    val draftVersion: DraftEntity? = null,
+    val saveFailed: Boolean = false,
+    val savingDraft: Boolean = false,
 ) {
     val restoredImageCount: Int get() = restoredAttachments.size
     val showDraftRestoredBanner: Boolean get() = hadPersistedDraft
     val canSend: Boolean
-        get() = isLoggedIn && !isSubmitting && cooldownSeconds <= 0 && (text.isNotBlank() || restoredAttachments.isNotEmpty())
+        get() = isLoggedIn && !isSubmitting && !savingDraft && cooldownSeconds <= 0 && (text.isNotBlank() || restoredAttachments.isNotEmpty())
 }
 
 @Immutable
@@ -145,6 +148,7 @@ class QuickReplyViewModel internal constructor(
                 textSyncVersion = if (keepText) cur.textSyncVersion else cur.textSyncVersion + 1L,
                 cooldownSeconds = maxOf(cur.cooldownSeconds, postRepository.getRemainingCooldownSeconds().coerceAtLeast(0)),
                 hadPersistedDraft = keepText && cur.hadPersistedDraft,
+                draftVersion = cur.draftVersion.takeIf { keepText }, saveFailed = false, savingDraft = false,
                 restoredAttachments = if (keepText) cur.restoredAttachments else emptyList(),
                 inlineError = null,
             )
@@ -159,7 +163,7 @@ class QuickReplyViewModel internal constructor(
             if (myToken != sessionToken || !isSessionActive || authRepository.currentAccount.value?.uid != uid) return@launch
             if (draft != null && (draft.content.isNotBlank() || draft.attachments.isNotEmpty())) {
                 // 迟到的草稿不得给用户刚输入的新正文附加旧图片或引用。
-                if (_uiState.value.text.isNotEmpty()) return@launch
+                if (_uiState.value.text.isNotEmpty() || textClearedByUser) return@launch
                 _uiState.update { cur ->
                     val restoredTarget = if (cur.target.mode == QuickReplyMode.ReplyThread && !draft.quotePid.isNullOrBlank()) {
                         val floorInfo = resolveFloorInfo?.invoke(draft.quotePid)
@@ -175,7 +179,7 @@ class QuickReplyViewModel internal constructor(
                         target = restoredTarget,
                         text = draft.content,
                         textSyncVersion = cur.textSyncVersion + 1L,
-                        hadPersistedDraft = true,
+                        hadPersistedDraft = true, draftVersion = draft,
                         restoredAttachments = draft.attachments,
                     )
                 }
@@ -211,8 +215,12 @@ class QuickReplyViewModel internal constructor(
         cancelForm()
         openJob?.cancel()
         val draftKey = safeReplyDraftKey(_uiState.value.target.tid)
+        val owner = ownerUid
+        val version = _uiState.value.draftVersion
         resetInputState(restoreOpenedTarget = true)
-        if (draftKey != null) enqueueDraftMutation { postRepository.deleteDraft(draftKey) }
+        if (draftKey != null && version != null) enqueueDraftMutation {
+            postRepository.deleteDraftIfUnchanged(draftKey, version, owner)
+        }
     }
 
     /** 旧提示只能放弃它对应的那一版草稿，不能清空后来打开的输入框。 */
@@ -226,28 +234,49 @@ class QuickReplyViewModel internal constructor(
      * - 内容为空但曾恢复旧草稿（`hadPersistedDraft == true`）：显式调用 `deleteDraft`（闭合 `R-D6 S2`），不弹提示；
      * - 内容为空且从未有草稿：不保存不提示。
      */
-    fun onDismissSession(emitSavedSnackbar: Boolean = true) {
-        if (!isSessionActive || _uiState.value.isSubmitting || submitJob?.isActive == true) return
-        isSessionActive = false
+    fun onDismissSession(emitSavedSnackbar: Boolean = true, onSaved: () -> Unit = {}) {
+        val snap = _uiState.value
+        if (!isSessionActive || snap.savingDraft || snap.isSubmitting || submitJob?.isActive == true) return
         cancelForm()
         openJob?.cancel()
-        val snap = _uiState.value
-        val draftKey = safeReplyDraftKey(snap.target.tid)
-        if (snap.text.isBlank() && snap.restoredAttachments.isEmpty()) {
-            if (snap.hadPersistedDraft && draftKey != null && ownerUid == authRepository.currentAccount.value?.uid) {
-                enqueueDraftMutation { postRepository.deleteDraft(draftKey) }
-            }
-        } else if (draftKey != null) {
-            val quotePid = snap.target.targetPid?.takeIf { snap.target.mode == QuickReplyMode.QuotePost }
-            val owner = ownerUid
-            val draft = DraftEntity(draftKey.value, content = snap.text, quotePid = quotePid, attachments = snap.restoredAttachments, updatedAt = 0L)
-            enqueueDraftMutation {
-                val version = postRepository.stageDraft(draftKey, draft, owner)
-                if (emitSavedSnackbar && owner == authRepository.currentAccount.value?.uid) {
-                    _events.tryEmit(QuickReplyEvent.DraftSaved(draftKey, version, owner))
+        val key = safeReplyDraftKey(snap.target.tid)
+        val owner = ownerUid
+        val token = sessionToken
+        _uiState.update { it.copy(savingDraft = true, saveFailed = false) }
+        enqueueDraftMutation {
+            try {
+                if (key != null) {
+                    if (snap.text.isBlank() && snap.restoredAttachments.isEmpty()) {
+                        snap.draftVersion?.let { postRepository.deleteDraftIfUnchanged(key, it, owner) }
+                    } else {
+                        val quotePid = snap.target.targetPid?.takeIf { snap.target.mode == QuickReplyMode.QuotePost }
+                        val draft = DraftEntity(key.value, content = snap.text, quotePid = quotePid, attachments = snap.restoredAttachments, updatedAt = 0L)
+                        val version = postRepository.stageDraft(key, draft, owner)
+                        if (emitSavedSnackbar && owner == authRepository.currentAccount.value?.uid) {
+                            _events.tryEmit(QuickReplyEvent.DraftSaved(key, version, owner))
+                        }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (sessionToken == token) _uiState.update { it.copy(savingDraft = false, saveFailed = true) }
+                return@enqueueDraftMutation
             }
+            if (sessionToken != token || !isSessionActive) return@enqueueDraftMutation
+            if (_uiState.value.text != snap.text) {
+                _uiState.update { it.copy(savingDraft = false) }
+                return@enqueueDraftMutation
+            }
+            abandonSession()
+            onSaved()
         }
+    }
+
+    fun continueWriting() = _uiState.update { it.copy(saveFailed = false) }
+
+    fun abandonSession() {
+        isSessionActive = false
         resetInputState()
     }
 
@@ -281,7 +310,7 @@ class QuickReplyViewModel internal constructor(
             quoteFloor = target.targetFloor?.takeIf { hasFloorCtx }, openImagePickerImmediately = openImagePickerImmediately,
             replyPid = target.targetPid?.takeIf { isReplyPost }, threadAuthor = target.threadAuthor,
             hadPersistedDraft = hadPersistedDraft, showDraftRestoredBanner = hadPersistedDraft && (text.isNotBlank() || effectiveAttachments.isNotEmpty()),
-            uploadedImageIds = effectiveAttachments,
+            uploadedImageIds = effectiveAttachments, restoredVersion = draftVersion,
             quoteRestoredFromDraft = isQuote && target.quoteRestoredFromDraft, ownerUid = ownerUid,
             isFeedback = target.isFeedback,
         )
@@ -290,7 +319,7 @@ class QuickReplyViewModel internal constructor(
     /** 保存草稿后立即收起，发送结果由应用宿主处理。 */
     fun submit() {
         val snap = _uiState.value
-        if (!isSessionActive || snap.isSubmitting || submitJob?.isActive == true) return
+        if (!isSessionActive || snap.isSubmitting || snap.savingDraft || submitJob?.isActive == true) return
         if (!snap.isLoggedIn) {
             _uiState.update { it.copy(inlineError = QuickReplyInlineError(UiError(R.string.thread_detail_login_to_operate, action = UiErrorAction.Login))) }
             return
@@ -305,7 +334,7 @@ class QuickReplyViewModel internal constructor(
         }
         val key = safeReplyDraftKey(snap.target.tid) ?: return
         val handoff = snap.handoff(content, content.length, content.length, false).copy(
-            hadPersistedDraft = true, showDraftRestoredBanner = true,
+            hadPersistedDraft = true, showDraftRestoredBanner = true, restoredVersion = null,
         )
         val post = PendingPost(
             request = buildSubmitRequest(snap.target, content, null, attachmentsToSubmit),
@@ -350,6 +379,7 @@ class QuickReplyViewModel internal constructor(
                 target = restoredTarget ?: it.target,
                 text = "", textSyncVersion = it.textSyncVersion + 1L,
                 hadPersistedDraft = false, restoredAttachments = emptyList(), inlineError = null,
+                savingDraft = false, saveFailed = false, draftVersion = null,
             )
         }
     }

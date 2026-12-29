@@ -65,7 +65,6 @@ interface MessagesPaneRenderer {
         onAllNotificationsMarkedRead: () -> Unit = {},
     ) {}
 
-    suspend fun markAllNotificationsReadQuick() {}
 }
 
 /** 零耦合搜索与「我的」面板插槽：由 `AppShellBindingModule` `@BindsOptionalOf` 暴露，供 `E10` 绑定搜索页、我的菜单与我的子页。 */

@@ -180,6 +180,8 @@ class ThreadInteractFrameAnchorTest {
                 targetPid = "p_target_16",
                 targetFloorNum = 35,
                 aboveTargetImageUrl = tallImgUrl,
+                // 跳楼首帧上一楼只在预取区，按真实策略仅缩略图可加载，原图需进入视口。
+                aboveTargetOriginal = "https://img.example.invalid/f1_original_$tid.jpg",
             ),
         ).apply {
             gateForPostId["p_target_16"] = page2Gate
@@ -868,6 +870,7 @@ class ThreadInteractFrameAnchorTest {
         targetPid: String,
         targetFloorNum: Int,
         aboveTargetImageUrl: String? = null,
+        aboveTargetOriginal: String? = null,
     ): ThreadDetailPage {
         val floors = (0 until 20).map { idx ->
             val pid = if (idx == targetIndex) targetPid else "p2_${idx + 1}"
@@ -879,7 +882,7 @@ class ThreadInteractFrameAnchorTest {
             val blocks = when {
                 aboveTargetImageUrl != null && idx == targetIndex - 1 -> listOf(
                     ContentBlock.Text(listOf(InlineSpan.Plain("目标楼层上一楼顶部文本"))),
-                    ContentBlock.Image(fullUrl = aboveTargetImageUrl, thumbUrl = aboveTargetImageUrl, fileSizeBytes = 8192L),
+                    ContentBlock.Image(fullUrl = aboveTargetOriginal ?: aboveTargetImageUrl, thumbUrl = aboveTargetImageUrl, fileSizeBytes = 8192L),
                     ContentBlock.Text(listOf(InlineSpan.Plain("目标楼层上一楼尾段文本"))),
                 )
                 idx == targetIndex -> listOf(

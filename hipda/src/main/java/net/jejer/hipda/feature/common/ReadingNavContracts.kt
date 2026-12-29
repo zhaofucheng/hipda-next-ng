@@ -34,8 +34,10 @@ import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 /** 论坛列表页单一列表来源（供 `NextAppState` 与 `ForumPane`/`E1` 共享，统一宽屏左栏与窄屏标签行）。 */
 @Immutable
 sealed interface ForumListSource {
-    data object TodayNew : ForumListSource
-    data class Forum(val fid: Int) : ForumListSource
+    val fid: Int?
+    data object TodayNew : ForumListSource { override val fid: Int? = null }
+    data object HotDay : ForumListSource { override val fid = 2 }
+    data class Forum(override val fid: Int) : ForumListSource
 }
 
 /** 已选中「论坛」重选后发给列表面板的一次性指令（无重放）。 */
@@ -65,6 +67,10 @@ data class ThreadNavArgs(
     val titleColor: String? = null,
     /** 本次明确要求打开未筛选的首楼，优先于历史阅读位置。 */
     val openFirstFloor: Boolean = false,
+    /** 本次点击的增量快照，随 navSeq 一次性消费，不随进程恢复重放。 */
+    val previousReplies: Int? = null,
+    val openNewReplies: Boolean = false,
+    val estimatedReplyCount: Boolean = false,
 )
 
 @Immutable

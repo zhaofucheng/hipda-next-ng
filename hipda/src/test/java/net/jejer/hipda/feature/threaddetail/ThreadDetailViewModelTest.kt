@@ -3,6 +3,7 @@ package net.jejer.hipda.feature.threaddetail
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LayoutInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -98,6 +100,37 @@ class ThreadDetailViewModelTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun readingOrderBar_keepsDeltaAndTouchTargetsWhenNarrow_andDisablesChaseWhileLoading() {
+        var narrow by mutableStateOf(false)
+        var loading by mutableStateOf(false)
+        var chased = 0
+        var selected: ReadingOrder? = null
+        composeRule.setContent {
+            HiTheme(eInkMode = narrow) {
+                ReadingOrderBar(
+                    ThreadDetailUiState(replyTotal = 1234567, replyDelta = 12, modeLoading = loading),
+                    Modifier.width(if (narrow) 190.dp else 390.dp),
+                    onSelect = { selected = it }, onNewReplies = { chased++ },
+                )
+            }
+        }
+        composeRule.onNodeWithText("1234567", substring = true).assertIsDisplayed()
+        composeRule.runOnIdle { narrow = true }
+        composeRule.onNodeWithText("1234567", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("+12", substring = true)
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(1, chased)
+        for (hint in listOf("恢复默认顺序", "最新回复优先", "只看楼主")) {
+            composeRule.onNodeWithContentDescription(hint)
+                .assertIsDisplayed().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        }
+        composeRule.onNodeWithContentDescription("最新回复优先").performClick()
+        assertEquals(ReadingOrder.Latest, selected)
+        composeRule.runOnIdle { loading = true }
+        composeRule.onNodeWithText("+12", substring = true).assertDoesNotExist()
+    }
 
     @Test
     fun fullSearchScansBeyondExportCapAndOnlyRetriesMissingPages() {
@@ -297,14 +330,21 @@ class ThreadDetailViewModelTest {
         assertEquals("全树应恰有 2 处 DrawBackdrop（TopBar 1 + 底部整条胶囊 1，按钮零嵌套）", 2, countModifiersNamed(rootLayout, "DrawBackdrop"))
         assertEquals("全树仅允许 1 处 LayerBackdrop（仅楼层 LazyColumn）", 1, countModifiersNamed(rootLayout, "LayerBackdrop"))
 
-        // 3. 顶栏动作仅保留返回与全屏阅读（只看楼主已收纳至底部更多菜单），触控区均 ≥ 48×48dp
+        // 3. 顶栏不额外放筛选按钮。楼主分段在首楼下，随列表滚动，触控区均 ≥ 48×48dp。
         for (cd in listOf("返回", "全屏阅读")) {
             composeRule.onNodeWithContentDescription(cd)
                 .assertIsDisplayed()
                 .assertWidthIsAtLeast(48.dp)
                 .assertHeightIsAtLeast(48.dp)
         }
-        composeRule.onNodeWithContentDescription("只看楼主").assertDoesNotExist()
+        val authorTab = composeRule.onNodeWithContentDescription("只看楼主", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+        assertEquals(Role.Tab, authorTab.config[SemanticsProperties.Role])
+        assertFalse(authorTab.config[SemanticsProperties.Selected])
+        assertTrue("只看楼主应属于滚动正文", isAncestor(scrollNode, authorTab))
 
         // 切换全屏按钮后切换为“显示列表”并同样保持 ≥ 48×48dp
         composeRule.onNodeWithContentDescription("全屏阅读").performClick()

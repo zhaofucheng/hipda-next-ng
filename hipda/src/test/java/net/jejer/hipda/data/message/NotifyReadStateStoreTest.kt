@@ -148,6 +148,18 @@ class NotifyReadStateStoreTest {
     }
 
     @Test
+    fun markAllRead_doesNotIncludeLaterArrivalsOrReviveOldKeys() = runTest {
+        val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
+        val confirmed = store.syncLoadedFeed("10001", listOf("a", "b")).unreadKeys
+        store.syncLoadedFeed("10001", listOf("c", "b", "a"))
+        val saved = store.markAllRead("10001", confirmed, 2, 123L)
+        assertEquals(listOf("c"), saved.unreadKeys)
+        assertEquals(setOf("a", "b"), saved.readKeys.toSet())
+        val again = store.syncLoadedFeedWithNewFlags("10001", listOf("a" to true, "c" to true))
+        assertEquals(listOf("c"), again.unreadKeys)
+    }
+
+    @Test
     fun markAllRead_persistsKnownKeysWatermarkAndTimestampAndClearsUnread() = runTest {
         val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
         store.syncLoadedFeed("10001", listOf("a", "b"))

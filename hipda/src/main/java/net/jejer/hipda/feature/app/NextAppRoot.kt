@@ -12,7 +12,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,6 +91,7 @@ import net.jejer.hipda.data.network.networkHealthAdvisor
 import net.jejer.hipda.data.network.resolveNetworkSuggestion
 import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.SettingsIssue
 import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
@@ -244,8 +244,9 @@ fun NextAppRoot(
     val appState by hostViewModel.state.collectAsStateWithLifecycle()
     val searchFocusRequest by hostViewModel.pendingSearchFocusRequest.collectAsStateWithLifecycle()
     val showReleaseNotesPrompt by hostViewModel.showReleaseNotesPrompt.collectAsStateWithLifecycle()
+    val settingsIssue = hostViewModel.settingsIssue?.collectAsStateWithLifecycle()?.value
     val showPostUpdateRecommendPrompt by hostViewModel.showPostUpdateRecommendPrompt.collectAsStateWithLifecycle()
-    val showSettingsResetNotice by hostViewModel.showSettingsResetNotice.collectAsStateWithLifecycle()
+    val resetState by hostViewModel.resetState.collectAsStateWithLifecycle()
     SideEffect {
         if (savedAppState != appState) savedAppState = appState
         hostViewModel.syncAccountUid(account?.uid)
@@ -574,8 +575,9 @@ fun NextAppRoot(
         family
     }
     val isInAppWebOpen = activeInAppWebUrl != null
-    val hasShellOtherOverlay = peekVisible || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-        showReleaseNotesPrompt || showPostUpdateRecommendPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet || showEInkSwipeTipDialog ||
+    val failedPage by hostViewModel.failedPage.collectAsStateWithLifecycle()
+    val hasShellOtherOverlay = failedPage != null || peekVisible || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
+        settingsIssue != null || resetState != NextAppHostViewModel.ResetState.Hidden || showReleaseNotesPrompt || showPostUpdateRecommendPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet || showEInkSwipeTipDialog ||
         (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
     val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && !hasShellOtherOverlay && !isModalDrawerVisible
     val floatingRefreshConfig = remember(
@@ -794,6 +796,12 @@ fun NextAppRoot(
         val remarks = hostViewModel.remarks?.let { rememberRemarks(it, snackbarController) }
         val seenFeatureTips by hostViewModel.seenFeatureTips.collectAsStateWithLifecycle()
         val attentionTids by hostViewModel.attentionTids.collectAsStateWithLifecycle()
+        val relations = hostViewModel.threadRelations?.collectAsStateWithLifecycle()?.value
+        LaunchedEffect(account?.uid) {
+            val uid = account?.uid ?: return@LaunchedEffect
+            androidx.compose.runtime.withFrameNanos { }
+            hostViewModel.warmThreadRelations(uid)
+        }
         val featureTipController = remember(seenFeatureTips, hostViewModel) {
             seenFeatureTips?.let { FeatureTipController(it, hostViewModel::markFeatureTipSeen) }
         }
@@ -813,6 +821,8 @@ fun NextAppRoot(
             LocalHapticFeedback provides configuredHaptics,
             LocalDisabledHaptics provides settings.disabledHaptics,
             LocalPaneSnackbarController provides snackbarController,
+            net.jejer.hipda.feature.common.LocalThreadRelations provides relations?.takeIf { it.ownerUid == account?.uid },
+            net.jejer.hipda.feature.settings.LocalRequestSettingsReset provides hostViewModel::requestReset,
             LocalImageViewerBoundsRegistry provides imageViewerBoundsRegistry,
             LocalImageViewerSources provides imageViewerSources,
             LocalImageViewerVisible provides isImageViewerOpen,
@@ -926,7 +936,7 @@ fun NextAppRoot(
                                 contentPadding = padding,
                                 shellContentScope = this,
                                 onNewThreadClick = {
-                                    editorHost.open(FullEditorRequest.NewThread((appState.activeForumSource as? ForumListSource.Forum)?.fid))
+                                    editorHost.open(FullEditorRequest.NewThread(appState.activeForumSource.fid))
                                 },
                                 onManageForumsClick = hostViewModel::openManageForums,
                                 onSearchClick = {
@@ -1115,10 +1125,13 @@ fun NextAppRoot(
                                     )
                                 }
                             } else {
+                                val owner = account?.uid
                                 coroutineScope.launch {
+                                    if (owner == null || currentAccountFlow.value?.uid != owner) return@launch
                                     val (targetAdded, result) = hostViewModel.toggleThreadAttention(args.tid) ?: return@launch
+                                    if (currentAccountFlow.value?.uid != owner) return@launch
                                     when (result) {
-                                        is FavoriteMutationResult.Success -> snackbarController.show(
+                                        is FavoriteMutationResult.Success -> if (!result.alreadyApplied) snackbarController.show(
                                             message = resources.getString(
                                                 if (targetAdded) R.string.forum_peek_snackbar_attention_added
                                                 else R.string.thread_detail_snackbar_attention_removed,
@@ -1204,13 +1217,54 @@ fun NextAppRoot(
                     !editorHost.isVisible &&
                     !feedbackOpen &&
                     threadPeek == null
-                if (showReleaseNotesPrompt) {
+                val issue = settingsIssue
+                if (issue != null) {
+                    val message = when (issue) {
+                        SettingsIssue.ReadFailed -> R.string.settings_read_failed
+                        SettingsIssue.Recovered -> R.string.settings_recovered
+                        SettingsIssue.InvalidServer -> R.string.settings_invalid_forum
+                    }
+                    val action = when (issue) {
+                        SettingsIssue.ReadFailed -> R.string.settings_retry
+                        SettingsIssue.Recovered -> R.string.settings_action_close
+                        SettingsIssue.InvalidServer -> R.string.settings_check_network
+                    }
+                    AlertDialog(
+                        onDismissRequest = hostViewModel::handleSettingsIssue,
+                        text = { Text(stringResource(message)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                hostViewModel.handleSettingsIssue()
+                                if (issue == SettingsIssue.InvalidServer) showNetworkSheet = true
+                            }) { Text(stringResource(action)) }
+                        },
+                    )
+                } else if (resetState != NextAppHostViewModel.ResetState.Hidden) {
+                    SettingsResetDialog(resetState, hostViewModel)
+                } else if (showReleaseNotesPrompt && !showNetworkSheet) {
                     AboutAssetDocumentDialog(
                         document = AboutAssetDocument.ReleaseNotes,
                         onDismiss = hostViewModel::dismissReleaseNotesPrompt,
-                        topNoticeTitle = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_title) else null,
-                        topNoticeMessage = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_body) else null,
+                        onRestoreDefaults = hostViewModel::requestReset,
                     )
+                } else if (failedPage != null) {
+                    failedPage?.let { failure ->
+                        AlertDialog(
+                            onDismissRequest = { hostViewModel.dismissFailedPage(failure) },
+                            title = { Text(stringResource(R.string.thread_page_load_failed, failure.target.page)) },
+                            text = { Text(stringResource(R.string.thread_page_load_options)) },
+                            confirmButton = {
+                                TextButton(onClick = { hostViewModel.openFailedPage(failure, retry = true) }) {
+                                    Text(stringResource(R.string.common_action_retry))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { hostViewModel.openFailedPage(failure, retry = false) }) {
+                                    Text(stringResource(R.string.thread_page_open_normal))
+                                }
+                            },
+                        )
+                    }
                 } else if (canShowDelayedRecommend) {
                     val recommendEInk = HiTheme.state.eInkMode
                     AlertDialog(
@@ -1259,6 +1313,7 @@ fun NextAppRoot(
                     (settings.forumSwitchStyle != ForumSwitchStyle.SIDEBAR || currentPaneLayout.hasDetailPane)
                 val unreadBatches = messagesPaneRenderer?.unreadPillBatch
                 val batch = unreadBatches?.collectAsStateWithLifecycle()?.value?.takeIf { it.accountUid == account?.uid }
+                val unreadKey = batch?.id?.toString() ?: "$smsUnread/$notifyUnread"
                 val showBottomUnreadPill = account != null && (unreadBatches == null || batch != null) &&
                     (smsUnread > 0 || notifyUnread > 0) &&
                     !currentPaneLayout.isSidebar &&
@@ -1272,11 +1327,15 @@ fun NextAppRoot(
                 } else {
                     navBarsBottomDp + 16.dp
                 }
+                val pill = rememberUnreadVisibility(
+                    account?.uid, unreadKey, showBottomUnreadPill && snackbarHostState.currentSnackbarData == null,
+                )
+                val unreadAnchor = currentPaneLayout.pillAnchor
                 HiUnreadPulsePill(
                     smsUnreadCount = batch?.smsUnreadCount ?: smsUnread,
                     notifyUnreadCount = batch?.notifyUnreadCount ?: notifyUnread,
                     batchId = batch?.id,
-                    visible = showBottomUnreadPill,
+                    visible = pill.visible,
                     onClick = {
                         if (messagesPaneRenderer != null) {
                             showUnreadQuickSheet = true
@@ -1284,24 +1343,14 @@ fun NextAppRoot(
                             hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
                         }
                     },
-                    onLongClick = {
-                        if (notifyUnread > 0 && messagesPaneRenderer != null) {
-                            coroutineScope.launch {
-                                messagesPaneRenderer.markAllNotificationsReadQuick()
-                                snackbarController.show(
-                                    resources.getString(R.string.messages_unread_long_press_hint),
-                                    PaneSnackbarTarget.ContentArea,
-                                )
-                            }
-                        } else if (messagesPaneRenderer != null) {
-                            showUnreadQuickSheet = true
-                        } else {
-                            hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
-                        }
-                    },
+                    onDismiss = pill.hide,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = unreadPillBottomPadding),
+                        .padding(
+                            start = (unreadAnchor?.startDp ?: 0).dp,
+                            end = (unreadAnchor?.let { currentPaneLayout.windowWidthDp - it.startDp - it.widthDp } ?: 0).dp,
+                            bottom = unreadPillBottomPadding,
+                        ),
                 )
 
                 if (showUnreadQuickSheet && messagesPaneRenderer != null) {
@@ -1512,7 +1561,6 @@ fun NextAppRoot(
                     detailDynamicClearanceProvider = remember(activeThreadClearanceTid) {
                         activeThreadClearanceTid?.let { tid -> { detailToolbarClearanceProviders[tid]?.invoke() } }
                     },
-                    extraContentBottomClearanceDp = if (showBottomUnreadPill) 54.dp else 0.dp,
                 )
             }
         }

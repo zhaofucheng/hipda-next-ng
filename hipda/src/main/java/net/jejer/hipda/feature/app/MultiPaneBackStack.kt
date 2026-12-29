@@ -61,7 +61,7 @@ fun resolveHingeTwoPaneRoles(state: NextAppState): HingeTwoPaneRoles {
                     ?: state.selectedSidebarEntry.takeIf { it.isMineGroupChild && !state.hingeShowingMineMenu }
                 HingeTwoPaneRoles(
                     HingeLeftPaneRole.MineMenu,
-                    if (sub != null) HingeRightPaneRole.MineSubList else HingeRightPaneRole.EmptyPlaceholder,
+                    if (sub != null) HingeRightPaneRole.MineSubList else detailOrEmpty,
                     sub,
                 )
             }
