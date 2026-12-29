@@ -150,11 +150,17 @@ class StartupSettingsSnapshotTest {
         assertEquals(0.06f, cold.floatingRefreshYRatio, 0.001f)
 
         StartupSettingsSnapshotStore(context).write(
-            AppSettings(floatingRefreshOnRight = false, floatingRefreshXRatio = 0.35f, floatingRefreshYRatio = 0.45f),
+            AppSettings(
+                floatingRefreshOnRight = false,
+                floatingRefreshXRatio = 0.35f,
+                floatingRefreshYRatio = 0.45f,
+                swipePagingMode = SwipePagingMode.ALWAYS,
+            ),
         )
         val restored = StartupSettingsSnapshotStore(context).read()
         assertEquals(0.35f, restored.floatingRefreshXRatio, 0.001f)
         assertEquals(0.45f, restored.floatingRefreshYRatio, 0.001f)
+        assertEquals(SwipePagingMode.ALWAYS, restored.swipePagingMode)
     }
 
     @Test

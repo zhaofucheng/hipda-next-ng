@@ -1,6 +1,7 @@
 package net.jejer.hipda.ui.designsystem.feedback
 
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +36,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
@@ -132,16 +135,18 @@ fun HiSnackbar(
         }
     } else null
 
+    val eInkMode = HiTheme.state.eInkMode
     Snackbar(
         modifier = modifier,
         action = actionComposable,
         dismissAction = dismissActionComposable,
         actionOnNewLine = actionOnNewLine,
         shape = shape,
-        containerColor = containerColor,
-        contentColor = contentColor,
-        actionContentColor = actionContentColor,
-        dismissActionContentColor = dismissActionContentColor,
+        containerColor = if (eInkMode) HiEInkTokens.PaperWhite else containerColor,
+        contentColor = if (eInkMode) HiEInkTokens.InkBlack else contentColor,
+        actionContentColor = if (eInkMode) HiEInkTokens.InkBlack else actionContentColor,
+        dismissActionContentColor = if (eInkMode) HiEInkTokens.InkBlack else dismissActionContentColor,
+        // Keep ink snackbars crisp with solid hairline instead of grey shadow ghosting.
     ) { Text(text = snackbarData.visuals.message) }
 }
 

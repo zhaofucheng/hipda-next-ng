@@ -2,7 +2,10 @@ package net.jejer.hipda.feature.settings
 
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -12,7 +15,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,7 +43,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.contentAccentOn
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
 /** 设置帮助、关于页与版本升级首启提示共用的本地文档。 */
@@ -74,6 +81,8 @@ fun AboutAssetDocumentDialog(
     document: AboutAssetDocument,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    topNoticeTitle: String? = null,
+    topNoticeMessage: String? = null,
     assetLoader: (suspend (Context, String) -> String?)? = null,
 ) {
     val context = LocalContext.current
@@ -96,10 +105,12 @@ fun AboutAssetDocumentDialog(
     }
 
     val colors = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
     val accent = colors.contentAccentOn(colors.surfaceContainerHigh)
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = HiShapeTokens.Large,
+        containerColor = if (eInkMode) HiEInkTokens.PaperWhite else AlertDialogDefaults.containerColor,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = modifier.padding(horizontal = 24.dp).widthIn(min = 280.dp, max = 520.dp),
         title = { Text(stringResource(document.titleRes)) },
@@ -113,12 +124,47 @@ fun AboutAssetDocumentDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.align(Alignment.Center),
                     )
-                    is AssetDocumentLoadState.Loaded -> Text(
-                        text = if (document == AboutAssetDocument.Help) helpText(cur.text, accent) else AnnotatedString(cur.text),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                    )
+                    is AssetDocumentLoadState.Loaded -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (!topNoticeTitle.isNullOrBlank() || !topNoticeMessage.isNullOrBlank()) {
+                                Surface(
+                                    shape = HiShapeTokens.Medium,
+                                    color = if (eInkMode) HiEInkTokens.PaperWhite else colors.primaryContainer.copy(alpha = 0.6f),
+                                    border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (!topNoticeTitle.isNullOrBlank()) {
+                                            Text(
+                                                text = topNoticeTitle,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (eInkMode) HiEInkTokens.InkBlack else colors.onPrimaryContainer,
+                                            )
+                                        }
+                                        if (!topNoticeMessage.isNullOrBlank()) {
+                                            Text(
+                                                text = topNoticeMessage,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (eInkMode) HiEInkTokens.InkBlack else colors.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Text(
+                                text = if (document == AboutAssetDocument.Help) helpText(cur.text, accent) else AnnotatedString(cur.text),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
                 }
             }
         },

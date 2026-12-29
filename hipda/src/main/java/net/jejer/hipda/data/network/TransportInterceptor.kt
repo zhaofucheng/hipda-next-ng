@@ -3,6 +3,7 @@ package net.jejer.hipda.data.network
 import android.content.Context
 import android.os.Build
 import android.os.Looper
+import android.os.SystemClock
 import com.google.android.gms.net.CronetProviderInstaller
 import com.google.android.gms.tasks.Tasks
 import com.google.net.cronet.okhttptransport.CronetInterceptor
@@ -27,9 +28,11 @@ class TransportInterceptor internal constructor(
     private val isMainThread: () -> Boolean = ::isAndroidMainThread,
     private val isDirectConnectEnabled: () -> Boolean = { false },
     internal val smartDohDns: SmartDohDns = SmartDohDns(isDirectConnectEnabled = { false }),
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) : Interceptor {
 
     private val initLock = Any()
+    private val healthLock = Any()
 
     @Volatile
     private var initialized: Boolean = false
@@ -37,15 +40,58 @@ class TransportInterceptor internal constructor(
     @Volatile
     private var delegate: Interceptor? = null
 
+    private var consecutiveCronetFailures: Int = 0
+    private var lastCronetFailureMs: Long = Long.MIN_VALUE
+    private var cronetBypassUntilMs: Long = Long.MIN_VALUE
+
+    fun resetTransportHealth() {
+        synchronized(healthLock) {
+            consecutiveCronetFailures = 0
+            lastCronetFailureMs = Long.MIN_VALUE
+            cronetBypassUntilMs = Long.MIN_VALUE
+        }
+    }
+
+    internal fun isCronetBypassed(): Boolean = synchronized(healthLock) {
+        cronetBypassUntilMs > nowMs()
+    }
+
     override fun intercept(chain: Interceptor.Chain): Response {
         if (chain.call().isCanceled()) throw IOException("Canceled")
-        // 智能和仅 IPv4 通过 OkHttp 应用 DNS 策略。跟随系统时优先沿用设备可用的 Cronet。
+        val request = chain.request()
+        // 智能和仅 IPv4 通过 OkHttp 应用 DNS 策略。跟随系统时优先沿用设备可用的 Cronet，失败熔断时自动回退 OkHttp。
         // Keep single-use writes on OkHttp so the body guard runs at the actual socket write.
-        if (isDirectConnectEnabled() || chain.request().body?.isOneShot() == true) {
-            return chain.proceed(chain.request())
+        if (isDirectConnectEnabled() || request.body?.isOneShot() == true || isCronetBypassed()) {
+            return chain.proceed(request)
         }
-        val transport = resolveDelegate()
-        return transport?.intercept(chain) ?: chain.proceed(chain.request())
+        val transport = resolveDelegate() ?: return chain.proceed(request)
+        return try {
+            val response = transport.intercept(chain)
+            synchronized(healthLock) { consecutiveCronetFailures = 0 }
+            response
+        } catch (e: IOException) {
+            if (chain.call().isCanceled()) throw e
+            val tripped = recordCronetFailure()
+            if (tripped && request.method == "GET" && request.body == null && !chain.call().isCanceled()) {
+                chain.proceed(request)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun recordCronetFailure(): Boolean = synchronized(healthLock) {
+        val now = nowMs()
+        val withinWindow = lastCronetFailureMs != Long.MIN_VALUE && (now - lastCronetFailureMs) <= CRONET_FAILURE_WINDOW_MS
+        consecutiveCronetFailures = if (withinWindow) consecutiveCronetFailures + 1 else 1
+        lastCronetFailureMs = now
+        if (consecutiveCronetFailures >= CRONET_FAILURE_THRESHOLD) {
+            consecutiveCronetFailures = 0
+            cronetBypassUntilMs = now + CRONET_CIRCUIT_OPEN_MS
+            true
+        } else {
+            false
+        }
     }
 
     private fun resolveDelegate(): Interceptor? {
@@ -62,6 +108,9 @@ class TransportInterceptor internal constructor(
 
     companion object {
         const val PLAY_SERVICES_INSTALL_TIMEOUT_MS: Long = 2_000L
+        internal const val CRONET_FAILURE_WINDOW_MS: Long = 60_000L
+        internal const val CRONET_FAILURE_THRESHOLD: Int = 2
+        internal const val CRONET_CIRCUIT_OPEN_MS: Long = 5 * 60_000L
 
         fun create(context: Context): TransportInterceptor {
             val appContext = context.applicationContext ?: context

@@ -175,12 +175,12 @@ class SettingsGuidanceTest {
     }
 
     @Test
-    fun coldLaunchUsesIpv4BeforeDataStoreAndKeepsUserSelection() {
+    fun coldLaunchUsesSystemBeforeDataStoreAndKeepsUserSelection() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val previous = DirectConnectConfig.mode
         try {
-            assertEquals(DirectConnectMode.IPV4_ONLY, StartupSettingsSnapshotStore(app).read().directConnectMode)
-            assertEquals(DirectConnectMode.IPV4_ONLY, DirectConnectConfig.mode)
+            assertEquals(DirectConnectMode.SYSTEM, StartupSettingsSnapshotStore(app).read().directConnectMode)
+            assertEquals(DirectConnectMode.SYSTEM, DirectConnectConfig.mode)
             for (choice in DirectConnectMode.entries) {
                 StartupSettingsSnapshotStore(app).write(AppSettings(directConnectMode = choice))
                 assertEquals(choice, StartupSettingsSnapshotStore(app).read().directConnectMode)
@@ -196,7 +196,7 @@ class SettingsGuidanceTest {
         val repo = showGroup(SettingsGroup.ReadingAndInteraction, AppSettings())
         onNodeWithText("触感场景").performScrollTo().performClick()
         onNodeWithText("点按打开帖子").performScrollTo().assertIsOn().performClick()
-        onNodeWithText("关闭").performScrollTo().performClick()
+        onAllNodes(hasText("关闭"))[1].performScrollTo().performClick()
         onNodeWithText("触感已关闭", substring = true).assertExists()
         onNodeWithText("切换版块").performScrollTo().performClick()
         onNodeWithText("轻柔").performScrollTo().performClick()
@@ -209,11 +209,11 @@ class SettingsGuidanceTest {
     }
 
     @Test
-    fun defaultConnectionRowShowsIpv4AndRetainsManualSmart() = withAnimatorDurationScale(0f) {
+    fun defaultConnectionRowShowsSystemAndRetainsManualSmart() = withAnimatorDurationScale(0f) {
         val repo = showGroup(SettingsGroup.NetworkAndDns, AppSettings())
         onNodeWithText("加密 DNS（DoH）").assertExists()
         onNodeWithText("帖子预加载").assertDoesNotExist()
-        onNodeWithText("仅 IPv4").performScrollTo().assertIsSelected()
+        onNodeWithText("跟随系统").performScrollTo().assertIsSelected()
         onNodeWithText("智能").performClick()
         onNodeWithText("智能").assertIsSelected()
         assertEquals(DirectConnectMode.SMART, repo.state.value.directConnectMode)

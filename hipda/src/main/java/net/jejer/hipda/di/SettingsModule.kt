@@ -18,6 +18,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import net.jejer.hipda.data.settings.DataStoreSettingsRepository
 import net.jejer.hipda.data.settings.SettingsRepository
+import net.jejer.hipda.data.settings.SettingsResetMigration
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
 import net.jejer.hipda.data.settings.WarmSettingsRepository
 
@@ -41,6 +42,7 @@ object SettingsModule {
         @ApplicationContext context: Context,
         @ApplicationScope scope: CoroutineScope,
     ): DataStore<Preferences> {
+        runCatching { SettingsResetMigration.runIfNeeded(context) }
         StartupSettingsSnapshotStore.forContext(context)
         return PreferenceDataStoreFactory.create(
             corruptionHandler = ReplaceFileCorruptionHandler(

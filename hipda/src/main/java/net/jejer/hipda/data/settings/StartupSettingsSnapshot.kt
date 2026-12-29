@@ -49,6 +49,7 @@ private data class PersistedStartupSnapshot(
     val floatingControlScalePercent: Int = 100,
     val floatingControlTransparencyPercent: Int = 50,
     val floatingPagingEnabled: Boolean = false,
+    val swipePagingMode: String = SwipePagingMode.EINK_ONLY.name,
     val volumeKeyPagingEnabled: Boolean = false,
     val threadLongPressAction: String = ThreadLongPressAction.PREVIEW.name,
     val hapticFeedbackLevel: String = HapticFeedbackLevel.STANDARD.name,
@@ -248,6 +249,7 @@ class WarmSettingsRepository(
     override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) = mutate { setAutoHideTopBarOnScroll(enabled) }
     override suspend fun setFloatingControls(scale: Int, transparency: Int) = mutate { setFloatingControls(scale, transparency) }
     override suspend fun setFloatingPagingEnabled(enabled: Boolean) = mutate { setFloatingPagingEnabled(enabled) }
+    override suspend fun setSwipePagingMode(mode: SwipePagingMode) = mutate { setSwipePagingMode(mode) }
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) = mutate { setVolumeKeyPagingEnabled(enabled) }
     override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) = mutate { setThreadLongPressAction(action) }
     override suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = mutate { setHapticFeedbackLevel(level) }
@@ -335,6 +337,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         floatingControlScalePercent = floatingControlScalePercent.coerceIn(80, 120),
         floatingControlTransparencyPercent = floatingControlTransparencyPercent.coerceIn(0, 80),
         floatingPagingEnabled = floatingPagingEnabled,
+        swipePagingMode = enumOrDefault(swipePagingMode, SwipePagingMode.entries, SwipePagingMode.EINK_ONLY),
         volumeKeyPagingEnabled = volumeKeyPagingEnabled,
         threadLongPressAction = enumOrDefault(threadLongPressAction, ThreadLongPressAction.entries, ThreadLongPressAction.PREVIEW),
         hapticFeedbackLevel = enumOrDefault(hapticFeedbackLevel, HapticFeedbackLevel.entries, HapticFeedbackLevel.STANDARD),
@@ -406,6 +409,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     floatingControlScalePercent = floatingControlScalePercent.coerceIn(80, 120),
     floatingControlTransparencyPercent = floatingControlTransparencyPercent.coerceIn(0, 80),
     floatingPagingEnabled = floatingPagingEnabled,
+    swipePagingMode = swipePagingMode.name,
     volumeKeyPagingEnabled = volumeKeyPagingEnabled,
     threadLongPressAction = threadLongPressAction.name,
     hapticFeedbackLevel = hapticFeedbackLevel.name,

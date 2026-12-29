@@ -38,7 +38,7 @@ internal class ForumResponseVisit private constructor(
         val response = try {
             chain.proceed(request)
         } catch (e: IOException) {
-            if (!chain.call().isCanceled() && (e !is InterruptedIOException || e is SocketTimeoutException)) {
+            if (!chain.call().isCanceled() && (e !is InterruptedIOException || e is SocketTimeoutException || e.message == "timeout")) {
                 pending = Attempt(metrics.nowMs(), error = e)
             }
             throw e

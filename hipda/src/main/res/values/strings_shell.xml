@@ -40,7 +40,7 @@
     <string name="shell_tip_floating_paging_off">已关闭悬浮翻屏</string>
     <string name="shell_tip_volume_paging_on">已开启音量键翻页，加键向上翻，减键向下翻</string>
     <string name="shell_tip_volume_paging_off">已关闭音量键翻页</string>
-    <string name="shell_tip_eink_on">已开启墨水屏模式，使用白底高对比度界面并减少动画</string>
+    <string name="shell_tip_eink_on">已开启墨水屏模式：白底高对比、固定栏位，支持上下滑动整屏翻页</string>
     <string name="shell_tip_eink_off">已关闭墨水屏模式，恢复原主题</string>
     <string name="shell_tip_haptics_off">触感反馈：已关闭</string>
     <string name="shell_tip_haptics_light">触感反馈：轻柔</string>

@@ -752,6 +752,61 @@ class TransportInterceptorTest {
         }
     }
 
+    @Test
+    fun cronetCircuitBreaker_tripsOnTwoFailuresFallsBackForGetAndResets() {
+        var now = 10_000L
+        val delegateCalls = AtomicInteger(0)
+        var failDelegate = true
+        val transport = TransportInterceptor(
+            delegateFactory = {
+                Interceptor { chain ->
+                    delegateCalls.incrementAndGet()
+                    if (failDelegate) throw java.io.IOException("cronet-boom")
+                    chain.proceed(chain.request())
+                }
+            },
+            isMainThread = { false },
+            nowMs = { now },
+        )
+        val client = OkHttpClient.Builder().addInterceptor(transport).build()
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).body("okhttp-1").build())
+            server.enqueue(MockResponse.Builder().code(200).body("okhttp-2").build())
+            server.enqueue(MockResponse.Builder().code(200).body("cronet-recovered").build())
+
+            val url = server.url("/forum/index.php")
+            // First failure within window throws (circuit not open yet)
+            val firstEx = runCatching { client.newCall(Request.Builder().url(url).build()).execute() }.exceptionOrNull()
+            assertTrue(firstEx is java.io.IOException)
+            assertFalse(transport.isCronetBypassed())
+
+            // Second failure within 60s trips breaker and falls back immediately for idempotent GET
+            now += 15_000L
+            client.newCall(Request.Builder().url(url).build()).execute().use {
+                assertEquals("okhttp-1", it.body.string())
+            }
+            assertTrue(transport.isCronetBypassed())
+            assertEquals(2, delegateCalls.get())
+
+            // Subsequent request during 5-min bypass skips Cronet delegate
+            now += 60_000L
+            client.newCall(Request.Builder().url(url).build()).execute().use {
+                assertEquals("okhttp-2", it.body.string())
+            }
+            assertEquals(2, delegateCalls.get())
+
+            // Resetting transport health re-enables Cronet immediately
+            failDelegate = false
+            transport.resetTransportHealth()
+            assertFalse(transport.isCronetBypassed())
+            client.newCall(Request.Builder().url(url).build()).execute().use {
+                assertEquals("cronet-recovered", it.body.string())
+            }
+            assertEquals(3, delegateCalls.get())
+        }
+    }
+
     private data class RecordedCronetRequest(
         val url: String,
         val method: String,

@@ -49,6 +49,7 @@ interface SettingsRepository {
     suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) {}
     suspend fun setFloatingControls(scale: Int, transparency: Int) {}
     suspend fun setFloatingPagingEnabled(enabled: Boolean) {}
+    suspend fun setSwipePagingMode(mode: SwipePagingMode) {}
     suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
     suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}
     suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) {}

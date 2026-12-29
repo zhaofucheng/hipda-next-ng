@@ -347,9 +347,13 @@ internal fun FullEditorScreenContent(
                     ),
                     contentAlignment = if (bottomSlotHeightDp > 0.dp) Alignment.BottomCenter else Alignment.Center,
                 ) {
+                    val eInkMode = HiTheme.state.eInkMode
                     Surface(
                         modifier = Modifier.fillMaxWidth().fillMaxHeight().heightIn(max = 720.dp),
-                        shape = cardShape, color = cs.surfaceContainerHigh, shadowElevation = 6.dp,
+                        shape = cardShape,
+                        color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh,
+                        border = if (eInkMode) androidx.compose.foundation.BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+                        shadowElevation = if (eInkMode) 0.dp else 6.dp,
                     ) { editorInterior(Modifier.fillMaxSize()) }
                 }
             } else {

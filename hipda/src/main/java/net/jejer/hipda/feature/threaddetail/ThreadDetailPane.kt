@@ -60,6 +60,7 @@ import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.readlater.ReadLaterEntry
 import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.feature.app.LocalReadLater
+import net.jejer.hipda.feature.app.ReadLaterFinishPromptCard
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.*
@@ -917,6 +918,17 @@ fun ThreadDetailPane(
             else -> coroutineScope.launch { listState.pageByViewport(down = down, instant = latestInstantPaging) }
         }
     }
+    val swipePagingActive = floatingConfig.isSwipePagingActive(eInkMode) &&
+        bodySlot == DetailBodySlot.CONTENT &&
+        !hasInlineOverlay &&
+        !inlineVideoController.hasActiveVideo
+    val currentTid = uiState.tid.ifBlank { args.tid }
+    val later = LocalReadLater.current
+    val savedThreads by ReadLaterStore.entries.collectAsStateWithLifecycle()
+    val saved = savedThreads.any { it.tid == currentTid }
+    val autoRemoveReadLater by ReadLaterStore.autoRemoveOnOpen.collectAsStateWithLifecycle()
+    var dismissedReadLaterTailKey by rememberSaveable(currentTid) { mutableStateOf<String?>(null) }
+    val readLaterTailKey = "${currentTid}:${uiState.lastPage}:${uiState.floors.lastOrNull()?.postId.orEmpty()}"
     BindVolumeKeyPaging(
         enabled = floatingConfig.volumeKeyPagingEnabled &&
             bodySlot == DetailBodySlot.CONTENT &&
@@ -1068,9 +1080,18 @@ fun ThreadDetailPane(
                             LocalActiveInlineVideoController provides inlineVideoController,
                             LocalSearchHighlightKeywords provides highlightKeywords,
                         ) {
+                            val swipePagingModifier = Modifier.hiSwipePaging(
+                                enabled = swipePagingActive,
+                                canScrollBackward = { listState.canScrollBackward || latestUiState.hasPreviousPage },
+                                onPageUp = { pageByScreen(down = false) },
+                                onPageDown = { pageByScreen(down = true) },
+                                onPullRefresh = refreshCurrentPageAnchored,
+                            )
                             LazyColumn(
                                 state = listState,
+                                userScrollEnabled = !swipePagingActive,
                                 modifier = Modifier.fillMaxSize()
+                                    .then(swipePagingModifier)
                                     .nestedScroll(toolbarScrollController.nestedScrollConnection)
                                     .nestedScroll(topBarScrollController.nestedScrollConnection)
                                     .nestedScroll(pagingNestedScroll).hiGlassSource(detailGlassState).background(cs.background),
@@ -1158,7 +1179,26 @@ fun ThreadDetailPane(
                                     !uiState.showPrependHeader && uiState.error == null && uiState.floors.isNotEmpty()
                                 ) {
                                     item(key = KEY_APPEND_FOOTER) {
-                                        CheckRepliesFooter(uiState.replyCheck, viewModel::checkNewReplies)
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            if (saved && !autoRemoveReadLater && later != null &&
+                                                uiState.filter is ThreadDetailFilterUi.All &&
+                                                dismissedReadLaterTailKey != readLaterTailKey
+                                            ) {
+                                                ReadLaterFinishPromptCard(
+                                                    onRemove = {
+                                                        dismissedReadLaterTailKey = readLaterTailKey
+                                                        later.remove(currentTid)
+                                                    },
+                                                    onKeep = {
+                                                        dismissedReadLaterTailKey = readLaterTailKey
+                                                    },
+                                                )
+                                            }
+                                            CheckRepliesFooter(uiState.replyCheck, viewModel::checkNewReplies)
+                                        }
                                     }
                                 }
                             }
@@ -1176,10 +1216,6 @@ fun ThreadDetailPane(
                     s.lastLoadedPage >= s.lastPage && !listState.canScrollForward
                 }
             }
-            val currentTid = uiState.tid.ifBlank { args.tid }
-            val later = LocalReadLater.current
-            val savedThreads by ReadLaterStore.entries.collectAsStateWithLifecycle()
-            val saved = savedThreads.any { it.tid == currentTid }
             LaunchedEffect(currentTid, args.navSeq) {
                 if (ReadLaterStore.autoRemoveOnOpen.value && currentTid.isNotBlank() && ReadLaterStore.contains(currentTid)) {
                     ReadLaterStore.remove(currentTid)
@@ -1602,12 +1638,14 @@ private fun ThreadRefreshFeedbackPill(
             else -> stringResource(R.string.thread_detail_refresh_no_new_replies)
         }
         if (hasNew) {
+            val eInkMode = HiTheme.state.eInkMode
             Surface(
                 onClick = onJumpToLatest,
                 shape = HiShapeTokens.Full,
-                color = cs.primary,
-                contentColor = cs.onPrimary,
-                shadowElevation = 3.dp,
+                color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                contentColor = if (eInkMode) HiEInkTokens.PaperWhite else cs.onPrimary,
+                border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.InkBlack) else null,
+                shadowElevation = if (eInkMode) 0.dp else 3.dp,
             ) {
                 Text(
                     text = label,

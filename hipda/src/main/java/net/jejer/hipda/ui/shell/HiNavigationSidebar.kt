@@ -546,16 +546,18 @@ internal fun HiNavigationSidebarModalOverlay(
                     drawerContent()
                 }
             } else {
-                val drawerFallbackBg = if (darkTheme) {
-                    cs.surfaceContainerLow.copy(alpha = 0.92f)
-                } else {
-                    cs.surfaceContainerLowest.copy(alpha = 0.94f)
+                val eInkMode = HiTheme.state.eInkMode
+                val drawerFallbackBg = when {
+                    eInkMode -> HiEInkTokens.PaperWhite
+                    darkTheme -> cs.surfaceContainerLow.copy(alpha = 0.92f)
+                    else -> cs.surfaceContainerLowest.copy(alpha = 0.94f)
                 }
                 Surface(
                     modifier = drawerModifier,
                     shape = SidebarModalShape,
                     color = drawerFallbackBg,
-                    shadowElevation = 6.dp,
+                    border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+                    shadowElevation = if (eInkMode) 0.dp else 6.dp,
                 ) {
                     drawerContent()
                 }

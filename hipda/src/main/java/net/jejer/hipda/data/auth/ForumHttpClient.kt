@@ -1,16 +1,20 @@
 package net.jejer.hipda.data.auth
 
+import java.io.IOException
 import kotlin.time.Duration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.network.AuthCookieWriteGuard
+import net.jejer.hipda.data.network.ForumDoh
 import net.jejer.hipda.data.network.ForumResponseVisit
 import net.jejer.hipda.data.network.ReturnRedirect
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.decodeBody
 import net.jejer.hipda.data.network.gbkFormBody
+import net.jejer.hipda.data.network.networkHealthAdvisor
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.parser.common.DiscuzCommonParser
 import okhttp3.HttpUrl
@@ -160,8 +164,22 @@ class ForumHttpClient(
         relativePath: String,
         priority: AccessPriority,
         buildRequest: (HttpUrl) -> Request,
-    ): ForumHtmlResponse = executeRequest(relativePath, priority, SiteAccessGateway.DEFAULT_TIMEOUT, buildRequest)
-        .use { it.readForumHtml() }
+    ): ForumHtmlResponse {
+        val foreground = priority != AccessPriority.BackgroundSilent
+        return try {
+            executeRequest(relativePath, priority, SiteAccessGateway.DEFAULT_TIMEOUT, buildRequest)
+                .use { response ->
+                    val parsed = response.readForumHtml()
+                    if (foreground) networkHealthAdvisor.recordForegroundSuccess()
+                    parsed
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            if (foreground) networkHealthAdvisor.recordForegroundNetworkError(ForumDoh.status.value.paused)
+            throw e
+        }
+    }
 
     private suspend fun executeRequest(
         relativePath: String,

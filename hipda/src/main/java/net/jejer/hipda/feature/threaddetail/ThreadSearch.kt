@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +25,7 @@ import net.jejer.hipda.feature.common.applySearchHighlight
 import net.jejer.hipda.feature.common.rememberSearchHighlightStyle
 import net.jejer.hipda.feature.threaddetail.interact.extractFloorPlainText
 import net.jejer.hipda.parser.threaddetail.PostFloor
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 
 internal data class ThreadHit(val pid: String, val floor: Int, val page: Int, val author: String, val snippet: String)
@@ -102,8 +104,15 @@ internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel
     }
     if (!search.open) {
         if (selected < 0 || obscured) return
+        val eInkMode = HiTheme.state.eInkMode
         Box(Modifier.fillMaxSize().padding(bottom = bottom + 76.dp), contentAlignment = Alignment.BottomCenter) {
-            Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp, shadowElevation = 3.dp) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = if (eInkMode) HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
+                tonalElevation = if (eInkMode) 0.dp else 6.dp,
+                shadowElevation = if (eInkMode) 0.dp else 3.dp,
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ results.getOrNull(selected - 1)?.let(::locate) }, enabled = selected > 0) { Text(stringResource(R.string.thread_find_previous)) }
                     TextButton({ search.open = true }) { Text("${selected + 1}/${results.size}") }

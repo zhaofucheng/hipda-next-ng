@@ -52,7 +52,7 @@ class ReadLaterAndNgDefaultsTest {
         assertFalse(defaults.threadListZebra)
         assertEquals(ForumSwitchStyle.SIDEBAR, defaults.forumSwitchStyle)
         assertTrue(defaults.refreshOnForumSwitch)
-        assertEquals(net.jejer.hipda.data.settings.DirectConnectMode.IPV4_ONLY, defaults.directConnectMode)
+        assertEquals(net.jejer.hipda.data.settings.DirectConnectMode.SYSTEM, defaults.directConnectMode)
         assertEquals(listOf(2, 6), defaults.followedForums)
 
         val scheme = hiColorSchemeFromSeed(

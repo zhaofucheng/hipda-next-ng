@@ -19,6 +19,13 @@
     <string name="login_error_session_not_confirmed">登录未完成，请重试</string>
     <string name="login_error_http_status">登录失败，站点返回错误 %1$d</string>
     <string name="login_error_failed">登录失败，请重试</string>
+    <string name="login_remaining_attempts_hint">还可尝试 %1$d 次，连续输错可能触发论坛 15 分钟锁定</string>
+    <string name="login_lockout_warning_title">请注意核对账号信息</string>
+    <string name="login_lockout_warning_body">已连续输错多次，请检查用户名、密码或安全提问，以免触发论坛 15 分钟登录锁定。</string>
+    <string name="login_connection_help_title">登录连接连续异常</string>
+    <string name="login_connection_help_body">可先检查连接方式与加密 DNS，或重置安全验证后再试（当前输入已保留）。</string>
+    <string name="login_action_check_network">检查网络与 DNS</string>
+    <string name="login_action_reset_retry">重置验证并重试</string>
 
     <string name="login_question_none">无安全提问</string>
     <string name="login_question_1">母亲的名字</string>

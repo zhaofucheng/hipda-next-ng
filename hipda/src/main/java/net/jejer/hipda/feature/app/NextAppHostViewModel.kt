@@ -29,7 +29,10 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.data.network.access.AccessPriority
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DarkBackground
+import net.jejer.hipda.data.settings.DirectConnectMode
+import net.jejer.hipda.data.settings.DohSettings
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.LineSpacing
@@ -133,6 +136,9 @@ class NextAppHostViewModel internal constructor(
     private val _showReleaseNotesPrompt = MutableStateFlow(false)
     val showReleaseNotesPrompt: StateFlow<Boolean> = _showReleaseNotesPrompt.asStateFlow()
 
+    private val _showSettingsResetNotice = MutableStateFlow(false)
+    val showSettingsResetNotice: StateFlow<Boolean> = _showSettingsResetNotice.asStateFlow()
+
     private val _pendingIntents = MutableStateFlow<List<Intent>>(emptyList())
     internal val pendingIntents: StateFlow<List<Intent>> = _pendingIntents.asStateFlow()
 
@@ -178,7 +184,18 @@ class NextAppHostViewModel internal constructor(
                     } catch (_: Exception) {
                         currentVersionCode
                     }
+                    val hasResetNotice = try {
+                        store.hasPendingSettingsResetNotice()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
                     when {
+                        hasResetNotice && !releaseNotesPromptDismissed -> {
+                            _showSettingsResetNotice.value = true
+                            _showReleaseNotesPrompt.value = true
+                        }
                         lastSeen <= 0 -> {
                             try {
                                 store.setLastSeenVersionCode(currentVersionCode)
@@ -200,10 +217,12 @@ class NextAppHostViewModel internal constructor(
     fun dismissReleaseNotesPrompt() {
         releaseNotesPromptDismissed = true
         _showReleaseNotesPrompt.value = false
+        _showSettingsResetNotice.value = false
         val store = releaseNotesPromptStore ?: return
         if (currentVersionCode <= 0) return
         viewModelScope.launch {
             try {
+                store.clearPendingSettingsResetNotice()
                 store.setLastSeenVersionCode(currentVersionCode)
             } catch (e: CancellationException) {
                 throw e
@@ -1001,6 +1020,20 @@ class NextAppHostViewModel internal constructor(
         val repo = settingsRepository ?: return
         viewModelScope.launch {
             repo.setFloatingRefreshDock(xRatio, yRatio)
+        }
+    }
+
+    fun persistDirectConnectMode(mode: DirectConnectMode) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch {
+            repo.setDirectConnectMode(mode)
+        }
+    }
+
+    fun persistClearDohSelection(settings: AppSettings) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch {
+            repo.setDoh(DohSettings(), settings.forumServer)
         }
     }
 

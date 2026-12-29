@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -100,6 +101,7 @@ fun InAppWebOverlay(
     val scope = rememberCoroutineScope()
     val snackbar = LocalPaneSnackbarController.current
     val copiedMsg = stringResource(R.string.thread_detail_snackbar_link_copied)
+    val noBrowserMsg = stringResource(R.string.routing_error_no_browser)
 
     var currentUrl by remember(safeInitialUrl) { mutableStateOf(safeInitialUrl) }
     var pageTitle by remember(safeInitialUrl) { mutableStateOf("") }
@@ -163,6 +165,18 @@ fun InAppWebOverlay(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (canGoBack) {
+                    IconButton(
+                        onClick = { webViewRef?.goBack() },
+                        modifier = Modifier.defaultMinSize(48.dp, 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.common_action_back),
+                            tint = cs.onSurface,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.defaultMinSize(48.dp, 48.dp),
@@ -236,7 +250,9 @@ fun InAppWebOverlay(
                             text = { Text(stringResource(R.string.in_app_web_open_external)) },
                             onClick = {
                                 menuExpanded = false
-                                externalLinkOpener.open(currentUrl)
+                                if (!externalLinkOpener.open(currentUrl)) {
+                                    scope.launch { snackbar.show(noBrowserMsg, PaneSnackbarTarget.ContentArea) }
+                                }
                             },
                         )
                     }
@@ -278,7 +294,10 @@ fun InAppWebOverlay(
                             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         }
                         setDownloadListener { downloadUrl, _, _, _, _ ->
-                            SafeLinkPolicy.sanitizeHttpUrl(downloadUrl)?.let { externalLinkOpener.open(it) }
+                            val safe = SafeLinkPolicy.sanitizeHttpUrl(downloadUrl) ?: return@setDownloadListener
+                            if (!externalLinkOpener.open(safe)) {
+                                scope.launch { snackbar.show(noBrowserMsg, PaneSnackbarTarget.ContentArea) }
+                            }
                         }
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

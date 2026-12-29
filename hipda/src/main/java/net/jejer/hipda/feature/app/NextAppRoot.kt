@@ -12,9 +12,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
@@ -26,12 +30,15 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -73,8 +80,15 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
+import net.jejer.hipda.data.network.ForumDoh
+import net.jejer.hipda.data.network.NetworkAdvisory
+import net.jejer.hipda.data.network.NetworkQuickAction
+import net.jejer.hipda.data.network.forumResponses
+import net.jejer.hipda.data.network.networkHealthAdvisor
+import net.jejer.hipda.data.network.resolveNetworkSuggestion
 import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.ScreenOrientationMode
@@ -223,6 +237,7 @@ fun NextAppRoot(
     val appState by hostViewModel.state.collectAsStateWithLifecycle()
     val searchFocusRequest by hostViewModel.pendingSearchFocusRequest.collectAsStateWithLifecycle()
     val showReleaseNotesPrompt by hostViewModel.showReleaseNotesPrompt.collectAsStateWithLifecycle()
+    val showSettingsResetNotice by hostViewModel.showSettingsResetNotice.collectAsStateWithLifecycle()
     SideEffect {
         if (savedAppState != appState) savedAppState = appState
         hostViewModel.syncAccountUid(account?.uid)
@@ -265,6 +280,17 @@ fun NextAppRoot(
     var activeInAppWebUrl by rememberSaveable { mutableStateOf<String?>(null) }
     val latestOpenLinksInApp by rememberUpdatedState(settings.openLinksInApp)
     val latestForumServer by rememberUpdatedState(settings.forumServer)
+    val settingsLinkOpener = remember(resolvedExternalLinkOpener) {
+        ExternalLinkOpener { rawUrl ->
+            val safeHttp = SafeLinkPolicy.sanitizeHttpUrl(rawUrl)
+            if (latestOpenLinksInApp && safeHttp != null) {
+                activeInAppWebUrl = safeHttp
+                true
+            } else {
+                resolvedExternalLinkOpener.open(rawUrl)
+            }
+        }
+    }
     val selectForum: (ForumListSource) -> Unit = remember(forumViewModel, hostViewModel) {
         { target ->
             forumViewModel.bindSource(target)
@@ -546,6 +572,7 @@ fun NextAppRoot(
     val floatingRefreshConfig = remember(
         settings.floatingRefreshEnabled,
         settings.floatingPagingEnabled,
+        settings.swipePagingMode,
         effectiveVolumeKeyPaging,
         settings.floatingRefreshXRatio,
         settings.floatingRefreshYRatio,
@@ -555,6 +582,7 @@ fun NextAppRoot(
             enabled = settings.floatingRefreshEnabled,
             pagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = effectiveVolumeKeyPaging,
+            swipePagingMode = settings.swipePagingMode,
             xRatio = settings.floatingRefreshXRatio,
             yRatio = settings.floatingRefreshYRatio,
             onDockChanged = hostViewModel::persistFloatingRefreshDock,
@@ -973,7 +1001,7 @@ fun NextAppRoot(
                             val onBack = if (showBack) ({ hostViewModel.handleBack(paneLayout.layoutMode); Unit }) else null
                             if (settingsProfilePaneRenderer != null) {
                                 settingsProfilePaneRenderer.SettingsDetailContent(
-                                    appState.selectedSettingsGroup, showBack, onBack, resolvedExternalLinkOpener, openLogin, padding,
+                                    appState.selectedSettingsGroup, showBack, onBack, settingsLinkOpener, openLogin, padding,
                                     onOpenUserProfile = { uid, username -> hostViewModel.pushUserProfile(uid, username) },
                                 )
                             } else {
@@ -1115,6 +1143,8 @@ fun NextAppRoot(
                     AboutAssetDocumentDialog(
                         document = AboutAssetDocument.ReleaseNotes,
                         onDismiss = hostViewModel::dismissReleaseNotesPrompt,
+                        topNoticeTitle = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_title) else null,
+                        topNoticeMessage = if (showSettingsResetNotice) stringResource(R.string.settings_reset_notice_body) else null,
                     )
                 } else {
                     hostViewModel.updateController?.let { updateController ->
@@ -1205,9 +1235,103 @@ fun NextAppRoot(
                     NetworkSettingsSheet(onDismiss = { showNetworkSheet = false }) {
                         settingsProfilePaneRenderer.SettingsDetailContent(
                             SettingsGroup.NetworkAndDns, true, { showNetworkSheet = false },
-                            resolvedExternalLinkOpener, openLogin, PaddingValues(0.dp),
+                            settingsLinkOpener, openLogin, PaddingValues(0.dp),
                         )
                     }
+                }
+                val forumResponseState by forumResponses.changes.collectAsStateWithLifecycle(initialValue = forumResponses.current)
+                val dohStatus by ForumDoh.status.collectAsStateWithLifecycle()
+                val networkAdvisory by networkHealthAdvisor.advisory.collectAsStateWithLifecycle()
+                LaunchedEffect(forumResponseState, dohStatus.paused) {
+                    networkHealthAdvisor.observeResponseState(forumResponseState, dohStatus.paused)
+                }
+                val activeNetworkAdvice = networkAdvisory
+                LaunchedEffect(activeNetworkAdvice?.id) {
+                    val slow = activeNetworkAdvice as? NetworkAdvisory.SlowConnection ?: return@LaunchedEffect
+                    val msg = if (slow.isFailed) {
+                        "近期访问论坛连续失败，可调节连接方式或测速 DNS"
+                    } else {
+                        "当前论坛响应较慢（${slow.medianMs} ms），可尝试切换连接方式或测速 DNS"
+                    }
+                    snackbarController.show(
+                        message = msg,
+                        target = PaneSnackbarTarget.ContentArea,
+                        actionLabel = if (settingsProfilePaneRenderer != null) "去调节" else null,
+                        onAction = {
+                            networkHealthAdvisor.dismissCurrent(muteSlowForDay = true)
+                            showNetworkSheet = true
+                        },
+                    )
+                    networkHealthAdvisor.dismissCurrent(muteSlowForDay = true)
+                }
+                if (activeNetworkAdvice is NetworkAdvisory.ExcessiveNetworkErrors && !hasShellOtherOverlay) {
+                    val suggestion = remember(settings, dohStatus) { resolveNetworkSuggestion(settings, dohStatus) }
+                    val eInkMode = HiTheme.state.eInkMode
+                    AlertDialog(
+                        onDismissRequest = { networkHealthAdvisor.dismissCurrent() },
+                        containerColor = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        title = { Text("网络连接连续异常") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("近期连续 ${activeNetworkAdvice.consecutiveCount} 次请求论坛失败。")
+                                Text(
+                                    suggestion.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.InkBlack else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { networkHealthAdvisor.dismissCurrent() }) {
+                                Text("暂不处理")
+                            }
+                        },
+                        confirmButton = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (suggestion.action != NetworkQuickAction.OPEN_SETTINGS && settingsProfilePaneRenderer != null) {
+                                    TextButton(onClick = {
+                                        networkHealthAdvisor.dismissCurrent()
+                                        showNetworkSheet = true
+                                    }) { Text("网络设置") }
+                                }
+                                TextButton(onClick = {
+                                    networkHealthAdvisor.dismissCurrent()
+                                    when (suggestion.action) {
+                                        NetworkQuickAction.SWITCH_TO_IPV4 -> hostViewModel.persistDirectConnectMode(DirectConnectMode.IPV4_ONLY)
+                                        NetworkQuickAction.SWITCH_TO_SYSTEM -> hostViewModel.persistDirectConnectMode(DirectConnectMode.SYSTEM)
+                                        NetworkQuickAction.RESET_DOH -> hostViewModel.persistClearDohSelection(settings)
+                                        NetworkQuickAction.OPEN_SETTINGS -> showNetworkSheet = true
+                                    }
+                                }) { Text(suggestion.actionLabel) }
+                            }
+                        },
+                    )
+                }
+                if (activeNetworkAdvice is NetworkAdvisory.RepeatedAuthFailure && !hasShellOtherOverlay) {
+                    AlertDialog(
+                        onDismissRequest = { networkHealthAdvisor.dismissCurrent() },
+                        containerColor = if (HiTheme.state.eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        title = { Text("登录状态连续异常") },
+                        text = { Text("自动重登已连续失败 ${activeNetworkAdvice.consecutiveCount} 次，为避免反复请求已暂停 30 秒。建议先检查网络或重新登录。") },
+                        dismissButton = {
+                            if (settingsProfilePaneRenderer != null) {
+                                TextButton(onClick = {
+                                    networkHealthAdvisor.dismissCurrent()
+                                    showNetworkSheet = true
+                                }) { Text("网络设置") }
+                            } else {
+                                TextButton(onClick = { networkHealthAdvisor.dismissCurrent() }) {
+                                    Text("暂不处理")
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                networkHealthAdvisor.dismissCurrent()
+                                openLogin()
+                            }) { Text("重新登录") }
+                        },
+                    )
                 }
                 if (showThemePaletteDialog) {
                     SidebarThemePaletteDialog(

@@ -18,6 +18,9 @@ class SmartDohDnsTest {
             DirectConnectConfig.mode = net.jejer.hipda.data.settings.AppSettings().directConnectMode
             val dns = SmartDohDns(systemLookup = { if (it == "v6.test") listOf(v6) else listOf(v6, v4) },
                 dohResolver = { error("unexpected DoH") })
+            assertEquals(net.jejer.hipda.data.settings.DirectConnectMode.SYSTEM, DirectConnectConfig.mode)
+            assertEquals(listOf(v6, v4), dns.lookup("dual.test"))
+            DirectConnectConfig.mode = net.jejer.hipda.data.settings.DirectConnectMode.IPV4_ONLY
             assertEquals(listOf(v4), dns.lookup("dual.test"))
             assertEquals(listOf(v6), dns.lookup("v6.test"))
             DirectConnectConfig.mode = net.jejer.hipda.data.settings.DirectConnectMode.SMART

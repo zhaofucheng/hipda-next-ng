@@ -3,6 +3,7 @@ package net.jejer.hipda.ui.challenge
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
@@ -167,6 +170,7 @@ fun ChallengePanelOverlay(
             exit = panelExit,
         ) {
             val panelTitle = stringResource(R.string.challenge_panel_title)
+            val eInkMode = HiTheme.state.eInkMode
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
@@ -175,8 +179,9 @@ fun ChallengePanelOverlay(
                         isTraversalGroup = true
                     },
                 shape = if (isDialog) HiShapeTokens.Large else SheetTopRoundedShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 6.dp,
+                color = if (eInkMode) HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = if (eInkMode) BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder) else null,
+                shadowElevation = if (eInkMode) 0.dp else 6.dp,
             ) {
                 Column(
                     modifier = if (isDialog) {

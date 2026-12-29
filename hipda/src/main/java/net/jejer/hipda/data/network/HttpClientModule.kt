@@ -105,6 +105,8 @@ object HttpClientModule {
             fun resetRoutes(networkChanged: Boolean) {
                 ForumDoh.reset(active, networkPause(context), networkChanged)
                 transportInterceptor.smartDohDns.clearCache()
+                transportInterceptor.resetTransportHealth()
+                networkHealthAdvisor.resetOnNetworkOrConfigChange()
                 client.connectionPool.evictAll()
             }
             ForumDoh.reset(active, networkPause(context))

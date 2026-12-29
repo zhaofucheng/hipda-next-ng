@@ -461,6 +461,56 @@ internal fun ReadLaterFloatingCard(
 }
 
 @Composable
+internal fun ReadLaterFinishPromptCard(
+    onRemove: () -> Unit,
+    onKeep: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
+    Surface(
+        shape = HiShapeTokens.Medium,
+        color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (eInkMode) 1.dp else 0.75.dp,
+            color = if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.65f),
+        ),
+        modifier = modifier
+            .widthIn(max = 680.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.later_finish_prompt_title),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.later_finish_prompt_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onKeep) {
+                    Text(stringResource(R.string.later_finish_prompt_keep))
+                }
+                TextButton(onClick = onRemove) {
+                    Text(stringResource(R.string.later_finish_prompt_remove))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReadLaterColorSelectorRow(
     selectedColorId: String,
     eInkMode: Boolean,
