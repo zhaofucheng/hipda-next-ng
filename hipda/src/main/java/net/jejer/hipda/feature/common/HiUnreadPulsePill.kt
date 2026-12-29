@@ -2,10 +2,12 @@ package net.jejer.hipda.feature.common
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.IconButton
+import net.jejer.hipda.ui.designsystem.feedback.horizontalDismiss
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,16 +56,15 @@ import net.jejer.hipda.ui.designsystem.motion.hiScaleOut
  * 主界面底部居中高透呼吸提醒胶囊：
  * - 仅在已登录且存在未读短消息或提醒时浮现，未读归零自动淡出；
  * - 每批只呼吸两次，切页或临时遮挡不重播，减弱动态效果及墨水屏保持静止；
- * - 轻点原地展开未读速览面板，长按快捷将提醒标为已读。
+ * - 点击展开速览，关闭和横划仅隐藏当前批次。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HiUnreadPulsePill(
     smsUnreadCount: Int,
     notifyUnreadCount: Int,
     visible: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     batchId: Long? = null,
 ) {
@@ -122,7 +123,6 @@ fun HiUnreadPulsePill(
         val dotColor = if (eInkMode) HiEInkTokens.InkBlack else cs.error
 
         HiCappedFontScale {
-            val canQuickMarkAll = notifyUnreadCount > 0
             Row(
                 modifier = Modifier
                     .heightIn(min = 42.dp)
@@ -130,7 +130,8 @@ fun HiUnreadPulsePill(
                     .clip(HiShapeTokens.Full)
                     .background(surfaceBg, HiShapeTokens.Full)
                     .border(if (eInkMode) 1.dp else 0.75.dp, borderColor, HiShapeTokens.Full)
-                    .combinedClickable(
+                    .horizontalDismiss(batchId, onDismiss)
+                    .clickable(
                         interactionSource = interaction,
                         indication = hiListItemPressIndication(),
                         role = Role.Button,
@@ -138,10 +139,8 @@ fun HiUnreadPulsePill(
                             haptics.tap()
                             onClick()
                         },
-                        onLongClickLabel = if (canQuickMarkAll) stringResource(R.string.messages_action_mark_all_read) else null,
-                        onLongClick = if (canQuickMarkAll) onLongClick else null,
                     )
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                    .padding(start = 16.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -174,6 +173,9 @@ fun HiUnreadPulsePill(
                         .clip(CircleShape)
                         .background(dotColor),
                 )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.feedback_action_close), Modifier.size(18.dp))
+                }
             }
         }
     }

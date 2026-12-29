@@ -79,6 +79,21 @@ internal fun BrowseHistoryScreenContent(
     val scrollToTop = rememberHiScrollToTopAction(activeListState)
     var requestFocus by remember { mutableStateOf(false) }
     val closeSearch = { query = null }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    if (confirmClear) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(stringResource(R.string.history_clear_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; vm?.clearAll() }) {
+                    Text(stringResource(R.string.mine_action_clear_history))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.settings_action_cancel)) }
+            },
+        )
+    }
     BackHandler(enabled = searching, onBack = closeSearch)
     val listBottomPadding = rememberListBottomPadding(contentPadding)
     val deleteDesc = stringResource(R.string.mine_action_delete)
@@ -96,7 +111,7 @@ internal fun BrowseHistoryScreenContent(
                         query = ""
                     })
                     val clearInt = remember { MutableInteractionSource() }
-                    TextButton(onClick = { vm?.clearAll() }, interactionSource = clearInt, modifier = Modifier.defaultMinSize(48.dp, 48.dp).hiPressScale(clearInt)) {
+                    TextButton(onClick = { confirmClear = true }, interactionSource = clearInt, modifier = Modifier.defaultMinSize(48.dp, 48.dp).hiPressScale(clearInt)) {
                         Text(stringResource(R.string.mine_action_clear_history))
                     }
                 }
@@ -153,6 +168,7 @@ internal fun BrowseHistoryScreenContent(
                             val displayAuthor = if (matchedRemark != null) "${item.author}（$matchedRemark）" else item.author
                             Column(rowModifier.fillMaxWidth().background(rowBg)) {
                                 MineThreadRow(
+                                    tid = navArgs.tid,
                                     title = item.title,
                                     forumName = item.forumName,
                                     author = displayAuthor,

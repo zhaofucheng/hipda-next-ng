@@ -48,8 +48,6 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
-import net.jejer.hipda.feature.common.LocalPaneSnackbarController
-import net.jejer.hipda.feature.common.PaneSnackbarTarget
 import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiSegmentedControl
@@ -75,16 +73,17 @@ internal fun ThreadExportSheet(
     loadedFloors: List<PostFloor>,
     fetchAllFloors: suspend (maxPages: Int, onProgress: (current: Int, total: Int) -> Unit) -> ThreadExportFetchResult,
     onDismiss: () -> Unit,
+    filtered: Boolean = false,
+    onSaved: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbar = LocalPaneSnackbarController.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val savedMsg = stringResource(R.string.thread_export_saved)
     val failedMsg = stringResource(R.string.thread_export_failed)
-    val partialWarningFmt = stringResource(R.string.thread_export_partial_warning)
+    var pending by remember { mutableStateOf<Pair<ExportFormat, ThreadExportFetchResult>?>(null) }
+    var failed by remember { mutableStateOf(false) }
 
     var exportScope by remember { mutableStateOf(ExportScope.LOADED_ONLY) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
@@ -109,19 +108,23 @@ internal fun ThreadExportSheet(
                         } != null
                     }.getOrDefault(false)
                 }
-                snackbar.show(if (ok) savedMsg else failedMsg, PaneSnackbarTarget.DetailPane)
-                if (ok) onDismiss()
+                if (ok) {
+                    onSaved?.invoke()
+                    onDismiss()
+                } else failed = true
             }
         }
     } else {
         null
     }
 
-    fun startExport(format: ExportFormat) {
+    fun startExport(format: ExportFormat, confirmed: ThreadExportFetchResult? = null) {
         if (activeJob?.isActive == true) return
+        failed = false
+        pending = null
         activeJob = scope.launch {
             try {
-                val fetchResult = if (exportScope == ExportScope.LOADED_ONLY || lastPage <= 1) {
+                val fetchResult = confirmed ?: if (exportScope == ExportScope.LOADED_ONLY || lastPage <= 1) {
                     ThreadExportFetchResult(loadedFloors)
                 } else {
                     val cap = minOf(lastPage, ThreadExporter.MAX_FULL_EXPORT_PAGES)
@@ -134,13 +137,9 @@ internal fun ThreadExportSheet(
                 }
                 val floors = fetchResult.floors
                 progressTotal = 0
-                if (floors.isEmpty()) {
-                    snackbar.show(failedMsg, PaneSnackbarTarget.DetailPane)
+                if (floors.isEmpty() || (confirmed == null && fetchResult.failedPages.isNotEmpty())) {
+                    pending = format to fetchResult
                     return@launch
-                }
-                if (fetchResult.failedPages.isNotEmpty()) {
-                    val pagesLabel = fetchResult.failedPages.joinToString("、")
-                    snackbar.show(String.format(partialWarningFmt, pagesLabel), PaneSnackbarTarget.DetailPane)
                 }
                 when (format) {
                     ExportFormat.SAVE_MD -> {
@@ -163,7 +162,7 @@ internal fun ThreadExportSheet(
                             }.getOrNull()
                         }
                         if (shareUri == null) {
-                            snackbar.show(failedMsg, PaneSnackbarTarget.DetailPane)
+                            failed = true
                             return@launch
                         }
                         val send = Intent(Intent.ACTION_SEND).apply {
@@ -173,9 +172,7 @@ internal fun ThreadExportSheet(
                             clipData = ClipData.newRawUri(fileName, shareUri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        runCatching {
-                            context.startActivity(Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
+                        context.startActivity(Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         onDismiss()
                     }
                     ExportFormat.PRINT_PDF -> {
@@ -186,7 +183,7 @@ internal fun ThreadExportSheet(
                         val jobName = ThreadExporter.buildSafeExportFileName(tid, title, "pdf").removeSuffix(".pdf")
                         val ok = activity != null && ThreadExporter.printToSystemPdf(activity, jobName, html, forumServer)
                         if (!ok) {
-                            snackbar.show(failedMsg, PaneSnackbarTarget.DetailPane)
+                            failed = true
                         } else {
                             onDismiss()
                         }
@@ -197,7 +194,7 @@ internal fun ThreadExportSheet(
                 throw e
             } catch (_: Exception) {
                 progressTotal = 0
-                snackbar.show(failedMsg, PaneSnackbarTarget.DetailPane)
+                failed = true
             }
         }
     }
@@ -228,6 +225,8 @@ internal fun ThreadExportSheet(
                     color = cs.onSurface,
                 )
 
+                if (filtered) Text(stringResource(R.string.reading_export_filtered))
+                if (failed) Text(failedMsg, color = cs.error)
                 if (lastPage > 1) {
                     val scopeOptions = listOf(
                         ExportScope.LOADED_ONLY to stringResource(R.string.thread_export_scope_loaded),
@@ -243,12 +242,32 @@ internal fun ThreadExportSheet(
                             labels = scopeOptions.map { it.second },
                             selectedIndex = scopeOptions.indexOfFirst { it.first == exportScope },
                         ) { idx ->
-                            if (!isFetching) exportScope = scopeOptions[idx].first
+                            if (!isFetching && exportScope != scopeOptions[idx].first) {
+                                pending = null
+                                exportScope = scopeOptions[idx].first
+                            }
                         }
                     }
                 }
 
-                if (isFetching) {
+                val partial = pending
+                if (partial != null) {
+                    val (format, result) = partial
+                    Text(
+                        if (result.failedPages.isEmpty()) failedMsg else stringResource(
+                            R.string.reading_export_missing, result.failedPages.joinToString("、"),
+                        ),
+                        color = cs.error,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { startExport(format) }) { Text(stringResource(R.string.common_action_retry)) }
+                        if (result.floors.isNotEmpty()) {
+                            OutlinedButton(onClick = { startExport(format, result) }) {
+                                Text(stringResource(R.string.reading_export_continue))
+                            }
+                        }
+                    }
+                } else if (isFetching) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),

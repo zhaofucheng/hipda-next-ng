@@ -120,7 +120,4 @@ class MessagesPaneRendererImpl @Inject constructor(
         }
     }
 
-    override suspend fun markAllNotificationsReadQuick() {
-        notifyRepository.markAllNotificationsRead()
-    }
 }

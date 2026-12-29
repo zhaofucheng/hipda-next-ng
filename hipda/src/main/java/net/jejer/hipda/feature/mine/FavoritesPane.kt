@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import net.jejer.hipda.R
 import net.jejer.hipda.data.favorite.FavoriteKind
+import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.ui.designsystem.HI_HIGHLIGHTER_TAB_ROW_HEIGHT
 import net.jejer.hipda.ui.designsystem.HiHighlighterTab
@@ -36,10 +37,15 @@ fun FavoritesPane(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = LocalPaneSnackbarController.current
     val resources = LocalResources.current
+    val selected = uiState.selectedKind
+    if (selected in uiState.staleKinds) {
+        LaunchedEffect(viewModel, selected) { viewModel.refresh(selected, AccessPriority.BackgroundSilent) }
+    }
 
     LaunchedEffect(viewModel, snackbar, resources) {
         viewModel.snackbarEvents.collectLatest { ev ->
             when (ev) {
+                FavoritesSnackbarEvent.Dismiss -> Unit
                 is FavoritesSnackbarEvent.Removed -> {
                     val msgRes = if (ev.token.kind == FavoriteKind.FAVORITE) R.string.mine_snackbar_unfavorited else R.string.mine_snackbar_unattentioned
                     try {
@@ -103,6 +109,8 @@ internal fun FavoritesScreenContent(
                 val navArgs = ThreadNavArgs(item.tid, item.title, forumName = item.forumName)
                 Box(Modifier.fillMaxWidth()) {
                     MineThreadRow(
+                        tid = item.tid,
+                        omit = kind,
                         title = item.title,
                         forumName = item.forumName,
                         time = item.time,

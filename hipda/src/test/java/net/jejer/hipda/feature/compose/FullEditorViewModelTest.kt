@@ -54,6 +54,148 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 class FullEditorViewModelTest {
     @Test
+    fun forumChangeAndFailedSave_doNotDiscardTypedInput() = runTest(testDispatcher) {
+        val posts = FakePostRepository()
+        val vm = FullEditorViewModel(posts, FakeImageUploadRepository(), FakeQuickReplyAuthRepository(), FakeComposeSettingsRepository()) { 10_000L }
+        val a = DraftKey.newThread("2")
+        val b = DraftKey.newThread("6")
+        posts.saveDraft(b, subject = "旧标题", content = "旧稿", attachments = listOf("88"))
+        vm.open(FullEditorRequest.NewThread(2))
+        advanceUntilIdle()
+        vm.onSubjectChanged("甲正在输入")
+        vm.selectForum(6)
+        advanceUntilIdle()
+        assertEquals("甲正在输入", posts.draftFor(a)?.subject)
+        assertEquals(DraftPrompt.SwitchForum, vm.uiState.value.draftPrompt)
+        assertTrue(vm.uiState.value.uploadedImageIds.isEmpty())
+        vm.cancelDraftPrompt()
+        assertEquals(2, vm.uiState.value.selectedFid)
+        vm.selectForum(6)
+        advanceUntilIdle()
+        vm.confirmDraftPrompt()
+        advanceUntilIdle()
+        assertEquals(6, vm.uiState.value.selectedFid)
+        assertEquals("旧稿", vm.uiState.value.body.serialize())
+        assertEquals(listOf("88"), vm.uiState.value.uploadedImageIds)
+        posts.failSave = true
+        vm.onSubjectChanged("乙的新标题")
+        vm.requestClose()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isOpen)
+        assertEquals(DraftPrompt.SaveFailed, vm.uiState.value.draftPrompt)
+        assertEquals("乙的新标题", vm.uiState.value.subject)
+        posts.failSave = false
+        vm.confirmDraftPrompt()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isOpen)
+        assertEquals("乙的新标题", posts.draftFor(b)?.subject)
+    }
+
+    @Test
+    fun editingDraft_needsConsentAndOnlyExplicitDeletesSurviveRecreation() = runTest(testDispatcher) {
+        val posts = FakePostRepository()
+        val key = DraftKey.edit("123")
+        posts.saveDraft(key, content = "", attachments = listOf("1"))
+        val info = defaultSamplePrePostInfo().copy(text = "线上正文", existingImages = listOf("1", "2"))
+        posts.prePostHandler = { PrePostResult.Success(info) }
+        fun editor() = FullEditorViewModel(posts, FakeImageUploadRepository(), FakeQuickReplyAuthRepository(), FakeComposeSettingsRepository()) { 10_000L }
+        val vm = editor()
+        val request = FullEditorRequest.EditPost(2, "31", "123")
+        vm.open(request)
+        advanceUntilIdle()
+        assertEquals("线上正文", vm.uiState.value.body.serialize())
+        vm.cancelDraftPrompt()
+        vm.requestClose()
+        advanceUntilIdle()
+        assertEquals(listOf("1"), posts.draftFor(key)?.attachments)
+        vm.open(request)
+        advanceUntilIdle()
+        vm.confirmDraftPrompt()
+        assertTrue(vm.uiState.value.deletedEditAttachmentIds.isEmpty())
+        vm.removeUpload(vm.uiState.value.uploads.single { it.imageIdOrNull == "2" }.localId)
+        assertEquals(listOf("2"), vm.uiState.value.deletedEditAttachmentIds)
+        vm.restoreOriginal()
+        val token = requireNotNull(vm.uiState.value.restoreSnackbarEvent).tokenId
+        vm.onTextBlockChanged(vm.uiState.value.body.firstTextBlockId, "继续编辑", 4, 4)
+        vm.undoRestoreOriginal(token)
+        assertEquals("继续编辑", vm.uiState.value.body.serialize())
+        vm.removeUpload(vm.uiState.value.uploads.single { it.imageIdOrNull == "2" }.localId)
+        val restored = editor()
+        posts.prePostHandler = { PrePostResult.NetworkError("offline") }
+        restored.restoreSavedStateIfFresh(vm.exportSavedState())
+        advanceUntilIdle()
+        assertFalse(restored.uiState.value.canTapSend)
+        assertNotNull(restored.uiState.value.editLoadError)
+        posts.prePostHandler = { PrePostResult.Success(info) }
+        restored.retryEditLoad()
+        advanceUntilIdle()
+        assertTrue(restored.uiState.value.canTapSend)
+        assertEquals("继续编辑", restored.uiState.value.body.serialize())
+        assertEquals(listOf("2"), restored.uiState.value.deletedEditAttachmentIds)
+    }
+
+    @Test
+    fun webPost_editOpensWithCleanParagraphsAndPreservesSourceUntilChanged() = runTest(testDispatcher) {
+        val first = "NG 融合版核心改动 设计保持克制.拒绝花里胡哨"
+        val second = "独家用心设计可备注ID,稍后待读 墨水屏 在线字体"
+        val raw = """[indent][p=30, 2, left][font=\&quot;][/font][/p][p=30, 2, left][font=\&quot;][size=14px][size=16px]$first[/size][/size][/font][/p][p=30, 2, left][font=\&quot;][size=14px][size=16px]$second[/size][/size][/font][/p]"""
+        val posts = FakePostRepository()
+        posts.prePostHandler = { PrePostResult.Success(defaultSamplePrePostInfo().copy(text = raw)) }
+        val vm = FullEditorViewModel(posts, FakeImageUploadRepository(), FakeQuickReplyAuthRepository(), FakeComposeSettingsRepository()) { 10_000L }
+        vm.open(FullEditorRequest.EditPost(2, "31", "123"))
+        advanceUntilIdle()
+        val body = vm.uiState.value.body
+        val visible = "$first\n$second"
+        assertEquals(visible, body.activeText().text)
+        assertEquals("16px", (body.activeText().spans.first().kind as RichFormatKind.Size).parameter)
+        assertFalse(vm.uiState.value.canRestoreOriginal)
+        assertEquals(raw, body.updateSelection(body.firstTextBlockId, 0, 2).serialize())
+        val changed = visible.replace("改动", "修改")
+        vm.onTextBlockChanged(body.firstTextBlockId, changed, 10, 10)
+        val serialized = vm.uiState.value.body.serialize()
+        assertEquals(changed, EditorBodyDocument.parse(serialized).activeText().text)
+        assertTrue(vm.uiState.value.canRestoreOriginal)
+        vm.restoreOriginal()
+        assertEquals(raw, vm.uiState.value.body.serialize())
+    }
+
+    @Test
+    fun importedWebLayout_keepsCodeUnknownTagsAndImagesSeparate() {
+        val literal = "[code][p=30, 2, left][size=14px]示例[/size][/p][/code]"
+        val raw = "[indent][p=30, 2, left][font=宋体][size=12pt][b]图前[attachimg]12[/attachimg]图后[/b][/size][/font][/p]\r\n[p]尾段[/p][/indent]\n$literal[custom]原文[/custom]"
+        val doc = EditorBodyDocument.parse(raw)
+        val blocks = doc.blocks.filterIsInstance<EditorBodyBlock.Text>()
+        assertEquals("图前", blocks.first().text)
+        assertEquals("图后\r\n尾段\n$literal[custom]原文[/custom]", blocks.last().text)
+        assertEquals(setOf("12"), doc.insertedImageIds())
+        assertEquals(raw, doc.serialize())
+        val changed = doc.updateTextBlock(blocks.last().id, blocks.last().text + "！", 2, 2)
+        assertTrue(changed.serialize().contains(literal))
+        assertTrue(changed.serialize().contains("[b]图前[attachimg]12[/attachimg]图后[/b]"))
+        assertEquals("未完[font=宋体]文字", EditorBodyDocument.parse("未完[font=宋体]文字").activeText().text)
+    }
+
+    @Test
+    fun importedImages_retainStylesSpacingAndLiteralExamples() {
+        val raw = "[b]甲[attachimg]1[/attachimg]乙[/b]\n\n[code][attachimg]2[/attachimg][/code]\n[img]https://example.org/a.jpg[/img]"
+        val doc = EditorBodyDocument.parse(raw)
+        assertEquals(raw, doc.serialize())
+        assertEquals(setOf("1"), doc.insertedImageIds())
+        val blocks = doc.blocks.filterIsInstance<EditorBodyBlock.Text>()
+        assertTrue(blocks.take(2).all { block -> block.spans.any { it.kind == RichFormatKind.Bold } })
+        val changed = doc.updateTextBlock(doc.firstTextBlockId, "丙", 1, 1)
+        assertEquals(raw.replace("甲", "丙"), changed.serialize())
+    }
+
+    @Test
+    fun identicalCharacters_deleteFirstDoesNotMoveBoldToSecond() {
+        val doc = EditorBodyDocument.parse("[b]哈[/b]哈")
+        val first = doc.firstTextBlockId
+        assertEquals("哈", doc.updateSelection(first, 1, 1).updateTextBlock(first, "哈", 0, 0).serialize())
+        assertEquals("[b]哈[/b]", doc.updateSelection(first, 1, 2).updateTextBlock(first, "哈", 1, 1).serialize())
+    }
+
+    @Test
     fun nestedTagsPasteAndCodePreviewPreserveTheDraft() {
         val raw = "[table][b][i]中文[/i][/b][/table]"
         val at = raw.indexOf("文")
@@ -340,6 +482,9 @@ class FullEditorViewModelTest {
         vm.requestClose()
         advanceUntilIdle()
         assertTrue("R-D1：未选版块退出不得写草稿", postRepo.saveDraftCalls.isEmpty())
+        assertEquals(DraftPrompt.ChooseForum, vm.uiState.value.draftPrompt)
+        assertEquals("临时输入未选版块", vm.uiState.value.subject)
+        vm.discardAndClose()
 
         // 重新打开并选择正整数版块 fid=6 -> 立即加载 new:6 草稿并预取 PrePost 分类
         vm.open(FullEditorRequest.NewThread(initialFid = null))
@@ -884,6 +1029,7 @@ class FullEditorViewModelTest {
                     tid = tid, fid = 2, text = "旧整帖回复草稿", selectionStart = 7, selectionEnd = 7,
                     quotePid = "p5", quoteAuthor = "某人", quoteFloor = 5,
                     hadPersistedDraft = true, showDraftRestoredBanner = true,
+                    restoredVersion = baseRepo.draftFor(replyKey),
                 ),
             ),
         )
@@ -895,6 +1041,21 @@ class FullEditorViewModelTest {
         val modeAfterClear = editorVm.uiState.value.mode
         assertTrue("B1 反例 2：草稿读取未完成前点清空不得将显式 QuotePost 误降级为 ReplyThread，实际：$modeAfterClear", modeAfterClear is FullEditorMode.QuotePost && modeAfterClear.targetPid == "p5")
         assertNull(baseRepo.draftFor(replyKey))
+
+        // A version that was replaced after the quick reply opened must not be deleted.
+        editorVm.requestClose()
+        advanceUntilIdle()
+        baseRepo.saveDraft(replyKey, content = "旧整帖回复草稿")
+        val version = checkNotNull(baseRepo.draftFor(replyKey))
+        baseRepo.saveDraft(replyKey, content = "旧整帖回复草稿")
+        val replacement = checkNotNull(baseRepo.draftFor(replyKey))
+        editorVm.open(FullEditorRequest.Reply(FullEditorHandoff(
+            tid, 2, version.content, 7, 7, quotePid = "p5", hadPersistedDraft = true,
+            showDraftRestoredBanner = true, restoredVersion = version,
+        )))
+        editorVm.clearRestoredDraft()
+        advanceUntilIdle()
+        assertEquals(replacement, baseRepo.draftFor(replyKey))
     }
 
     /** U32 修改轮 B2：草稿恢复的 QuotePost 点清空还原为 ReplyThread 时，不置空 prePostInfo 且不增加 PrePost 请求次数。 */

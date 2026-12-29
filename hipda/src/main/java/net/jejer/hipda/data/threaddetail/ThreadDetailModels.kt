@@ -95,6 +95,8 @@ sealed interface ThreadDetailLoadResult {
         val threadAuthorId: String? = null,
         val forumName: String? = null,
         val targetPostId: String? = null,
+        /** 直接读取未筛选末页的请求开始时间，缓存及预读不具备向下校准权。 */
+        val verifiedTailSince: Long? = null,
     ) : ThreadDetailLoadResult {
         val tid: String? get() = page.tid
         val fid: Int get() = page.fid

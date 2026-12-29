@@ -236,7 +236,7 @@ fun QuickReplySheet(
     val latestOnExpand by rememberUpdatedState(effectiveExpand)
     val latestReducedMotion by rememberUpdatedState(reducedMotion)
     val latestCanExpand by rememberUpdatedState(canExpandToFullEditor)
-    val latestIsSubmitting by rememberUpdatedState(uiState.isSubmitting)
+    val latestIsSubmitting by rememberUpdatedState(uiState.isSubmitting || uiState.savingDraft)
     val latestOnOccupiedChanged by rememberUpdatedState(onOccupiedBottomChanged)
     val latestKeyboardController by rememberUpdatedState(keyboardController)
 
@@ -288,6 +288,7 @@ fun QuickReplySheet(
                     newSelStart = sel.start,
                     newSelEnd = sel.end,
                     explicitTypingStyle = typingStyle,
+                    oldSelStart = lastSelection.start, oldSelEnd = lastSelection.end,
                 )
                 lastPlainText = current
                 lastSelection = sel
@@ -348,13 +349,23 @@ fun QuickReplySheet(
         { initialVelocity ->
             if (!latestIsSubmitting && phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
                 focusManager.clearFocus(force = false)
-                viewModel.onDismissSession(emitSavedSnackbar = true)
-                val targetY = measuredSheetHeightPx.coerceAtLeast(fallbackHeightPx)
-                launchTerminalTransition(SheetMotionPhase.Dismissing, targetY, HiMotion.exit(HiMotion.spatialDefault()), initialVelocity.coerceAtLeast(0f)) {
-                    latestOnDismissFinished()
+                viewModel.onDismissSession(emitSavedSnackbar = true) {
+                    val targetY = measuredSheetHeightPx.coerceAtLeast(fallbackHeightPx)
+                    launchTerminalTransition(SheetMotionPhase.Dismissing, targetY, HiMotion.exit(HiMotion.spatialDefault()), initialVelocity.coerceAtLeast(0f)) {
+                        latestOnDismissFinished()
+                    }
                 }
             }
         }
+    }
+
+    if (uiState.saveFailed) {
+        LaunchedEffect(Unit) { isDragging = false; dragOffsetYPx = 0f; offsetYPx.snapTo(0f) }
+        DraftSaveAlert(
+            retry = { requestDismiss(0f) },
+            keep = viewModel::continueWriting,
+            discard = { viewModel.abandonSession(); latestOnDismissFinished() },
+        )
     }
 
     val requestExpandToFullEditor: (Boolean, Float) -> Unit = remember(viewModel, textFieldState, maxUpwardDragPx, launchTerminalTransition) {

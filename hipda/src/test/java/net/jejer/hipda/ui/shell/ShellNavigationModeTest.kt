@@ -215,6 +215,11 @@ class ShellNavigationModeTest {
 
     @Test
     fun calculateShellPaneLayout_verticalHingeTwoPaneAndFallbackRules() {
+        val compactHinge = calculateShellPaneLayout(
+            749f, 400f, ShellHingeBoundsDp(368f, 380f), preferLandscapeCompactThreePane = false,
+        )
+        assertEquals(ShellPaneLayoutMode.HingeTwoPane, compactHinge.layoutMode)
+        assertEquals(ShellPillAnchor(0, 368), compactHinge.pillAnchor)
         // 749dp 铰链双栏（居中 0dp 折痕：374.5 | 374.5 → leftW=375 ≥ 280, rightW=374 ≥ 360）
         val fold8Hinge = calculateShellPaneLayout(
             widthDp = 749f,
@@ -263,7 +268,7 @@ class ShellNavigationModeTest {
         assertEquals(0, asymmetricHinge.rightPaneWidthDp)
         assertEquals(ShellPillAnchor(startDp = 260, widthDp = 440), asymmetricHinge.pillAnchor)
 
-        // 559dp 铰链两侧均 < 280dp（279.5 < 280），退单栏且胶囊整窗底部居中
+        // 559dp 铰链两侧均 < 280dp（279.5 < 280），退单栏且胶囊仍在一侧
         val narrowHinge = calculateShellPaneLayout(
             widthDp = 559f,
             heightDp = 749f,
@@ -271,7 +276,7 @@ class ShellNavigationModeTest {
         )
         assertEquals(ShellPaneLayoutMode.HingeFallbackSinglePane, narrowHinge.layoutMode)
         assertEquals(0, narrowHinge.rightPaneWidthDp)
-        assertEquals(ShellPillAnchor(startDp = 0, widthDp = 559), narrowHinge.pillAnchor)
+        assertEquals(ShellPillAnchor(startDp = 0, widthDp = 280), narrowHinge.pillAnchor)
 
         // 非零 12dp 物理折痕 [368, 380]：749dp → left=368 ≥ 280, right=749-380=369 ≥ 360 → HingeTwoPane
         val widePhysicalHinge = calculateShellPaneLayout(
@@ -326,11 +331,11 @@ class ShellNavigationModeTest {
         // 窄 → 宽
         assertEquals(
             ShellSidebarEntry.TodayNew,
-            mapDestinationToSidebarEntry(ShellDestination.Forum, activeForumFid = null),
+            mapDestinationToSidebarEntry(ShellDestination.Forum),
         )
         assertEquals(
             ShellSidebarEntry.Forum(6),
-            mapDestinationToSidebarEntry(ShellDestination.Forum, activeForumFid = 6),
+            mapDestinationToSidebarEntry(ShellDestination.Forum, activeForumEntry = ShellSidebarEntry.Forum(6)),
         )
         assertEquals(
             ShellSidebarEntry.Sms,

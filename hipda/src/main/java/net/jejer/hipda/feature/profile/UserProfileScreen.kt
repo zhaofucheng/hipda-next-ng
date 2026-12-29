@@ -390,6 +390,7 @@ private fun ProfileThreadsTab(uiState: UserProfileUiState, listState: LazyListSt
                     val rowBg = resolveThreadRowZebraBackground(MaterialTheme.colorScheme, index, pureBlack = themeState.pureBlack || themeState.eInkMode, zebraEnabled = themeState.threadListZebra)
                     Column(Modifier.fillMaxWidth().background(rowBg)) {
                         MineThreadRow(
+                            tid = tid,
                             title = item.title,
                             forumName = item.forumName,
                             author = navArgs.author,

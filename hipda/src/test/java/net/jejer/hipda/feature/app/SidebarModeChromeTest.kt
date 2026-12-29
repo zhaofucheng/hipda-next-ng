@@ -217,6 +217,29 @@ class SidebarModeChromeTest {
 
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun narrow411_hotDayCanBeSelectedAndExitedFromDrawer() = withAnimatorDurationScale(0f) {
+        withFullAppHarness(
+            initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR),
+            smsUnread = 0,
+            notifyUnread = 0,
+        ) { harness ->
+            setContent { harness.RenderRoot() }
+            waitForIdle()
+            assertMenuButton48dpAndClick("展开侧栏")
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.HotDay)).assertIsDisplayed().performClick()
+            waitForIdle()
+            assertEquals(ShellSidebarEntry.HotDay, harness.hostViewModel.state.value.selectedSidebarEntry)
+            onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
+            onNodeWithText("D 版热帖").assertIsDisplayed()
+            assertMenuButton48dpAndClick("展开侧栏")
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew)).performClick()
+            waitForIdle()
+            assertEquals(ShellSidebarEntry.TodayNew, harness.hostViewModel.state.value.selectedSidebarEntry)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun narrow411_sidebarMode_allFourRootsOpenDrawerAndNavigate_secondaryPagesHaveNoMenuButton() = withAnimatorDurationScale(0f) {
         withFullAppHarness(
             initialSettings = AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR),

@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -60,6 +61,8 @@ import net.jejer.hipda.ui.designsystem.glass.GlassDegradationReason
 import net.jejer.hipda.ui.designsystem.glass.GlassEnvironmentState
 import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
+import net.jejer.hipda.data.favorite.FavoriteCacheSnapshot
+import net.jejer.hipda.feature.common.LocalThreadRelations
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,7 +70,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -96,21 +98,128 @@ class ThreadRowMetadataTest {
     }
 
     @Test
+    fun relationIcons_followKnownIdsAndLeaveTheRowClickable() {
+        var relations by mutableStateOf(FavoriteCacheSnapshot(ownerUid = "1"))
+        var opened = 0
+        compose.setContent {
+            HiTheme(showAvatars = false) {
+                CompositionLocalProvider(LocalThreadRelations provides relations) {
+                    ThreadListRow(
+                        item = item, rowIndex = 0, selected = false, compactLayout = false,
+                        availableWidth = 320.dp, onClick = { opened++ },
+                    )
+                }
+            }
+        }
+        fun icon(label: String) = compose.onNodeWithContentDescription(label, useUnmergedTree = true)
+        icon("已收藏").assertDoesNotExist()
+        icon("已关注").assertDoesNotExist()
+        compose.runOnIdle { relations = relations.copy(favoriteTids = setOf("42")) }
+        icon("已收藏").assertIsDisplayed()
+        icon("已关注").assertDoesNotExist()
+        compose.runOnIdle { relations = relations.copy(attentionTids = setOf("42")) }
+        val star = icon("已收藏").fetchSemanticsNode().boundsInRoot
+        val heart = icon("已关注").fetchSemanticsNode().boundsInRoot
+        assertTrue(star.right <= heart.left)
+        compose.onNodeWithText("发帖时间测试", substring = true).performClick()
+        compose.runOnIdle {
+            assertEquals(1, opened)
+            relations = FavoriteCacheSnapshot(ownerUid = "2", attentionTids = setOf("42"))
+        }
+        icon("已收藏").assertDoesNotExist()
+        icon("已关注").assertIsDisplayed()
+    }
+
+    @Test
+    fun relationIcons_trackTheRowAccentAcrossThemesAndInk() {
+        var preset by mutableStateOf(HiColorPresets.Brand)
+        var dark by mutableStateOf(false)
+        var ink by mutableStateOf(false)
+        var selected by mutableStateOf(false)
+        val relations = FavoriteCacheSnapshot(ownerUid = "1", favoriteTids = setOf("42"), attentionTids = setOf("42"))
+        compose.setContent {
+            HiTheme(
+                themeMode = if (dark) HiThemeMode.DARK else HiThemeMode.LIGHT,
+                seed = preset.toSeed(), showAvatars = false, eInkMode = ink,
+            ) {
+                CompositionLocalProvider(LocalThreadRelations provides relations) {
+                    ThreadListRow(item, rowIndex = 0, selected = selected, compactLayout = false, onClick = {})
+                }
+            }
+        }
+        fun checkIcons() {
+            compose.waitForIdle()
+            val count = node("+12", substring = true).config[SemanticsProperties.Text].single()
+            val expected = count.spanStyles.single().item.color
+            if (ink) assertEquals(HiEInkTokens.InkBlack, expected)
+            else if (!dark) assertEquals(preset.color, expected)
+            for (label in listOf("已收藏", "已关注")) {
+                val bitmap = compose.onNodeWithContentDescription(label, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                assertTrue("$label 主题色 $expected，dark=$dark ink=$ink", expected.toArgb() in pixels)
+            }
+        }
+        checkIcons()
+        preset = HiColorPresets.Red
+        selected = true
+        checkIcons()
+        dark = true
+        checkIcons()
+        ink = true
+        checkIcons()
+    }
+
+    @Test
+    fun deltaHasIndependentActionOnInlineAndWrappedCounts() {
+        var opened = 0
+        var chased = 0
+        var narrow by mutableStateOf(false)
+        compose.setContent {
+            HiTheme(showAvatars = false) {
+                ThreadListRow(
+                    item = item, rowIndex = 0, selected = false, compactLayout = false,
+                    availableWidth = if (narrow) 120.dp else 500.dp,
+                    onClick = { opened++ }, onNewReplies = { chased++ },
+                )
+            }
+        }
+        compose.onNodeWithText("+12", substring = true).performClick()
+        compose.runOnIdle { narrow = true }
+        compose.onNodeWithText("+12", substring = true).performClick()
+        assertEquals(2, chased)
+        assertEquals(0, opened)
+        compose.onNodeWithText("发帖时间测试", substring = true).performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
     fun threadRows_oneHapticPerGesture_andNoFeedbackOnScrollOrWhenOff() {
         val events = mutableListOf<HapticFeedbackType>()
         val recorder = object : HapticFeedback {
             override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { events += hapticFeedbackType }
         }
-        lateinit var host: View
+        // 标准点击与轻柔档直接调用 View，只有标准长按转发给 Compose。
+        val platform = mutableListOf<Int>()
         var disabled by mutableStateOf(emptySet<HapticAction>())
         var level by mutableStateOf(HapticFeedbackLevel.STANDARD)
         var opened = 0
         var held = 0
+        var chased = 0
         var selected by mutableStateOf(false)
         compose.setContent {
-            host = LocalView.current
-            CompositionLocalProvider(LocalHapticFeedback provides recorder) {
+            val host = LocalView.current
+            val hapticView = remember(host) {
+                object : View(host.context) {
+                    override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                        platform += feedbackConstant
+                        return true
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalHapticFeedback provides recorder, LocalView provides hapticView) {
                 CompositionLocalProvider(
+                    LocalView provides host,
                     LocalHapticFeedback provides rememberConfiguredHapticFeedback(level, HapticAction.LONG_PRESS !in disabled),
                     LocalDisabledHaptics provides disabled,
                 ) {
@@ -120,11 +229,15 @@ class ThreadRowMetadataTest {
                             item { MineThreadRow("历史记录", onLongClick = { held++ }) { opened++ } }
                             items(20) { index ->
                                 ThreadListRow(
-                                    item = item.copy(summary = item.summary.copy(title = "主题 $index")),
+                                    item = item.copy(
+                                        summary = item.summary.copy(title = "主题 $index"),
+                                        lastReadReplies = if (index == 0) 111 else 123,
+                                    ),
                                     rowIndex = index,
                                     selected = false,
                                     compactLayout = false,
                                     onClick = { opened++ },
+                                    onNewReplies = { chased++ },
                                     onLongClick = { held++ },
                                 )
                             }
@@ -140,27 +253,39 @@ class ThreadRowMetadataTest {
         assertEquals(2, held)
         assertEquals(0, opened)
         assertEquals(List(2) { HapticFeedbackType.LongPress }, events)
+        assertTrue(platform.isEmpty())
         events.clear()
         history.performTouchInput { click() }
         forum.performTouchInput { click() }
         assertEquals(2, opened)
-        assertEquals(List(2) { HapticFeedbackType.ContextClick }, events)
-        events.clear()
+        assertEquals(List(2) { HapticFeedbackConstants.VIRTUAL_KEY }, platform)
+        assertTrue(events.isEmpty())
+        platform.clear()
+        compose.onNodeWithText("+12", substring = true).performClick()
+        assertEquals(1, chased)
+        assertEquals(listOf(HapticFeedbackConstants.VIRTUAL_KEY), platform)
+        platform.clear()
         val tab = compose.onNodeWithText("切换版块")
         tab.performClick()
         tab.performClick()
-        assertEquals(listOf(HapticFeedbackType.ContextClick), events)
-        events.clear()
+        assertEquals(listOf(HapticFeedbackConstants.VIRTUAL_KEY), platform)
+        assertTrue(events.isEmpty())
+        platform.clear()
         compose.runOnIdle { disabled = setOf(HapticAction.OPEN_THREAD) }
+        compose.onNodeWithText("+12", substring = true).performClick()
+        assertEquals(2, chased)
         forum.performTouchInput { click() }
         history.performTouchInput { longClick() }
         assertEquals(listOf(HapticFeedbackType.LongPress), events)
+        assertTrue(platform.isEmpty())
         events.clear()
         compose.runOnIdle { disabled = setOf(HapticAction.LONG_PRESS, HapticAction.SWITCH_FORUM); selected = false }
         tab.performClick()
         history.performTouchInput { click() }
         forum.performTouchInput { longClick() }
-        assertEquals(listOf(HapticFeedbackType.ContextClick), events)
+        assertEquals(listOf(HapticFeedbackConstants.VIRTUAL_KEY), platform)
+        assertTrue(events.isEmpty())
+        platform.clear()
         assertTrue(selected)
         events.clear()
         compose.runOnIdle { level = HapticFeedbackLevel.OFF; disabled = emptySet() }
@@ -168,13 +293,16 @@ class ThreadRowMetadataTest {
         history.performTouchInput { longClick() }
         assertEquals(5, opened)
         assertEquals(5, held)
+        assertTrue(platform.isEmpty())
         compose.runOnIdle { level = HapticFeedbackLevel.LIGHT }
         history.performTouchInput { click() }
-        assertEquals(HapticFeedbackConstants.CLOCK_TICK, shadowOf(host).lastHapticFeedbackPerformed())
+        assertEquals(listOf(HapticFeedbackConstants.CLOCK_TICK), platform)
+        platform.clear()
         compose.runOnIdle { level = HapticFeedbackLevel.STANDARD }
         forum.performTouchInput { swipeUp() }
         compose.waitForIdle()
         assertEquals(6, opened)
+        assertTrue(platform.isEmpty())
         assertTrue(events.isEmpty())
     }
 

@@ -100,6 +100,7 @@ internal data class ThreadDetailTopBarMenu(
     val onCopyLink: () -> Unit,
     val onOpenInBrowser: () -> Unit,
     val onShare: () -> Unit,
+    val readingActions: List<Pair<String, () -> Unit>> = emptyList(),
 )
 
 @Immutable
@@ -393,6 +394,7 @@ internal fun ThreadDetailTopBar(
                             ThreadTopBarMoreDropdownMenu(
                                 expanded = moreMenuExpanded,
                                 actions = resolvedMap.values.toList(),
+                                readingActions = moreMenu.readingActions,
                                 pinnedActions = pinnedActions,
                                 onTogglePinAction = onTogglePinAction,
                                 onDismiss = { moreMenuExpanded = false },
@@ -456,6 +458,7 @@ private fun TopBarActionButton(
 private fun ThreadTopBarMoreDropdownMenu(
     expanded: Boolean,
     actions: List<ResolvedTopBarAction>,
+    readingActions: List<Pair<String, () -> Unit>>,
     pinnedActions: List<ThreadTopBarAction>,
     onTogglePinAction: ((ThreadTopBarAction) -> Boolean)?,
     onDismiss: () -> Unit,
@@ -481,6 +484,12 @@ private fun ThreadTopBarMoreDropdownMenu(
             .widthIn(min = 244.dp)
             .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh),
     ) {
+        readingActions.forEach { (label, action) ->
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(label) },
+                onClick = { onDismiss(); action() },
+            )
+        }
         if (onTogglePinAction != null) {
             Text(
                 text = if (showLimitWarning) {

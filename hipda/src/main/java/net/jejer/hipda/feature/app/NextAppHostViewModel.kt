@@ -36,7 +36,6 @@ import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.DirectConnectMode
-import net.jejer.hipda.data.settings.DohSettings
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.LineSpacing
@@ -147,16 +146,65 @@ class NextAppHostViewModel internal constructor(
     private val _showReleaseNotesPrompt = MutableStateFlow(false)
     val showReleaseNotesPrompt: StateFlow<Boolean> = _showReleaseNotesPrompt.asStateFlow()
 
+    internal val settingsIssue = settingsRepository?.readIssue
+    internal fun handleSettingsIssue() { settingsRepository?.acknowledgeIssue() }
+
     private val _showPostUpdateRecommendPrompt = MutableStateFlow(false)
     val showPostUpdateRecommendPrompt: StateFlow<Boolean> = _showPostUpdateRecommendPrompt.asStateFlow()
 
-    private val _showSettingsResetNotice = MutableStateFlow(false)
-    val showSettingsResetNotice: StateFlow<Boolean> = _showSettingsResetNotice.asStateFlow()
+    private val _resetState = MutableStateFlow(ResetState.Hidden)
+    internal val resetState = _resetState.asStateFlow()
+
+    internal enum class ResetState { Hidden, Confirm, Saving, Failed, RetryIcon, Done }
+
+    internal fun requestReset() {
+        _resetState.compareAndSet(ResetState.Hidden, ResetState.Confirm)
+    }
+
+    internal fun closeReset() {
+        val state = _resetState.value
+        if (state == ResetState.Saving) return
+        _resetState.value = ResetState.Hidden
+        if (_showReleaseNotesPrompt.value && (state == ResetState.Done || state == ResetState.RetryIcon)) {
+            dismissReleaseNotesPrompt()
+        }
+    }
+
+    internal fun confirmReset(context: android.content.Context) {
+        val repo = settingsRepository ?: return
+        val state = _resetState.value
+        if (state != ResetState.Confirm && state != ResetState.Failed && state != ResetState.RetryIcon) return
+        if (!_resetState.compareAndSet(state, ResetState.Saving)) return
+        val app = context.applicationContext
+        viewModelScope.launch {
+            try {
+                if (state != ResetState.RetryIcon) {
+                    val defaults = repo.restoreDefaults()
+                    net.jejer.hipda.data.readlater.ReadLaterStore.resetPreferences(app)
+                    notificationScheduler?.syncSchedule(defaults.notificationsEnabled, defaults.notificationPollIntervalMinutes, true)
+                }
+                val applied = withContext(Dispatchers.IO) {
+                    val icons = net.jejer.hipda.feature.settings.AppIconManager
+                    val classic = net.jejer.hipda.feature.settings.AppLauncherIcon.CLASSIC
+                    icons.currentIcon(app) == classic || icons.applyIcon(app, classic)
+                }
+                _resetState.value = if (applied) ResetState.Done else ResetState.RetryIcon
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _resetState.value = ResetState.Failed
+            }
+        }
+    }
 
     private val _seenFeatureTips = MutableStateFlow<Set<FeatureTip>?>(null)
     val seenFeatureTips: StateFlow<Set<FeatureTip>?> = _seenFeatureTips.asStateFlow()
 
     val attentionTids: StateFlow<Set<String>> = favoriteRepository?.attentionTids ?: EmptyAttentionTidsFlow
+    internal val threadRelations = favoriteRepository?.activeSnapshot
+    internal suspend fun warmThreadRelations(uid: String) {
+        favoriteRepository?.warmEmptyLists(uid)
+    }
     private val pendingAttentionTids = mutableSetOf<String>()
 
     /** 在速览等入口直接切换帖子关注状态，复用 [FavoriteRepository] 避免重复实现。 */
@@ -188,6 +236,20 @@ class NextAppHostViewModel internal constructor(
     val pendingSearchFocusRequest: StateFlow<Long> = _pendingSearchFocusRequest.asStateFlow()
 
     // 只跟随当前定位任务，进程重建不恢复未完成的请求。
+    internal class FailedPage(val target: DeepLinkTarget.Thread, val inDetail: Boolean)
+    private val _failedPage = MutableStateFlow<FailedPage?>(null)
+    internal val failedPage = _failedPage.asStateFlow()
+
+    internal fun dismissFailedPage(failure: FailedPage) {
+        _failedPage.compareAndSet(failure, null)
+    }
+
+    internal fun openFailedPage(failure: FailedPage, retry: Boolean) {
+        if (!_failedPage.compareAndSet(failure, null)) return
+        val target = if (retry) failure.target else DeepLinkTarget.Thread(failure.target.tid)
+        applyThreadLinkTarget(target, failure.inDetail)
+    }
+
     private val _resolvingPostId = MutableStateFlow<String?>(null)
     internal val resolvingPostId: StateFlow<String?> = _resolvingPostId.asStateFlow()
 
@@ -244,13 +306,6 @@ class NextAppHostViewModel internal constructor(
                     } catch (_: Exception) {
                         currentVersionCode
                     }
-                    val hasResetNotice = try {
-                        store.hasPendingSettingsResetNotice()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        false
-                    }
                     val hasPendingRecommend = try {
                         store.hasPendingPostUpdateRecommend()
                     } catch (e: CancellationException) {
@@ -259,10 +314,6 @@ class NextAppHostViewModel internal constructor(
                         false
                     }
                     when {
-                        hasResetNotice && !releaseNotesPromptDismissed -> {
-                            _showSettingsResetNotice.value = true
-                            _showReleaseNotesPrompt.value = true
-                        }
                         lastSeen <= 0 -> {
                             try {
                                 store.setPendingPostUpdateRecommend(false)
@@ -304,7 +355,6 @@ class NextAppHostViewModel internal constructor(
         val wasUpgradeNoticeVisible = _showReleaseNotesPrompt.value
         releaseNotesPromptDismissed = true
         _showReleaseNotesPrompt.value = false
-        _showSettingsResetNotice.value = false
         if (wasUpgradeNoticeVisible) {
             schedulePostUpdateRecommendPrompt()
         }
@@ -312,7 +362,6 @@ class NextAppHostViewModel internal constructor(
         if (currentVersionCode <= 0) return
         viewModelScope.launch {
             try {
-                store.clearPendingSettingsResetNotice()
                 if (wasUpgradeNoticeVisible) {
                     store.setPendingPostUpdateRecommend(true)
                 }
@@ -405,7 +454,10 @@ class NextAppHostViewModel internal constructor(
     }
 
     fun syncAccountUid(uid: String?) {
-        if (lastAccountUid !== Unit && lastAccountUid != uid) lastForumReselectMs = null
+        if (lastAccountUid !== Unit && lastAccountUid != uid) {
+            cancelDeepLinkResolve()
+            lastForumReselectMs = null
+        }
         lastAccountUid = uid
     }
 
@@ -430,7 +482,7 @@ class NextAppHostViewModel internal constructor(
             val changed = cur.selectedDestination != destination
             val mappedEntry = mapDestinationToSidebarEntry(
                 destination = destination,
-                activeForumFid = (cur.activeForumSource as? ForumListSource.Forum)?.fid,
+                activeForumEntry = cur.activeForumSource.toSidebarEntry(),
                 activeMessageEntry = cur.activeMessageEntry,
                 activeMineSubPage = if (destination == ShellDestination.Mine) null else cur.activeMineSubPage,
                 lastVisitedMineEntry = cur.lastVisitedMineEntry,
@@ -738,7 +790,7 @@ class NextAppHostViewModel internal constructor(
         when (target) {
             is DeepLinkTarget.Thread -> {
                 if (target.page > 1 && threadDetailRepository != null) {
-                    resolveThreadTargetAsync(fallbackArgs = ThreadNavArgs(tid = target.tid), inDetail = inDetail) {
+                    resolveThreadTargetAsync(fallbackArgs = null, inDetail = inDetail, pageTarget = target) {
                         val res = threadDetailRepository.loadPage(target.tid, target.page, recordHistory = false, priority = AccessPriority.UserBlocking)
                         (res as? ThreadDetailLoadResult.Success)?.let { ok ->
                             ThreadNavArgs(
@@ -746,7 +798,8 @@ class NextAppHostViewModel internal constructor(
                                 title = ok.title,
                                 fid = ok.fid,
                                 forumName = ok.forumName,
-                                targetPid = ok.page.floors.firstOrNull()?.postId,
+                                targetPid = ok.page.takeIf { it.page == target.page }?.floors?.firstOrNull()?.postId
+                                    ?.takeIf { it.isNotBlank() } ?: return@resolveThreadTargetAsync null,
                             )
                         }
                     }
@@ -776,6 +829,7 @@ class NextAppHostViewModel internal constructor(
         inDetail: Boolean,
         clearOverlay: Boolean = true,
         postId: String? = null,
+        pageTarget: DeepLinkTarget.Thread? = null,
         resolver: suspend () -> ThreadNavArgs?,
     ) {
         if (postId != null && postId == _resolvingPostId.value) return
@@ -803,6 +857,7 @@ class NextAppHostViewModel internal constructor(
                     commitThread(fallbackArgs, inDetail)
                     if (clearOverlay) clearOverlayIfOpen()
                 }
+                pageTarget != null -> _failedPage.value = FailedPage(pageTarget, inDetail)
                 else -> _deepLinkFeedback.tryEmit(DeepLinkFeedbackEvent.PostResolveFailed)
             }
         }
@@ -810,6 +865,7 @@ class NextAppHostViewModel internal constructor(
 
     private fun cancelDeepLinkResolve() {
         deepLinkResolveGen++
+        _failedPage.value = null
         deepLinkResolveJob?.cancel()
         deepLinkResolveJob = null
         _resolvingPostId.value = null
@@ -915,14 +971,15 @@ class NextAppHostViewModel internal constructor(
         isSidebarNav: Boolean = layoutMode == ShellPaneLayoutMode.SidebarSinglePane,
     ): Boolean {
         val action = resolveMultiPaneBackAction(_state.value, layoutMode, isSidebarNav)
-        if (action == MultiPaneBackAction.PassToSystem) return false
         cancelDeepLinkResolve()
+        if (action == MultiPaneBackAction.PassToSystem) return false
         hasMutatedState = true
         updateReleasingStaleThreads { cur -> applyMultiPaneBackAction(cur, action) }
         return true
     }
 
     fun openLoginOverlay(mode: LoginOverlayMode = LoginOverlayMode.Login) {
+        cancelDeepLinkResolve()
         hasMutatedState = true
         commitNavigationState { it.copy(loginOverlayMode = mode) }
     }
@@ -1177,12 +1234,14 @@ private fun NextAppState.clearDetailIf(condition: Boolean): NextAppState =
         this
     }
 
-private fun ForumListSource.toSidebarEntry(): ShellSidebarEntry = when (this) {
+internal fun ForumListSource.toSidebarEntry(): ShellSidebarEntry = when (this) {
+    ForumListSource.HotDay -> ShellSidebarEntry.HotDay
     ForumListSource.TodayNew -> ShellSidebarEntry.TodayNew
     is ForumListSource.Forum -> ShellSidebarEntry.Forum(fid)
 }
 
 internal fun ShellSidebarEntry.toForumListSourceOrNull(): ForumListSource? = when (this) {
+    ShellSidebarEntry.HotDay -> ForumListSource.HotDay
     ShellSidebarEntry.TodayNew -> ForumListSource.TodayNew
     is ShellSidebarEntry.Forum -> ForumListSource.Forum(fid)
     else -> null

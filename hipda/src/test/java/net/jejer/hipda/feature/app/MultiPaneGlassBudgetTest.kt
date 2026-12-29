@@ -247,6 +247,15 @@ class MultiPaneGlassBudgetTest {
         assertEquals(0.dp, contentHinge.startDp)
         assertEquals(371.dp, contentHinge.widthDp)
         assertEquals(72.dp, contentHinge.bottomClearanceDp)
+        val fullHinge = calculateSnackbarRegion(hinge, 0.dp, true, PaneSnackbarTarget.DetailPane, false, 0.dp, 0.dp)
+        assertEquals(378.dp, fullHinge.startDp)
+        assertEquals(371.dp, fullHinge.widthDp)
+        val narrow = calculateShellPaneLayout(541f, 400f, ShellHingeBoundsDp(260f, 272f))
+        for (fullScreen in listOf(false, true)) {
+            val bounds = calculateSnackbarRegion(narrow, 0.dp, fullScreen, PaneSnackbarTarget.ContentArea, false, 0.dp, 0.dp)
+            assertEquals(272.dp, bounds.startDp)
+            assertEquals(269.dp, bounds.widthDp)
+        }
 
         // 3. 640dp 图标轨单栏（64 | 576）
         val rail = calculateShellPaneLayout(640f, 1024f)

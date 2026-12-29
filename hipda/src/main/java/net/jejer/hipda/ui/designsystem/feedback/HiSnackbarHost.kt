@@ -1,5 +1,10 @@
 package net.jejer.hipda.ui.designsystem.feedback
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
@@ -49,8 +54,30 @@ import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
 import net.jejer.hipda.ui.designsystem.motion.hiSlideInVertically
 import net.jejer.hipda.ui.designsystem.motion.hiSlideOutVertically
 
-private const val SNACKBAR_SHORT_TIMEOUT_MS: Long = 4_000L
-private const val SNACKBAR_LONG_TIMEOUT_MS: Long = 10_000L
+private const val SNACKBAR_SHORT_TIMEOUT_MS: Long = 1_800L
+private const val SNACKBAR_LONG_TIMEOUT_MS: Long = 5_500L
+
+/** 仅在条内跟手，垂直手势交给列表。 */
+@Composable
+internal fun Modifier.horizontalDismiss(key: Any?, onDismiss: () -> Unit): Modifier {
+    val offset = remember(key) { mutableFloatStateOf(0f) }
+    val dismissAction = androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    return graphicsLayer { translationX = offset.floatValue }
+        .pointerInput(key) {
+            detectHorizontalDragGestures(
+                onDragCancel = { offset.floatValue = 0f },
+                onDragEnd = {
+                    if (kotlin.math.abs(offset.floatValue) >= minOf(64.dp.toPx(), size.width * 0.30f)) {
+                        dismissAction.value()
+                    }
+                    offset.floatValue = 0f
+                },
+            ) { change, amount ->
+                change.consume()
+                offset.floatValue += amount
+            }
+        }
+}
 private val SNACKBAR_HORIZONTAL_MARGIN: Dp = 16.dp
 private val SNACKBAR_MAX_WIDTH: Dp = 600.dp
 
@@ -59,8 +86,7 @@ private val SNACKBAR_MAX_WIDTH: Dp = 600.dp
 fun HiSnackbarHost(
     hostState: SnackbarHostState,
     bottomClearance: Dp,
-    modifier: Modifier = Modifier,
-    timeoutMillis: Long? = null,
+    modifier: Modifier = Modifier.fillMaxSize(),
     snackbar: @Composable (SnackbarData) -> Unit = { data -> HiSnackbar(snackbarData = data) },
 ) {
     val currentSnackbarData = hostState.currentSnackbarData
@@ -70,7 +96,6 @@ fun HiSnackbarHost(
         if (currentSnackbarData != null) {
             delay(
                 currentSnackbarData.visuals.duration.toTimeoutMillis(
-                    timeoutMillis = timeoutMillis,
                     hasAction = currentSnackbarData.visuals.actionLabel != null,
                     hasDismissIcon = currentSnackbarData.visuals.withDismissAction,
                     accessibilityManager = accessibilityManager,
@@ -80,7 +105,7 @@ fun HiSnackbarHost(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    Box(modifier = modifier, contentAlignment = Alignment.BottomCenter) {
         HiAnimatedContent(
             targetState = currentSnackbarData,
             modifier = Modifier
@@ -97,7 +122,7 @@ fun HiSnackbarHost(
         ) { data ->
             if (data != null) {
                 Box(
-                    modifier = Modifier.semantics {
+                    modifier = Modifier.horizontalDismiss(data, data::dismiss).semantics {
                         liveRegion = LiveRegionMode.Polite
                         dismiss { data.dismiss(); true }
                     },
@@ -140,16 +165,9 @@ fun HiSnackbar(
         }
     } else null
 
-    val snackbarModifier = if (eInkMode) {
-        modifier
-            .padding(0.dp)
-            .let { m -> m }
-    } else {
-        modifier
-    }
     if (eInkMode) {
         Surface(
-            modifier = snackbarModifier,
+            modifier = modifier,
             shape = shape,
             color = HiEInkTokens.PaperWhite,
             contentColor = HiEInkTokens.InkBlack,
@@ -175,7 +193,7 @@ fun HiSnackbar(
         }
     } else {
         Snackbar(
-            modifier = snackbarModifier,
+            modifier = modifier,
             action = actionComposable,
             dismissAction = dismissActionComposable,
             actionOnNewLine = actionOnNewLine,
@@ -189,12 +207,11 @@ fun HiSnackbar(
 }
 
 private fun SnackbarDuration.toTimeoutMillis(
-    timeoutMillis: Long?,
     hasAction: Boolean,
     hasDismissIcon: Boolean,
     accessibilityManager: AccessibilityManager?,
 ): Long {
-    val original = timeoutMillis ?: when (this) {
+    val original = when (this) {
         SnackbarDuration.Indefinite -> Long.MAX_VALUE
         SnackbarDuration.Long -> SNACKBAR_LONG_TIMEOUT_MS
         SnackbarDuration.Short -> SNACKBAR_SHORT_TIMEOUT_MS

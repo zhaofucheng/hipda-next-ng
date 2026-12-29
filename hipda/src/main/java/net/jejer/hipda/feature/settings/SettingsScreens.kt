@@ -1,6 +1,5 @@
 package net.jejer.hipda.feature.settings
 
-import net.jejer.hipda.data.settings.ShellLayoutMode
 import net.jejer.hipda.feature.common.ReaderButtonPanel
 import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
 import net.jejer.hipda.feature.common.ReaderButtons
@@ -65,6 +64,7 @@ import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.feature.update.GITHUB_RELEASES_LATEST_URL
 import net.jejer.hipda.service.hasNotificationPermission
+import net.jejer.hipda.service.canPostNotifications
 import net.jejer.hipda.ui.designsystem.*
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
@@ -330,22 +330,21 @@ fun SettingsDetailPane(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestViewModel by rememberUpdatedState(viewModel)
     val latestSettings by rememberUpdatedState(uiState.settings)
-    var hasSystemNotificationPermission by remember(context) { mutableStateOf(hasNotificationPermission(context)) }
+    var hasSystemNotificationPermission by remember(context) { mutableStateOf(canPostNotifications(context)) }
     var notificationPermissionDenied by rememberSaveable { mutableStateOf(false) }
     var pendingEnableNotificationsAfterSettings by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val wasGranted = hasSystemNotificationPermission
-                val hasNow = hasNotificationPermission(context)
+                val hasNow = canPostNotifications(context)
                 hasSystemNotificationPermission = hasNow
                 if (hasNow) {
                     notificationPermissionDenied = false
-                    if (pendingEnableNotificationsAfterSettings || (!wasGranted && latestSettings.notificationsEnabled)) {
+                    if (pendingEnableNotificationsAfterSettings) {
                         pendingEnableNotificationsAfterSettings = false
                         latestViewModel.setNotificationsEnabled(true)
                     }
-                } else if (wasGranted && latestSettings.notificationsEnabled) {
+                } else if (pendingEnableNotificationsAfterSettings || latestSettings.notificationsEnabled) {
                     pendingEnableNotificationsAfterSettings = false
                     notificationPermissionDenied = true
                 }
@@ -355,9 +354,9 @@ fun SettingsDetailPane(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val notificationPermissionLauncher = if (LocalActivityResultRegistryOwner.current != null) {
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            hasSystemNotificationPermission = granted || hasNotificationPermission(context)
-            if (granted) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            hasSystemNotificationPermission = canPostNotifications(context)
+            if (hasSystemNotificationPermission) {
                 notificationPermissionDenied = false
                 pendingEnableNotificationsAfterSettings = false
                 latestViewModel.setNotificationsEnabled(true)
@@ -377,7 +376,7 @@ fun SettingsDetailPane(
             pendingEnableNotificationsAfterSettings = false
             viewModel.setNotificationsEnabled(false)
         } else {
-            val hasNow = hasNotificationPermission(context)
+            val hasNow = canPostNotifications(context)
             hasSystemNotificationPermission = hasNow
             when {
                 hasNow -> {
@@ -385,7 +384,8 @@ fun SettingsDetailPane(
                     pendingEnableNotificationsAfterSettings = false
                     viewModel.setNotificationsEnabled(true)
                 }
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && notificationPermissionLauncher != null -> {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !hasNotificationPermission(context) && notificationPermissionLauncher != null -> {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 else -> {
@@ -1062,7 +1062,13 @@ private fun LazyListScope.imageAndStorageItems(
     item("image_cache_limit") { ClickableSettingRow(stringResource(R.string.settings_image_cache_limit_title), formatCacheLimitMb(uiState.settings.imageCacheLimitMb), onClick = onPickCacheLimit) }
     cacheClearRow("clear_image_cache", R.string.settings_clear_image_cache_title, uiState.isClearingImageCache, { stringResource(R.string.settings_cache_used, formatCacheSizeBytes(uiState.imageCacheSizeBytes)) }, onClearImageCache)
     cacheClearRow("clear_web_cache", R.string.settings_clear_web_cache_title, uiState.isClearingWebCache, { stringResource(R.string.settings_clear_web_cache_summary) }, onClearWebCache)
+    item("restore_defaults") {
+        val request = LocalRequestSettingsReset.current
+        ClickableSettingRow(stringResource(R.string.settings_reset_all), null, onClick = request)
+    }
 }
+
+internal val LocalRequestSettingsReset = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)

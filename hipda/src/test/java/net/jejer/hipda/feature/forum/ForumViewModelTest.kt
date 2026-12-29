@@ -47,6 +47,7 @@ import net.jejer.hipda.data.search.SearchError
 import net.jejer.hipda.data.search.SearchRepository
 import net.jejer.hipda.data.search.SearchResult
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.SettingsRepository
@@ -468,8 +469,14 @@ class ForumViewModelTest {
             assertFalse(loadedState.items.first().isVisited)
             val callsBefore = newPostsCallCount.get()
 
-            // 1. 黑名单加入 Spammer：立即隐藏 9202，0 额外请求
+            // 1. 默认模式保留并标注，切换为隐藏模式才移除 9202。
             blacklistRepo.setBlocked(setOf("Spammer"))
+            advanceUntilIdle()
+            val marked = withTimeout(5_000L) {
+                vm.uiState.first { state -> state.items.any { it.tid == "9202" && it.isAuthorBlocked } }
+            }
+            assertEquals(listOf("9201", "9202"), marked.items.map(ThreadListItem::tid))
+            settingsRepo.setBlacklistDisplayMode(BlacklistDisplayMode.HIDE)
             advanceUntilIdle()
             val afterBlacklist = withTimeout(5_000L) {
                 vm.uiState.first { it.items.map(ThreadListItem::tid) == listOf("9201") }
@@ -993,7 +1000,37 @@ class ForumViewModelTest {
         errJob.cancel()
     }
 
-    /** #1：Buy & Sell（fid=6）分类筛选透传 typeId，非 fid=6 版块绝不透传，切回 fid=6 记住选中项，选「全部」恢复 null。 */
+    @Test
+    fun hotDay_usesSameFixedQueryForRefreshAndPagingWithoutChangingDiscovery() = runTest {
+        val repo = TestThreadListRepository { query ->
+            successBatch(query, listOf(summary(if (query.hotDay) "2202" else "2101", "主题")))
+        }
+        val vm = ForumViewModel(repo, TestSearchRepository(), TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        vm.setSortByPostTime(true)
+        advanceUntilIdle()
+        assertFalse(repo.refreshQueries.any { it.hotDay })
+        vm.bindSource(ForumListSource.HotDay)
+        advanceUntilIdle()
+        val hot = ThreadListQuery(2, sortByPostTime = false, hotDay = true)
+        assertEquals(hot, repo.refreshQueries.last())
+        assertEquals("2202", vm.uiState.value.items.single().tid)
+        vm.setSortByPostTime(false)
+        vm.selectTypeId("1")
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(hot, repo.loadMoreQueries.last())
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(hot, repo.refreshQueries.last())
+        vm.bindSource(ForumListSource.Forum(2))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.sortByPostTime)
+        assertEquals("2101", vm.uiState.value.items.single().tid)
+        assertNull(adjacentForumSource(ForumListSource.HotDay, listOf(2, 6), 1))
+        collector.cancel()
+    }
+
     @Test
     fun buyAndSellCategoryFilter_appliesOnlyToFid6AndResetsToNullOnAll() = runTest {
         val threadRepo = TestThreadListRepository { query ->

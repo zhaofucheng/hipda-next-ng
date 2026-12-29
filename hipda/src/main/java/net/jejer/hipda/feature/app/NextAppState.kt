@@ -192,7 +192,11 @@ val NextAppStateSaver: Saver<NextAppState, Any> = listSaver(
         listOf(
             s.selectedDestination.name,
             saveEntry(s.selectedSidebarEntry),
-            if (s.activeForumSource is ForumListSource.Forum) s.activeForumSource.fid else -1,
+            when (val source = s.activeForumSource) {
+                ForumListSource.HotDay -> "HotDay"
+                ForumListSource.TodayNew -> -1
+                is ForumListSource.Forum -> source.fid
+            },
             saveEntry(s.activeMessageEntry),
             saveEntry(s.lastVisitedMineEntry),
             saveEntry(s.activeMineSubPage),
@@ -256,7 +260,11 @@ val NextAppStateSaver: Saver<NextAppState, Any> = listSaver(
         NextAppState(
             selectedDestination = (r.getOrNull(0) as? String)?.let { runCatching { ShellDestination.valueOf(it) }.getOrNull() } ?: ShellDestination.Forum,
             selectedSidebarEntry = restoreEntry(r.getOrNull(1)) ?: ShellSidebarEntry.Forum(NextAppState.DEFAULT_FORUM_FID),
-            activeForumSource = if (fid < 0) ForumListSource.TodayNew else ForumListSource.Forum(fid),
+            activeForumSource = when {
+                r.getOrNull(2) == "HotDay" -> ForumListSource.HotDay
+                fid < 0 -> ForumListSource.TodayNew
+                else -> ForumListSource.Forum(fid)
+            },
             activeMessageEntry = restoreEntry(r.getOrNull(3))?.takeIf { it == ShellSidebarEntry.Sms || it == ShellSidebarEntry.Notify } ?: ShellSidebarEntry.Notify,
             lastVisitedMineEntry = restoreEntry(r.getOrNull(4)),
             activeMineSubPage = restoreEntry(r.getOrNull(5)),

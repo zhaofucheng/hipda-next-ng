@@ -207,7 +207,7 @@ class MinePagesBehaviorTest {
         composeRule.onNodeWithText("收藏主题二").performClick()
         assertEquals(listOf(ThreadNavArgs("7002", "收藏主题二", forumName = "Discovery")), opened)
 
-        // 取消收藏 -> 立即移除 + Snackbar “已取消收藏” + “撤销”恢复
+        // 列表先隐藏，服务端确认发生变更后才允许撤销。
         composeRule.onAllNodesWithContentDescription("取消收藏").assertCountEquals(0)
         removeFavoriteFromMenu("收藏主题一")
         waitUntilIdleAnd {
@@ -254,6 +254,64 @@ class MinePagesBehaviorTest {
     }
 
     @Test
+    fun favorites_pendingRemovalAndAlreadyAppliedNeverIssueUndo() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val targets = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                targets += request.target
+                return when {
+                    request.target.contains("item=favorites&type=thread") -> gbkHtmlResponse(
+                        favoriteListHtml(testAccount.uid, testAccount.username, FavoriteKind.FAVORITE, listOf("7001" to "收藏甲")),
+                    )
+                    request.target.contains("item=attention&type=thread") -> gbkHtmlResponse(
+                        favoriteListHtml(testAccount.uid, testAccount.username, FavoriteKind.ATTENTION, listOf("8001" to "关注甲")),
+                    )
+                    request.target.contains("item=favorites&action=remove") -> {
+                        entered.countDown()
+                        release.await(10, TimeUnit.SECONDS)
+                        gbkXmlResponse("您没有收藏过这个主题")
+                    }
+                    request.target.contains("item=attention&action=remove") -> gbkXmlResponse("对不起，您没有关注过这个主题")
+                    else -> MockResponse(code = 404)
+                }
+            }
+        }
+        val auth = MutableAuthRepo(testAccount)
+        val (repo, gateway) = createMockWebFavoriteRepo(auth)
+        val vm = FavoritesViewModel(repo, auth, gateway)
+        val issued = CopyOnWriteArrayList<FavoriteUndoToken>()
+        val collectJob = scope.launch(Dispatchers.Unconfined) {
+            vm.snackbarEvents.collect { if (it is FavoritesSnackbarEvent.Removed) issued += it.token }
+        }
+        try {
+            composeRule.setContent {
+                MineTestHost { FavoritesPane(vm, showBack = true, onBack = {}, onOpenThread = {}, onOpenLogin = {}) }
+            }
+            waitUntilIdleAnd { repo.isFavorite("7001") && composeRule.onAllNodesWithText("收藏甲").fetchSemanticsNodes().isNotEmpty() }
+            removeFavoriteFromMenu("收藏甲")
+            waitUntilIdleAnd { entered.count == 0L }
+            composeRule.onNodeWithText("收藏甲").assertDoesNotExist()
+            composeRule.onNodeWithText("撤销").assertDoesNotExist()
+            assertTrue(issued.isEmpty())
+            release.countDown()
+            waitUntilIdleAnd { !repo.isFavorite("7001") }
+            composeRule.onNodeWithText("撤销").assertDoesNotExist()
+            composeRule.onNodeWithText("关注").performClick()
+            waitUntilIdleAnd { repo.isAttention("8001") && composeRule.onAllNodesWithText("关注甲").fetchSemanticsNodes().isNotEmpty() }
+            removeFavoriteFromMenu("关注甲", "取消关注")
+            waitUntilIdleAnd { !repo.isAttention("8001") }
+            composeRule.onNodeWithText("撤销").assertDoesNotExist()
+            assertTrue(issued.isEmpty())
+            assertFalse(targets.any { it.contains("action=add") })
+        } finally {
+            release.countDown()
+            collectJob.cancel()
+        }
+    }
+
+    @Test
     fun favorites_consecutiveCancel7001Then7002_undoRestoresOnly7002AtOriginalPosition() {
         server.dispatcher = standardFavoritesDispatcher(
             listOf("7001" to "收藏甲", "7002" to "收藏乙", "7003" to "收藏丙"),
@@ -262,8 +320,12 @@ class MinePagesBehaviorTest {
         val (favRepo, gateway) = createMockWebFavoriteRepo(authRepo)
         val viewModel = FavoritesViewModel(favRepo, authRepo, gateway)
         val tokens = CopyOnWriteArrayList<FavoriteUndoToken>()
+        val dismissed = AtomicInteger()
         val collectJob = scope.launch(Dispatchers.Unconfined) {
-            viewModel.snackbarEvents.collect { if (it is FavoritesSnackbarEvent.Removed) tokens += it.token }
+            viewModel.snackbarEvents.collect { event ->
+                if (event is FavoritesSnackbarEvent.Removed) tokens += event.token
+                if (event == FavoritesSnackbarEvent.Dismiss) dismissed.incrementAndGet()
+            }
         }
         try {
             composeRule.setContent {
@@ -276,16 +338,17 @@ class MinePagesBehaviorTest {
                     composeRule.onAllNodesWithText("收藏甲").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // 连续取消 7001、7002
+            // 等第一条确实取得撤销令牌，再发起下一次移除以验证旧令牌失效。
             removeFavoriteFromMenu("收藏甲")
-            composeRule.waitForIdle()
+            waitUntilIdleAnd { tokens.singleOrNull()?.item?.tid == "7001" && !favRepo.isFavorite("7001") }
             removeFavoriteFromMenu("收藏乙")
             waitUntilIdleAnd {
-                tokens.size == 2 && !favRepo.isFavorite("7001") && !favRepo.isFavorite("7002") &&
-                    composeRule.onAllNodesWithText("撤销").fetchSemanticsNodes().isNotEmpty()
+                tokens.size == 2 && tokens.last().item.tid == "7002" && !favRepo.isFavorite("7001") && !favRepo.isFavorite("7002") &&
+                    composeRule.onAllNodesWithText("撤销").fetchSemanticsNodes().size == 1
             }
 
-            // 旧令牌（7001）已确认，不能再撤销
+            // 新操作收起旧提示，旧令牌（7001）不能再撤销。
+            assertEquals(1, dismissed.get())
             viewModel.undoRemove(tokens[0].id)
             composeRule.waitForIdle()
             assertEquals(listOf("7003"), viewModel.uiState.value.tabState(FavoriteKind.FAVORITE).items.map { it.tid })
@@ -368,14 +431,21 @@ class MinePagesBehaviorTest {
         }
         failRemove7002.set(true)
         removeFavoriteFromMenu("收藏乙")
-        assertTrue(remove7002Entered.await(5, TimeUnit.SECONDS))
+        waitUntilIdleAnd { remove7002Entered.count == 0L }
         removeFavoriteFromMenu("收藏甲")
         waitUntilIdleAnd {
             viewModel.uiState.value.tabState(FavoriteKind.FAVORITE).items.map { it.tid } == listOf("7003")
         }
         remove7002Gate.countDown()
+        // 较早的 7002 延迟失败只回滚自身，不能使后续 7001 成功时的撤销失效。
         waitUntilIdleAnd {
-            viewModel.uiState.value.tabState(FavoriteKind.FAVORITE).items.map { it.tid } == listOf("7002", "7003")
+            viewModel.uiState.value.tabState(FavoriteKind.FAVORITE).items.map { it.tid } == listOf("7002", "7003") &&
+                !favRepo.isFavorite("7001") && composeRule.onAllNodesWithText("撤销").fetchSemanticsNodes().size == 1
+        }
+        composeRule.onNodeWithText("撤销").performClick()
+        waitUntilIdleAnd {
+            favRepo.isFavorite("7001") &&
+                viewModel.uiState.value.tabState(FavoriteKind.FAVORITE).items.map { it.tid } == listOf("7001", "7002", "7003")
         }
     }
 
@@ -537,7 +607,7 @@ class MinePagesBehaviorTest {
                     composeRule.onAllNodesWithText("收藏甲").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // 取消首位 7001，10 秒撤销条在途（未超时）立即切离页面
+            // 取消首位 7001，撤销条仍可见时立即切离页面
             removeFavoriteFromMenu("收藏甲")
             waitUntilIdleAnd {
                 !favRepo.isFavorite("7001") &&
@@ -618,6 +688,7 @@ class MinePagesBehaviorTest {
                 when (ev) {
                     is FavoritesSnackbarEvent.Removed -> emittedTokens += ev.token
                     is FavoritesSnackbarEvent.ActionError -> emittedErrors += ev
+                    FavoritesSnackbarEvent.Dismiss -> Unit
                 }
             }
         }
@@ -919,8 +990,9 @@ class MinePagesBehaviorTest {
         }
         assertEquals(listOf(e1, e2, e3), runBlocking { dao.observeRecent(10).first() })
 
-        // 一键清空 -> 空态 “暂无浏览历史” -> 撤销完整恢复全部 Room 记录
-        composeRule.onNodeWithText("清空").performClick()
+        clearHistoryFromToolbar(confirm = false)
+        assertEquals(listOf(e1, e2, e3), runBlocking { dao.observeRecent(10).first() })
+        clearHistoryFromToolbar()
         waitUntilIdleAnd {
             composeRule.onAllNodesWithText("暂无浏览历史").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodesWithText("撤销").fetchSemanticsNodes().isNotEmpty()
@@ -1295,7 +1367,7 @@ class MinePagesBehaviorTest {
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithText("已删除").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("清空").performClick()
+        clearHistoryFromToolbar()
         composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithText("暂无浏览历史").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodesWithText("撤销").fetchSemanticsNodes().isNotEmpty()
@@ -1338,7 +1410,7 @@ class MinePagesBehaviorTest {
             // 单删 e2（令牌 1），紧接着清空（令牌 2 取代令牌 1）
             composeRule.onAllNodesWithContentDescription("删除")[1].performClick()
             waitUntilIdleAnd { tokens.size == 1 }
-            composeRule.onNodeWithText("清空").performClick()
+            clearHistoryFromToolbar()
             waitUntilIdleAnd {
                 tokens.size == 2 && composeRule.onAllNodesWithText("暂无浏览历史").fetchSemanticsNodes().isNotEmpty()
             }
@@ -1423,6 +1495,14 @@ class MinePagesBehaviorTest {
                 }
             }
         }
+    }
+
+    private fun clearHistoryFromToolbar(confirm: Boolean = true) {
+        composeRule.onNodeWithText("清空").assertIsDisplayed().performClick()
+        val dialog = hasAnyAncestor(isDialog())
+        composeRule.onNode(hasText("清空此设备的全部浏览历史？") and dialog).assertIsDisplayed()
+        composeRule.onNode(hasText(if (confirm) "清空" else "取消") and dialog).assertIsDisplayed().performClick()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
     }
 
     private fun removeFavoriteFromMenu(title: String, action: String = "取消收藏") {

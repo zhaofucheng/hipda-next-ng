@@ -11,6 +11,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,6 +32,7 @@ private data class PersistedStartupSnapshot(
     val navBarTinted: Boolean = false,
     val eInkModeEnabled: Boolean = false,
     val screenOrientation: String = ScreenOrientationMode.AUTO.name,
+    val autoOrientationReturnTarget: String? = null,
     val shellLayoutMode: String = ShellLayoutMode.AUTO.name,
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: String = ThreadListLayout.AVATAR.name,
@@ -106,6 +111,8 @@ class StartupSettingsSnapshotStore(context: Context) {
     @Volatile
     private var cached: AppSettings? = null
 
+    @Volatile internal var recovering = false
+
     fun prewarm(): AppSettings = read()
 
     fun read(): AppSettings {
@@ -135,12 +142,6 @@ class StartupSettingsSnapshotStore(context: Context) {
             val saved = prefs.edit().putBoolean(KEY_DOH_PENDING, true).commit()
             if (!saved) throw IOException("Failed to persist DoH startup marker")
             cached = cached?.copy(dohPending = true)
-        }
-    }
-
-    fun invalidateCache() {
-        synchronized(stateLock) {
-            cached = null
         }
     }
 
@@ -200,17 +201,42 @@ class WarmSettingsRepository(
     private val refreshMutex = Mutex()
     private var hasLocalWrite = false
     override val settings: StateFlow<AppSettings> = state.asStateFlow()
+    private val confirmed = MutableStateFlow<AppSettings?>(null)
+    override val confirmedSettings = confirmed.filterNotNull()
+    private val issue = MutableStateFlow<SettingsIssue?>(null)
+    override val readIssue = issue.asStateFlow()
+    private val retry = Channel<Unit>(Channel.CONFLATED)
+    private var invalidServerReported = false
+
+    override fun acknowledgeIssue() {
+        if (issue.value == SettingsIssue.ReadFailed) retry.trySend(Unit) else issue.value = null
+    }
 
     init {
         scope.launch {
-            delegate.settings.collect { observed ->
+            delegate.confirmedSettings.onEach { observed ->
                 refreshMutex.withLock {
-                    // 冷启动直接用首个权威值。发生过本地写入后，迟到的通知只能触发重读。
-                    if (observed != state.value) {
-                        publish(if (hasLocalWrite) delegate.settings.first() else observed)
+                    val latest = if (hasLocalWrite && observed != state.value) delegate.confirmedSettings.first() else observed
+                    if (latest != state.value) publish(latest) else confirmed.value = latest
+                    if (snapshotStore.recovering) {
+                        snapshotStore.recovering = false
+                        issue.value = SettingsIssue.Recovered
+                    } else if (delegate is DataStoreSettingsRepository && delegate.invalidForumServer) {
+                        if (!invalidServerReported || issue.value == SettingsIssue.ReadFailed) {
+                            issue.value = SettingsIssue.InvalidServer
+                        }
+                        invalidServerReported = true
+                    } else {
+                        invalidServerReported = false
+                        if (issue.value == SettingsIssue.ReadFailed) issue.value = null
                     }
                 }
-            }
+            }.retryWhen { cause, _ ->
+                if (cause !is IOException) return@retryWhen false
+                issue.value = SettingsIssue.ReadFailed
+                retry.receive()
+                true
+            }.collect {}
         }
     }
 
@@ -218,13 +244,19 @@ class WarmSettingsRepository(
         refreshMutex.withLock {
             hasLocalWrite = true
             delegate.block()
-            publish(delegate.settings.first())
+            publish(delegate.confirmedSettings.first())
         }
     }
 
     private fun publish(latest: AppSettings) {
         state.value = latest
+        confirmed.value = latest
         snapshotStore.write(latest)
+    }
+
+    override suspend fun restoreDefaults(): AppSettings = refreshMutex.withLock {
+        hasLocalWrite = true
+        delegate.restoreDefaults().also(::publish)
     }
 
     override suspend fun setThemeMode(themeMode: ThemeMode) = mutate { setThemeMode(themeMode) }
@@ -235,7 +267,8 @@ class WarmSettingsRepository(
     override suspend fun setNavBarTinted(enabled: Boolean) = mutate { setNavBarTinted(enabled) }
     override suspend fun setEInkModeEnabled(enabled: Boolean) = mutate { setEInkModeEnabled(enabled) }
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) = mutate { setScreenOrientation(mode) }
-    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) = mutate { setShellLayoutMode(mode) }
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean) =
+        mutate { setShellLayoutMode(mode, canRotateToThreePane) }
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) = mutate { setLandscapeCompactThreePane(enabled) }
     override suspend fun setThreadListLayout(layout: ThreadListLayout) = mutate { setThreadListLayout(layout) }
     override suspend fun setThreadListOrder(order: ThreadListOrder) = mutate { setThreadListOrder(order) }
@@ -321,6 +354,7 @@ private fun PersistedStartupSnapshot.toAppSettings(): AppSettings {
         navBarTinted = navBarTinted,
         eInkModeEnabled = eInkModeEnabled,
         screenOrientation = enumOrDefault(screenOrientation, ScreenOrientationMode.entries, ScreenOrientationMode.AUTO),
+        autoOrientationReturnTarget = ScreenOrientationMode.entries.firstOrNull { it.name == autoOrientationReturnTarget },
         shellLayoutMode = enumOrDefault(shellLayoutMode, ShellLayoutMode.entries, ShellLayoutMode.AUTO),
         landscapeCompactThreePane = landscapeCompactThreePane,
         threadListLayout = enumOrDefault(threadListLayout, ThreadListLayout.entries, ThreadListLayout.AVATAR),
@@ -398,6 +432,7 @@ private fun AppSettings.toPersistedSnapshot(): PersistedStartupSnapshot = Persis
     navBarTinted = navBarTinted,
     eInkModeEnabled = eInkModeEnabled,
     screenOrientation = screenOrientation.name,
+    autoOrientationReturnTarget = autoOrientationReturnTarget?.name,
     shellLayoutMode = shellLayoutMode.name,
     landscapeCompactThreePane = landscapeCompactThreePane,
     threadListLayout = threadListLayout.name,

@@ -95,9 +95,6 @@ interface DraftDao {
 
     @Query("DELETE FROM drafts WHERE `key` = :key")
     suspend fun delete(key: String)
-
-    @Query("DELETE FROM drafts WHERE `key` NOT IN (SELECT `key` FROM drafts ORDER BY updated_at DESC LIMIT :maxCount)")
-    suspend fun trimTo(maxCount: Int)
 }
 
 fun DraftDao.observe(key: DraftKey): Flow<DraftEntity?> = observe(key.value)

@@ -2,17 +2,28 @@ package net.jejer.hipda.data.settings
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.StateFlow
+
+enum class SettingsIssue { ReadFailed, Recovered, InvalidServer }
 
 /**
  * Reactive store for [AppSettings] backed by Preferences DataStore.
  */
 interface SettingsRepository {
+    /** Returns the settings committed by the reset without another disk read. */
+    suspend fun restoreDefaults(): AppSettings = error("Settings reset unavailable")
+
 
     /**
      * Cold [Flow] emitting the current [AppSettings] whenever any setting changes.
      * Unrecognized enum names or corrupted preference values safely fall back to defaults.
      */
     val settings: Flow<AppSettings>
+
+    /** Always waits for the durable settings, including when the first value matches the mirror. */
+    val confirmedSettings: Flow<AppSettings> get() = settings
+    val readIssue: StateFlow<SettingsIssue?>? get() = null
+    fun acknowledgeIssue() = Unit
 
     /** 网络请求使用同一份论坛地址与解析配置。只有启动镜像提示已选 DoH 时才需等权威值。 */
     suspend fun awaitNetworkSettings(): AppSettings = settings.first { !it.dohPending }
@@ -28,7 +39,7 @@ interface SettingsRepository {
     suspend fun setNavBarTinted(enabled: Boolean) {}
     suspend fun setEInkModeEnabled(enabled: Boolean) {}
     suspend fun setScreenOrientation(mode: ScreenOrientationMode) {}
-    suspend fun setShellLayoutMode(mode: ShellLayoutMode) {}
+    suspend fun setShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean = false) {}
     suspend fun setLandscapeCompactThreePane(enabled: Boolean) {}
     suspend fun setThreadListLayout(layout: ThreadListLayout)
     suspend fun setThreadListOrder(order: ThreadListOrder) {}

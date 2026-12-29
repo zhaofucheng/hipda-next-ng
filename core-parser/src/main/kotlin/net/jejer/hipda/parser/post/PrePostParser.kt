@@ -20,14 +20,28 @@ object PrePostParser {
     fun parse(html: String, mode: PrePostMode): PrePostParseResult = parse(Jsoup.parse(html), mode)
 
     fun parse(doc: Document, mode: PrePostMode, meta: DiscuzPageMeta = DiscuzCommonParser.parsePageMeta(doc)): PrePostParseResult {
-        val formhash = DiscuzCommonParser.parseFormhash(doc)
+        // Search and reply forms may coexist with the editor. Never mix fields between forms.
+        val editing = mode == PrePostMode.EDIT_POST
+        val textarea = if (editing) {
+            val candidates = doc.select("textarea[name=message], textarea#e_textarea")
+            val editors = candidates.filter { field ->
+                val form = field.closest("form")
+                form != null && (form.id() == "postform" || form.attr("action").contains("action=edit", true))
+            }
+            (editors.ifEmpty { candidates }).singleOrNull()
+                ?: return PrePostParseResult.Error(DiscuzCommonParser.parseErrorMessage(doc) ?: DEFAULT_ERROR_MESSAGE)
+        } else doc.firstMatch("textarea")
+        val target = if (editing) textarea?.closest("form") ?: doc else doc
+        if (editing && target === doc && doc.selectFirst("form") != null) return PrePostParseResult.Error(DEFAULT_ERROR_MESSAGE)
+        val formhash = if (editing) target.select("input[name=formhash],input#formhash")
+            .map { it.attr("value").trim() }.distinct().singleOrNull()?.ifEmpty { null }
+        else DiscuzCommonParser.parseFormhash(doc)
         if (formhash == null) {
             val errorMessage = DiscuzCommonParser.parseErrorMessage(doc)?.trim()?.ifEmpty { null }
                 ?: DEFAULT_ERROR_MESSAGE
             return PrePostParseResult.Error(errorMessage)
         }
 
-        val textarea = doc.firstMatch("textarea")
         val isReplyOrQuote = mode == PrePostMode.REPLY_POST || mode == PrePostMode.QUOTE_POST
         val text: String
         val quoteText: String
@@ -36,7 +50,7 @@ object PrePostParser {
                 text = ""
                 quoteText = textarea.text()
             } else {
-                text = textarea.text()
+                text = if (editing) textarea.wholeText() else textarea.text()
                 quoteText = ""
             }
         } else {
@@ -45,17 +59,17 @@ object PrePostParser {
         }
 
         val uid = parseUid(doc)
-        val hash = doc.firstMatch("input[name=hash]")?.attr("value")?.trim()?.ifEmpty { null }
-        val subject = doc.firstMatch("input[name=subject]")?.attr("value")
-        val isDeletable = doc.firstMatch("input#delete") != null
+        val hash = target.firstMatch("input[name=hash]")?.attr("value")?.trim()?.ifEmpty { null }
+        val subject = target.firstMatch("input[name=subject]")?.attr("value")
+        val isDeletable = target.firstMatch("input#delete") != null
         val maxUploadFileSizeBytes = parseMaxUploadFileSizeBytes(doc)
 
         val noticeAuthor = if (isReplyOrQuote) doc.firstMatch("input[name=noticeauthor]")?.attr("value") else null
         val noticeAuthorMsg = if (isReplyOrQuote) doc.firstMatch("input[name=noticeauthormsg]")?.attr("value") else null
         val noticeTrimStr = if (isReplyOrQuote) doc.firstMatch("input[name=noticetrimstr]")?.attr("value") else null
 
-        val (existingImages, existingAttachments) = parseExistingMedia(doc)
-        val (typeId, typeOptions) = parseTypeOptions(doc)
+        val (existingImages, existingAttachments) = parseExistingMedia(target)
+        val (typeId, typeOptions) = parseTypeOptions(target)
 
         return PrePostParseResult.Success(
             PrePostInfo(
@@ -71,11 +85,26 @@ object PrePostParser {
                 noticeAuthorMsg = noticeAuthorMsg,
                 noticeTrimStr = noticeTrimStr,
                 existingImages = existingImages,
+                imageSources = if (!editing) emptyMap() else buildMap {
+                    for (img in target.select("img[id]")) {
+                        val id = DiscuzUrlHelper.imageAttachmentId(img.id())
+                            ?: img.id().substringAfterLast('_').takeIf { it in existingImages } ?: continue
+                        // 仅补预览地址，不能把未使用图片或装饰图加入提交的附件列表。
+                        val src = sequenceOf("zoomfile", "file", "data-original", "data-src", "src")
+                            .map { img.attr(it).trim() }
+                            .firstOrNull {
+                                val path = it.substringBefore('?').substringBefore('#')
+                                path.startsWith("attachments/") || path.contains("/attachments/") ||
+                                    path.substringAfterLast('/') == "attachment.php"
+                            }
+                        if (src != null) put(id, src)
+                    }
+                },
                 existingAttachments = existingAttachments,
                 typeId = typeId,
                 typeOptions = typeOptions,
                 meta = meta,
-                postTimeSeconds = doc.firstMatch("input[name=posttime]")?.attr("value")?.trim()?.toLongOrNull()
+                postTimeSeconds = target.firstMatch("input[name=posttime]")?.attr("value")?.trim()?.toLongOrNull()
                     ?.takeIf { it in 1..9_999_999_999L },
             ),
         )
@@ -108,7 +137,7 @@ object PrePostParser {
         return bytes.takeIf { it > MIN_UPLOAD_SIZE_BYTES }
     }
 
-    private fun parseExistingMedia(doc: Document): Pair<List<String>, List<String>> {
+    private fun parseExistingMedia(doc: org.jsoup.nodes.Element): Pair<List<String>, List<String>> {
         val images = LinkedHashSet<String>()
         val attachments = LinkedHashSet<String>()
 
@@ -156,7 +185,7 @@ object PrePostParser {
         return images.toList() to attachments.toList()
     }
 
-    private fun parseTypeOptions(doc: Document): Pair<String?, Map<String, String>> {
+    private fun parseTypeOptions(doc: org.jsoup.nodes.Element): Pair<String?, Map<String, String>> {
         var selectedTypeId: String? = null
         val options = buildMap {
             for ((index, option) in doc.select("#typeid > option").withIndex()) {

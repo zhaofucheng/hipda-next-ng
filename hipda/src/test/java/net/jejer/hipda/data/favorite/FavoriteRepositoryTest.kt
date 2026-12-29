@@ -69,6 +69,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -227,7 +228,7 @@ class FavoriteRepositoryTest {
     fun syncCache_capsAtMaxThreePagesAndPreservesExistingCacheOnMidwayFailure() = runBlocking {
         val (repo, store) = createRepository()
 
-        // 1. 4-page favorites list capped at default maxPages = 3 -> overwrites cache cleanly
+        // A capped result only adds known IDs. It cannot confirm deletion of older entries.
         server.enqueue(
             favoriteTestGbkHtmlResponse(
                 favoriteListHtml(accountA.uid, accountA.username, FavoriteKind.FAVORITE, listOf("101", "102"), 1, 4),
@@ -252,6 +253,7 @@ class FavoriteRepositoryTest {
         assertEquals(setOf("101", "102", "103", "104", "105"), s1.tids)
         assertEquals(setOf("101", "102", "103", "104", "105"), repo.favoriteTids.value)
         assertEquals(setOf("101", "102", "103", "104", "105"), store.read(accountA.uid).favoriteTids)
+        assertNull(store.read(accountA.uid).lastFavoriteSyncedAtMs)
 
         assertEquals("/forum/my.php?item=favorites&type=thread", server.takeRequest().target)
         assertEquals("/forum/my.php?item=favorites&type=thread&page=2", server.takeRequest().target)

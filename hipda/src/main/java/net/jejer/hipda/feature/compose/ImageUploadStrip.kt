@@ -25,6 +25,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.currentHiImageLoader
+import net.jejer.hipda.feature.threaddetail.media.postImageRequest
 import net.jejer.hipda.ui.designsystem.*
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.*
@@ -112,13 +113,35 @@ private fun RemoveCornerButton(badgeSize: Dp, iconSize: Dp, onClick: () -> Unit,
 }
 
 @Composable
-private fun ThumbnailPreviewImage(contentUri: Uri?, sizeDp: Int, modifier: Modifier = Modifier) {
-    if (contentUri != null) {
-        val context = LocalContext.current
-        val sizePx = with(LocalDensity.current) { sizeDp.dp.roundToPx() }
-        val request = remember(context, contentUri, sizePx) { ImageRequest.Builder(context).data(contentUri).size(sizePx).build() }
-        AsyncImage(model = request, contentDescription = null, imageLoader = currentHiImageLoader(), contentScale = ContentScale.Crop, modifier = modifier)
-    } else Box(modifier, Alignment.Center) {
-        Icon(ComposeVectorIcons.InsertImage, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+internal fun ThumbnailPreviewImage(contentUri: Uri?, sizeDp: Int, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) {
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { sizeDp.dp.roundToPx() }
+    var attempt by remember(contentUri) { mutableIntStateOf(0) }
+    var failed by remember(contentUri, attempt) { mutableStateOf(false) }
+    if (contentUri == null || failed) {
+        // 整个失败区域都用于重试，避免点中附件栏父控件把图片误插入正文。
+        val retry = stringResource(R.string.state_footer_load_failed)
+        val tile = if (failed) modifier.clickable(role = Role.Button) { attempt++ } else modifier
+        Box(tile, Alignment.Center) {
+            val tint = MaterialTheme.colorScheme.onSurfaceVariant
+            if (failed && sizeDp <= 72) {
+                Icon(Icons.Rounded.Refresh, retry, Modifier.size(22.dp), tint)
+            } else {
+                Text(
+                    if (failed) retry else stringResource(R.string.compose_image_no_preview),
+                    style = MaterialTheme.typography.labelSmall, color = tint,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    } else key(attempt) {
+        val request = remember(context, contentUri, sizePx) {
+            when (contentUri.scheme) {
+                "https", "http" -> postImageRequest(context, contentUri.toString(), sizePx)
+                else -> ImageRequest.Builder(context).data(contentUri).size(sizePx).build()
+            }
+        }
+        AsyncImage(model = request, contentDescription = null, imageLoader = currentHiImageLoader(), contentScale = scale,
+            modifier = modifier, onError = { failed = true })
     }
 }

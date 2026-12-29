@@ -96,7 +96,7 @@ class NotifyReadStateStore @Inject constructor(
             val existingUnreadSet = current.unreadKeys.toSet()
             val anyExplicitNew = feedItems.any { (rawKey, isNew) ->
                 val key = rawKey.trim()
-                key.isNotEmpty() && isNew && key !in existingReadSet
+                key.isNotEmpty() && isNew
             }
             var fallbackNewBudget = if (!anyExplicitNew && expectedServerNewCount > 0) {
                 expectedServerNewCount
@@ -111,7 +111,7 @@ class NotifyReadStateStore @Inject constructor(
                 when {
                     key in existingReadSet -> Unit
                     key in existingUnreadSet || isNew -> {
-                        if (unread.size < MAX_UNREAD_KEYS) unread.add(key)
+                        if (unread.size < MAX_UNREAD_KEYS && unread.add(key) && fallbackNewBudget > 0) fallbackNewBudget--
                     }
                     fallbackNewBudget > 0 -> {
                         if (unread.size < MAX_UNREAD_KEYS) unread.add(key)
@@ -175,20 +175,14 @@ class NotifyReadStateStore @Inject constructor(
         var result = AccountNotifyReadState()
         dataStore.edit { prefs ->
             val current = decodeState(prefs, trimmedUid)
-            val combinedRead = deduplicateTail(
-                keys = buildList(current.readKeys.size + current.unreadKeys.size + knownKeys.size) {
-                    addAll(current.readKeys)
-                    addAll(current.unreadKeys)
-                    addAll(knownKeys)
-                },
-                maxSize = MAX_READ_KEYS,
-            )
+            val confirmed = knownKeys.toSet()
+            val remaining = current.unreadKeys.filterNot { it in confirmed }
             result = current.copy(
-                readKeys = combinedRead,
-                unreadKeys = emptyList(),
+                readKeys = deduplicateTail(current.readKeys + confirmed, MAX_READ_KEYS),
+                unreadKeys = remaining,
                 suppressedServerNotifyCount = suppressedServerCount.coerceAtLeast(0),
                 markAllReadAtMs = timestampMs.coerceAtLeast(0L),
-                lastNotifiedFingerprint = "",
+                lastNotifiedFingerprint = if (remaining.isEmpty()) "" else current.lastNotifiedFingerprint,
             )
             prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
         }

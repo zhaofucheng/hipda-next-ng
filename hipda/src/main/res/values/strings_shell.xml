@@ -51,6 +51,9 @@
     <string name="shell_tip_landscape_three_pane_on">已开启横屏紧凑三栏，手机横屏且宽度足够时生效</string>
     <string name="shell_tip_landscape_three_pane_off">已关闭横屏紧凑三栏，宽屏仍可自动分栏</string>
     <string name="shell_sidebar_today_new">今日新帖</string>
+    <string name="shell_sidebar_hot_day">热帖</string>
+    <string name="shell_sidebar_hot_day_description">D 版热帖，近一天</string>
+    <string name="forum_hot_day_title">D 版热帖</string>
     <string name="shell_sidebar_search">搜索</string>
     <string name="shell_sidebar_sms">短消息</string>
     <string name="shell_sidebar_notify">提醒</string>

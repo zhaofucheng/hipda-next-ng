@@ -74,6 +74,8 @@ import androidx.window.layout.WindowLayoutInfo
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import net.jejer.hipda.data.settings.HapticFeedbackLevel
+import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.testing.RecompositionCounter
 import net.jejer.hipda.testing.assertFrameContinuity
 import net.jejer.hipda.testing.withAnimatorDurationScale
@@ -867,6 +869,10 @@ class HiAdaptiveShellTest {
             assertTrue("版块 $fid 触摸宽应 ≥ 48dp", with(density) { b.width.toDp() } >= 47.5.dp)
             assertTrue("版块 $fid 触摸高应 ≥ 48dp", with(density) { b.height.toDp() } >= 47.5.dp)
         }
+
+        val hotDesc = onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.HotDay)).assertIsDisplayed()
+            .fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertTrue("D 版热帖，近一天" in hotDesc)
 
         // 折叠轨只保留一个消息入口，角标封顶，读屏仍须播报完整总数。
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).assertDoesNotExist()
@@ -2039,6 +2045,70 @@ class HiAdaptiveShellTest {
         )
     }
 
+    @Test
+    @Config(qualifiers = "w840dp-h600dp-xhdpi")
+    fun navigationSidebar_minWidthKeepsQuickLabelsAndScrolledForumOnToggle() = withAnimatorDurationScale(0f) {
+        val forums = ForumMetadataRegistry.BuiltInForums.map { it.fid }
+        val quick = SidebarQuickTogglesState(
+            expanded = true,
+            onExpandedChange = {},
+            floatingRefreshEnabled = true,
+            floatingPagingEnabled = true,
+            volumeKeyPagingEnabled = true,
+            hapticFeedbackLevel = HapticFeedbackLevel.STANDARD,
+            landscapeCompactThreePane = true,
+            onToggleFloatingRefresh = {},
+            onToggleFloatingPaging = {},
+            onToggleVolumeKeyPaging = {},
+            onEInkModeChange = {},
+            onCycleHapticFeedback = {},
+            onToggleLandscapeThreePane = {},
+        )
+        val orientation: Pair<ScreenOrientationMode, () -> Unit> = ScreenOrientationMode.LANDSCAPE to {}
+        var expanded by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = 2f, fontScale = HI_CHROME_MAX_FONT_SCALE),
+                LocalSidebarOrientationControl provides orientation,
+                LocalSidebarThemeToggle provides {},
+                LocalSidebarPaletteOpener provides {},
+                LocalSidebarQuickToggles provides quick,
+            ) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                    HiNavigationSidebar(
+                        state = HiSidebarState(followedForumIds = forums),
+                        expanded = expanded,
+                        mineGroupExpanded = false,
+                        onToggleSidebar = { expanded = !expanded },
+                        onToggleMineGroup = {},
+                        onCollapsedMineClick = {},
+                        onSelectEntry = {},
+                        onManageForumsClick = {},
+                        modifier = Modifier.width(if (expanded) 176.dp else 64.dp),
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        for (label in listOf("横屏", "横屏三栏", "悬浮刷新", "音量翻页", "触感 · 标")) {
+            val layout = navItemLabelLayout(label)
+            assertFalse("176dp 侧栏不应截断 $label", layout.isLineEllipsized(0))
+        }
+        onNodeWithTag(HiShellTestTags.SidebarList)
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1080f) }
+        waitForIdle()
+        val visibleForum = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(forums[4]))
+        val original = onNodeWithTag(visibleForum).fetchSemanticsNode().boundsInRoot.center.y
+        val listTop = onNodeWithTag(HiShellTestTags.SidebarList).fetchSemanticsNode().boundsInRoot.top
+        repeat(2) {
+            onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
+            waitForIdle()
+            val forumY = onNodeWithTag(visibleForum).fetchSemanticsNode().boundsInRoot.center.y
+            val newTop = onNodeWithTag(HiShellTestTags.SidebarList).fetchSemanticsNode().boundsInRoot.top
+            assertEquals("收放时同一版块应保持相对位置", original - listTop, forumY - newTop, 2f)
+        }
+    }
+
     // ---- (j) E3 收口 R-C4d S1/S2 与 R-E0 S4（单栏二级页退场胶囊 & 合并未读角标） ----
 
     @Test
@@ -2188,11 +2258,13 @@ class HiAdaptiveShellTest {
 
     // ---- 局部辅助 ----
 
-    private fun ComposeUiTest.navItemLabelColor(label: String): Color {
+    private fun ComposeUiTest.navItemLabelColor(label: String): Color = navItemLabelLayout(label).layoutInput.style.color
+
+    private fun ComposeUiTest.navItemLabelLayout(label: String): TextLayoutResult {
         val node = onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
         val results = mutableListOf<TextLayoutResult>()
         node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
-        return results.first().layoutInput.style.color
+        return results.first()
     }
 
     private fun ComposeUiTest.sampleIndicatorWidths(

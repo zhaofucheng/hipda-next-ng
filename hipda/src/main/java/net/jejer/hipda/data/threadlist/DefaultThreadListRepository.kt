@@ -2,7 +2,6 @@ package net.jejer.hipda.data.threadlist
 
 import java.io.IOException
 import java.time.LocalDate
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -336,6 +335,7 @@ class DefaultThreadListRepository @Inject constructor(
 
         while (pagesFetchedInBatch < maxAutoBackfillPages) {
             val relativePath = buildThreadListPath(
+                hotDay = query.hotDay,
                 fid = query.fid,
                 page = currentPage,
                 typeId = normalizedTypeId,
@@ -360,9 +360,16 @@ class DefaultThreadListRepository @Inject constructor(
                 return@coroutineScope error
             }
 
-            val parsed = response.parseDocument { doc, meta -> ThreadListParser.parse(doc, avatarBaseUrl, meta) }
+            val (parsed, matchesQuery) = response.parseDocument { doc, meta ->
+                val matches = !query.hotDay || (
+                    doc.select("a.order_active").any { it.text().trim() == "热门" || it.attr("href").contains("orderby=heats") } &&
+                        doc.select("li.current").any { it.text().trim() == "一天" }
+                    )
+                ThreadListParser.parse(doc, avatarBaseUrl, meta) to matches
+            }
             cache.ensureCurrent()
             val pageError = classifyPageError(response, parsed)
+                ?: if (!matchesQuery) ThreadListError.SiteError("论坛未返回近一天热帖，请重试") else null
             if (pageError != null) {
                 if (pagesFetchedInBatch > 0 && collectedVisibleItems.isNotEmpty()) {
                     partialError = pageError
@@ -591,11 +598,12 @@ class DefaultThreadListRepository @Inject constructor(
             page: Int,
             typeId: String?,
             sortByPostTime: Boolean,
+            hotDay: Boolean,
         ): String = buildString {
             append(THREAD_LIST_PATH_PREFIX)
             append(fid)
-            append("&page=")
-            append(page)
+            if (hotDay) append("&orderby=heats&filter=86400")
+            if (!hotDay || page > 1) append("&page=").append(page)
             if (!typeId.isNullOrBlank()) {
                 append("&filter=type&typeid=")
                 append(typeId.trim())

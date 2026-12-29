@@ -15,17 +15,19 @@ import net.jejer.hipda.parser.simplelist.FavoriteThreadItem
 
 /** 单次取消收藏/关注的独立撤销令牌（按前驱锚点与原序秩恢复，新操作立即替代旧令牌）。 */
 @Immutable
-data class FavoriteUndoToken(val id: Long, val kind: FavoriteKind, val item: FavoriteThreadItem, val anchorTid: String?)
+data class FavoriteUndoToken(val id: Long, val kind: FavoriteKind, val item: FavoriteThreadItem, val anchorTid: String?, val ownerUid: String)
 
 @Immutable
 data class FavoritesUiState(
     val selectedKind: FavoriteKind = FavoriteKind.FAVORITE, val isSignedIn: Boolean = false,
     val tabs: Map<FavoriteKind, PagedTabState<FavoriteThreadItem>> = emptyMap(), val challengeState: ChallengeState = ChallengeState.Idle,
+    val staleKinds: Set<FavoriteKind> = emptySet(),
 ) {
     fun tabState(kind: FavoriteKind): PagedTabState<FavoriteThreadItem> = tabs[kind] ?: PagedTabState()
 }
 
 sealed interface FavoritesSnackbarEvent {
+    data object Dismiss : FavoritesSnackbarEvent
     data class Removed(val token: FavoriteUndoToken) : FavoritesSnackbarEvent
     data class ActionError(val id: Long, val error: UiError) : FavoritesSnackbarEvent
 }
@@ -62,6 +64,7 @@ class FavoritesViewModel(
         observeRepoTids(FavoriteKind.FAVORITE, favoriteRepository.favoriteTids)
         observeRepoTids(FavoriteKind.ATTENTION, favoriteRepository.attentionTids)
         viewModelScope.observeAuthSession(authRepository) { uid ->
+            if (undoManager.hasActiveToken) _snackbarEvents.tryEmit(FavoritesSnackbarEvent.Dismiss)
             authGen++; undoManager.clear(); trackers.values.forEach(KindTracker::reset)
             tidJobs.values.forEach(Job::cancel); tidJobs.clear(); tidOpGen.clear()
             state.update { FavoritesUiState(selectedKind = it.selectedKind, isSignedIn = uid != null) }
@@ -90,42 +93,61 @@ class FavoritesViewModel(
     }
 
     fun removeItem(kind: FavoriteKind, item: FavoriteThreadItem) {
+        val owner = authRepository.currentAccount.value?.uid ?: return
         val items = state.value.tabState(kind).items
         val idx = items.indexOfFirst { it.tid == item.tid }.takeIf { it >= 0 } ?: return
         val tr = trackers.getValue(kind); tr.ensureRanks(items)
         val anchorTid = if (idx > 0) items[idx - 1].tid else null
-        val id = undoManager.nextId(); val token = FavoriteUndoToken(id, kind, item, anchorTid)
-        undoManager.issue(token, id)
+        val id = undoManager.nextId(); val token = FavoriteUndoToken(id, kind, item, anchorTid, owner)
+        if (undoManager.hasActiveToken) {
+            undoManager.clear()
+            _snackbarEvents.tryEmit(FavoritesSnackbarEvent.Dismiss)
+        }
         tr.pendingRemovals.add(item.tid); tr.pendingRestores.remove(item.tid); tr.tombstones[item.tid] = ++mutationSeq
         updateTab(kind) { it.copy(items = it.items.filterNot { x -> x.tid == item.tid }) }
-        _snackbarEvents.tryEmit(FavoritesSnackbarEvent.Removed(token))
-        enqueueTidMutation(kind, item.tid, { favoriteRepository.remove(kind, item.tid) }, { tr.pendingRemovals.remove(item.tid) }) { err ->
+        enqueueTidMutation(kind, item.tid, owner, { favoriteRepository.remove(kind, item.tid) }, { result ->
+            tr.pendingRemovals.remove(item.tid)
+            if (result is FavoriteMutationResult.Success && !result.alreadyApplied && undoManager.isLatest(id)) {
+                undoManager.issue(token, id)
+                _snackbarEvents.tryEmit(FavoritesSnackbarEvent.Removed(token))
+            }
+        }) { err ->
             tr.tombstones.remove(item.tid)
             updateTab(kind) { it.copy(items = insertByAnchor(it.items, item, anchorTid, FavoriteThreadItem::tid, tr.ranks)) }
             undoManager.expire(token.id)
-            _snackbarEvents.tryEmit(FavoritesSnackbarEvent.ActionError(undoManager.invalidate(), mapFavoriteError(err)))
+            if (!undoManager.hasActiveToken) {
+                _snackbarEvents.tryEmit(FavoritesSnackbarEvent.ActionError(id, mapFavoriteError(err)))
+            }
         }
     }
 
     fun undoRemove(tokenId: Long) {
         val token = undoManager.consume(tokenId) ?: return
+        if (token.ownerUid != authRepository.currentAccount.value?.uid) return
+        if (state.value.tabState(token.kind).items.any { it.tid == token.item.tid }) return
+        val ids = if (token.kind == FavoriteKind.FAVORITE) favoriteRepository.favoriteTids else favoriteRepository.attentionTids
+        if (token.item.tid in ids.value) return
         val tr = trackers.getValue(token.kind); val item = token.item
         tr.pendingRemovals.remove(item.tid); tr.tombstones.remove(item.tid); tr.pendingRestores.add(item.tid)
         updateTab(token.kind) { it.copy(items = insertByAnchor(it.items, item, token.anchorTid, FavoriteThreadItem::tid, tr.ranks)) }
-        enqueueTidMutation(token.kind, item.tid, { favoriteRepository.add(token.kind, item.tid) }, { tr.pendingRestores.remove(item.tid) }) { err ->
+        enqueueTidMutation(token.kind, item.tid, token.ownerUid, { favoriteRepository.add(token.kind, item.tid) }, { tr.pendingRestores.remove(item.tid) }) { err ->
             updateTab(token.kind) { it.copy(items = it.items.filterNot { x -> x.tid == item.tid }) }
-            _snackbarEvents.tryEmit(FavoritesSnackbarEvent.ActionError(undoManager.invalidate(), mapFavoriteError(err)))
+            if (!undoManager.hasActiveToken) {
+                _snackbarEvents.tryEmit(FavoritesSnackbarEvent.ActionError(tokenId, mapFavoriteError(err)))
+            }
         }
     }
 
     fun expireUndo(tokenId: Long) = undoManager.expire(tokenId)
 
-    private fun enqueueTidMutation(kind: FavoriteKind, tid: String, call: suspend () -> FavoriteMutationResult, onLatestDone: () -> Unit, onError: (FavoriteError) -> Unit) {
+    private fun enqueueTidMutation(kind: FavoriteKind, tid: String, owner: String, call: suspend () -> FavoriteMutationResult, onLatestDone: (FavoriteMutationResult) -> Unit, onError: (FavoriteError) -> Unit) {
         val key = kind to tid; val gen = authGen; val opGen = (tidOpGen[key] ?: 0L) + 1L; tidOpGen[key] = opGen; val prev = tidJobs[key]
         tidJobs[key] = viewModelScope.launch {
-            prev?.join(); val res = call()
-            if (gen != authGen || tidOpGen[key] != opGen) return@launch
-            onLatestDone()
+            prev?.join()
+            if (owner != authRepository.currentAccount.value?.uid || gen != authGen) return@launch
+            val res = call()
+            if (owner != authRepository.currentAccount.value?.uid || gen != authGen || tidOpGen[key] != opGen) return@launch
+            onLatestDone(res)
             if (res is FavoriteError) onError(res)
         }
     }
@@ -135,7 +157,16 @@ class FavoritesViewModel(
             val tr = trackers.getValue(kind); var prev = flow.value
             flow.collect { current ->
                 val dropped = prev - current; val added = current - prev; prev = current
-                if (added.isNotEmpty()) tr.tombstones.keys.removeAll(added)
+                if (added.isNotEmpty()) {
+                    tr.tombstones.keys.removeAll(added)
+                    val tab = state.value.tabState(kind)
+                    // 本页合并与撤销都有对应的本地行，仅外部新增需要再次取标题。
+                    if (tab.hasLoadedOnce && tr.loadJob?.isActive != true &&
+                        added.any { tid -> tid !in tr.pendingRestores && tab.items.none { it.tid == tid } }
+                    ) {
+                        state.update { it.copy(staleKinds = it.staleKinds + kind) }
+                    }
+                }
                 val effective = dropped - tr.pendingRestores
                 if (effective.isNotEmpty()) {
                     val seq = ++mutationSeq; effective.forEach { tr.tombstones[it] = seq }
@@ -147,6 +178,7 @@ class FavoritesViewModel(
 
     private fun loadPage(kind: FavoriteKind, page: Int, append: Boolean, isRefresh: Boolean, priority: AccessPriority) {
         val tr = trackers.getValue(kind); val gen = authGen; val startSeq = mutationSeq
+        if (!append) state.update { it.copy(staleKinds = it.staleKinds - kind) }
         tr.loadJob?.cancel(); updateTab(kind) { it.markLoading(append, isRefresh) }
         tr.loadJob = viewModelScope.launch {
             when (val res = favoriteRepository.getList(kind, page, priority)) {

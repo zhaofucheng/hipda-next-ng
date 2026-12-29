@@ -182,6 +182,7 @@ internal fun FullEditorScreenContent(
     val activeRestoreSnackbarJob = remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(uiState.snackbarResetSeq) { activeRestoreSnackbarJob.value?.cancel(); activeRestoreSnackbarJob.value = null }
     DisposableEffect(Unit) { onDispose { activeRestoreSnackbarJob.value?.cancel() } }
+    DraftDecisionDialog(uiState, viewModel)
     val restoreEvent = uiState.restoreSnackbarEvent
     LaunchedEffect(restoreEvent?.id) {
         val ev = restoreEvent ?: return@LaunchedEffect
@@ -195,7 +196,12 @@ internal fun FullEditorScreenContent(
     }
 
     val titleText = if (uiState.isFeedback && uiState.mode is FullEditorMode.ReplyThread) stringResource(R.string.compose_feedback_title) else resolveEditorTitle(uiState.mode)
-    val previewUriByImageId = remember(uiState.uploads) { buildMap { uiState.uploads.forEach { u -> val id = u.imageIdOrNull; val uri = u.contentUri; if (id != null && uri != null) put(id, uri) } } }
+    val previewUriByImageId = remember(uiState.uploads, uiState.prePostInfo, uiState.body.blocks) {
+        uiState.previewImageUris()
+    }
+    val previewUploads = remember(uiState.uploads, previewUriByImageId) {
+        uiState.uploads.map { item -> item.copy(contentUri = item.contentUri ?: item.imageIdOrNull?.let(previewUriByImageId::get)) }
+    }
     val isEditWaitingOriginal = uiState.isEditPost && uiState.editOriginal == null
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -282,7 +288,7 @@ internal fun FullEditorScreenContent(
                     } else if (uiState.isEditPost && uiState.showsEditSubjectField) {
                         EditPostMetaSection(uiState.typeOptions, uiState.hasSelectableCategories, uiState.selectedTypeId, uiState.subject, uiState.bodySyncVersion, uiState.validationError, viewModel::selectCategory, viewModel::onSubjectChanged, onInputPress, focusTracker, pendingFocusRestore, fieldKeyboardOptions, isModalCard)
                     }
-                    ImageUploadStrip(uiState.uploads, uiState.insertedImageIds, uiState.uploadSummaryProgress, viewModel::onInsertUploadedImage, viewModel::retryUpload, viewModel::removeUpload)
+                    ImageUploadStrip(previewUploads, uiState.insertedImageIds, uiState.uploadSummaryProgress, viewModel::onInsertUploadedImage, viewModel::retryUpload, viewModel::removeUpload)
                     EditorRichBodySection(uiState.body, uiState.bodySyncVersion, uiState.focusRequestVersion, consumedFocusVersionState, uiState.isLoggedIn, shouldFocusSubject, previewUriByImageId, visualBodyPlaceholder, bodyContentDescription, { id, text, start, end ->
                         val block = uiState.body.activeText()
                         paste = if (id == block.id && start == end) suggestPaste(block, text, end) else null
@@ -292,6 +298,7 @@ internal fun FullEditorScreenContent(
                     if (uiState.validationError == FullEditorValidationError.ContentTooShort) {
                         Text(stringResource(FullEditorValidationError.ContentTooShort.messageRes), style = MaterialTheme.typography.bodySmall, color = cs.error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
                     }
+                    uiState.editLoadError?.let { EditorInlineErrorRow(it, viewModel::retryEditLoad, onOpenLogin) }
                     uiState.inlineError?.let { EditorInlineErrorRow(it, viewModel::submit, onOpenLogin) }
                     Spacer(Modifier.height(16.dp))
                 }
@@ -765,3 +772,66 @@ private fun resolveBodyVisualPlaceholder(mode: FullEditorMode): String? = when (
 }
 
 private val UNSAFE_ERROR_PATTERNS = Regex("""(?:Exception|Throwable|HTTP\s*[45]\d{2}|\[attachimg\])""", RegexOption.IGNORE_CASE)
+
+@Composable
+internal fun DraftSaveAlert(retry: () -> Unit, keep: () -> Unit, discard: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = keep,
+        title = { Text("草稿保存失败") },
+        text = { Text("输入内容仍在编辑器中。请检查附件或存储空间后重试。") },
+        confirmButton = { TextButton(retry) { Text("重试") } },
+        dismissButton = {
+            TextButton(keep) { Text("继续编辑") }
+            TextButton(discard) { Text("放弃") }
+        },
+    )
+}
+
+@Composable
+private fun DraftDecisionDialog(state: FullEditorUiState, vm: FullEditorViewModel) {
+    val prompt = state.draftPrompt ?: return
+    if (prompt == DraftPrompt.SaveFailed) {
+        DraftSaveAlert(vm::confirmDraftPrompt, vm::cancelDraftPrompt, vm::discardAndClose)
+        return
+    }
+    val (title, action, cancel) = when (prompt) {
+        DraftPrompt.ChooseForum -> Triple("选择版块后才能保存草稿", "选择版块并保存", "继续编辑")
+        DraftPrompt.SelectAndSave -> Triple("选择保存草稿的版块", "", "取消")
+        DraftPrompt.SwitchForum -> Triple("该版块已有草稿，恢复后将替换当前输入", "恢复草稿", "取消")
+        DraftPrompt.RestoreEdit -> Triple("发现与线上原文不同的草稿", "恢复草稿", "继续用线上版")
+        DraftPrompt.ReplaceEdit -> Triple("用当前内容覆盖未采用的旧草稿？", "覆盖并退出", "继续编辑")
+        DraftPrompt.SaveFailed -> return
+    }
+    AlertDialog(
+        onDismissRequest = vm::cancelDraftPrompt,
+        title = { Text(title) },
+        text = {
+            if (prompt == DraftPrompt.SelectAndSave) {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    state.availableForums.forEach { forum ->
+                        TextButton({ vm.selectForum(forum.fid) }, Modifier.fillMaxWidth()) { Text(forum.fullName) }
+                    }
+                }
+            } else state.pendingDraft?.let { draft ->
+                Text(draft.subject.ifBlank { draft.content.ifBlank { "含附件的草稿" } }, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        confirmButton = { if (action.isNotEmpty()) TextButton(vm::confirmDraftPrompt) { Text(action) } },
+        dismissButton = {
+            TextButton(vm::cancelDraftPrompt) { Text(cancel) }
+            if (prompt == DraftPrompt.ChooseForum) TextButton(vm::discardAndClose) { Text("放弃") }
+        },
+    )
+}
+
+/** 编辑正文、附件栏、预览共用地址。远程旧图不写入上传队列或草稿。 */
+internal fun FullEditorUiState.previewImageUris(): Map<String, Uri> = buildMap {
+    body.blocks.filterIsInstance<EditorBodyBlock.Image>().forEach { image ->
+        image.externalUrl?.let { put(image.imageId, Uri.parse(it)) }
+    }
+    uploads.forEach { item ->
+        val id = item.imageIdOrNull ?: return@forEach
+        val uri = item.contentUri ?: prePostInfo?.imageSources?.get(id)?.let(Uri::parse)
+        if (uri != null) put(id, uri)
+    }
+}

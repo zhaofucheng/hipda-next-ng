@@ -214,6 +214,9 @@ class PageLayoutScreenTest {
             val bounds = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$label 不得越出 340dp 边界: $bounds vs $rootBounds", bounds.right <= rootBounds.right + 1f)
         }
+        compose.onNodeWithText("侧栏单栏").performScrollTo().performClick()
+        compose.waitUntil(2_000) { repo.state.value.shellLayoutMode == ShellLayoutMode.SIDEBAR_SINGLE }
+        compose.onNodeWithText("窗口空间不足，当前使用单栏。").performScrollTo().assertIsDisplayed()
     }
 
     private class NoOpNotificationScheduler : NotificationScheduler {

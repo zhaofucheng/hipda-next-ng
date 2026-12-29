@@ -694,8 +694,10 @@ class PostRepositoryTest {
         assertEquals(0, stack.postRepo.getRemainingCooldownSeconds())
         assertEquals(0L, stack.postRepo.cooldownUntilMs.value)
 
-        // EditPost when no cooldown is active must NOT start cooldown
+        // EditPost when no cooldown is active must NOT start cooldown. The credentials
+        // write completes before AuthRepository publishes the reactivated account.
         credentialsStore.setActive("10000")
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
         server.enqueue(
             MockResponse.Builder()
                 .code(302)
@@ -1149,18 +1151,27 @@ class PostRepositoryTest {
     }
 
     @Test
-    fun draftSlots_claimLegacyOnce_andIsolateAccountsAndAcknowledgements() = runBlocking {
+    fun draftSlots_preserveUnowned_andIsolateAccountsAndAcknowledgements() = runBlocking {
         val stack = createStack()
         val account = requireNotNull(withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } })
         val key = DraftKey.reply("555")
         draftDao.upsert(DraftEntity(key.value, content = "升级前的草稿", updatedAt = 2L))
-        assertEquals("升级前的草稿", stack.postRepo.observeDraft(key).first()?.content)
-        assertNull(draftDao.observe(key.value).first())
+        assertNull(stack.postRepo.observeDraft(key).first())
+        assertEquals("升级前的草稿", draftDao.observe(key.value).first()?.content)
+        val edit = DraftKey.edit("123")
+        stack.postRepo.saveDraft(edit, content = "账号甲正在编辑")
+        repeat(51) { index ->
+            stack.postRepo.stageDraft(DraftKey.newThread((index + 1).toString()),
+                DraftEntity("new:${index + 1}", content = "不同账号的草稿", updatedAt = 0), "20000")
+        }
+        assertEquals("账号甲正在编辑", stack.postRepo.observeDraft(edit).first()?.content)
+        assertEquals("升级前的草稿", draftDao.observe(key.value).first()?.content)
         val first = stack.postRepo.stageDraft(key, DraftEntity(key.value, content = "账号甲", updatedAt = 0L), account.uid)
         credentialsStore.upsert(account.copy(uid = "20000", username = "Second"))
         credentialsStore.setActive("20000")
         withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "20000" } }
         assertNull(stack.postRepo.observeDraft(key).first())
+        assertNull(stack.postRepo.observeDraft(edit).first())
         stack.postRepo.saveDraft(key, content = "账号乙")
         stack.postRepo.deleteDraftIfUnchanged(key, first, account.uid)
         assertEquals("账号乙", stack.postRepo.observeDraft(key).first()?.content)

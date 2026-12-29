@@ -59,7 +59,10 @@ class NotificationPollingWorker @AssistedInject constructor(
 
         // Gate 2: Skip silently when notifications are disabled.
         val settings = try {
-            settingsRepository.settings.first()
+            // 冷启动可能正等待用户重试读取，后台任务应跳过本轮，不能靠镜像开启通知。
+            withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
+                settingsRepository.confirmedSettings.first()
+            } ?: return Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -71,7 +74,7 @@ class NotificationPollingWorker @AssistedInject constructor(
 
         // Gate 2b: Skip silently on API 33+ when POST_NOTIFICATIONS runtime permission is revoked/missing,
         // preserving persisted settings without issuing network requests.
-        if (!hasNotificationPermission(applicationContext)) {
+        if (!canPostNotifications(applicationContext)) {
             return Result.success()
         }
 
@@ -92,6 +95,7 @@ class NotificationPollingWorker @AssistedInject constructor(
             return Result.success()
         }
 
+        val owner = authRepository.currentAccount.value?.uid ?: return Result.success()
         val pollResult = try {
             notifyRepository.pollUnreadCounts(priority = AccessPriority.BackgroundSilent)
         } catch (e: CancellationException) {
@@ -104,18 +108,31 @@ class NotificationPollingWorker @AssistedInject constructor(
             is NotificationPollResult.Success -> {
                 val snapshot = pollResult.snapshot
                 try {
+                    if (authRepository.currentAccount.value?.uid != owner ||
+                        (snapshot.generation != null && snapshot.generation != notifyRepository.unreadGeneration?.value)
+                    ) return Result.success()
                     if (snapshot.smsUnreadCount > 0 || snapshot.notifyUnreadCount > 0) {
-                        if (!appVisibilityProvider.isAppVisible() && authRepository.currentAccount.value != null) {
-                            if (notifyRepository.consumeNotificationAlertIfChanged(snapshot)) {
-                                notificationPoster.postUnread(snapshot)
+                        val current = settingsRepository.confirmedSettings.first()
+                        if (current.notificationsEnabled && !QuietHoursChecker.isInQuietHours(
+                                currentMinutesOfDay = pollingClock.currentMinutesOfDay(),
+                                silentModeEnabled = current.silentModeEnabled,
+                                beginMinutes = current.silentBeginMinutes,
+                                endMinutes = current.silentEndMinutes,
+                            )
+                        ) {
+                            notifyRepository.postNotificationIfChanged(snapshot) {
+                                !appVisibilityProvider.isAppVisible() && authRepository.currentAccount.value?.uid == owner &&
+                                    canPostNotifications(applicationContext) && notificationPoster.tryPostUnread(snapshot)
                             }
                         }
                     } else {
                         notifyRepository.clearNotificationAlertWatermark()
                         notificationPoster.cancel()
                     }
-                } catch (_: SecurityException) {
-                    // Notification permission revoked mid-flight; finish quietly without retry storm.
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Retry at the next regular interval. Never consume a failed notification.
                 }
                 Result.success()
             }
@@ -151,6 +168,7 @@ class NotificationPollingWorker @AssistedInject constructor(
     }
 
     companion object {
+        private const val SETTINGS_READ_TIMEOUT_MS = 2_000L
         internal const val AUTH_HYDRATION_TIMEOUT_MS: Long = 2_000L
     }
 }

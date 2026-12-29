@@ -33,7 +33,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -72,16 +71,13 @@ internal class ReadLaterActions(
     private val resources: Resources,
 ) {
     fun save(entry: ReadLaterEntry): Boolean {
-        val existed = ReadLaterStore.contains(entry.tid)
-        val saved = ReadLaterStore.add(entry)
-        if (!saved) {
+        val saved = ReadLaterStore.addWithUndo(entry)
+        if (saved == null) {
             scope.launch { snackbar.show(resources.getString(R.string.later_full)) }
             return false
         }
-        val messageRes = if (existed) R.string.later_updated else R.string.later_saved
-        val undoAction: (() -> Unit)? = if (existed) null else {
-            { ReadLaterStore.remove(entry.tid) }
-        }
+        val undoAction = saved.undo
+        val messageRes = if (undoAction == null) R.string.later_updated else R.string.later_saved
         scope.launch {
             snackbar.show(
                 resources.getString(messageRes),
@@ -96,9 +92,9 @@ internal class ReadLaterActions(
         if (ReadLaterStore.contains(entry.tid)) remove(entry.tid) else save(entry)
     }
 
-    fun remove(tid: String? = null, target: PaneSnackbarController = snackbar) {
+    fun remove(tid: String? = null, target: PaneSnackbarController = snackbar, ownerScope: CoroutineScope = scope) {
         val undo = ReadLaterStore.remove(tid)
-        scope.launch {
+        ownerScope.launch {
             target.show(
                 resources.getString(if (tid == null) R.string.later_cleared else R.string.later_removed),
                 actionLabel = resources.getString(R.string.settings_action_undo),
@@ -201,6 +197,15 @@ internal fun ReadLaterDock(
         }
     }
 
+    fun openEntry(item: ReadLaterEntry, chase: Boolean) {
+        open = false
+        if (!chase && activeThreadTid == item.tid) return
+        host.openThread(ThreadNavArgs(
+            item.tid, item.title, item.fid, item.forumName, item.author,
+            replyCountAtOpen = snapshots[item.tid]?.totalReplies,
+            previousReplies = readReplies[item.tid], openNewReplies = chase, estimatedReplyCount = true,
+        ))
+    }
     ReadLaterFloatingCard(
         entries = entries,
         pages = pages,
@@ -214,19 +219,14 @@ internal fun ReadLaterDock(
         onToggleAutoRemove = { ReadLaterStore.setAutoRemoveOnOpen(context, it) },
         onSelectIconColor = { ReadLaterStore.setIconColor(context, it) },
         onMoveItemUp = { tid -> ReadLaterStore.moveUp(tid) },
-        onOpenThread = { item ->
-            open = false
-            val isCurrent = activeThreadTid != null && activeThreadTid == item.tid
-            if (!isCurrent) {
-                host.openThread(ThreadNavArgs(item.tid, item.title, item.fid, item.forumName, item.author))
-            }
-        },
-        onRemoveItem = { tid, feedback ->
+        onOpenThread = { openEntry(it, false) },
+        onNewReplies = { openEntry(it, true) },
+        onRemoveItem = { tid, feedback, sheetScope ->
             if (entries.size == 1) {
                 open = false
                 actions.remove(tid)
             } else {
-                actions.remove(tid, feedback)
+                actions.remove(tid, feedback, sheetScope)
             }
         },
         onClearAll = {
@@ -249,17 +249,19 @@ internal fun ReadLaterFloatingCard(
     activeThreadTid: String?,
     onToggleAutoRemove: (Boolean) -> Unit,
     onOpenThread: (ReadLaterEntry) -> Unit,
-    onRemoveItem: (tid: String, feedback: PaneSnackbarController) -> Unit,
+    onRemoveItem: (tid: String, feedback: PaneSnackbarController, scope: CoroutineScope) -> Unit,
     onClearAll: () -> Unit,
     onDismiss: () -> Unit,
     iconColorId: String = ReadLaterStore.DEFAULT_ICON_COLOR,
     onSelectIconColor: (String) -> Unit = {},
     onMoveItemUp: (String) -> Unit = {},
+    onNewReplies: (ReadLaterEntry) -> Unit = onOpenThread,
 ) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
     val sheetSnackbar = remember { SnackbarHostState() }
-    val sheetFeedback = remember(sheetSnackbar) { SingleHostPaneSnackbarController(sheetSnackbar) }
+    val sheetFeedback = remember(sheetSnackbar) { MultiPaneSnackbarController(sheetSnackbar) }
+    val sheetScope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
 
     Dialog(
@@ -379,12 +381,14 @@ internal fun ReadLaterFloatingCard(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
-                                                Text(
-                                                    item.title,
+                                                net.jejer.hipda.feature.common.ThreadTitle(
+                                                    tid = item.tid,
+                                                    title = remember(item.title) { androidx.compose.ui.text.AnnotatedString(item.title) },
+                                                    style = LocalTextStyle.current,
                                                     modifier = Modifier.weight(1f, fill = false),
                                                     maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
                                                     color = if (isCurrent && !eInkMode) cs.primary else cs.onSurface,
+                                                    rowBackground = cs.surfaceContainerLow,
                                                 )
                                                 if (delta > 0) {
                                                     val newRepliesDesc = stringResource(R.string.later_new_replies, delta)
@@ -396,7 +400,10 @@ internal fun ReadLaterFloatingCard(
                                                         ),
                                                         color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
                                                         maxLines = 1,
-                                                        modifier = Modifier.semantics { contentDescription = newRepliesDesc },
+                                                        modifier = Modifier.semantics { contentDescription = newRepliesDesc }
+                                                            .clickable(onClickLabel = stringResource(R.string.reading_new_count, delta)) {
+                                                                onNewReplies(item)
+                                                            },
                                                     )
                                                 }
                                                 if (isCurrent) {
@@ -444,15 +451,16 @@ internal fun ReadLaterFloatingCard(
                                                 )
                                             }
                                         }
-                                        IconButton({ onRemoveItem(item.tid, sheetFeedback) }) {
+                                        IconButton({ onRemoveItem(item.tid, sheetFeedback, sheetScope) }) {
                                             Icon(Icons.Rounded.Close, stringResource(R.string.later_remove))
                                         }
                                     }
                                 }
                             }
-                            SnackbarHost(
+                            net.jejer.hipda.ui.designsystem.feedback.HiSnackbarHost(
                                 sheetSnackbar,
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 8.dp),
+                                bottomClearance = 8.dp,
+                                modifier = Modifier.align(Alignment.BottomCenter).wrapContentHeight(),
                             )
                         }
                     }

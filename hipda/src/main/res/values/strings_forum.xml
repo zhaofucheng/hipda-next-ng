@@ -44,7 +44,9 @@
     <string name="forum_peek_no_preview">请进入帖子查看完整内容</string>
     <string name="forum_peek_image_position">查看第 %1$d 张图片，共 %2$d 张</string>
     <string name="forum_peek_images_click_to_view">含 %1$d 张图片 · 点此查看</string>
-    <string name="forum_peek_snackbar_attention_added">你已关注此帖，有更新时会消息通知你</string>
+    <string name="forum_peek_snackbar_attention_added">已关注，论坛生成的提醒可在「消息 → 提醒」查看</string>
+    <string name="thread_mark_favorite">已收藏</string>
+    <string name="thread_mark_attention">已关注</string>
     <string name="forum_digest_expand_cd">展开摘要</string>
     <string name="forum_digest_collapse_cd">收起摘要</string>
     <string name="forum_digest_tip_expanded">已开启摘要预览，加载后会显示在标题下方</string>

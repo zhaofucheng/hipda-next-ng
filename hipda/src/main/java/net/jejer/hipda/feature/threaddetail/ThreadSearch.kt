@@ -94,6 +94,7 @@ internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel
     val results = search.hits
     val selected = search.selected?.let { pid -> results.indexOfFirst { it.pid == pid } } ?: -1
     fun locate(hit: ThreadHit) {
+        search.running = false
         search.selected = hit.pid
         search.open = false
         vm.jumpToFloor(hit.pid)

@@ -293,7 +293,7 @@ class StartupNotificationAndReleaseNotesTest {
         assertEquals(3, scheduler.syncFromSettingsCalls)
 
         // 点击关闭 -> 更新记录消失并延迟弹出一次「奔歌」推荐提示（测试注入 delayMs = 0L）
-        onNodeWithText("关闭").performClick()
+        onNodeWithText("保留设置并继续").performClick()
         waitUntil(timeoutMillis = 2_000L) {
             onAllNodes(hasText("感谢升级")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -348,8 +348,8 @@ class StartupNotificationAndReleaseNotesTest {
     }
 
     @Test
-    fun nextAppRoot_pendingSettingsResetNotice_displaysBannerAndClearsOnDismiss() = withAnimatorDurationScale(0f) {
-        val promptStore = InMemoryReleaseNotesPromptStore(initialVersionCode = 1081, pendingResetNotice = true)
+    fun upgrade_resetCancelled_returnsToReleaseNotes() = withAnimatorDurationScale(0f) {
+        val promptStore = InMemoryReleaseNotesPromptStore(initialVersionCode = 1081)
         val harness = MultiPaneTestHarness()
         val scheduler = RecordingStartupNotificationScheduler(harness.settingsRepo)
         val hostVm = NextAppHostViewModel(
@@ -374,15 +374,13 @@ class StartupNotificationAndReleaseNotesTest {
             }
         }
         waitUntil(timeoutMillis = 3_000L) {
-            onAllNodes(hasText("v1.9 已完成设置初始化", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            onAllNodes(hasText("恢复所有设置…")).fetchSemanticsNodes().isNotEmpty()
         }
-        assertTrue(hostVm.showSettingsResetNotice.value)
-        onNodeWithText("更新记录").assertIsDisplayed()
-        onNodeWithText("v1.9 已完成设置初始化").assertIsDisplayed()
-        onNodeWithText("关闭").performClick()
+        onNodeWithText("恢复所有设置…").performClick()
+        onNodeWithText("取消").performClick()
+        assertEquals(1081, promptStore.lastSeenVersionCode)
+        onNodeWithText("保留设置并继续").performClick()
         waitForIdle()
-        assertFalse(hostVm.showSettingsResetNotice.value)
-        assertFalse(promptStore.pendingResetNotice)
         assertEquals(1090, promptStore.lastSeenVersionCode)
     }
 
@@ -415,16 +413,11 @@ class StartupNotificationAndReleaseNotesTest {
 
     private class InMemoryReleaseNotesPromptStore(
         initialVersionCode: Int,
-        var pendingResetNotice: Boolean = false,
     ) : ReleaseNotesPromptStore {
         var lastSeenVersionCode: Int = initialVersionCode
         override suspend fun getLastSeenVersionCode(): Int = lastSeenVersionCode
         override suspend fun setLastSeenVersionCode(versionCode: Int) {
             lastSeenVersionCode = versionCode
-        }
-        override suspend fun hasPendingSettingsResetNotice(): Boolean = pendingResetNotice
-        override suspend fun clearPendingSettingsResetNotice() {
-            pendingResetNotice = false
         }
     }
 

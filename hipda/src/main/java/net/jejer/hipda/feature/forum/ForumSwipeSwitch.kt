@@ -26,6 +26,7 @@ fun adjacentForumSource(current: ForumListSource, followedForums: List<Int>, dir
     if (step == 0) return null
     val index = when (current) {
         ForumListSource.TodayNew -> 0
+        ForumListSource.HotDay -> return null
         is ForumListSource.Forum -> followedForums.indexOf(current.fid).takeIf { it >= 0 }?.plus(1) ?: return null
     }
     val target = index + step

@@ -174,7 +174,7 @@ class ThreadPollCardTest {
 
             gate.complete(
                 PollVoteResult.Success(
-                    refreshedPage = repo.buildPage(refreshedPoll),
+                    refreshedPage = repo.buildPage(repo.voteCalls.single().tid, refreshedPoll),
                     poll = refreshedPoll,
                     message = "投票已经提交",
                 ),
@@ -242,6 +242,7 @@ class ThreadPollCardTest {
 
         composeRule.onNodeWithText("投票").performClick()
         composeRule.waitForIdle()
+        assertEquals("50002", repo.voteCalls.single().tid)
         assertEquals(listOf("602", "603"), repo.voteCalls.single().optionIds)
         assertEquals(2, repo.voteCalls.single().maxChoices)
     }
@@ -284,6 +285,7 @@ class ThreadPollCardTest {
         composeRule.onNodeWithText("投票").performClick()
         composeRule.waitForIdle()
 
+        assertEquals("50003", repo.voteCalls.single().tid)
         composeRule.onNodeWithText("网络连接失败").assertIsDisplayed()
         composeRule.onNodeWithText("第一项").assertIsOn()
         composeRule.onNodeWithText("第二项").assertIsOn()
@@ -634,8 +636,8 @@ class ThreadPollCardTest {
     ) : ThreadDetailRepository {
         val voteCalls = CopyOnWriteArrayList<VoteCall>()
 
-        fun buildPage(poll: ThreadPoll): ThreadDetailPage = ThreadDetailPage(
-            tid = "50001",
+        fun buildPage(tid: String, poll: ThreadPoll): ThreadDetailPage = ThreadDetailPage(
+            tid = tid,
             fid = 2,
             title = "投票测试帖",
             page = 1,
@@ -673,7 +675,7 @@ class ThreadPollCardTest {
             recordHistory: Boolean,
             forumName: String?,
             priority: AccessPriority,
-        ): ThreadDetailLoadResult = ThreadDetailLoadResult.Success(buildPage(initialPoll), filter, "1001")
+        ): ThreadDetailLoadResult = ThreadDetailLoadResult.Success(buildPage(tid, initialPoll), filter, "1001")
 
         override suspend fun loadLastPage(tid: String, recordHistory: Boolean, forumName: String?, priority: AccessPriority) = loadPage(tid, 1)
         override suspend fun loadByPostId(pid: String, tid: String?, recordHistory: Boolean, forumName: String?, priority: AccessPriority) = loadPage(tid ?: "50001", 1)
@@ -702,7 +704,7 @@ class ThreadPollCardTest {
                 options = initialPoll.options.map { opt -> opt.copy(optionId = null, ratesText = "50.00% (1)") },
                 footer = "投票已提交",
             )
-            return PollVoteResult.Success(buildPage(votedPoll), votedPoll)
+            return PollVoteResult.Success(buildPage(tid, votedPoll), votedPoll)
         }
     }
 

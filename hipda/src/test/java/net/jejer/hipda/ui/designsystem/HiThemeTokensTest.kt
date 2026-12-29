@@ -25,6 +25,9 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import net.jejer.hipda.ui.shell.SidebarHotDayVectorIcon
+import net.jejer.hipda.ui.shell.SidebarNavigationIconSize
+import net.jejer.hipda.ui.shell.sidebarHotDayTint
 import net.jejer.hipda.ui.shell.sidebarIconTint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -63,13 +66,14 @@ class HiThemeTokensTest {
                 val tokens = hiTypographyTokens(fontSizeStep = step, lineHeightPreset = preset)
                 val mt = tokens.materialTypography
 
-                // 正文与列表标题随全部 10 档（14–30sp）线性生效
-                assertEquals(step.baseSp.sp, tokens.postBody.fontSize)
-                assertEquals(step.baseSp * preset.multiplier, tokens.postBody.lineHeight.value, 0.01f)
-                assertEquals(step.baseSp.sp, tokens.threadTitle.fontSize)
-                assertEquals(step.baseSp * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER, tokens.threadTitle.lineHeight.value, 0.01f)
-                assertEquals(step.baseSp.sp, tokens.threadTitleRead.fontSize)
-                assertEquals(step.baseSp * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER, tokens.threadTitleRead.lineHeight.value, 0.01f)
+                // 历史 30sp 档在当前阅读排版中按 28sp 上限显示。
+                val readingSp = step.baseSp.coerceAtMost(28f)
+                assertEquals(readingSp.sp, tokens.postBody.fontSize)
+                assertEquals(readingSp * preset.multiplier, tokens.postBody.lineHeight.value, 0.01f)
+                assertEquals(readingSp.sp, tokens.threadTitle.fontSize)
+                assertEquals(readingSp * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER, tokens.threadTitle.lineHeight.value, 0.01f)
+                assertEquals(readingSp.sp, tokens.threadTitleRead.fontSize)
+                assertEquals(readingSp * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER, tokens.threadTitleRead.lineHeight.value, 0.01f)
                 assertEquals(FontFamily.Default, tokens.postBody.fontFamily)
                 assertEquals(FontFamily.Default, tokens.threadTitle.fontFamily)
 
@@ -95,7 +99,9 @@ class HiThemeTokensTest {
                 assertEquals(11.sp, mt.labelSmall.fontSize)
 
                 if (step.ordinal <= 4) {
-                    assertEquals(tokens.postBody, mt.bodyLarge)
+                    assertEquals(false, tokens.postBody.platformStyle?.paragraphStyle?.includeFontPadding)
+                    assertEquals(androidx.compose.ui.text.style.LineHeightStyle.Trim.None, tokens.postBody.lineHeightStyle?.trim)
+                    assertEquals(tokens.postBody.copy(platformStyle = null, lineHeightStyle = null), mt.bodyLarge)
                     assertEquals(tokens.threadTitle, mt.titleMedium)
                 } else {
                     assertEquals(18.sp, mt.bodyLarge.fontSize)
@@ -327,6 +333,32 @@ class HiThemeTokensTest {
         composeRule.runOnIdle { ink.value = true }
         composeRule.waitForIdle()
         assertEquals(Color.Black, icon)
+    }
+
+    @Test
+    fun hotDayIcon_usesNeutralGrayInEveryThemeAndSharesNavigationSizing() {
+        assertEquals(22.dp, SidebarNavigationIconSize)
+        assertEquals(24f, SidebarHotDayVectorIcon.viewportWidth, 0f)
+        assertEquals(24f, SidebarHotDayVectorIcon.viewportHeight, 0f)
+        val observed = mutableMapOf<String, Pair<Color, Color>>()
+        @Composable
+        fun record(key: String) {
+            observed[key] = sidebarHotDayTint(false) to sidebarHotDayTint(true)
+        }
+        composeRule.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT) { record("classic") }
+            HiTheme(themeMode = HiThemeMode.DARK) { record("dark") }
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Red.toSeed()) { record("red") }
+            HiTheme(eInkMode = true) { record("ink") }
+        }
+        assertEquals(4, observed.size)
+        for ((name, icons) in observed) {
+            for (icon in listOf(icons.first, icons.second)) {
+                assertEquals(name, icon.red, icon.green, 0f)
+                assertEquals(name, icon.red, icon.blue, 0f)
+                assertEquals(name, 1f, icon.alpha, 0f)
+            }
+        }
     }
 
     @Test

@@ -50,10 +50,10 @@ open class FakeSettingsRepository(
         state.update { it.copy(eInkModeEnabled = enabled) }
 
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
-        state.update { it.copy(screenOrientation = mode) }
+        state.update { it.copy(screenOrientation = mode, autoOrientationReturnTarget = null) }
 
-    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) =
-        state.update { it.copy(shellLayoutMode = mode) }
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean) =
+        state.update { it.withShellLayout(mode, canRotateToThreePane) }
 
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) =
         state.update { it.copy(landscapeCompactThreePane = enabled) }

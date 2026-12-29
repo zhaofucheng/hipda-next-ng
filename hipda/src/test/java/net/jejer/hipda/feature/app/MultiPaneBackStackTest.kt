@@ -87,6 +87,42 @@ class MultiPaneBackStackTest {
     }
 
     @Test
+    fun hotDay_isSeparateFromDiscoveryAndSurvivesReturningFromMessages() {
+        val vm = NextAppHostViewModel()
+        vm.syncDefaultForum(listOf(6))
+        vm.selectSidebarEntry(ShellSidebarEntry.HotDay)
+        assertEquals(ForumListSource.HotDay, vm.state.value.activeForumSource)
+        assertEquals(2, vm.state.value.activeForumSource.fid)
+        vm.openThread(ThreadNavArgs("101", fid = 2))
+        assertTrue(vm.handleBack(ShellPaneLayoutMode.SinglePane))
+        assertEquals(ShellSidebarEntry.HotDay, vm.state.value.selectedSidebarEntry)
+        vm.selectDestination(ShellDestination.Messages)
+        val saved = with(NextAppStateSaver) {
+            androidx.compose.runtime.saveable.SaverScope { true }.save(vm.state.value)
+        }
+        val restored = requireNotNull(NextAppStateSaver.restore(requireNotNull(saved)))
+        assertEquals(ForumListSource.HotDay, restored.activeForumSource)
+        vm.selectDestination(ShellDestination.Forum)
+        assertEquals(ShellSidebarEntry.HotDay, vm.state.value.selectedSidebarEntry)
+        assertEquals(3, listOf(ForumListSource.HotDay, ForumListSource.TodayNew, ForumListSource.Forum(2)).map(::forumSaveableKey).distinct().size)
+        assertTrue(vm.handleBack(ShellPaneLayoutMode.SinglePane))
+        assertEquals(ShellSidebarEntry.Forum(6), vm.state.value.selectedSidebarEntry)
+    }
+
+    @Test
+    fun hinge_settingsMenuStillShowsExternalProfile() {
+        val state = NextAppState(
+            selectedDestination = ShellDestination.Mine,
+            selectedSidebarEntry = ShellSidebarEntry.Settings,
+            hingeShowingMineMenu = true,
+            detailDrilldownStack = listOf(DetailDrilldownEntry.UserProfile("123", "用户")),
+        )
+        assertEquals(HingeRightPaneRole.DetailDrilldown, resolveHingeTwoPaneRoles(state).right)
+        val previous = applyMultiPaneBackAction(state, MultiPaneBackAction.PopDetailDrilldown)
+        assertEquals(HingeRightPaneRole.EmptyPlaceholder, resolveHingeTwoPaneRoles(previous).right)
+    }
+
+    @Test
     fun forumRoot_backRespectsTabSelection_andTodayNewStillReturnsToDefault() {
         val vm = NextAppHostViewModel()
         vm.selectForumSource(ForumListSource.Forum(7))

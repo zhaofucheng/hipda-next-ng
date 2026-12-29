@@ -110,6 +110,22 @@ enum class ScreenOrientationMode {
     LANDSCAPE,
 }
 
+internal fun AppSettings.withShellLayout(mode: ShellLayoutMode, canRotateToThreePane: Boolean): AppSettings {
+    if (mode != ShellLayoutMode.THREE_PANE) {
+        return copy(
+            shellLayoutMode = mode,
+            screenOrientation = autoOrientationReturnTarget ?: screenOrientation,
+            autoOrientationReturnTarget = null,
+        )
+    }
+    if (!canRotateToThreePane || screenOrientation == ScreenOrientationMode.LANDSCAPE) return copy(shellLayoutMode = mode)
+    return copy(
+        shellLayoutMode = mode,
+        screenOrientation = ScreenOrientationMode.LANDSCAPE,
+        autoOrientationReturnTarget = screenOrientation,
+    )
+}
+
 /**
  * Thread list item long-press behavior preference.
  */
@@ -157,6 +173,7 @@ data class AppSettings(
     val navBarTinted: Boolean = false,
     val eInkModeEnabled: Boolean = false,
     val screenOrientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
+    val autoOrientationReturnTarget: ScreenOrientationMode? = null,
     val shellLayoutMode: ShellLayoutMode = ShellLayoutMode.AUTO,
     val landscapeCompactThreePane: Boolean = true,
     val threadListLayout: ThreadListLayout = ThreadListLayout.AVATAR,

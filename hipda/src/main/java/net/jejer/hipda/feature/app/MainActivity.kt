@@ -43,6 +43,7 @@ import net.jejer.hipda.feature.routing.EXTRA_DEEP_LINK_URL
 import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
 import net.jejer.hipda.service.hasNotificationPermission
+import net.jejer.hipda.service.canPostNotifications
 import net.jejer.hipda.ui.designsystem.applyHiEdgeToEdge
 import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.isSystemNightModeActive
@@ -116,12 +117,23 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            lifecycleScope.launch {
-                runCatching { notificationScheduler.get().syncFromSettings() }
-            }
+    ) { syncNotificationPermission() }
+
+    // 冷启动由宿主按已读取的设置调度。返回前台只处理系统权限变化。
+    private var lastCanNotify: Boolean? = null
+
+    private fun syncNotificationPermission() {
+        val allowed = canPostNotifications(this)
+        val previous = lastCanNotify
+        lastCanNotify = allowed
+        if (previous != null && previous != allowed) {
+            lifecycleScope.launch { runCatching { notificationScheduler.get().syncFromSettings() } }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncNotificationPermission()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -228,7 +240,7 @@ class MainActivity : ComponentActivity() {
                 repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     combine(
                         authRepository.currentAccount.map { it?.uid }.distinctUntilChanged(),
-                        settingsRepository.settings
+                        settingsRepository.confirmedSettings
                             .map { it.notificationsEnabled to it.notificationPermissionPrompted }
                             .distinctUntilChanged(),
                     ) { uid, (enabled, prompted) -> Triple(uid, enabled, prompted) }
@@ -238,8 +250,6 @@ class MainActivity : ComponentActivity() {
                                 settingsRepository.setNotificationPermissionPrompted(true)
                                 if (!hasNotificationPermission(this@MainActivity)) {
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    notificationScheduler.get().syncFromSettings()
                                 }
                             }
                         }

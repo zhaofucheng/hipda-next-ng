@@ -393,6 +393,11 @@ internal fun SearchScreenContent(
                             }
                         }
                         MineThreadRow(
+                            tid = item.tid,
+                            authorBadges = {
+                                if (!item.author.isNullOrBlank()) RemarkBadge(item.authorUid, item.author.orEmpty(), 56.dp)
+                                if (item.author?.trim() in uiState.blockedUsernames) net.jejer.hipda.feature.forum.ThreadBlacklistBadge()
+                            },
                             title = item.title,
                             preview = item.snippet,
                             forumName = item.forumName,
@@ -485,12 +490,13 @@ private fun FullTextSearchRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Text(
-            text = displayTitle,
+        net.jejer.hipda.feature.common.ThreadTitle(
+            tid = item.tid,
+            title = displayTitle,
+            rowBackground = rowBackground,
             style = HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.Medium),
             color = cs.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         if (displaySnippet != null) {
             Row(

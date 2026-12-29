@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -89,6 +90,7 @@ class FullEditorUploadMockWebServerTest {
     private lateinit var server: MockWebServer
     private lateinit var workDir: File
     private lateinit var scope: CoroutineScope
+    private var realEditor: FullEditorViewModel? = null
     private lateinit var virtualClockMs: AtomicLong
     private val clientsToClose = mutableListOf<OkHttpClient>()
 
@@ -106,6 +108,8 @@ class FullEditorUploadMockWebServerTest {
 
     @After
     fun tearDown() {
+        // 真实仓库的冷却计时使用固定测试时钟，必须先于下一用例的 Main 调度器结束。
+        realEditor?.viewModelScope?.cancel()
         scope.cancel()
         clientsToClose.forEach { client ->
             client.dispatcher.cancelAll()
@@ -145,6 +149,7 @@ class FullEditorUploadMockWebServerTest {
         val compressor = ImageCompressor(context, { workDir }, Dispatchers.IO)
         val uploadRepo = DefaultImageUploadRepository(primaryGw, settingsRepo, authRepo, compressor, { virtualClockMs.get() })
         return FullEditorViewModel(postRepo, uploadRepo, authRepo, settingsRepo, { virtualClockMs.get() })
+            .also { realEditor = it }
     }
 
     @Test
@@ -317,8 +322,5 @@ class FullEditorUploadMockWebServerTest {
         override fun observe(key: String): Flow<DraftEntity?> = store.map { it[key] }
         override suspend fun upsert(draft: DraftEntity) { store.value = store.value + (draft.key to draft) }
         override suspend fun delete(key: String) { store.value = store.value - key }
-        override suspend fun trimTo(maxCount: Int) {
-            store.value = store.value.entries.sortedByDescending { it.value.updatedAt }.take(maxCount).associate { it.key to it.value }
-        }
     }
 }

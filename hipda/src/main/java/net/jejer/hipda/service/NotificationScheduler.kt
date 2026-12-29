@@ -70,7 +70,7 @@ class WorkManagerNotificationScheduler internal constructor(
     ) : this(
         settingsRepository = settingsRepository,
         workManagerProvider = { WorkManager.getInstance(context) },
-        hasNotificationPermissionProvider = { hasNotificationPermission(context) },
+        hasNotificationPermissionProvider = { canPostNotifications(context) },
     )
 
     override fun syncSchedule(notificationsEnabled: Boolean) {
@@ -86,7 +86,6 @@ class WorkManagerNotificationScheduler internal constructor(
         pollIntervalMinutes: Int,
         replaceExisting: Boolean,
     ) {
-        cancelLegacyWork()
         if (notificationsEnabled && hasNotificationPermissionProvider()) {
             scheduleWithInterval(pollIntervalMinutes, replaceExisting)
         } else {
@@ -95,12 +94,16 @@ class WorkManagerNotificationScheduler internal constructor(
     }
 
     override suspend fun syncFromSettings() {
-        val current = settingsRepository.settings.first()
-        syncSchedule(
-            notificationsEnabled = current.notificationsEnabled,
-            pollIntervalMinutes = current.notificationPollIntervalMinutes,
-            replaceExisting = false,
-        )
+        val current = settingsRepository.confirmedSettings.first()
+        if (!current.notificationsEnabled || !hasNotificationPermissionProvider()) {
+            cancel()
+            return
+        }
+        val minutes = current.notificationPollIntervalMinutes
+        val existing = workManagerProvider().getWorkInfosForUniqueWorkFlow(WORK_NAME)
+            .first().firstOrNull { !it.state.isFinished }
+        val previous = existing?.periodicityInfo?.repeatIntervalMillis
+        scheduleWithInterval(minutes, replaceExisting = previous != null && previous != TimeUnit.MINUTES.toMillis(minutes.toLong()))
     }
 
     override fun schedule() {

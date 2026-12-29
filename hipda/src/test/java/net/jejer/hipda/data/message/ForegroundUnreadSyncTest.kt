@@ -255,6 +255,7 @@ class ForegroundUnreadSyncTest {
                     threads = 4,
                     systemPm = 1,
                     friend = 0,
+                    voted = true,
                 ),
             ),
         )
@@ -279,8 +280,7 @@ class ForegroundUnreadSyncTest {
         val stack = createSyncStack(authRepo)
 
         // 先为账号 B 持久化 suppressedServerNotifyCount = 3
-        stack.notifyRepo.updateFromPageMeta(PromptCounts(thread = 3))
-        stack.notifyRepo.markAllNotificationsRead()
+        stack.readStateStore.markAllRead(accountB.uid, emptySet(), 3, 1L)
         assertEquals(3, stack.readStateStore.getState(accountB.uid).suppressedServerNotifyCount)
         assertEquals(0, stack.notifyRepo.notifyUnreadCount.value)
 
@@ -504,8 +504,7 @@ class ForegroundUnreadSyncTest {
         // 预先为账号 B 持久化 suppressedServerNotifyCount = 4
         authRepo.setAccount(accountB)
         withTimeout(3.seconds) { stack.notifyRepo.notifyUnreadCount.first { it == 0 } }
-        stack.notifyRepo.updateFromPageMeta(PromptCounts(thread = 4))
-        stack.notifyRepo.markAllNotificationsRead()
+        stack.readStateStore.markAllRead(accountB.uid, emptySet(), 4, 1L)
         assertEquals(4, stack.readStateStore.getState(accountB.uid).suppressedServerNotifyCount)
 
         // 回到冷启动初始态 currentAccount = null
@@ -1059,6 +1058,7 @@ class ForegroundUnreadSyncTest {
         threads: Int,
         systemPm: Int,
         friend: Int,
+        voted: Boolean = false,
     ): String = """
         <!DOCTYPE html>
         <html><head><meta http-equiv="Content-Type" content="text/html; charset=gbk" /></head><body>
@@ -1074,11 +1074,20 @@ class ForegroundUnreadSyncTest {
                       <div class="postinfo"><a href="space.php?uid=20001">Author1</a></div>
                     </td>
                     <td class="postcontent">
-                      <div class="postinfo"><strong><a href="redirect.php?goto=findpost&ptid=$tid&pid=90001"><em>1</em>#</a></strong></div>
-                      <div class="authorinfo"><em id="authorposton90001">发表于 2026-11-30 09:00</em></div>
+                      <div class="postinfo">
+                        <strong><a href="redirect.php?goto=findpost&ptid=$tid&pid=90001"><em>1</em>#</a></strong>
+                        <div class="posterinfo"><div class="authorinfo"><em id="authorposton90001">发表于 2026-11-30 09:00</em></div></div>
+                      </div>
                       <div class="defaultpost">
                         <div class="postmessage firstpost">
                           <div id="threadtitle"><h1>测试帖子标题</h1></div>
+                          ${if (voted) """
+                              <div class="pollinfo">单选投票</div>
+                              <div class="pollchart"><table><tbody>
+                                <tr><td class="polloption"><label>选项 101</label></td></tr>
+                                <tr><td colspan="2">您已经投过票，谢谢您的参与</td></tr>
+                              </tbody></table></div>
+                          """ else ""}
                           <div class="t_msgfontfix"><table cellspacing="0" cellpadding="0"><tr><td class="t_msgfont" id="postmessage_90001">测试正文内容</td></tr></table></div>
                         </div>
                       </div>

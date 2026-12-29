@@ -20,6 +20,30 @@ class ReadLaterAccountTest {
     fun reset() = ReadLaterStore.clearInMemoryForTest()
 
     @Test
+    fun oldUndoCannotRemoveANewerAdditionOrOtherAccount() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        with(ReadLaterStore) {
+            ensureInitialized(context, "undo")
+            remove()
+            val entry = ReadLaterEntry("123", "测试")
+            assertTrue(add(entry))
+            val old = requireNotNull(removalForCurrent(entry.tid))
+            remove(entry.tid)
+            assertTrue(add(entry))
+            old()
+            assertTrue(contains(entry.tid))
+            val current = requireNotNull(removalForCurrent(entry.tid))
+            ensureInitialized(context, "other")
+            add(entry)
+            current()
+            assertTrue(contains(entry.tid))
+            resetPreferences(context)
+            assertTrue(contains(entry.tid))
+            remove()
+        }
+    }
+
+    @Test
     fun upgradeClearsOnlyLegacyPinsAndNewQueueSurvivesRestart() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val old = context.getSharedPreferences("hipda_pinned_threads", 0)

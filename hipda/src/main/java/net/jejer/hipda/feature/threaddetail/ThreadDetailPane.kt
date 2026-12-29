@@ -276,7 +276,10 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
                 return
             }
             val idx = pending.startOfPage?.let { page ->
-                uiState.floors.indexOfFirst { it.floor.page >= page }.takeIf { it >= 0 } ?: uiState.floors.lastIndex
+                if (uiState.latestFirst) {
+                    uiState.floors.indexOfFirst { it.floor.page == page && it.floor.floor != 1 }.takeIf { it >= 0 }
+                        ?: run { onConsumePendingScroll(pending.id); return }
+                } else uiState.floors.indexOfFirst { it.floor.page >= page }.takeIf { it >= 0 } ?: uiState.floors.lastIndex
             } ?: pending.postId?.let { pid -> uiState.floors.indexOfFirst { it.postId == pid }.takeIf { it >= 0 } } ?: 0
             val matched = pending.postId == null || uiState.floors.getOrNull(idx)?.postId == pending.postId
             val resolvedOffset = if (matched) pending.scrollOffset.coerceAtLeast(0) else 0
@@ -656,6 +659,17 @@ fun ThreadDetailPane(
     val visiblePage by remember(listState) {
         derivedStateOf {
             val s = latestUiState
+            if (s.latestFirst) {
+                if (!listState.canScrollForward && listState.canScrollBackward && s.firstLoadedPage == 1) {
+                    return@derivedStateOf 1
+                }
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val header = leadingItemCount(s, latestResolvedTitle, latestShowThreadTip)
+                val reply = visible.firstNotNullOfOrNull { info ->
+                    s.floors.getOrNull(info.index - header)?.floor?.takeIf { it.floor != 1 && info.offset + info.size > 0 }
+                }
+                return@derivedStateOf (reply?.page ?: s.lastLoadedPage).coerceIn(1, s.lastPage.coerceAtLeast(1))
+            }
             // 末页只有几楼时上一页仍占着屏幕上部，到底后页码和上翻键应指向末页。
             if (!listState.canScrollForward && listState.canScrollBackward &&
                 s.lastLoadedPage == s.lastPage && listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key == KEY_APPEND_FOOTER
@@ -687,6 +701,12 @@ fun ThreadDetailPane(
         {
             val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true, hasTipBanner = latestShowThreadTip)
             viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
+        }
+    }
+    val selectOrder = remember(viewModel, listState) {
+        { order: ReadingOrder ->
+            val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, true, latestShowThreadTip)
+            viewModel.switchOrder(order, anchor)
         }
     }
     val onTopBarScrollToTop = rememberHiScrollToTopAction(listState) {
@@ -758,13 +778,16 @@ fun ThreadDetailPane(
     LaunchedEffect(activeNotice?.id) {
         if (activeNotice == null || activeNoticeMessage == null) return@LaunchedEffect
         val isLoginAction = activeNotice.error.action == UiErrorAction.Login
-        viewModel.consumeNotice(activeNotice.id)
-        snackbarController.show(
-            message = activeNoticeMessage,
-            target = PaneSnackbarTarget.DetailPane,
-            actionLabel = if (isLoginAction) loginActionLabel else null,
-            onAction = if (isLoginAction) onOpenLogin else null,
-        )
+        try {
+            snackbarController.show(
+                message = activeNoticeMessage,
+                target = PaneSnackbarTarget.DetailPane,
+                actionLabel = if (isLoginAction) loginActionLabel else null,
+                onAction = if (isLoginAction) onOpenLogin else null,
+            )
+        } finally {
+            viewModel.consumeNotice(activeNotice.id)
+        }
     }
 
     val activeSnackbarEvent = uiState.snackbarEvent
@@ -789,12 +812,16 @@ fun ThreadDetailPane(
                         FavoriteKind.FAVORITE -> if (event.added) favoritedMsg else unfavoritedMsg
                         FavoriteKind.ATTENTION -> if (event.added) attentionAddedMsg else attentionRemovedMsg
                     }
-                    snackbarController.show(
-                        message = message,
-                        target = PaneSnackbarTarget.DetailPane,
-                        actionLabel = undoActionLabel,
-                        onAction = { viewModel.undoFavoriteMutation(event.tokenId) },
-                    )
+                    try {
+                        snackbarController.show(
+                            message = message,
+                            target = PaneSnackbarTarget.DetailPane,
+                            actionLabel = undoActionLabel,
+                            onAction = { viewModel.undoFavoriteMutation(event.tokenId) },
+                        )
+                    } finally {
+                        viewModel.expireFavoriteUndo(event.tokenId)
+                    }
                 }
             }
         }
@@ -803,7 +830,7 @@ fun ThreadDetailPane(
     LaunchedEffect(listState, viewModel) {
         snapshotFlow {
             val s = latestUiState
-            if (s.isLoading || s.pendingScroll != null || s.floors.isEmpty()) return@snapshotFlow null
+            if (s.latestFirst || s.landingPid != null || s.isLoading || s.pendingScroll != null || s.floors.isEmpty()) return@snapshotFlow null
             resolveViewportAnchor(s, latestResolvedTitle, listState, fallbackToFirst = false, hasTipBanner = latestShowThreadTip)
         }.distinctUntilChanged().collect { anchor ->
             anchor?.postId?.let { pid -> viewModel.onReadingPositionChanged(anchor.page, pid, anchor.scrollOffsetPx) }
@@ -960,13 +987,14 @@ fun ThreadDetailPane(
     val autoRemoveReadLater by ReadLaterStore.autoRemoveOnOpen.collectAsStateWithLifecycle()
     var dismissedReadLaterTailKey by rememberSaveable(currentTid) { mutableStateOf<String?>(null) }
     val readLaterTailKey = "${currentTid}:${uiState.lastPage}:${uiState.floors.lastOrNull()?.postId.orEmpty()}"
+    // 播放时保留优先级并交还系统，避免同窗口的列表接管音量键。
     BindVolumeKeyPaging(
         enabled = floatingConfig.volumeKeyPagingEnabled &&
             bodySlot == DetailBodySlot.CONTENT &&
-            !hasInlineOverlay &&
-            !inlineVideoController.hasActiveVideo,
+            !hasInlineOverlay,
         priority = VOLUME_PAGING_PRIORITY_DETAIL,
     ) { down ->
+        if (inlineVideoController.hasActiveVideo) return@BindVolumeKeyPaging false
         pageByScreen(down)
         true
     }
@@ -1208,7 +1236,12 @@ fun ThreadDetailPane(
                                         isNewReply = item.postId in uiState.newReplyPostIds,
                                     )
                                     val themeState = HiTheme.state
-                                    HorizontalDivider(
+                                    if (item.floor.floor == 1 && uiState.replyTotal != 0 && uiState.filter !is ThreadDetailFilterUi.UserOnly) {
+                                        ReadingOrderBar(
+                                            uiState, Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth(),
+                                            selectOrder, viewModel::openNewReplies,
+                                        )
+                                    } else HorizontalDivider(
                                         modifier = if (themeState.eInkMode) Modifier.fillMaxWidth() else
                                             Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth()
                                                 .padding(horizontal = if (themeState.isNgClassic) 0.dp else 16.dp),
@@ -1223,7 +1256,7 @@ fun ThreadDetailPane(
                                 }
                                 if (tailFooter != null) {
                                     item(key = KEY_APPEND_FOOTER, contentType = "footer") { HiListFooter(tailFooter, modifier = Modifier.widthIn(max = PostMaxContentWidth)) }
-                                } else if (uiState.lastLoadedPage == uiState.lastPage && !uiState.isLoading &&
+                                } else if (!uiState.latestFirst && uiState.lastLoadedPage == uiState.lastPage && !uiState.isLoading &&
                                     !uiState.showPrependHeader && uiState.error == null && uiState.floors.isNotEmpty()
                                 ) {
                                     item(key = KEY_APPEND_FOOTER, contentType = "footer") {
@@ -1256,17 +1289,27 @@ fun ThreadDetailPane(
             }
 
             val isAtTop by remember(listState) {
-                derivedStateOf { latestUiState.firstLoadedPage == 1 && !isScrolledState.value }
+                derivedStateOf { !latestUiState.hasPreviousPage && !isScrolledState.value }
             }
             val isAtBottom by remember(listState) {
                 derivedStateOf {
                     val s = latestUiState
-                    s.lastLoadedPage >= s.lastPage && !listState.canScrollForward
+                    !s.hasNextPage && !listState.canScrollForward
                 }
             }
-            LaunchedEffect(currentTid, args.navSeq) {
-                if (ReadLaterStore.autoRemoveOnOpen.value && currentTid.isNotBlank() && ReadLaterStore.contains(currentTid)) {
-                    ReadLaterStore.remove(currentTid)
+            if (argsBound && uiState.awaitingContent && uiState.pendingScroll == null && bodySlot == DetailBodySlot.CONTENT) {
+                LaunchedEffect(currentTid, uiState.resetEpoch, lifecycle) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        snapshotFlow {
+                            val layout = listState.layoutInfo
+                            layout.visibleItemsInfo.mapNotNull { item ->
+                                val key = item.key as? String
+                                if (key != null && key.startsWith(FLOOR_KEY_PREFIX) && item.offset + item.size > 0 &&
+                                    item.offset < layout.viewportEndOffset - layout.afterContentPadding
+                                ) key.removePrefix(FLOOR_KEY_PREFIX) else null
+                            }.toSet()
+                        }.collect { visible -> viewModel.confirmVisible(currentTid, uiState.resetEpoch, visible) }
+                    }
                 }
             }
             val resolvedFid = uiState.fid.takeIf { it > 0 } ?: args.fid
@@ -1278,7 +1321,19 @@ fun ThreadDetailPane(
             val pinnedTopBarActions by viewModel.threadTopBarPinnedActions.collectAsStateWithLifecycle()
             val hasFloors = uiState.floors.isNotEmpty()
             val showAuthorOnlyAction = hasFloors || isAuthorOnly
+            val readingActions = buildList<Pair<String, () -> Unit>> {
+                if (hasFloors && uiState.replyTotal != 0) {
+                    if (uiState.latestFirst) {
+                        add(stringResource(R.string.reading_order_default) to { selectOrder(ReadingOrder.Default) })
+                    } else {
+                        add(stringResource(R.string.reading_order_latest) to { selectOrder(ReadingOrder.Latest) })
+                    }
+                }
+                if (uiState.replyDelta > 0) add(stringResource(R.string.reading_new_count, uiState.replyDelta) to viewModel::openNewReplies)
+                if (uiState.canReturn) add(stringResource(R.string.reading_previous) to viewModel::returnToPreviousReading)
+            }
             val topBarMenu = remember(
+                readingActions,
                 isAuthorOnly,
                 hasFloors,
                 showAuthorOnlyAction,
@@ -1300,6 +1355,7 @@ fun ThreadDetailPane(
                 externalLinkOpener,
             ) {
                 ThreadDetailTopBarMenu(
+                    readingActions = readingActions,
                     isAuthorOnly = isAuthorOnly,
                     showAuthorOnlyAction = showAuthorOnlyAction,
                     isFavorited = uiState.isFavorited,
@@ -1400,6 +1456,7 @@ fun ThreadDetailPane(
                 ThreadBottomToolbar(
                     buttons = buttons,
                     page = visiblePage,
+                    latestFirst = uiState.latestFirst,
                     lastPage = uiState.lastPage,
                     glassState = detailGlassState,
                     suppressBottomGlass = effectiveSuppressBottomGlass,
@@ -1510,6 +1567,7 @@ fun ThreadDetailPane(
                             quoteAuthor = floor.author,
                             quoteFloor = floor.floor,
                             editPid = floor.postId,
+                            editImageSources = floor.editImageSources(),
                             editPage = floor.page.takeIf { it > 0 } ?: latestUiState.page,
                             isFirstFloor = floor.floor == 1,
                         ),
@@ -1576,13 +1634,22 @@ fun ThreadDetailPane(
             }
             ThreadSearchOverlay(search, viewModel, bottomInset, hasInlineOverlay && !search.open)
             if (showExportSheet) {
-                val loadedRawFloors = remember(uiState.floors) { uiState.floors.map { it.floor } }
+                val loadedRawFloors = remember(uiState.floors, uiState.latestFirst) {
+                    val displayed = uiState.floors.map { it.floor }
+                    if (uiState.latestFirst) displayed.sortedBy { it.floor } else displayed
+                }
                 ThreadExportSheet(
                     tid = currentTid,
                     title = resolvedTitle,
                     forumServer = uiState.forumServer,
                     lastPage = uiState.lastPage,
                     loadedFloors = loadedRawFloors,
+                    filtered = uiState.filter !is ThreadDetailFilterUi.All,
+                    onSaved = {
+                        coroutineScope.launch {
+                            snackbarController.show(resources.getString(R.string.thread_export_saved), PaneSnackbarTarget.DetailPane)
+                        }
+                    },
                     fetchAllFloors = viewModel::fetchAllPagesForExport,
                     onDismiss = { showExportSheet = false },
                 )
@@ -1597,7 +1664,7 @@ private fun isNearLastPageTail(
     listState: LazyListState,
     hasTipBanner: Boolean = false,
 ): Boolean {
-    if (s.filter !is ThreadDetailFilterUi.All) return false
+    if (s.latestFirst || s.filter !is ThreadDetailFilterUi.All) return false
     if (s.floors.isEmpty() || s.lastLoadedPage < s.lastPage) return false
     if (!listState.canScrollForward) return true
     val header = leadingItemCount(s, resolvedTitle, hasTipBanner)
@@ -1755,5 +1822,16 @@ private fun ThreadRefreshFeedbackPill(
                 )
             }
         }
+    }
+}
+
+/** 按原楼明确的附件编号交接，不能靠图片顺序或 CDN 文件名猜测。 */
+internal fun PostFloor.editImageSources(): Map<String, String> = buildMap {
+    for (image in images) {
+        val url = image.fullUrl
+        val id = image.attachmentId ?: DiscuzUrlHelper.extractQueryParam(url, "aid")
+            ?.takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } && url.substringBefore('?').endsWith("/attachment.php") }
+            ?: continue
+        put(id, image.thumbUrl ?: url)
     }
 }

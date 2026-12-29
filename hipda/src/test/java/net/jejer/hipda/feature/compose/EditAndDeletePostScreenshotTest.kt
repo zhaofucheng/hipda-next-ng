@@ -116,6 +116,8 @@ class EditAndDeletePostScreenshotTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.runOnIdle { vm.confirmDraftPrompt() }
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("还原原文").assertIsDisplayed()
         composeRule.onNodeWithText("已恢复上次草稿").assertIsDisplayed()
         composeRule.assertGlassSurfaceCountAtMost(0)

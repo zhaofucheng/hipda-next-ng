@@ -54,6 +54,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -622,15 +623,85 @@ class HiFeedbackBehaviorTest {
         }
 
     @Test
-    fun quickTip_waitsForActionThenExpiresFromItsOwnAppearance() = withAnimatorDurationScale(0f) {
+    fun dismissBySwipeOrClose_finishesExactlyOnceWithoutUndo() = withAnimatorDurationScale(0f) {
+        val host = SnackbarHostState()
+        val controller = net.jejer.hipda.feature.app.MultiPaneSnackbarController(host)
+        lateinit var scope: CoroutineScope
+        var completed = 0
+        var undone = 0
+        setContent {
+            HiTheme {
+                scope = rememberCoroutineScope()
+                HiSnackbarHost(host, 0.dp)
+            }
+        }
+        mainClock.autoAdvance = false
+        val message = "已经从稍后待读列表移除"
+        repeat(3) { step ->
+            scope.launch {
+                controller.show(message, actionLabel = "撤销", duration = SnackbarDuration.Long) { undone++ }
+                completed++
+            }
+            mainClock.advanceTimeBy(300)
+            if (step == 2) {
+                onNodeWithContentDescription("关闭").performClick()
+            } else {
+                onNodeWithText(message).performTouchInput {
+                    val distance = if (step == 0) -width.toFloat() else width.toFloat()
+                    swipe(center, center + Offset(distance, 0f), durationMillis = 180)
+                }
+            }
+            mainClock.advanceTimeBy(300)
+            assertTrue(host.currentSnackbarData == null)
+            assertEquals(step + 1, completed)
+            assertEquals(0, undone)
+        }
+        mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun unreadPill_onlyTimesVisibleBatchAndStaysHiddenUntilNextBatch() = withAnimatorDurationScale(0f) {
+        var batch by mutableStateOf("one")
+        var eligible by mutableStateOf(true)
+        lateinit var pill: net.jejer.hipda.feature.app.UnreadVisibility
+        setContent {
+            pill = net.jejer.hipda.feature.app.rememberUnreadVisibility("account", batch, eligible)
+            if (pill.visible) androidx.compose.material3.Text("当前未读")
+        }
+        mainClock.autoAdvance = false
+        fun frame(change: () -> Unit) {
+            runOnIdle { change() }
+            Snapshot.sendApplyNotifications()
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+        }
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("当前未读").assertIsDisplayed()
+        frame { eligible = false }
+        onNodeWithText("当前未读").assertDoesNotExist()
+        mainClock.advanceTimeBy(7_000)
+        frame { eligible = true }
+        onNodeWithText("当前未读").assertIsDisplayed()
+        mainClock.advanceTimeBy(6_100)
+        onNodeWithText("当前未读").assertDoesNotExist()
+        frame { batch = "two" }
+        onNodeWithText("当前未读").assertIsDisplayed()
+        frame { pill.hide() }
+        frame { eligible = false }
+        frame { eligible = true }
+        onNodeWithText("当前未读").assertDoesNotExist()
+        mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun quickTip_doesNotQueueBehindAction() = withAnimatorDurationScale(0f) {
         val host = SnackbarHostState()
         val controller = net.jejer.hipda.feature.app.MultiPaneSnackbarController(host)
         lateinit var scope: CoroutineScope
         setContent {
             HiTheme {
                 scope = rememberCoroutineScope()
-                val visuals = host.currentSnackbarData?.visuals as? net.jejer.hipda.feature.app.PaneSnackbarVisuals
-                HiSnackbarHost(host, 0.dp, timeoutMillis = visuals?.timeoutMillis)
+                HiSnackbarHost(host, 0.dp)
             }
         }
         mainClock.autoAdvance = false
@@ -639,9 +710,13 @@ class HiFeedbackBehaviorTest {
         mainClock.advanceTimeBy(3_500)
         assertEquals("先显示", host.currentSnackbarData?.visuals?.message)
         runOnIdle { host.currentSnackbarData?.dismiss() }
-        mainClock.advanceTimeBy(2_500)
-        assertEquals("已切换", host.currentSnackbarData?.visuals?.message)
         mainClock.advanceTimeBy(500)
+        assertTrue(host.currentSnackbarData == null)
+        scope.launch { controller.showQuickTip("已切换") }
+        scope.launch { controller.showQuickTip("最新") }
+        mainClock.advanceTimeBy(300)
+        assertEquals("最新", host.currentSnackbarData?.visuals?.message)
+        mainClock.advanceTimeBy(2_000)
         assertTrue(host.currentSnackbarData == null)
         mainClock.autoAdvance = true
     }

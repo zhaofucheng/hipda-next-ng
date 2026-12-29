@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.app
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,7 +34,7 @@ import net.jejer.hipda.ui.shell.ShellPaneLayoutMode
 private val SNACKBAR_BOTTOM_GAP_ABOVE_CHROME: Dp = 8.dp
 private val SNACKBAR_BASE_BOTTOM_CLEARANCE: Dp = 16.dp
 
-/** 携带目标分区语义的 [SnackbarVisuals]，依托 `SnackbarHostState` 内置队列保证并发零串区。 */
+/** 分区跟随当前消息。 */
 @Immutable
 internal data class PaneSnackbarVisuals(
     override val message: String,
@@ -40,15 +42,15 @@ internal data class PaneSnackbarVisuals(
     override val withDismissAction: Boolean,
     override val duration: SnackbarDuration,
     val target: PaneSnackbarTarget,
-    val timeoutMillis: Long? = null,
 ) : SnackbarVisuals
 
-/** 多栏分区对齐的 [PaneSnackbarController] 实现，保持带按钮时有限时长 `SnackbarDuration.Long`（闭合 R-E0 B2）。 */
+/** 最新反馈替换旧反馈，普通提示不打断仍可执行的动作。 */
 @Stable
 class MultiPaneSnackbarController(val hostState: SnackbarHostState) : PaneSnackbarController {
-    internal suspend fun showQuickTip(message: String) {
-        hostState.showSnackbar(PaneSnackbarVisuals(message, null, false, SnackbarDuration.Short, PaneSnackbarTarget.ContentArea, 2_800L))
-    }
+    private var presentation: kotlinx.coroutines.Job? = null
+    private var pendingAction = false
+
+    internal suspend fun showQuickTip(message: String) = show(message, duration = SnackbarDuration.Short)
 
     override suspend fun show(message: String, target: PaneSnackbarTarget, actionLabel: String?, onAction: (() -> Unit)?) =
         show(message, target, actionLabel, if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short, onAction)
@@ -60,8 +62,26 @@ class MultiPaneSnackbarController(val hostState: SnackbarHostState) : PaneSnackb
         duration: SnackbarDuration,
         onAction: (() -> Unit)? = null,
     ) {
-        val result = hostState.showSnackbar(PaneSnackbarVisuals(message, actionLabel, false, duration, target))
-        if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            if (actionLabel == null && (pendingAction || hostState.currentSnackbarData?.visuals?.actionLabel != null)) {
+                return@withContext
+            }
+            presentation?.cancel()
+            pendingAction = actionLabel != null
+            val job = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                val result = hostState.showSnackbar(PaneSnackbarVisuals(message, actionLabel, true, duration, target))
+                if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+            }
+            presentation = job
+            try {
+                job.join()
+            } finally {
+                if (presentation === job) {
+                    presentation = null
+                    pendingAction = false
+                }
+            }
+        }
     }
 }
 
@@ -80,16 +100,15 @@ fun calculateSnackbarRegion(
     navBarsBottomDp: Dp,
     detailBottomClearanceDp: Dp = 0.dp,
     allowCompactDetailGap: Boolean = false,
-    extraContentBottomClearanceDp: Dp = 0.dp,
 ): SnackbarRegionBounds {
     val windowWidth = paneLayout.windowWidthDp.dp
-    val defaultBottom = navBarsBottomDp + SNACKBAR_BASE_BOTTOM_CLEARANCE + extraContentBottomClearanceDp
-    val pillBottom = (bottomPillClearanceDp + SNACKBAR_BOTTOM_GAP_ABOVE_CHROME + extraContentBottomClearanceDp).coerceAtLeast(defaultBottom)
+    val defaultBottom = navBarsBottomDp + SNACKBAR_BASE_BOTTOM_CLEARANCE
+    val pillBottom = (bottomPillClearanceDp + SNACKBAR_BOTTOM_GAP_ABOVE_CHROME).coerceAtLeast(defaultBottom)
     val detailBottom = (detailBottomClearanceDp + SNACKBAR_BOTTOM_GAP_ABOVE_CHROME).coerceAtLeast(
         if (allowCompactDetailGap) navBarsBottomDp + SNACKBAR_BOTTOM_GAP_ABOVE_CHROME else (navBarsBottomDp + SNACKBAR_BASE_BOTTOM_CLEARANCE),
     )
     val activeDetailBottom = if (target == PaneSnackbarTarget.DetailPane) detailBottom else defaultBottom
-    if (isFullScreen) return SnackbarRegionBounds(0.dp, windowWidth, activeDetailBottom)
+    if (isFullScreen && paneLayout.hingeBoundsDp == null) return SnackbarRegionBounds(0.dp, windowWidth, activeDetailBottom)
     return when (paneLayout.layoutMode) {
         ShellPaneLayoutMode.CompactThreePane,
         ShellPaneLayoutMode.ExpandedThreePane,
@@ -103,9 +122,9 @@ fun calculateSnackbarRegion(
                 SnackbarRegionBounds(sidebarW, contentW, defaultBottom)
             }
         }
-        ShellPaneLayoutMode.HingeTwoPane -> if (target == PaneSnackbarTarget.DetailPane) {
+        ShellPaneLayoutMode.HingeTwoPane -> if (isFullScreen || target == PaneSnackbarTarget.DetailPane) {
             val hingeRight = paneLayout.hingeBoundsDp?.right?.dp ?: paneLayout.middlePaneWidthDp.dp
-            SnackbarRegionBounds(hingeRight, paneLayout.rightPaneWidthDp.dp, detailBottom)
+            SnackbarRegionBounds(hingeRight, paneLayout.rightPaneWidthDp.dp, activeDetailBottom)
         } else {
             SnackbarRegionBounds(0.dp, paneLayout.middlePaneWidthDp.dp, pillBottom)
         }
@@ -114,8 +133,9 @@ fun calculateSnackbarRegion(
         ShellPaneLayoutMode.CompactSinglePane,
         ShellPaneLayoutMode.HingeFallbackSinglePane,
         -> {
-            val baseBottom = if (bottomPillVisible) pillBottom else defaultBottom
-            SnackbarRegionBounds(0.dp, windowWidth, if (target == PaneSnackbarTarget.DetailPane) (if (bottomPillVisible) maxOf(baseBottom, detailBottom) else detailBottom) else baseBottom)
+            val anchor = paneLayout.pillAnchor
+            val bottom = if (bottomPillVisible && !isFullScreen) maxOf(pillBottom, activeDetailBottom) else activeDetailBottom
+            SnackbarRegionBounds(anchor?.startDp?.dp ?: 0.dp, anchor?.widthDp?.dp ?: windowWidth, bottom)
         }
     }
 }
@@ -133,7 +153,6 @@ fun MultiPaneSnackbarHost(
     modifier: Modifier = Modifier,
     detailBottomClearanceDp: Dp = 0.dp,
     detailDynamicClearanceProvider: (() -> Dp?)? = null,
-    extraContentBottomClearanceDp: Dp = 0.dp,
 ) {
     val currentVisuals = hostState.currentSnackbarData?.visuals as? PaneSnackbarVisuals
     var cachedTarget by remember { mutableStateOf(PaneSnackbarTarget.ContentArea) }
@@ -142,8 +161,8 @@ fun MultiPaneSnackbarHost(
     val target = currentVisuals?.target ?: cachedTarget
     val dynamicAboveSafe = if (detailDynamicClearanceProvider == null) null
     else if (hostState.currentSnackbarData != null && target == PaneSnackbarTarget.DetailPane) detailDynamicClearanceProvider().also { cachedDynamic = it } else cachedDynamic
-    val region = calculateSnackbarRegion(paneLayout, effectiveMiddleWidthDp, isFullScreen, target, bottomPillVisible, bottomPillClearanceDp, navBarsBottomDp, dynamicAboveSafe?.let { navBarsBottomDp + it } ?: detailBottomClearanceDp, dynamicAboveSafe != null, extraContentBottomClearanceDp)
-    val horizontalSafeInsets = if (paneLayout.layoutMode == ShellPaneLayoutMode.HingeTwoPane) {
+    val region = calculateSnackbarRegion(paneLayout, effectiveMiddleWidthDp, isFullScreen, target, bottomPillVisible, bottomPillClearanceDp, navBarsBottomDp, dynamicAboveSafe?.let { navBarsBottomDp + it } ?: detailBottomClearanceDp, dynamicAboveSafe != null)
+    val horizontalSafeInsets = if (paneLayout.hingeBoundsDp != null) {
         Modifier
     } else {
         Modifier.windowInsetsPadding(WindowInsets.hiHorizontalSafeInsets)
@@ -156,7 +175,7 @@ fun MultiPaneSnackbarHost(
                 .width(region.widthDp)
                 .fillMaxHeight(),
         ) {
-            HiSnackbarHost(hostState = hostState, bottomClearance = region.bottomClearanceDp, timeoutMillis = currentVisuals?.timeoutMillis)
+            HiSnackbarHost(hostState = hostState, bottomClearance = region.bottomClearanceDp)
         }
     }
 }

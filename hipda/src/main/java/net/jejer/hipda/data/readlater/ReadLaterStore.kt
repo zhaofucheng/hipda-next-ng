@@ -142,20 +142,54 @@ object ReadLaterStore {
         }
     }
 
+    fun resetPreferences(context: Context) = synchronized(lock) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            remove(KEY_DOCK_X_RATIO)
+            remove(KEY_DOCK_RIGHT)
+            remove(KEY_DOCK_Y_RATIO)
+            remove(KEY_AUTO_REMOVE_ON_OPEN)
+            remove(KEY_ICON_COLOR)
+        }
+        _autoRemoveOnOpen.value = false
+        _iconColorId.value = DEFAULT_ICON_COLOR
+        _dockState.value = DockState()
+    }
+
+    /** Object identity distinguishes even two additions in the same millisecond. */
+    fun removalForCurrent(tid: String): (() -> Unit)? = synchronized(lock) {
+        val owner = activeAccountKey
+        val entry = _entries.value.firstOrNull { it.tid == tid.trim() } ?: return null
+        val consume: () -> Unit = {
+            synchronized(lock) {
+                if (activeAccountKey == owner && requestedAccountKey == owner && _entries.value.any { it === entry }) {
+                    save(_entries.value.filterNot { it === entry })
+                }
+            }
+        }
+        consume
+    }
+
     fun contains(tid: String) = _entries.value.any { it.tid == tid.trim() }
 
-    fun add(entry: ReadLaterEntry): Boolean = synchronized(lock) {
+    /** 在加入时固定条目身份，避免稍后获取撤销回调时误绑定其他账号或新条目。 */
+    internal class Addition(val undo: (() -> Unit)?)
+
+    fun add(entry: ReadLaterEntry): Boolean = addWithUndo(entry) != null
+
+    internal fun addWithUndo(entry: ReadLaterEntry): Addition? = synchronized(lock) {
+        if (requestedAccountKey != activeAccountKey) return null
         val tid = entry.tid.trim()
-        if (tid.isEmpty()) return false
+        if (tid.isEmpty()) return null
         val rest = _entries.value.filterNot { it.tid == tid }
-        if (rest.size >= MAX_ITEMS) return false
+        if (rest.size >= MAX_ITEMS) return null
+        val existed = rest.size != _entries.value.size
         val updated = entry.copy(
             tid = tid, title = entry.title.trim().take(160).ifEmpty { "#$tid" },
             forumName = entry.forumName?.trim()?.take(48), author = entry.author?.trim()?.take(64),
             addedAtMs = System.currentTimeMillis(),
         )
         save(listOf(updated) + rest)
-        true
+        Addition(if (existed) null else removalForCurrent(tid))
     }
 
     fun moveUp(tid: String): Boolean = synchronized(lock) {
@@ -177,7 +211,7 @@ object ReadLaterStore {
         save(old - removed.toSet())
         val restore: () -> Unit = {
             synchronized(lock) {
-                if (activeAccountKey == owner) {
+                if (activeAccountKey == owner && requestedAccountKey == owner) {
                     val next = _entries.value.toMutableList()
                     for (item in removed) {
                         if (next.size >= MAX_ITEMS) break

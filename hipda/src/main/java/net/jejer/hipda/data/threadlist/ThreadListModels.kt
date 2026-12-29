@@ -40,7 +40,12 @@ data class ThreadListQuery(
     val fid: Int,
     val sortByPostTime: Boolean? = null,
     val typeId: String? = null,
-)
+    val hotDay: Boolean = false,
+) {
+    init {
+        require(!hotDay || (fid == 2 && sortByPostTime == false && typeId == null))
+    }
+}
 
 /**
  * Explicit reason why an auto-backfill batch terminated.

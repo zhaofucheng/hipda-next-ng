@@ -56,6 +56,29 @@ class NotificationPermissionWorkerSafeguardTest {
 
     @Test
     @Config(sdk = [28])
+    fun disabledSystemNotificationsSkipEvenBeforeRuntimePermissions() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        shadowOf(manager).setNotificationsEnabled(false)
+        try {
+            assertTrue(hasNotificationPermission(app))
+            assertFalse(canPostNotifications(app))
+            val polls = AtomicInteger()
+            val worker = buildWorker(
+                context = app,
+                settingsRepo = FakeSettingsRepo(AppSettings(notificationsEnabled = true)),
+                notifyRepo = FakeNotifyRepo(polls, sampleUnreadSnapshot()),
+                poster = AndroidNotificationPoster(app),
+            )
+            assertEquals(ListenableWorker.Result.success(), worker.doWork())
+            assertEquals(0, polls.get())
+        } finally {
+            shadowOf(manager).setNotificationsEnabled(true)
+        }
+    }
+
+    @Test
+    @Config(sdk = [28])
     fun api28_workerAndPoster_deliverNotificationWithoutPostNotificationsPermission() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val nm = app.getSystemService(NotificationManager::class.java)
@@ -95,7 +118,7 @@ class NotificationPermissionWorkerSafeguardTest {
         val poster = AndroidNotificationPoster(app)
 
         // 1. 直接调用 AndroidNotificationPoster.postUnread -> 静默返回，0 崩溃、0 通知
-        poster.postUnread(sampleUnreadSnapshot())
+        assertFalse(poster.tryPostUnread(sampleUnreadSnapshot()))
         assertTrue(shadowOf(nm).allNotifications.isEmpty())
 
         // 2. 后台 Worker 执行 -> 静默返回 Result.success()、0 网络请求、保持 notificationsEnabled=true 不被篡改

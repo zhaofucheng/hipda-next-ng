@@ -5,14 +5,11 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import java.io.IOException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -47,6 +44,7 @@ internal object SettingsPreferenceKeys {
     val NAV_BAR_TINTED = booleanPreferencesKey("nav_bar_tinted")
     val E_INK_MODE_ENABLED = booleanPreferencesKey("e_ink_mode_enabled")
     val SCREEN_ORIENTATION = stringPreferencesKey("screen_orientation")
+    val AUTO_ORIENTATION_RETURN = stringPreferencesKey("auto_orientation_return")
     val SHELL_LAYOUT = stringPreferencesKey("shell_layout_mode")
     val LANDSCAPE_COMPACT_THREE_PANE = booleanPreferencesKey("landscape_compact_three_pane")
     val THREAD_LIST_LAYOUT = stringPreferencesKey("thread_list_layout")
@@ -125,16 +123,23 @@ class DataStoreSettingsRepository(
     private val dataStore: DataStore<Preferences>,
 ) : SettingsRepository {
 
+    @Volatile internal var invalidForumServer = false
+        private set
+
     override val settings: Flow<AppSettings> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
+        .map { prefs ->
+            val raw = prefs.safeString(SettingsPreferenceKeys.FORUM_SERVER)
+            invalidForumServer = !raw.isNullOrBlank() && normalizeForumServer(raw) == null
+            mapPreferences(prefs)
         }
-        .map(::mapPreferences)
         .distinctUntilChanged()
+
+    override suspend fun restoreDefaults(): AppSettings = mapPreferences(dataStore.edit { prefs ->
+        val key = SettingsPreferenceKeys.NOTIFICATION_PERMISSION_PROMPTED
+        val prompted = prefs.safeBoolean(key)
+        prefs.clear()
+        if (prompted != null) prefs[key] = prompted
+    })
 
     override suspend fun setThemeMode(themeMode: ThemeMode) =
         setPreference(SettingsPreferenceKeys.THEME_MODE, themeMode.name)
@@ -161,10 +166,23 @@ class DataStoreSettingsRepository(
     override suspend fun setEInkModeEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.E_INK_MODE_ENABLED, enabled)
 
-    override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
-        setPreference(SettingsPreferenceKeys.SCREEN_ORIENTATION, mode.name)
+    override suspend fun setScreenOrientation(mode: ScreenOrientationMode) {
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.SCREEN_ORIENTATION] = mode.name
+            prefs.remove(SettingsPreferenceKeys.AUTO_ORIENTATION_RETURN)
+        }
+    }
 
-    override suspend fun setShellLayoutMode(mode: ShellLayoutMode) = setPreference(SettingsPreferenceKeys.SHELL_LAYOUT, mode.name)
+    override suspend fun setShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean) {
+        dataStore.edit { prefs ->
+            val next = mapPreferences(prefs).withShellLayout(mode, canRotateToThreePane)
+            prefs[SettingsPreferenceKeys.SHELL_LAYOUT] = mode.name
+            prefs[SettingsPreferenceKeys.SCREEN_ORIENTATION] = next.screenOrientation.name
+            val restore = next.autoOrientationReturnTarget
+            if (restore == null) prefs.remove(SettingsPreferenceKeys.AUTO_ORIENTATION_RETURN)
+            else prefs[SettingsPreferenceKeys.AUTO_ORIENTATION_RETURN] = restore.name
+        }
+    }
 
     override suspend fun setLandscapeCompactThreePane(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.LANDSCAPE_COMPACT_THREE_PANE, enabled)
@@ -479,6 +497,9 @@ class DataStoreSettingsRepository(
             themeSeed = sanitizeThemeSeed(prefs.safeString(SettingsPreferenceKeys.THEME_SEED)),
             navBarTinted = prefs.safeBoolean(SettingsPreferenceKeys.NAV_BAR_TINTED) ?: false,
             eInkModeEnabled = prefs.safeBoolean(SettingsPreferenceKeys.E_INK_MODE_ENABLED) ?: false,
+            autoOrientationReturnTarget = prefs.safeString(SettingsPreferenceKeys.AUTO_ORIENTATION_RETURN)?.let { raw ->
+                ScreenOrientationMode.entries.firstOrNull { it.name == raw }
+            },
             screenOrientation = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.SCREEN_ORIENTATION),
                 entries = ScreenOrientationMode.entries,

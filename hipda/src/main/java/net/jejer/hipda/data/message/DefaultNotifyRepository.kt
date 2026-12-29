@@ -247,7 +247,10 @@ class DefaultNotifyRepository internal constructor(
                             readKeys = readSet,
                             localUnreadKeys = persisted.unreadKeys.toSet(),
                             loadedEntries = entries,
-                            lastServerNotifyCount = 0,
+                            // A short feed is not proof that all header-only notifications were loaded.
+                            lastServerNotifyCount = expectedServerNewCount.takeIf { expected ->
+                                expected > keyedItems.count { (key, item) -> item.isNew || key in persisted.unreadKeys }
+                            } ?: 0,
                             suppressedServerNotifyCount = 0,
                         ),
                     )
@@ -319,50 +322,57 @@ class DefaultNotifyRepository internal constructor(
         }
     }
 
-    override suspend fun markAllNotificationsRead() {
-        withContext(NonCancellable) {
-            val (ownerUid, gen) = ensureAccountSynchronized()
-            storeMutex.withLock {
-                syncAccountChangeIfNeeded()
-                val snapshot = synchronized(stateLock) {
-                    if (state.accountGeneration != gen) return@withLock
-                    state
-                }
-                val knownKeys = (snapshot.loadedEntries.map { it.key } + snapshot.localUnreadKeys).distinct()
-                val serverCountToSuppress = snapshot.lastServerNotifyCount
-                val effectiveUid = ownerUid ?: snapshot.activeOwnerUid
-                val persisted = if (!effectiveUid.isNullOrBlank()) {
-                    try {
-                        readStateStore.markAllRead(
-                            ownerUid = effectiveUid,
-                            knownKeys = knownKeys,
-                            suppressedServerCount = serverCountToSuppress,
-                            timestampMs = nowMs(),
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: IOException) {
-                        null
-                    }
-                } else {
-                    null
-                }
+    override fun unreadBatchForMarking(): NotificationReadBatch = synchronized(stateLock) {
+        NotificationReadBatch(
+            generation = state.accountGeneration,
+            keys = state.localUnreadKeys + state.loadedEntries.filterNot { it.isRead }.map { it.key },
+            expected = state.notifyUnreadCount,
+            ownerUid = state.activeOwnerUid,
+            serverCount = state.lastServerNotifyCount,
+        )
+    }
 
+    override suspend fun markAllNotificationsRead() {
+        markNotificationsRead(unreadBatchForMarking())
+    }
+
+    override suspend fun markNotificationsRead(batch: NotificationReadBatch): Boolean {
+        val (owner, gen) = ensureAccountSynchronized()
+        if (owner == null || owner != batch.ownerUid || gen != batch.generation) return false
+        val keys = if (batch.expected > batch.keys.size) {
+            // Do not clear a header count on trust. If the detail snapshot has changed or is
+            // partial, leave it visible so the user can review it before confirming again.
+            val result = getNotifications(AccessPriority.UserExplicit)
+            if (result !is MessageResult.Success || !isGenerationCurrent(gen)) return false
+            val loaded = result.data.entries.filterNot { it.isRead }.mapTo(mutableSetOf()) { it.key }
+            if (loaded.size != batch.expected || !loaded.containsAll(batch.keys)) return false
+            loaded
+        } else batch.keys
+        if (keys.isEmpty()) return notifyUnreadCount.value == 0
+
+        return withContext(NonCancellable) {
+            storeMutex.withLock {
+                if (!isGenerationCurrent(gen)) return@withLock false
+                val persisted = try {
+                    readStateStore.markAllRead(owner, keys, batch.serverCount, nowMs())
+                } catch (_: IOException) {
+                    return@withLock false
+                }
+                if (!isGenerationCurrent(gen)) return@withLock false
                 synchronized(stateLock) {
-                    if (state.accountGeneration != gen) return@synchronized
+                    if (state.accountGeneration != gen) return@synchronized false
                     notifyPages.invalidate()
-                    val newReadKeys = persisted?.readKeys?.toSet() ?: (state.readKeys + knownKeys)
-                    val newEntries = state.loadedEntries.map { entry ->
-                        if (entry.isRead) entry else entry.copy(isRead = true)
-                    }
                     updateStateLocked(
                         state.copy(
-                            readKeys = newReadKeys,
-                            localUnreadKeys = emptySet(),
-                            loadedEntries = newEntries,
-                            suppressedServerNotifyCount = serverCountToSuppress,
+                            readKeys = persisted.readKeys.toSet(),
+                            localUnreadKeys = (state.localUnreadKeys - keys) + persisted.unreadKeys,
+                            loadedEntries = state.loadedEntries.map { entry ->
+                                if (entry.key in keys) entry.copy(isRead = true) else entry
+                            },
+                            suppressedServerNotifyCount = batch.serverCount,
                         ),
                     )
+                    state.notifyUnreadCount == 0
                 }
             }
         }
@@ -399,8 +409,14 @@ class DefaultNotifyRepository internal constructor(
     private suspend fun loadUnreadSms(
         priority: AccessPriority, owner: String?, gen: Long, poll: Boolean,
     ): MessageResult<SmsListPage> {
-        val lane = (if (poll) 2 else 0) or (if (priority == AccessPriority.BackgroundSilent) 1 else 0)
-        val result = smsPages.load(reuseSnapshot = !poll && priority != AccessPriority.UserExplicit, lane = lane) { version ->
+        val lane = (if (poll) POLL_LANE else 0) or (if (priority == AccessPriority.BackgroundSilent) SILENT_LANE else 0)
+        // A newly opened sheet may join a running silent poll. A poll never joins a sheet
+        // request, since only a real poll may consume header counts or confirm an empty inbox.
+        val result = smsPages.load(
+            reuseSnapshot = !poll && priority != AccessPriority.UserExplicit,
+            lane = lane,
+            joinLane = if (!poll && priority == AccessPriority.UserBlocking) POLL_LANE or SILENT_LANE else null,
+        ) { version ->
             fetchUnreadSms(priority, owner, gen, version, poll)
         }
         if (!isGenerationCurrent(gen)) return MessageResult.AuthRequired()
@@ -604,15 +620,18 @@ class DefaultNotifyRepository internal constructor(
         }
     }
 
-    override suspend fun consumeNotificationAlertIfChanged(snapshot: UnreadSnapshot): Boolean {
+    override suspend fun postNotificationIfChanged(snapshot: UnreadSnapshot, submit: () -> Boolean): Boolean {
         val (ownerUid, gen) = ensureAccountSynchronized()
         if (snapshot.generation != null && snapshot.generation != gen) return false
         val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
-        if (effectiveUid.isNullOrBlank()) return true
-        val (smsUidsKey, notifyKeysKey) = synchronized(stateLock) {
-            state.unreadSmsUids.sorted().joinToString(",") to
-                state.localUnreadKeys.sorted().joinToString(",")
-        }
+        if (effectiveUid.isNullOrBlank()) return false
+        val batch = synchronized(stateLock) { state }
+        if (batch.accountGeneration != gen || batch.activeOwnerUid != effectiveUid) return false
+        if (snapshot.generation != null && (batch.smsUnreadCount != snapshot.smsUnreadCount ||
+                batch.notifyUnreadCount != snapshot.notifyUnreadCount)
+        ) return false
+        val smsUidsKey = batch.unreadSmsUids.sorted().joinToString(",")
+        val notifyKeysKey = batch.localUnreadKeys.sorted().joinToString(",")
         val latestSms = snapshot.latestUnreadSms
         val fingerprint = buildString {
             append(snapshot.smsUnreadCount.coerceAtLeast(0))
@@ -634,11 +653,16 @@ class DefaultNotifyRepository internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
-                return@withLock true
+                null
             }
-            if (current.lastNotifiedFingerprint == fingerprint) {
+            fun batchCurrent() = isGenerationCurrent(gen) && synchronized(stateLock) {
+                state.smsSummaries == batch.smsSummaries && state.localUnreadKeys == batch.localUnreadKeys &&
+                    state.smsUnreadCount == batch.smsUnreadCount && state.notifyUnreadCount == batch.notifyUnreadCount
+            }
+            if (current?.lastNotifiedFingerprint == fingerprint || !batchCurrent() || !submit()) {
                 false
             } else {
+                if (!batchCurrent()) return@withLock false
                 try {
                     readStateStore.updateLastNotifiedFingerprint(effectiveUid, fingerprint)
                 } catch (e: CancellationException) {
@@ -810,6 +834,8 @@ class DefaultNotifyRepository internal constructor(
     }
 
     companion object {
+        private const val POLL_LANE = 2
+        private const val SILENT_LANE = 1
         private const val NOTIFY_PATH = "notice.php"
         private const val NEW_PM_PATH = "pm.php?filter=newpm"
     }
