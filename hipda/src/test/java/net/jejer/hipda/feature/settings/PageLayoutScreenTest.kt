@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.FakeSettingsRepository
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.ShellLayoutMode
 import net.jejer.hipda.feature.common.SettingsGroup
@@ -96,6 +97,8 @@ class PageLayoutScreenTest {
         compose.waitUntil(2_000) { repo.state.value.shellLayoutMode == ShellLayoutMode.SIDEBAR_SINGLE }
         assertEquals(ShellLayoutMode.SIDEBAR_SINGLE, repo.state.value.shellLayoutMode)
         compose.onNodeWithText("当前在窄屏下启用紧凑侧栏供直接体验", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("仅单栏 / 铰链生效").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("当前布局已使用常驻左侧栏", substring = true).performScrollTo().assertIsDisplayed()
 
         // Selecting 三栏 on portrait phone switches orientation to LANDSCAPE so user experiences 3-pane immediately.
         compose.onNodeWithText("三栏").performScrollTo().performClick()
@@ -111,6 +114,34 @@ class PageLayoutScreenTest {
             repo.state.value.shellLayoutMode == ShellLayoutMode.AUTO &&
                 repo.state.value.screenOrientation == ScreenOrientationMode.AUTO
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun pageLayoutScreen_forumSwitchCardsUpdateEffectivePillAndPersist() {
+        val repo = FakeSettingsRepository(AppSettings(forumSwitchStyle = ForumSwitchStyle.SIDEBAR))
+        val vm = SettingsViewModel(repo, NoOpNotificationScheduler(), NoOpCacheManager(), SettingsErrorLogStore { "" })
+        compose.setContent {
+            HiTheme {
+                SettingsDetailPane(
+                    group = SettingsGroup.PageLayout,
+                    viewModel = vm,
+                    onOpenSystemNotificationSettings = { true },
+                    showBack = true,
+                    onBack = {},
+                    externalLinkOpener = { false },
+                    blacklistContent = { _, _ -> },
+                    contentPadding = PaddingValues(0.dp),
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("当前生效：单栏 · 侧边栏").assertIsDisplayed()
+        compose.onNodeWithText("侧边栏").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("标签行").assertIsNotSelected().performClick()
+        compose.waitUntil(2_000) { repo.state.value.forumSwitchStyle == ForumSwitchStyle.TABS }
+        compose.onNodeWithText("标签行").assertIsSelected()
+        compose.onNodeWithText("当前生效：单栏 · 标签行").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -179,7 +210,7 @@ class PageLayoutScreenTest {
         }
         compose.waitForIdle()
         val rootBounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        listOf("当前形态与实时效果", "选择页面布局", "自动适配", "单栏", "侧栏单栏", "三栏").forEach { label ->
+        listOf("当前形态与实时效果", "选择页面布局", "自动适配", "单栏", "侧栏单栏", "三栏", "版块切换", "侧边栏", "标签行").forEach { label ->
             val bounds = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$label 不得越出 340dp 边界: $bounds vs $rootBounds", bounds.right <= rootBounds.right + 1f)
         }

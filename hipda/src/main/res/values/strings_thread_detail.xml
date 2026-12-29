@@ -132,4 +132,5 @@
     <string name="thread_share_copy_code">复制口令</string>
     <string name="thread_share_copied_opening">已复制口令，正在打开%1$s</string>
     <string name="thread_share_copied_only">已复制%1$s口令，请打开应用查看</string>
+    <string name="thread_detail_feature_tip">小技巧：点楼号或长按正文可引用、只看和备注；长按底部翻页 ↑/↓ 箭头可到顶或到底；点顶栏标题看全文、长按回顶；点右上角「Aa」可添加喜欢的字体、调节字号与悬浮按钮</string>
 </resources>

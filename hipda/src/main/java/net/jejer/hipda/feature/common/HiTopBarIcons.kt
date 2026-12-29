@@ -118,4 +118,63 @@ object HiTopBarIcons {
             }
         }.build()
     }
+
+    /** 实用小技巧提示灯泡图标。 */
+    val Lightbulb: ImageVector by lazy {
+        ImageVector.Builder("HiTopBar.Lightbulb", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 18f); horizontalLineTo(15f)
+                moveTo(10f, 21f); horizontalLineTo(14f)
+                moveTo(12f, 3f)
+                curveTo(8.4f, 3f, 5.5f, 5.9f, 5.5f, 9.5f)
+                curveTo(5.5f, 11.7f, 6.6f, 13.7f, 8.3f, 14.9f)
+                curveTo(8.8f, 15.2f, 9.1f, 15.7f, 9.2f, 16.3f)
+                lineTo(9.3f, 16.8f)
+                horizontalLineTo(14.7f)
+                lineTo(14.8f, 16.3f)
+                curveTo(14.9f, 15.7f, 15.2f, 15.2f, 15.7f, 14.9f)
+                curveTo(17.4f, 13.7f, 18.5f, 11.7f, 18.5f, 9.5f)
+                curveTo(18.5f, 5.9f, 15.6f, 3f, 12f, 3f)
+                close()
+            }
+        }.build()
+    }
+
+    /** 关注帖子（空心爱心）。 */
+    val Attention: ImageVector by lazy {
+        ImageVector.Builder("HiTopBar.Attention", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 19.2f); curveTo(12f, 19.2f, 4.5f, 14.5f, 4.5f, 9.1f)
+                curveTo(4.5f, 6.5f, 6.5f, 4.8f, 8.8f, 4.8f)
+                curveTo(10.3f, 4.8f, 11.4f, 5.6f, 12f, 6.6f)
+                curveTo(12.6f, 5.6f, 13.7f, 4.8f, 15.2f, 4.8f)
+                curveTo(17.5f, 4.8f, 19.5f, 6.5f, 19.5f, 9.1f)
+                curveTo(19.5f, 14.5f, 12f, 19.2f, 12f, 19.2f); close()
+            }
+        }.build()
+    }
+
+    /** 已关注帖子（实心爱心）。 */
+    val AttentionFilled: ImageVector by lazy {
+        ImageVector.Builder("HiTopBar.AttentionFilled", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 19.5f); curveTo(12f, 19.5f, 4.2f, 14.6f, 4.2f, 9.1f)
+                curveTo(4.2f, 6.4f, 6.3f, 4.5f, 8.8f, 4.5f)
+                curveTo(10.4f, 4.5f, 11.4f, 5.4f, 12f, 6.4f)
+                curveTo(12.6f, 5.4f, 13.6f, 4.5f, 15.2f, 4.5f)
+                curveTo(17.7f, 4.5f, 19.8f, 6.4f, 19.8f, 9.1f)
+                curveTo(19.8f, 14.6f, 12f, 19.5f, 12f, 19.5f); close()
+            }
+        }.build()
+    }
 }

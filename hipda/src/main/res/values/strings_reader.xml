@@ -17,7 +17,7 @@
     <string name="reader_example">拖动下方滑块，预览阅读时按钮遮挡文字的程度。</string>
     <string name="reader_button_hint">用于刷新、翻屏、翻页、回复与稍后待读悬浮按钮。按下时自动变清晰。</string>
     <string name="reader_preview_body">沿着海边的小路走到尽头，刚好赶上日落。带了相机，最后最喜欢的还是手机拍的这张。</string>
-    <string name="reader_tips_page_arrows">底部翻页：点按 ↑/↓ 翻页，长按直达顶楼或最新回复；点中间页码可指定跳页。</string>
+    <string name="reader_tips_page_arrows">底部翻页：点按 ↑/↓ 翻页，长按可到顶或到底（顶楼 / 最新回复）；点中间页码可指定跳页。</string>
     <string name="reader_tips_floating_dock">悬浮翻屏、刷新与稍后待读按钮均可直接拖动停放到屏幕任意位置，待读列表点 ↑ 可调排位。</string>
     <string name="reader_ink_hint">墨水屏使用实色背景，退出后恢复透明度设置。</string>
     <string name="reader_less">减小%1$s</string>
@@ -26,7 +26,6 @@
     <string name="layout_single">单栏</string>
     <string name="layout_sidebar">侧栏单栏</string>
     <string name="layout_three">三栏</string>
-    <string name="layout_hint">自动适配按屏幕宽度自动切换：窄屏用单栏、中等宽度用侧栏单栏、宽屏用三栏；物理铰链半折时优先保护折痕。</string>
     <string name="reader_reset">重置悬浮按钮</string>
     <string name="reader_toggle_floating_refresh">悬浮刷新</string>
     <string name="reader_toggle_floating_paging">悬浮翻屏</string>
@@ -135,6 +134,12 @@
     <string name="layout_form_medium_foldable">折叠屏内屏 / 紧凑大屏</string>
     <string name="layout_form_wide_tablet">宽屏平板 / 展开大屏</string>
     <string name="layout_effective_label">当前生效：%1$s</string>
+    <string name="layout_effective_with_switch">当前生效：%1$s · %2$s</string>
+    <string name="layout_switch_only_single_badge">仅单栏 / 铰链生效</string>
+    <string name="layout_switch_sidebar_active_summary">无底部导航栏；右滑屏幕或点顶栏左上角菜单拉出侧边栏切换版块。</string>
+    <string name="layout_switch_sidebar_hinge_summary">列表栏点左上角菜单或右滑拉出侧边栏切换版块，底部保留列表侧导航栏。</string>
+    <string name="layout_switch_tabs_active_summary">顶栏下方显示版块标签（左右滑动列表可切版块），底部显示导航栏。</string>
+    <string name="layout_switch_inactive_summary">当前布局已使用常驻左侧栏，此项暂不生效；切回单栏或窄屏时将按所选方式显示。</string>
     <string name="layout_effective_single">单栏</string>
     <string name="layout_effective_compact_single">矮屏单栏</string>
     <string name="layout_effective_sidebar_single">侧栏单栏</string>
@@ -156,7 +161,6 @@
     <string name="layout_pane_list">列表</string>
     <string name="layout_pane_detail">正文</string>
     <string name="layout_pane_limit_720">正文居中限宽</string>
-    <string name="layout_forum_switch_tip">手机上切换「标签行 / 侧边栏」版块导航，请前往「设置 › 阅读与交互 › 版块切换」。</string>
     <string name="layout_desc_auto">按窗口宽度和折叠姿态自动选择单栏、侧栏单栏或三栏，省心推荐。</string>
     <string name="layout_desc_single">始终单栏浏览，宽屏下正文居中限宽，减少视线来回移动。</string>
     <string name="layout_desc_sidebar">左侧常驻导航栏，右侧专注单栏阅读；手机窄屏下启用紧凑侧栏直接体验。</string>

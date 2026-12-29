@@ -32,4 +32,5 @@
     <string name="common_screen_prev">上一屏</string>
     <string name="common_screen_next">下一屏</string>
     <string name="common_action_load_more">加载更多</string>
+    <string name="feature_tip_dismiss_cd">知道了，关闭提示</string>
 </resources>

@@ -719,16 +719,6 @@ private fun LazyListScope.readingAndInteractionItems(
                 settings.autoHideTopBarOnScroll,
                 vm::setAutoHideTopBarOnScroll,
             )
-            SegmentedSettingBlock(
-                stringResource(R.string.settings_forum_switch_title),
-                listOf(
-                    ForumSwitchStyle.TABS to stringResource(R.string.settings_forum_switch_tabs),
-                    ForumSwitchStyle.SIDEBAR to stringResource(R.string.settings_forum_switch_sidebar),
-                ),
-                settings.forumSwitchStyle,
-                onSelect = vm::setForumSwitchStyle,
-                summary = stringResource(R.string.settings_forum_switch_summary),
-            )
             SwitchSettingRow(
                 stringResource(R.string.settings_refresh_on_forum_switch_title),
                 stringResource(R.string.settings_refresh_on_forum_switch_summary),

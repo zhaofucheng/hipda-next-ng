@@ -187,6 +187,8 @@ class StartupNotificationAndReleaseNotesTest {
                 ReleaseNotesPromptStore::class.java,
                 UpdateController::class.java,
                 UserRemarkStore::class.java,
+                FeatureTipStore::class.java,
+                net.jejer.hipda.data.favorite.FavoriteRepository::class.java,
             ),
             injectCtor!!.parameterTypes.toList(),
         )
@@ -298,7 +300,8 @@ class StartupNotificationAndReleaseNotesTest {
         onNodeWithText("更新记录").assertDoesNotExist()
         assertEquals(5006, promptStore.lastSeenVersionCode)
         onNodeWithText("感谢升级").assertIsDisplayed()
-        onNodeWithText("你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。", substring = true).assertIsDisplayed()
+        onNodeWithText("感谢升级使用，你有遇到什么问题吗？", substring = true).assertIsDisplayed()
+        onNodeWithText("本提示仅在版本更新后弹出一次", substring = true).assertIsDisplayed()
         onNodeWithText("去发布帖").assertIsDisplayed()
         onNodeWithText("已知悉").performClick()
         waitForIdle()

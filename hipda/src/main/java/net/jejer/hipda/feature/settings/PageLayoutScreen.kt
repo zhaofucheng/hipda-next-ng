@@ -14,6 +14,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -39,6 +40,7 @@ import net.jejer.hipda.data.settings.ShellLayoutMode
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.hiHorizontalSafeInsets
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.shell.*
@@ -216,8 +218,18 @@ private fun PageLayoutSettingsContent(
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
+                    val baseEffectiveLabel = resolvedLayoutLabel(resolved.layoutMode)
+                    val effectiveBadgeText = if (!resolved.isSidebar) {
+                        val switchLabel = stringResource(
+                            if (settings.forumSwitchStyle == ForumSwitchStyle.SIDEBAR) R.string.settings_forum_switch_sidebar
+                            else R.string.settings_forum_switch_tabs,
+                        )
+                        stringResource(R.string.layout_effective_with_switch, baseEffectiveLabel, switchLabel)
+                    } else {
+                        stringResource(R.string.layout_effective_label, baseEffectiveLabel)
+                    }
                     Text(
-                        text = stringResource(R.string.layout_effective_label, resolvedLayoutLabel(resolved.layoutMode)),
+                        text = effectiveBadgeText,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (eInkMode) HiEInkTokens.InkBlack else cs.onPrimaryContainer,
                         maxLines = 1,
@@ -234,33 +246,13 @@ private fun PageLayoutSettingsContent(
                     resolved = resolved,
                     forumSwitchStyle = settings.forumSwitchStyle,
                 )
-                Text(
-                    text = formFactorAdvice(currentFormFactor),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                )
-                when {
-                    autoSwitchedLandscapeForThreePane && settings.shellLayoutMode == ShellLayoutMode.THREE_PANE -> {
-                        Text(
-                            text = stringResource(R.string.layout_three_auto_landscape_tip),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
-                        )
-                    }
-                    isNarrowManualSidebar -> {
-                        Text(
-                            text = stringResource(R.string.layout_narrow_sidebar_tip),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
-                        )
-                    }
-                    isLayoutFallback(settings.shellLayoutMode, resolved, effectiveSnapshot.hingeBoundsDp != null) -> {
-                        Text(
-                            text = fallbackNotice(settings.shellLayoutMode, effectiveSnapshot.hingeBoundsDp != null),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
-                        )
-                    }
+                val cardTipText = when {
+                    autoSwitchedLandscapeForThreePane && settings.shellLayoutMode == ShellLayoutMode.THREE_PANE ->
+                        stringResource(R.string.layout_three_auto_landscape_tip) to true
+                    isNarrowManualSidebar ->
+                        stringResource(R.string.layout_narrow_sidebar_tip) to true
+                    isLayoutFallback(settings.shellLayoutMode, resolved, effectiveSnapshot.hingeBoundsDp != null) ->
+                        fallbackNotice(settings.shellLayoutMode, effectiveSnapshot.hingeBoundsDp != null) to true
                     settings.screenOrientation != ScreenOrientationMode.AUTO -> {
                         val lockedOrient = stringResource(
                             if (settings.screenOrientation == ScreenOrientationMode.LANDSCAPE) {
@@ -269,13 +261,15 @@ private fun PageLayoutSettingsContent(
                                 R.string.layout_orient_portrait
                             },
                         )
-                        Text(
-                            text = stringResource(R.string.layout_orientation_locked_tip, lockedOrient),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
+                        stringResource(R.string.layout_orientation_locked_tip, lockedOrient) to false
                     }
+                    else -> formFactorAdvice(currentFormFactor) to false
                 }
+                Text(
+                    text = cardTipText.first,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (cardTipText.second && !eInkMode) cs.primary else cs.onSurfaceVariant,
+                )
             }
         }
 
@@ -300,18 +294,21 @@ private fun PageLayoutSettingsContent(
                     mode = mode,
                     selected = selected,
                     recommended = mode in recommended,
+                    forumSwitchStyle = settings.forumSwitchStyle,
+                    autoIsSingle = !resolved.isSidebar,
                     onClick = { applyLayoutMode(mode) },
                 )
             }
         }
-        Text(
-            text = stringResource(R.string.layout_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+
+        // 3. 版块切换（自「阅读与交互」迁入，图文双卡直观对比）
+        ForumSwitchStyleSection(
+            selectedStyle = settings.forumSwitchStyle,
+            resolved = resolved,
+            onSelect = vm::setForumSwitchStyle,
         )
 
-        // 3. 屏幕方向与横屏配合
+        // 4. 屏幕方向与横屏配合
         SettingsSectionHeader(stringResource(R.string.layout_orientation_section), showTopDivider = true)
         SegmentedSettingBlock(
             stringResource(R.string.settings_screen_orientation_title),
@@ -332,12 +329,202 @@ private fun PageLayoutSettingsContent(
                 vm::setLandscapeCompactThreePane,
             )
         }
-        Text(
-            text = stringResource(R.string.layout_forum_switch_tip),
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    }
+}
+
+@Composable
+private fun ForumSwitchStyleSection(
+    selectedStyle: ForumSwitchStyle,
+    resolved: ShellPaneLayout,
+    onSelect: (ForumSwitchStyle) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
+    val haptics = rememberHiHaptics()
+    val inactive = resolved.isSidebar
+    val options = remember {
+        listOf(
+            ForumSwitchStyle.SIDEBAR to R.string.settings_forum_switch_sidebar,
+            ForumSwitchStyle.TABS to R.string.settings_forum_switch_tabs,
         )
+    }
+    Column(Modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            color = cs.outlineVariant.copy(alpha = 0.55f),
+            thickness = 0.5.dp,
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_forum_switch_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = cs.onSurface,
+                )
+                if (inactive) {
+                    Text(
+                        text = stringResource(R.string.layout_switch_only_single_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (eInkMode) HiEInkTokens.InkBlack else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(HiShapeTokens.Full)
+                            .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh)
+                            .then(if (eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Full) else Modifier)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                options.forEach { (style, labelRes) ->
+                    val isSelected = selectedStyle == style
+                    val accent = when {
+                        isSelected && eInkMode -> HiEInkTokens.InkBlack
+                        isSelected && inactive -> cs.onSurfaceVariant
+                        isSelected -> cs.primary
+                        else -> cs.onSurfaceVariant
+                    }
+                    val container = when {
+                        eInkMode -> HiEInkTokens.PaperWhite
+                        isSelected && inactive -> cs.surfaceContainerHigh
+                        isSelected -> cs.primaryContainer.copy(alpha = 0.45f)
+                        else -> cs.surface
+                    }
+                    val borderColor = when {
+                        isSelected -> accent
+                        eInkMode -> HiEInkTokens.WireframeBorder
+                        else -> cs.outlineVariant
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 76.dp)
+                            .clip(HiShapeTokens.Medium)
+                            .background(container)
+                            .border(if (isSelected) 1.5.dp else 1.dp, borderColor, HiShapeTokens.Medium)
+                            .selectable(selected = isSelected, role = Role.RadioButton) {
+                                if (!isSelected) haptics.tap()
+                                onSelect(style)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+                    ) {
+                        ForumSwitchMiniPreview(
+                            style = style,
+                            accent = accent,
+                            selected = isSelected,
+                            modifier = if (inactive) Modifier.alpha(0.75f) else Modifier,
+                        )
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (isSelected) (if (eInkMode) HiEInkTokens.InkBlack else cs.onSurface) else cs.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                        )
+                    }
+                }
+            }
+            val summaryRes = when {
+                inactive -> R.string.layout_switch_inactive_summary
+                selectedStyle == ForumSwitchStyle.SIDEBAR && resolved.layoutMode == ShellPaneLayoutMode.HingeTwoPane ->
+                    R.string.layout_switch_sidebar_hinge_summary
+                selectedStyle == ForumSwitchStyle.SIDEBAR -> R.string.layout_switch_sidebar_active_summary
+                else -> R.string.layout_switch_tabs_active_summary
+            }
+            SettingSummary(stringResource(summaryRes))
+        }
+    }
+}
+
+@Composable
+private fun ForumSwitchMiniPreview(
+    style: ForumSwitchStyle,
+    accent: androidx.compose.ui.graphics.Color,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val eInkMode = HiTheme.state.eInkMode
+    val frameBorder = if (selected) accent else if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant
+    val mutedLine = cs.onSurface.copy(alpha = 0.22f)
+    Box(
+        modifier = modifier
+            .size(width = 52.dp, height = 34.dp)
+            .clip(HiShapeTokens.Small)
+            .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLowest)
+            .border(1.dp, frameBorder, HiShapeTokens.Small),
+    ) {
+        if (style == ForumSwitchStyle.SIDEBAR) {
+            // 左侧滑出抽屉示意 + 右侧列表（无底部导航栏）
+            Row(Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .width(16.dp)
+                        .fillMaxHeight()
+                        .background(if (eInkMode) HiEInkTokens.PaperWhite else accent.copy(alpha = 0.16f))
+                        .padding(horizontal = 3.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    repeat(3) { i ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth(if (i == 0) 1f else 0.78f)
+                                .height(2.5.dp)
+                                .background(if (i == 0) accent else mutedLine, HiShapeTokens.Full),
+                        )
+                    }
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(if (eInkMode) HiEInkTokens.InkBlack else accent.copy(alpha = 0.45f)))
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    repeat(3) { i ->
+                        Box(Modifier.fillMaxWidth(if (i == 2) 0.65f else 0.92f).height(3.dp).background(mutedLine, HiShapeTokens.Full))
+                    }
+                }
+            }
+        } else {
+            // 顶部横向标签条 + 列表 + 底部居中悬浮导航胶囊
+            Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(12.dp).height(3.dp).background(accent, HiShapeTokens.Full))
+                    Box(Modifier.width(10.dp).height(2.5.dp).background(mutedLine, HiShapeTokens.Full))
+                    Box(Modifier.width(10.dp).height(2.5.dp).background(mutedLine, HiShapeTokens.Full))
+                }
+                Box(Modifier.fillMaxWidth(0.9f).height(2.5.dp).background(mutedLine, HiShapeTokens.Full))
+                Box(Modifier.fillMaxWidth(0.7f).height(2.5.dp).background(mutedLine, HiShapeTokens.Full))
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 3.dp)
+                    .size(width = 24.dp, height = 4.dp)
+                    .background(accent.copy(alpha = if (eInkMode) 1f else 0.72f), CircleShape),
+            )
+        }
     }
 }
 
@@ -364,6 +551,12 @@ private fun LayoutPreviewStage(
     }
     val frameW = if (isReducedMotion) targetW else animateDpAsState(targetW, HiMotion.spatialDefault(), label = "LayoutPreviewW").value
     val frameH = if (isReducedMotion) targetH else animateDpAsState(targetH, HiMotion.spatialDefault(), label = "LayoutPreviewH").value
+
+    val showForumTabs = !resolved.isSidebar && forumSwitchStyle == ForumSwitchStyle.TABS
+    val showDrawerIcon = !resolved.isSidebar && forumSwitchStyle == ForumSwitchStyle.SIDEBAR
+    val showDrawerOverlay = !resolved.isSidebar && forumSwitchStyle == ForumSwitchStyle.SIDEBAR
+    val showBottomPill = (!resolved.isSidebar && !resolved.hasDetailPane && forumSwitchStyle == ForumSwitchStyle.TABS) ||
+        resolved.layoutMode == ShellPaneLayoutMode.HingeTwoPane
 
     Box(
         modifier = Modifier
@@ -395,8 +588,10 @@ private fun LayoutPreviewStage(
                     val listWeight = (resolved.middlePaneWidthDp / totalW).coerceAtLeast(0.24f)
                     val detailWeight = (resolved.rightPaneWidthDp / totalW).coerceAtLeast(0.32f)
                     PreviewListPane(
-                        showBottomPill = !resolved.isSidebar,
-                        showDrawerIcon = false,
+                        showForumTabs = showForumTabs,
+                        showDrawerIcon = showDrawerIcon,
+                        showDrawerOverlay = showDrawerOverlay,
+                        showBottomPill = showBottomPill,
                         limit720 = false,
                         modifier = Modifier.weight(listWeight).fillMaxHeight(),
                     )
@@ -421,8 +616,10 @@ private fun LayoutPreviewStage(
                 } else {
                     val showLimit720 = resolved.contentWidthDp > 720
                     PreviewListPane(
-                        showBottomPill = !resolved.isSidebar && forumSwitchStyle == ForumSwitchStyle.TABS,
-                        showDrawerIcon = !resolved.isSidebar && forumSwitchStyle == ForumSwitchStyle.SIDEBAR,
+                        showForumTabs = showForumTabs,
+                        showDrawerIcon = showDrawerIcon,
+                        showDrawerOverlay = showDrawerOverlay,
+                        showBottomPill = showBottomPill,
                         limit720 = showLimit720,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
@@ -474,13 +671,16 @@ private fun PreviewSidebarPane(expanded: Boolean, modifier: Modifier) {
 
 @Composable
 private fun PreviewListPane(
-    showBottomPill: Boolean,
+    showForumTabs: Boolean,
     showDrawerIcon: Boolean,
+    showDrawerOverlay: Boolean,
+    showBottomPill: Boolean,
     limit720: Boolean,
     modifier: Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
+    val accent = if (eInkMode) HiEInkTokens.InkBlack else cs.primary
     Box(
         modifier = modifier
             .clip(HiShapeTokens.Small)
@@ -503,7 +703,11 @@ private fun PreviewListPane(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (showDrawerIcon) {
-                    Box(Modifier.size(6.dp).background(if (eInkMode) HiEInkTokens.InkBlack else cs.primary, HiShapeTokens.Small))
+                    Column(verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                        repeat(3) {
+                            Box(Modifier.size(width = 7.dp, height = 1.2.dp).background(accent, HiShapeTokens.Full))
+                        }
+                    }
                 }
                 Text(
                     stringResource(if (limit720) R.string.layout_pane_limit_720 else R.string.layout_pane_list),
@@ -512,6 +716,26 @@ private fun PreviewListPane(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (showForumTabs) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(3) { i ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Box(
+                                Modifier
+                                    .size(width = if (i == 0) 14.dp else 11.dp, height = 3.dp)
+                                    .background(if (i == 0) accent else cs.onSurfaceVariant.copy(alpha = 0.28f), HiShapeTokens.Full),
+                            )
+                            if (i == 0) {
+                                Box(Modifier.size(width = 12.dp, height = 1.5.dp).background(accent, HiShapeTokens.Full))
+                            }
+                        }
+                    }
+                }
             }
             repeat(3) { i ->
                 Box(
@@ -529,15 +753,62 @@ private fun PreviewListPane(
                 )
             }
         }
+        if (showDrawerOverlay) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth(0.34f)
+                    .fillMaxHeight(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh.copy(alpha = 0.92f))
+                        .padding(horizontal = 3.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    repeat(4) { i ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth(if (i == 0) 0.92f else 0.72f)
+                                .height(3.5.dp)
+                                .background(
+                                    if (i == 0) accent else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                                    HiShapeTokens.Full,
+                                ),
+                        )
+                    }
+                }
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(if (eInkMode) HiEInkTokens.WireframeBorder else accent.copy(alpha = 0.45f)),
+                )
+            }
+        }
         if (showBottomPill) {
-            Box(
-                Modifier
+            Row(
+                modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 3.dp)
-                    .fillMaxWidth(0.56f)
-                    .height(6.dp)
-                    .background(if (eInkMode) HiEInkTokens.InkBlack else cs.primary.copy(alpha = 0.55f), CircleShape),
-            )
+                    .fillMaxWidth(0.62f)
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerHigh.copy(alpha = 0.95f))
+                    .border(0.75.dp, if (eInkMode) HiEInkTokens.InkBlack else accent.copy(alpha = 0.45f), CircleShape),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(4) { i ->
+                    Box(
+                        Modifier
+                            .size(if (i == 0) 3.dp else 2.5.dp)
+                            .background(if (i == 0) accent else cs.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+                    )
+                }
+            }
         }
     }
 }
@@ -580,6 +851,8 @@ private fun LayoutModeCard(
     mode: ShellLayoutMode,
     selected: Boolean,
     recommended: Boolean,
+    forumSwitchStyle: ForumSwitchStyle,
+    autoIsSingle: Boolean,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -607,6 +880,7 @@ private fun LayoutModeCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val showSwitchIndicator = mode == ShellLayoutMode.SINGLE || (mode == ShellLayoutMode.AUTO && autoIsSingle)
         Row(Modifier.width(44.dp).height(26.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             val weights = when (mode) {
                 ShellLayoutMode.AUTO -> listOf(1f, 2f)
@@ -621,7 +895,38 @@ private fun LayoutModeCard(
                         .height(if (mode == ShellLayoutMode.AUTO && index == 0) 20.dp else 26.dp)
                         .align(Alignment.Bottom)
                         .border(1.dp, accent, HiShapeTokens.Small),
-                )
+                ) {
+                    val markMain = showSwitchIndicator && (mode == ShellLayoutMode.SINGLE || index == 1)
+                    if (markMain) {
+                        if (forumSwitchStyle == ForumSwitchStyle.SIDEBAR) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 2.dp, top = 3.dp, bottom = 3.dp)
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(accent.copy(alpha = 0.7f), HiShapeTokens.Full),
+                            )
+                        } else {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 3.dp, start = 3.dp, end = 3.dp)
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(accent.copy(alpha = 0.7f), HiShapeTokens.Full),
+                            )
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 2.dp)
+                                    .fillMaxWidth(0.55f)
+                                    .height(2.dp)
+                                    .background(accent.copy(alpha = 0.7f), CircleShape),
+                            )
+                        }
+                    }
+                }
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

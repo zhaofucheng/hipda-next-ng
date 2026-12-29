@@ -59,6 +59,7 @@ import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.readlater.ReadLaterEntry
 import net.jejer.hipda.data.readlater.ReadLaterStore
+import net.jejer.hipda.feature.app.FeatureTip
 import net.jejer.hipda.feature.app.LocalReadLater
 import net.jejer.hipda.feature.app.ReadLaterFinishPromptCard
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
@@ -113,6 +114,7 @@ private enum class DetailBodySlot { CHALLENGE, PENDING, SKELETON, ERROR, EMPTY, 
 private const val FLOOR_KEY_PREFIX = "floor:"
 private const val KEY_PREPEND_HEADER = "thread_prepend_header"
 private const val KEY_TITLE_HEADER = "thread_title_header"
+private const val KEY_THREAD_TIP = "thread_feature_tip"
 private val TitleBottomPadding = 12.dp
 private const val KEY_APPEND_FOOTER = "thread_append_footer"
 private const val PREFETCH_FLOOR_THRESHOLD = 5
@@ -123,8 +125,12 @@ private fun hasTitleHeader(uiState: ThreadDetailUiState, resolvedTitle: String):
         uiState.floors.firstOrNull()?.floor?.floor == 1 &&
         resolvedTitle.isNotBlank()
 
-private fun leadingItemCount(uiState: ThreadDetailUiState, resolvedTitle: String): Int =
-    if (uiState.showPrependHeader || hasTitleHeader(uiState, resolvedTitle)) 1 else 0
+private fun leadingItemCount(
+    uiState: ThreadDetailUiState,
+    resolvedTitle: String,
+    hasTipBanner: Boolean = false,
+): Int = (if (uiState.showPrependHeader || hasTitleHeader(uiState, resolvedTitle)) 1 else 0) +
+    (if (hasTipBanner) 1 else 0)
 
 private fun firstVisibleFloor(listState: LazyListState): LazyListItemInfo? {
     val visible = listState.layoutInfo.visibleItemsInfo
@@ -238,12 +244,13 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         resolvedTitle: String,
         listState: LazyListState,
         onConsumePendingScroll: (Long) -> Unit,
+        hasTipBanner: Boolean = false,
     ) {
         val layoutInfo = listState.layoutInfo
         ensureLayoutEpoch(layoutInfo)
         val genChanged = uiState.prependGeneration != handledGeneration
         val sameSession = uiState.resetEpoch == lastResetEpoch
-        val leadingCount = leadingItemCount(uiState, resolvedTitle)
+        val leadingCount = leadingItemCount(uiState, resolvedTitle, hasTipBanner)
         val headerChanged = sameSession && leadingCount != lastLeadingCount && uiState.prependError == null && uiState.pendingScroll == null
         handledGeneration = uiState.prependGeneration
         lastLeadingCount = leadingCount
@@ -288,6 +295,9 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         }
 
         if (!genChanged && !headerChanged) return
+        if (!genChanged && headerChanged && hasTitleHeader(uiState, resolvedTitle) && listState.firstVisibleItemIndex == 0) {
+            return
+        }
         if (uiState.floors.isEmpty()) { clearPending(); return }
         val visibleItems = layoutInfo.visibleItemsInfo
         val anchorItem = firstVisibleFloor(listState) ?: return
@@ -334,9 +344,14 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         }
     }
 
-    fun onFloorLayoutPositioned(uiState: ThreadDetailUiState, resolvedTitle: String, listState: LazyListState) {
+    fun onFloorLayoutPositioned(
+        uiState: ThreadDetailUiState,
+        resolvedTitle: String,
+        listState: LazyListState,
+        hasTipBanner: Boolean = false,
+    ) {
         applyPendingPositiveOffset(listState)
-        stabilizeLandingAnchor(uiState, resolvedTitle, listState)
+        stabilizeLandingAnchor(uiState, resolvedTitle, listState, hasTipBanner)
     }
 
     private fun applyPendingPositiveOffset(listState: LazyListState) {
@@ -349,7 +364,12 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         if (delta > 0 && listState.canScrollBackward) listState.dispatchRawDelta(-delta.toFloat())
     }
 
-    private fun stabilizeLandingAnchor(uiState: ThreadDetailUiState, resolvedTitle: String, listState: LazyListState) {
+    private fun stabilizeLandingAnchor(
+        uiState: ThreadDetailUiState,
+        resolvedTitle: String,
+        listState: LazyListState,
+        hasTipBanner: Boolean = false,
+    ) {
         val anchorKey = landingAnchorKey ?: return
         if (isApplyingLandingDelta) return
         val pending = uiState.pendingScroll
@@ -364,7 +384,7 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
             clearLandingAnchor()
             return
         }
-        val targetListIdx = leadingItemCount(uiState, resolvedTitle) + targetFloorIdx
+        val targetListIdx = leadingItemCount(uiState, resolvedTitle, hasTipBanner) + targetFloorIdx
         val visible = listState.layoutInfo.visibleItemsInfo
         if (visible.isEmpty()) return
 
@@ -444,6 +464,7 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         listState: LazyListState,
         reducedMotion: Boolean,
         onConsumePendingScroll: (Long) -> Unit,
+        hasTipBanner: Boolean = false,
     ) {
         val pending = uiState.pendingScroll ?: return
         if (!pending.smooth || uiState.isLoading || uiState.floors.isEmpty() || pending.id == handledPendingScrollId) return
@@ -453,7 +474,7 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         clearLandingAnchor()
         val idx = pending.postId?.let { pid -> uiState.floors.indexOfFirst { it.postId == pid }.takeIf { it >= 0 } }
             ?: uiState.floors.lastIndex
-        val targetIndex = leadingItemCount(uiState, resolvedTitle) + idx
+        val targetIndex = leadingItemCount(uiState, resolvedTitle, hasTipBanner) + idx
         if (reducedMotion) {
             listState.scrollToItem(targetIndex, 0)
         } else {
@@ -616,6 +637,10 @@ fun ThreadDetailPane(
     val isScrolledState = remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
     }
+    val tipController = LocalFeatureTipController.current
+    val latestTipController by rememberUpdatedState(tipController)
+    val showThreadTip = tipController?.shouldShow(FeatureTip.THREAD_DETAIL) == true && hasTitleHeader(uiState, resolvedTitle)
+    val latestShowThreadTip by rememberUpdatedState(showThreadTip)
     val titlePaddingPx = with(density) { TitleBottomPadding.roundToPx() }
     val topBarTitleVisibleState = remember(listState, topBarScrollController, autoHideTopBar, titlePaddingPx) {
         derivedStateOf {
@@ -635,36 +660,42 @@ fun ThreadDetailPane(
             if (!listState.canScrollForward && listState.canScrollBackward &&
                 s.lastLoadedPage == s.lastPage && listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key == KEY_APPEND_FOOTER
             ) return@derivedStateOf s.lastPage
-            val floorIdx = resolveFloorIndex(firstVisibleFloor(listState), s.floors, leadingItemCount(s, latestResolvedTitle))
+            val floorIdx = resolveFloorIndex(firstVisibleFloor(listState), s.floors, leadingItemCount(s, latestResolvedTitle, latestShowThreadTip))
             (s.floors.getOrNull(floorIdx)?.floor?.page?.takeIf { it > 0 } ?: s.page).coerceIn(1, s.lastPage.coerceAtLeast(1))
         }
     }
     LaunchedEffect(visiblePage) { viewModel.onVisiblePageChanged(visiblePage) }
 
     val anchorController = remember(listState, uiState.tid) {
-        PrependAnchorController(uiState.prependGeneration, leadingItemCount(uiState, resolvedTitle), uiState.resetEpoch)
+        PrependAnchorController(uiState.prependGeneration, leadingItemCount(uiState, resolvedTitle, showThreadTip), uiState.resetEpoch)
     }
     val scrollCompensationAuthority = remember(anchorController, listState) {
         AboveViewportHeightCompensationAuthority { floorPostId, deltaPx ->
             anchorController.onAboveViewportImageHeightDelta(floorPostId, deltaPx, listState)
         }
     }
-    val onOpenFloorMenu = remember(activeMenuFloorState) { { floor: PostFloor -> activeMenuFloorState.value = floor } }
+    val onOpenFloorMenu = remember(activeMenuFloorState) {
+        { floor: PostFloor ->
+            latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
+            activeMenuFloorState.value = floor
+        }
+    }
     val onOpenFloorWarning = remember(activeWarningFloorState) { { floor: PostFloor -> activeWarningFloorState.value = floor } }
     val isAuthorOnly = uiState.filter is ThreadDetailFilterUi.AuthorOnly
     // 两个入口都以首个可见楼层为锚点，点下方的楼主回帖也能回到原来的阅读位置。
     val onToggleAuthorOnly = remember(viewModel, listState) {
         {
-            val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true)
+            val anchor = resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true, hasTipBanner = latestShowThreadTip)
             viewModel.toggleAuthorOnly(anchor?.postId, anchor?.scrollOffsetPx ?: listState.firstVisibleItemScrollOffset)
         }
     }
     val onTopBarScrollToTop = rememberHiScrollToTopAction(listState) {
+        latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
         anchorController.clearLandingAnchor()
         toolbarScrollController.show()
     }
     val floorPositionedModifier = remember(anchorController, listState) {
-        Modifier.onGloballyPositioned { anchorController.onFloorLayoutPositioned(latestUiState, latestResolvedTitle, listState) }
+        Modifier.onGloballyPositioned { anchorController.onFloorLayoutPositioned(latestUiState, latestResolvedTitle, listState, latestShowThreadTip) }
     }
     val pagingNestedScroll = remember(viewModel, anchorController) {
         object : NestedScrollConnection {
@@ -773,7 +804,7 @@ fun ThreadDetailPane(
         snapshotFlow {
             val s = latestUiState
             if (s.isLoading || s.pendingScroll != null || s.floors.isEmpty()) return@snapshotFlow null
-            resolveViewportAnchor(s, latestResolvedTitle, listState, fallbackToFirst = false)
+            resolveViewportAnchor(s, latestResolvedTitle, listState, fallbackToFirst = false, hasTipBanner = latestShowThreadTip)
         }.distinctUntilChanged().collect { anchor ->
             anchor?.postId?.let { pid -> viewModel.onReadingPositionChanged(anchor.page, pid, anchor.scrollOffsetPx) }
         }
@@ -784,7 +815,7 @@ fun ThreadDetailPane(
         snapshotFlow {
             val s = latestUiState
             val visible = listState.layoutInfo.visibleItemsInfo
-            val header = leadingItemCount(s, latestResolvedTitle)
+            val header = leadingItemCount(s, latestResolvedTitle, latestShowThreadTip)
             val firstFloor = firstVisibleFloor(listState)
             val lastFloor = visible.lastOrNull { (it.key as? String)?.startsWith(FLOOR_KEY_PREFIX) == true }
             val firstIdx = resolveFloorIndex(firstFloor, s.floors, header)
@@ -942,7 +973,7 @@ fun ThreadDetailPane(
 
     LaunchedEffect(uiState.pendingScroll?.id, uiState.isLoading, uiState.floors.size, reducedMotion) {
         if (uiState.pendingScroll?.smooth == true && !uiState.isLoading && uiState.floors.isNotEmpty()) {
-            anchorController.smoothScrollPendingTarget(uiState, resolvedTitle, listState, reducedMotion, viewModel::consumePendingScroll)
+            anchorController.smoothScrollPendingTarget(uiState, resolvedTitle, listState, reducedMotion, viewModel::consumePendingScroll, latestShowThreadTip)
         }
     }
 
@@ -975,7 +1006,7 @@ fun ThreadDetailPane(
                         targetPid = submitted.targetPid,
                         targetPage = submitted.targetPage,
                         authorUid = submitted.replyAuthorUid,
-                        atTail = isNearLastPageTail(snap, latestResolvedTitle, listState),
+                        atTail = isNearLastPageTail(snap, latestResolvedTitle, listState, latestShowThreadTip),
                     )
                 }
             }
@@ -1020,7 +1051,7 @@ fun ThreadDetailPane(
     }
     val refreshCurrentPageAnchored: () -> Unit = {
         viewModel.refreshCurrentPage(
-            resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true),
+            resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true, hasTipBanner = latestShowThreadTip),
         )
     }
 
@@ -1064,7 +1095,7 @@ fun ThreadDetailPane(
                         )
                     }
                     DetailBodySlot.CONTENT -> {
-                        SideEffect { anchorController.syncBeforeMeasure(uiState, resolvedTitle, listState, viewModel::consumePendingScroll) }
+                        SideEffect { anchorController.syncBeforeMeasure(uiState, resolvedTitle, listState, viewModel::consumePendingScroll, showThreadTip) }
                         val threadImageGallery = remember(uiState.floors) { extractThreadGalleryItems(uiState.floors) }
                         val imageRequests = rememberThreadImageRequests(args.tid, listState, uiState.floors, threadImageGallery)
                         val jumpToImageFloor = remember(viewModel) { viewModel::jumpToFloorNumber }
@@ -1121,6 +1152,17 @@ fun ThreadDetailPane(
                                                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = TitleBottomPadding)
                                                 .then(titleSemantics),
                                         )
+                                    }
+                                    if (showThreadTip) {
+                                        item(key = KEY_THREAD_TIP, contentType = "feature_tip") {
+                                            FeatureTipBanner(
+                                                text = stringResource(R.string.thread_detail_feature_tip),
+                                                onDismiss = { tipController.markSeen(FeatureTip.THREAD_DETAIL) },
+                                                modifier = Modifier
+                                                    .widthIn(max = PostMaxContentWidth)
+                                                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 items(
@@ -1321,6 +1363,7 @@ fun ThreadDetailPane(
                     titleVisible = { topBarTitleVisibleState.value },
                     onOpenTypography = readingTypographyController?.let {
                         {
+                            latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
                             isJumpBarExpanded = false
                             showTypographySheet = true
                         }
@@ -1378,8 +1421,14 @@ fun ThreadDetailPane(
                     pageLoading = uiState.lastPage > 1 && (uiState.isLoading || uiState.isAppending || uiState.isPrepending),
                     isAtTop = isAtTop,
                     isAtBottom = isAtBottom,
-                    onJumpToFirstFloor = viewModel::jumpToFirstFloor,
-                    onJumpToLatestReply = viewModel::jumpToLastPage,
+                    onJumpToFirstFloor = {
+                        latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
+                        viewModel.jumpToFirstFloor()
+                    },
+                    onJumpToLatestReply = {
+                        latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
+                        viewModel.jumpToLastPage()
+                    },
                     scrollController = if (eInkMode) null else toolbarScrollController,
                 )
             }
@@ -1546,11 +1595,12 @@ private fun isNearLastPageTail(
     s: ThreadDetailUiState,
     resolvedTitle: String,
     listState: LazyListState,
+    hasTipBanner: Boolean = false,
 ): Boolean {
     if (s.filter !is ThreadDetailFilterUi.All) return false
     if (s.floors.isEmpty() || s.lastLoadedPage < s.lastPage) return false
     if (!listState.canScrollForward) return true
-    val header = leadingItemCount(s, resolvedTitle)
+    val header = leadingItemCount(s, resolvedTitle, hasTipBanner)
     val lastVisibleFloor = listState.layoutInfo.visibleItemsInfo
         .lastOrNull { (it.key as? String)?.startsWith(FLOOR_KEY_PREFIX) == true }
     val lastVisibleIdx = resolveFloorIndex(lastVisibleFloor, s.floors, header)
@@ -1562,8 +1612,9 @@ private fun resolveViewportAnchor(
     resolvedTitle: String,
     listState: LazyListState,
     fallbackToFirst: Boolean,
+    hasTipBanner: Boolean = false,
 ): ReadingPositionAnchor? {
-    val header = leadingItemCount(s, resolvedTitle)
+    val header = leadingItemCount(s, resolvedTitle, hasTipBanner)
     val firstFloor = firstVisibleFloor(listState)
     val floorIdx = resolveFloorIndex(firstFloor, s.floors, header)
     val item = s.floors.getOrNull(floorIdx) ?: if (fallbackToFirst) s.floors.firstOrNull() else null

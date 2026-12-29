@@ -183,7 +183,7 @@ private fun resolveTopBarActions(
     }
     result[ThreadTopBarAction.ATTENTION] = ResolvedTopBarAction(
         action = ThreadTopBarAction.ATTENTION,
-        icon = if (menu.isAttention) TopBarVectorIcons.AttentionFilled else TopBarVectorIcons.Attention,
+        icon = if (menu.isAttention) HiTopBarIcons.AttentionFilled else HiTopBarIcons.Attention,
         label = stringResource(if (menu.isAttention) R.string.thread_detail_more_unattention else R.string.thread_detail_more_attention),
         active = menu.isAttention,
         onClick = menu.onToggleAttention,
@@ -338,19 +338,10 @@ internal fun ThreadDetailTopBar(
                             .fillMaxHeight()
                             .combinedClickable(
                                 enabled = !isCollapsed && (canRead || canScroll),
-                                onClickLabel = when {
-                                    canScroll -> stringResource(R.string.later_scroll_top)
-                                    canRead -> stringResource(R.string.later_full_title)
-                                    else -> null
-                                },
-                                onClick = {
-                                    when {
-                                        canScroll -> onScrollToTop?.invoke()
-                                        canRead -> fullTitle = true
-                                    }
-                                },
-                                onLongClickLabel = if (canRead) stringResource(R.string.later_full_title) else null,
-                                onLongClick = if (canRead) ({ fullTitle = true }) else null,
+                                onClickLabel = if (canRead) stringResource(R.string.later_full_title) else null,
+                                onClick = { if (canRead) fullTitle = true },
+                                onLongClickLabel = if (canScroll) stringResource(R.string.later_scroll_top) else null,
+                                onLongClick = if (canScroll) onScrollToTop else null,
                             )
                             .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (hasTrailingActions) 4.dp else 0.dp),
                         contentAlignment = Alignment.CenterStart,
@@ -659,26 +650,6 @@ private object TopBarVectorIcons {
         moveTo(5f, 16.5f); verticalLineTo(19f); quadTo(5f, 20f, 6f, 20f)
         horizontalLineTo(18f); quadTo(19f, 20f, 19f, 19f); verticalLineTo(16.5f)
     }
-
-    val Attention: ImageVector = stroked("Attention") {
-        moveTo(12f, 19.2f); curveTo(12f, 19.2f, 4.5f, 14.5f, 4.5f, 9.1f)
-        curveTo(4.5f, 6.5f, 6.5f, 4.8f, 8.8f, 4.8f)
-        curveTo(10.3f, 4.8f, 11.4f, 5.6f, 12f, 6.6f)
-        curveTo(12.6f, 5.6f, 13.7f, 4.8f, 15.2f, 4.8f)
-        curveTo(17.5f, 4.8f, 19.5f, 6.5f, 19.5f, 9.1f)
-        curveTo(19.5f, 14.5f, 12f, 19.2f, 12f, 19.2f); close()
-    }
-
-    val AttentionFilled: ImageVector = ImageVector.Builder("ThreadDetail.AttentionFilled", 24.dp, 24.dp, 24f, 24f).apply {
-        path(fill = strokeBrush) {
-            moveTo(12f, 19.5f); curveTo(12f, 19.5f, 4.2f, 14.6f, 4.2f, 9.1f)
-            curveTo(4.2f, 6.4f, 6.3f, 4.5f, 8.8f, 4.5f)
-            curveTo(10.4f, 4.5f, 11.4f, 5.4f, 12f, 6.4f)
-            curveTo(12.6f, 5.4f, 13.6f, 4.5f, 15.2f, 4.5f)
-            curveTo(17.7f, 4.5f, 19.8f, 6.4f, 19.8f, 9.1f)
-            curveTo(19.8f, 14.6f, 12f, 19.5f, 12f, 19.5f); close()
-        }
-    }.build()
 
     val CopyLink: ImageVector = stroked("CopyLink") {
         moveTo(10f, 7.5f); horizontalLineTo(7.2f); curveTo(2.8f, 7.5f, 2.8f, 16.5f, 7.2f, 16.5f); horizontalLineTo(10f)

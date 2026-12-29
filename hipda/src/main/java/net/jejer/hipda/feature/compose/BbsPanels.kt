@@ -185,7 +185,7 @@ internal fun EditorFormatDrawer(
                 Triple("大", 4, 16.sp),
                 Triple("特大", 5, 18.sp),
             ).forEach { (title, size, labelSize) ->
-                val isSelected = (size == 3 && activeSize == null) || activeSize == size.toString()
+                val isSelected = (size == 3 && (activeSize == null || activeSize == "3")) || activeSize == size.toString()
                 TextButton(
                     onClick = { onApplyTag("size", size.toString(), null, size == 3) },
                     modifier = Modifier.weight(1f).semantics { selected = isSelected },
@@ -275,7 +275,9 @@ internal fun EditorTextPreviewSheet(
                                         when (block) {
                                             is EditorBodyBlock.Text -> {
                                                 if (block.text.isNotBlank()) {
-                                                    val parsed = remember(block.text) { previewBlocks(block.text) }
+                                                    val parsed = remember(block.text, block.spans) {
+                                                        previewBlocks(serializeRichTextToBbcode(block.text, block.spans))
+                                                    }
                                                     PostBodyRenderer(parsed, "preview-${block.id}", list, {}, onLinkClick = {})
                                                 }
                                             }

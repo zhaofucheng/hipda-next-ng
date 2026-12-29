@@ -806,11 +806,20 @@ class FullEditorIntegrationTest {
         field.performTextInputSelection(TextRange(1, 2))
         composeRule.onNodeWithContentDescription("加粗").performClick()
         composeRule.waitForIdle()
+        // 输入框内保持纯文字不暴露 [b] 标签，序列化仍产出完整 BBCode
+        assertEquals("前中后", vm.uiState.value.body.activeText().text)
         assertEquals("前[b]中[/b]后", vm.uiState.value.body.serialize())
-        composeRule.onNodeWithContentDescription("链接").performScrollTo().assertIsDisplayed().performClick()
-        field.performTextInput("link")
+        // 光标可以自由移动到最末尾继续输入普通文字
+        field.performTextInputSelection(TextRange(3, 3))
+        field.performTextInput("尾")
         composeRule.waitForIdle()
-        assertEquals("前[b]中[/b][url]link[/url]后", vm.uiState.value.body.serialize())
+        assertEquals("前中后尾", vm.uiState.value.body.activeText().text)
+        assertEquals("前[b]中[/b]后尾", vm.uiState.value.body.serialize())
+        // 链接应用后只插入显示文字，且光标自动落在链接后
+        vm.applyTag("url", "https://www.4d4y.com", "link")
+        composeRule.waitForIdle()
+        assertEquals("前中后尾link", vm.uiState.value.body.activeText().text)
+        assertEquals("前[b]中[/b]后尾[url=https://www.4d4y.com/]link[/url]", vm.uiState.value.body.serialize())
     }
 
     /** U3 验收项 2：单行标题去重、回复态正文无重复视觉占位（保留无障碍语义）、空态无底发送钮可点触发 ContentTooShort、32dp 视觉胶囊 + 48dp 触控区、模态关闭图标 vs 全屏返回图标。 */

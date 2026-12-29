@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.app.FeatureTip
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.settings.HapticAction
@@ -119,10 +120,11 @@ internal fun selectCenterRadiatingPrefetchTids(
     .take(maxItems)
     .map { it.tid }
 
-/** 列表、预取与翻页共用同一份可见顺序。顶部的折叠入口单独占一行。 */
-private class ForumRows(items: List<ThreadListItem>, collapsed: Boolean) {
+/** 列表、预取与翻页共用同一份可见顺序。顶部的提示条与折叠入口各自独立占位。 */
+private class ForumRows(items: List<ThreadListItem>, collapsed: Boolean, hasTipBanner: Boolean = false) {
+    val tipCount = if (hasTipBanner) 1 else 0
     val stickyCount = items.count { it.summary.isSticky }
-    val firstThreadIndex = if (stickyCount > 0) 1 else 0
+    val firstThreadIndex = tipCount + if (stickyCount > 0) 1 else 0
     val threads = if (collapsed && stickyCount > 0) items.filterNot { it.summary.isSticky } else items
     val footerIndex = firstThreadIndex + threads.size
     val onlyHeader get() = stickyCount > 0 && threads.isEmpty()
@@ -249,7 +251,9 @@ fun ForumPane(
         lifecycle.isAtLeast(Lifecycle.State.STARTED) && !LocalImageViewerVisible.current
     val thumbLoader = if (canPrefetch && !previewExpanded) currentHiImageLoader() else null
     var lastInteractedTid by remember(source, authGen) { mutableStateOf<String?>(null) }
-    val rows = remember(uiState.items, uiState.stickyCollapsed) { ForumRows(uiState.items, uiState.stickyCollapsed) }
+    val tipController = LocalFeatureTipController.current
+    val showForumTip = tipController?.shouldShow(FeatureTip.FORUM_LIST) == true && uiState.items.isNotEmpty()
+    val rows = remember(uiState.items, uiState.stickyCollapsed, showForumTip) { ForumRows(uiState.items, uiState.stickyCollapsed, showForumTip) }
     val latestRows by rememberUpdatedState(rows)
     val latestUiState by rememberUpdatedState(uiState)
     // 单栏返回预览不显示分栏选中底色，仍保留当前帖的预加载保护。
@@ -573,6 +577,32 @@ fun ForumPane(
                             modifier = Modifier.fillMaxSize().then(swipePagingModifier).background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
                             contentPadding = listContentPadding,
                         ) {
+                            if (showForumTip) {
+                                item(key = "forum_feature_tip", contentType = "feature_tip") {
+                                    val isSidebarPerm = shellContentScope?.paneLayout?.isSidebar == true
+                                    val hasSticky = rows.stickyCount > 0 && source is ForumListSource.Forum
+                                    val longPressText = stringResource(
+                                        if (threadPrefetchConfig.longPressAction == ThreadLongPressAction.PREVIEW) {
+                                            R.string.forum_tip_long_press_preview
+                                        } else {
+                                            R.string.forum_tip_long_press_last_page
+                                        },
+                                    )
+                                    val navText = stringResource(
+                                        when {
+                                            isSidebarPerm -> R.string.forum_tip_nav_wide
+                                            chromeSpec.showForumTabs -> R.string.forum_tip_nav_tabs
+                                            else -> R.string.forum_tip_nav_sidebar
+                                        },
+                                    )
+                                    val stickySuffix = if (hasSticky) stringResource(R.string.forum_tip_sticky_suffix) else ""
+                                    FeatureTipBanner(
+                                        text = stringResource(R.string.forum_tip_fmt, longPressText, navText, stickySuffix),
+                                        onDismiss = { tipController.markSeen(FeatureTip.FORUM_LIST) },
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
                             if (rows.stickyCount > 0 && source is ForumListSource.Forum) {
                                 item(key = "forum_sticky_header", contentType = "sticky_header") {
                                     StickyThreadHeader(rows.stickyCount, uiState.stickyCollapsed) {
@@ -638,6 +668,7 @@ fun ForumPane(
                                         previewDigest = visibleDigest,
                                         onLongClick = {
                                             if (!viewModel.isCurrentSession(uiState)) return@ThreadListRow
+                                            tipController?.markSeen(FeatureTip.FORUM_LIST)
                                             lastInteractedTid = item.tid
                                             if (preview != null) {
                                                 preview(navArgs, item)

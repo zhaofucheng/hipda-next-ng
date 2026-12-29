@@ -122,6 +122,8 @@ internal fun ThreadPeekPreviewDialog(
     viewerUid: String? = null,
     onMessage: ((String, String) -> Unit)? = null,
     isAuthorBlocked: Boolean = false,
+    isAttention: Boolean = false,
+    onToggleAttention: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -208,7 +210,7 @@ internal fun ThreadPeekPreviewDialog(
                     }.joinToString(" · ")
                     val readLaterActions = LocalReadLater.current
                     val showMessageAction = viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null
-                    if (author.isNotBlank() || meta.isNotBlank() || showMessageAction || readLaterActions != null) {
+                    if (author.isNotBlank() || meta.isNotBlank() || showMessageAction || onToggleAttention != null || readLaterActions != null) {
                         val openProfile = if (uid != null && author.isNotBlank() && onOpenUserProfile != null) {
                             Modifier.clip(HiShapeTokens.Small).clickable(
                                 role = Role.Button, onClickLabel = stringResource(R.string.forum_peek_author_profile),
@@ -246,6 +248,20 @@ internal fun ThreadPeekPreviewDialog(
                             if (viewerUid != null && uid != null && viewerUid != uid && author.isNotBlank() && onMessage != null) {
                                 IconButton(onClick = { onMessage(uid, author) }) {
                                     Icon(Icons.Outlined.Email, stringResource(R.string.profile_action_sms))
+                                }
+                            }
+                            if (onToggleAttention != null) {
+                                IconButton(onClick = {
+                                    haptics.tap()
+                                    onToggleAttention()
+                                }) {
+                                    Icon(
+                                        imageVector = if (isAttention) HiTopBarIcons.AttentionFilled else HiTopBarIcons.Attention,
+                                        contentDescription = stringResource(
+                                            if (isAttention) R.string.thread_detail_more_unattention else R.string.thread_detail_more_attention,
+                                        ),
+                                        tint = if (isAttention && !eInkMode) cs.primary else cs.onSurface,
+                                    )
                                 }
                             }
                             readLaterActions?.let { actions ->

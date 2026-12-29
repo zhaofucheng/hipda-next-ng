@@ -37,7 +37,7 @@
     <string name="settings_landscape_three_pane_title">横屏紧凑三栏</string>
     <string name="settings_landscape_three_pane_summary">手机横屏且宽度足够时，并排显示导航、列表和正文。平板仍按窗口大小自动布局</string>
     <string name="settings_floating_paging_title">悬浮翻屏按钮</string>
-    <string name="settings_floating_paging_summary">点上下箭头翻一屏，长按可拖动到屏幕任意位置。与悬浮刷新同时开启时，按钮合并显示</string>
+    <string name="settings_floating_paging_summary">点上下箭头翻一屏，直接拖动可停放到屏幕任意位置。与悬浮刷新同时开启时，按钮合并显示</string>
     <string name="settings_volume_key_paging_title">音量键翻页</string>
     <string name="settings_volume_key_paging_summary">在论坛列表和帖子中，按音量加键向上翻一屏，按音量减键向下翻一屏</string>
     <string name="settings_thread_long_press_title">论坛列表长按操作</string>
@@ -147,13 +147,12 @@
     <string name="settings_forum_switch_title">版块切换</string>
     <string name="settings_forum_switch_tabs">标签行</string>
     <string name="settings_forum_switch_sidebar">侧边栏</string>
-    <string name="settings_forum_switch_summary">使用标签行时，左右滑动列表也能切换版块。宽屏有常驻侧栏时，此设置不生效</string>
     <string name="settings_show_sticky_title">显示置顶帖</string>
     <string name="settings_show_sticky_summary">在版块顶部展示置顶主题，可按版块收起</string>
     <string name="settings_refresh_on_forum_switch_title">切换版块自动回顶刷新</string>
     <string name="settings_refresh_on_forum_switch_summary">有缓存时先显示帖子，再更新列表。关闭后切回已浏览的版块会保留阅读位置。</string>
     <string name="settings_floating_refresh_title">悬浮刷新按钮</string>
-    <string name="settings_floating_refresh_summary">长按可拖动到屏幕任意位置。单独开启时，向下阅读会自动隐藏，墨水屏模式下保持显示</string>
+    <string name="settings_floating_refresh_summary">直接拖动可停放到屏幕任意位置。单独开启时，向下阅读会自动隐藏，墨水屏模式下保持显示</string>
     <string name="settings_tail_title">小尾巴</string>
     <string name="settings_tail_summary">发新帖或回复时自动附上尾巴文字，链接可留空。编辑旧帖时不追加</string>
     <string name="settings_tail_text_required">请填写尾巴文字，只填链接不会显示小尾巴</string>
@@ -339,7 +338,7 @@
     <string name="settings_reset_notice_title">v1.9 已完成设置初始化</string>
     <string name="settings_reset_notice_body">为清理旧版本累计的设置混乱，本次升级已将应用设置恢复为推荐默认值（默认「跟随系统」联网）。你的账号登录、用户备注、稍后待读列表、浏览记录与草稿都已完整保留，随时可在「设置」里按需调整。</string>
     <string name="post_update_recommend_title">感谢升级</string>
-    <string name="post_update_recommend_body">你觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。也可以直接前往发布帖留言反馈或查看更新讨论。</string>
+    <string name="post_update_recommend_body">感谢升级使用，你有遇到什么问题吗？若觉得好用的话，欢迎发帖奔歌，酒香也怕巷子深。也可以直接前往发布帖留言反馈或查看更新讨论。（本提示仅在版本更新后弹出一次）</string>
     <string name="post_update_recommend_ack">已知悉</string>
     <string name="post_update_recommend_open_post">去发布帖</string>
     <string name="settings_about_release_notes">更新记录</string>

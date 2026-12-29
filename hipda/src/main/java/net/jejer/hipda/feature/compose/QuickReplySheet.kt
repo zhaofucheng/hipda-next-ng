@@ -261,16 +261,46 @@ fun QuickReplySheet(
     val dismissVelocityPx = with(density) { DISMISS_VELOCITY_DP_PER_SEC.dp.toPx() }
     val expandVelocityPx = with(density) { EXPAND_VELOCITY_DP_PER_SEC.dp.toPx() }
 
-    var lastSyncedText by remember { mutableStateOf(textFieldState.text.toString()) }
+    val initialParsed = remember { parseBbcodeToRichText(uiState.text) }
+    var richSpans by remember { mutableStateOf(initialParsed.spans) }
+    var typingStyle by remember { mutableStateOf<RichTypingStyle?>(null) }
+    var lastPlainText by remember { mutableStateOf(textFieldState.text.toString()) }
+    var lastSelection by remember { mutableStateOf(textFieldState.selection) }
+    var lastSyncedText by remember { mutableStateOf(uiState.text) }
     LaunchedEffect(uiState.textSyncVersion) {
+        val parsed = parseBbcodeToRichText(uiState.text)
         lastSyncedText = uiState.text
-        if (textFieldState.text.toString() != uiState.text) textFieldState.setTextAndPlaceCursorAtEnd(uiState.text)
+        lastPlainText = parsed.text
+        richSpans = parsed.spans
+        typingStyle = null
+        if (textFieldState.text.toString() != parsed.text) {
+            textFieldState.setTextAndPlaceCursorAtEnd(parsed.text)
+        }
+        lastSelection = textFieldState.selection
     }
     LaunchedEffect(textFieldState) {
-        snapshotFlow { textFieldState.text.toString() }.collect { current ->
-            if (current != lastSyncedText) {
-                lastSyncedText = current
-                viewModel.onTextChanged(current)
+        snapshotFlow { textFieldState.text.toString() to textFieldState.selection }.collect { (current, sel) ->
+            if (current != lastPlainText) {
+                val edited = applyPlainTextEdit(
+                    oldText = lastPlainText,
+                    oldSpans = richSpans,
+                    newText = current,
+                    newSelStart = sel.start,
+                    newSelEnd = sel.end,
+                    explicitTypingStyle = typingStyle,
+                )
+                lastPlainText = current
+                lastSelection = sel
+                richSpans = edited.spans
+                typingStyle = edited.typingStyle
+                val bbcode = serializeRichTextToBbcode(current, edited.spans)
+                if (bbcode != lastSyncedText) {
+                    lastSyncedText = bbcode
+                    viewModel.onTextChanged(bbcode)
+                }
+            } else if (sel != lastSelection) {
+                lastSelection = sel
+                typingStyle = null
             }
         }
     }
@@ -332,7 +362,13 @@ fun QuickReplySheet(
             val handler = latestOnExpand
             if (!latestIsSubmitting && handler != null && phase != SheetMotionPhase.Dismissing && phase != SheetMotionPhase.Expanding) {
                 val sel = textFieldState.selection
-                val handoff = viewModel.onHandoffToFullEditor(textFieldState.text.toString(), sel.start, sel.end, openImagePicker)
+                val (serialized, rawStart, rawEnd) = serializeRichTextToBbcodeWithSelection(
+                    text = textFieldState.text.toString(),
+                    spans = richSpans,
+                    selectionStart = sel.start,
+                    selectionEnd = sel.end,
+                )
+                val handoff = viewModel.onHandoffToFullEditor(serialized, rawStart, rawEnd, openImagePicker)
                 launchTerminalTransition(SheetMotionPhase.Expanding, -maxUpwardDragPx * 0.5f, HiMotion.spatialDefault(), initialVelocity.coerceAtMost(0f)) {
                     handler(handoff); latestOnDismissFinished()
                 }
@@ -473,29 +509,36 @@ fun QuickReplySheet(
         }
         val activeTagParams by remember(textFieldState) {
             derivedStateOf {
-                activeBbsTagParams(textFieldState.text.toString(), textFieldState.selection.start, textFieldState.selection.end)
+                activeRichTagParams(richSpans, textFieldState.selection.start, textFieldState.selection.end, typingStyle)
             }
         }
         val applyQuickTag: (String, String?, String?, Boolean) -> Unit = { tag, param, label, removeOnly ->
             val current = textFieldState.text.toString()
             val sel = textFieldState.selection
-            val (next, nextStart, nextEnd) = applyBbsTagToText(current, sel.start, sel.end, tag, param, label, removeOnly)
-            lastSyncedText = next
-            textFieldState.edit {
-                replace(0, length, next)
-                selection = TextRange(nextStart.coerceIn(0, length), nextEnd.coerceIn(0, length))
+            val res = applyRichFormat(current, richSpans, sel.start, sel.end, typingStyle, tag, param, label, removeOnly)
+            richSpans = res.spans
+            typingStyle = res.typingStyle
+            val nextSel = TextRange(res.selectionStart.coerceIn(0, res.text.length), res.selectionEnd.coerceIn(0, res.text.length))
+            lastPlainText = res.text
+            lastSelection = nextSel
+            if (res.text != current || sel != nextSel) {
+                textFieldState.edit {
+                    if (asCharSequence().toString() != res.text) replace(0, length, res.text)
+                    if (selection != nextSel) selection = nextSel
+                }
             }
-            viewModel.onTextChanged(next)
+            val bbcode = serializeRichTextToBbcode(res.text, res.spans)
+            lastSyncedText = bbcode
+            viewModel.onTextChanged(bbcode)
         }
-        val bbsOutputTransformation = rememberBbsOutputTransformation(
+        val bbsOutputTransformation = rememberRichTextOutputTransformation(
+            spans = richSpans,
             baseFontSizeSp = postBodyStyle.fontSize.value,
             backgroundColor = cs.surface,
             defaultTextColor = cs.onSurface,
             linkColor = cs.contentAccentOn(cs.surface),
-            mutedTagColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
-            codeBgColor = cs.surfaceContainerHighest,
+            mutedQuoteColor = cs.onSurfaceVariant.copy(alpha = 0.85f),
             quoteBgColor = cs.surfaceContainerLow,
-            hideBgColor = cs.primaryContainer.copy(alpha = 0.35f),
             eInkMode = HiTheme.state.eInkMode,
         )
         val inputKeyboardOptions = if (suppressKeyboardOnFocus || emojiController.isEmojiModeActive) {
@@ -507,7 +550,7 @@ fun QuickReplySheet(
             EditorTextPreviewSheet(
                 subject = "",
                 excerpt = target.targetExcerpt,
-                blocks = listOf(EditorBodyBlock.Text("qr", textFieldState.text.toString())),
+                blocks = listOf(EditorBodyBlock.Text("qr", textFieldState.text.toString(), richSpans)),
                 images = emptyMap(),
                 dismiss = { showPreview = false },
             )

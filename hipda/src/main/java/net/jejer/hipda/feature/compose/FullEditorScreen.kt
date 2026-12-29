@@ -219,17 +219,6 @@ internal fun FullEditorScreenContent(
         val showFormat = emojiController.isEmojiModeActive && formatMode
         val editorBg = if (isModalCard) cs.surfaceContainerHigh else cs.surface
         val eInkMode = HiTheme.state.eInkMode
-        val bbsOutputTransformation = rememberBbsOutputTransformation(
-            baseFontSizeSp = HiTheme.typography.postBody.fontSize.value,
-            backgroundColor = editorBg,
-            defaultTextColor = cs.onSurface,
-            linkColor = cs.contentAccentOn(editorBg),
-            mutedTagColor = cs.onSurfaceVariant.copy(alpha = 0.55f),
-            codeBgColor = cs.surfaceContainerHighest,
-            quoteBgColor = cs.surfaceContainerLow,
-            hideBgColor = cs.primaryContainer.copy(alpha = 0.35f),
-            eInkMode = eInkMode,
-        )
         if (preview) EditorPreview(uiState, previewUriByImageId) { preview = false }
         if (showToolbarLinkDialog) {
             val activeBlock = uiState.body.activeText()
@@ -298,7 +287,7 @@ internal fun FullEditorScreenContent(
                         val block = uiState.body.activeText()
                         paste = if (id == block.id && start == end) suggestPaste(block, text, end) else null
                         viewModel.onTextBlockChanged(id, text, start, end)
-                    }, viewModel::onTextBlockSelectionChanged, viewModel::onRemoveInlineImageBlock, viewModel::onBackspace, { activeBodyFocusRequester = it }, onInputPress, showAutoFocusKeyboard, focusTracker, pendingFocusRestore, fieldKeyboardOptions, bbsOutputTransformation)
+                    }, viewModel::onTextBlockSelectionChanged, viewModel::onRemoveInlineImageBlock, viewModel::onBackspace, { activeBodyFocusRequester = it }, onInputPress, showAutoFocusKeyboard, focusTracker, pendingFocusRestore, fieldKeyboardOptions, editorBg, eInkMode)
                     LaunchedEffect(pendingFocusRestore?.version) { pendingFocusRestore?.let { focusTracker.consume(it.version) } }
                     if (uiState.validationError == FullEditorValidationError.ContentTooShort) {
                         Text(stringResource(FullEditorValidationError.ContentTooShort.messageRes), style = MaterialTheme.typography.bodySmall, color = cs.error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
@@ -418,21 +407,32 @@ private fun rememberSyncedTextFieldState(
     var lastSel by remember { mutableStateOf(selection) }
     var lastVer by remember { mutableLongStateOf(syncVersion) }
     LaunchedEffect(syncVersion, text, selection) {
-        val verBumped = syncVersion != lastVer; val externalTxt = text != lastTxt; val externalSel = applySelectionOnSync && selection != lastSel; lastVer = syncVersion
-        if (verBumped || externalTxt || externalSel) {
-            lastTxt = text; lastSel = selection
-            if (fieldState.text.toString() != text || (applySelectionOnSync && fieldState.selection != selection)) {
+        val verBumped = syncVersion != lastVer
+        val externalTxt = text != lastTxt
+        val unfocusedSelDrift = applySelectionOnSync && !isFocused() && fieldState.selection != selection
+        val shouldSyncSel = applySelectionOnSync && (verBumped || unfocusedSelDrift)
+        lastVer = syncVersion
+        if (verBumped || externalTxt || unfocusedSelDrift) {
+            lastTxt = text
+            lastSel = selection
+            if (fieldState.text.toString() != text || (shouldSyncSel && fieldState.selection != selection)) {
                 fieldState.edit {
                     if (asCharSequence().toString() != text) replace(0, length, text)
-                    if (applySelectionOnSync && this.selection != selection) this.selection = selection
+                    if (shouldSyncSel && this.selection != selection) this.selection = selection
                 }
             }
         }
     }
     LaunchedEffect(fieldState) {
         snapshotFlow { fieldState.text.toString() to fieldState.selection }.collect { (txt, sel) ->
-            if (txt != lastTxt) { lastTxt = txt; lastSel = sel; latestOnText(txt, sel) }
-            else if (latestOnSel != null && isFocused() && sel != lastSel) { lastSel = sel; latestOnSel?.invoke(sel) }
+            if (txt != lastTxt) {
+                lastTxt = txt
+                lastSel = sel
+                latestOnText(txt, sel)
+            } else if (latestOnSel != null && isFocused() && sel != lastSel) {
+                lastSel = sel
+                latestOnSel?.invoke(sel)
+            }
         }
     }
     return fieldState
@@ -610,7 +610,7 @@ private fun EditorSubjectField(subject: String, syncVersion: Long, validationErr
 }
 
 @Composable
-private fun EditorRichBodySection(document: EditorBodyDocument, syncVersion: Long, focusRequestVersion: Long, consumedFocusVersionState: MutableLongState, isLoggedIn: Boolean, preferSubjectFocus: Boolean, previewUriByImageId: Map<String, Uri>, visualPlaceholder: String?, bodyContentDescription: String, onTextBlockChanged: (String, String, Int, Int) -> Unit, onTextBlockSelectionChanged: (String, Int, Int) -> Unit, onRemoveInlineImage: (String) -> Unit, onBackspaceAtBlockStart: () -> Unit, onActiveFocusRequester: (FocusRequester) -> Unit = {}, onInputPress: () -> Unit = {}, onShowKeyboard: () -> Unit = {}, focusTracker: EditorFocusTracker? = null, pendingFocusRestore: PendingFocusRestore? = null, keyboardOptions: KeyboardOptions = KeyboardOptions.Default, outputTransformation: OutputTransformation? = null) {
+private fun EditorRichBodySection(document: EditorBodyDocument, syncVersion: Long, focusRequestVersion: Long, consumedFocusVersionState: MutableLongState, isLoggedIn: Boolean, preferSubjectFocus: Boolean, previewUriByImageId: Map<String, Uri>, visualPlaceholder: String?, bodyContentDescription: String, onTextBlockChanged: (String, String, Int, Int) -> Unit, onTextBlockSelectionChanged: (String, Int, Int) -> Unit, onRemoveInlineImage: (String) -> Unit, onBackspaceAtBlockStart: () -> Unit, onActiveFocusRequester: (FocusRequester) -> Unit = {}, onInputPress: () -> Unit = {}, onShowKeyboard: () -> Unit = {}, focusTracker: EditorFocusTracker? = null, pendingFocusRestore: PendingFocusRestore? = null, keyboardOptions: KeyboardOptions = KeyboardOptions.Default, editorBg: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surface, eInkMode: Boolean = HiTheme.state.eInkMode) {
     val cs = MaterialTheme.colorScheme
     val bodyStyle = HiTheme.typography.postBody.copy(color = cs.onSurface)
     val latestOnBs by rememberUpdatedState(onBackspaceAtBlockStart)
@@ -627,6 +627,16 @@ private fun EditorRichBodySection(document: EditorBodyDocument, syncVersion: Lon
                         var focused by remember { mutableStateOf(false) }
                         val focusRequester = remember { FocusRequester() }
                         val blockInteraction = remember { MutableInteractionSource() }
+                        val blockOutputTransformation = rememberRichTextOutputTransformation(
+                            spans = block.spans,
+                            baseFontSizeSp = bodyStyle.fontSize.value,
+                            backgroundColor = editorBg,
+                            defaultTextColor = cs.onSurface,
+                            linkColor = cs.contentAccentOn(editorBg),
+                            mutedQuoteColor = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                            quoteBgColor = cs.surfaceContainerLow,
+                            eInkMode = eInkMode,
+                        )
                         LaunchedEffect(blockInteraction) { blockInteraction.interactions.collect { if (it is PressInteraction.Press) latestOnInputPress() } }
                         if (isActive) SideEffect { onActiveFocusRequester(focusRequester) }
                         val fieldState = rememberSyncedTextFieldState(block.text, syncVersion, targetSel, isActive, { txt, sel -> onTextBlockChanged(block.id, txt, sel.start, sel.end) }, { sel -> onTextBlockSelectionChanged(block.id, sel.start, sel.end) }, { focused })
@@ -651,7 +661,7 @@ private fun EditorRichBodySection(document: EditorBodyDocument, syncVersion: Lon
                                 .onFocusChanged { st -> focused = st.isFocused; focusTracker?.onFocusChanged(EditorFocusTarget.Body(block.id), st.isFocused); if (st.isFocused) { onActiveFocusRequester(focusRequester); onTextBlockSelectionChanged(block.id, fieldState.selection.start, fieldState.selection.end) } }
                                 .onPreviewKeyEvent { ev -> if (hasPrevImg && ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace && fieldState.selection == TextRange(0)) { latestOnBs(); true } else false }
                                 .semantics { contentDescription = bodyContentDescription },
-                            textStyle = bodyStyle, keyboardOptions = keyboardOptions, cursorBrush = SolidColor(cs.primary), interactionSource = blockInteraction, lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = if (isLast) 5 else 1), outputTransformation = outputTransformation,
+                            textStyle = bodyStyle, keyboardOptions = keyboardOptions, cursorBrush = SolidColor(cs.primary), interactionSource = blockInteraction, lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = if (isLast) 5 else 1), outputTransformation = blockOutputTransformation,
                             decorator = { inner -> Box(Modifier.fillMaxWidth()) { if (!visualPlaceholder.isNullOrEmpty() && document.blocks.size == 1 && fieldState.text.isEmpty()) Text(visualPlaceholder, style = bodyStyle, color = cs.onSurfaceVariant); inner() } },
                         )
                     }

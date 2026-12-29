@@ -1090,7 +1090,7 @@ class FontSize30SpLayoutTest {
                         }
                     } else {
                         SettingsDetailPane(
-                            group = SettingsGroup.ForumAndPost,
+                            group = SettingsGroup.PageLayout,
                             viewModel = settingsVm,
                             onOpenSystemNotificationSettings = { false },
                             showBack = true,

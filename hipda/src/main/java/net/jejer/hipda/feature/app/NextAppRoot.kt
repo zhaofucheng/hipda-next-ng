@@ -82,6 +82,8 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
+import net.jejer.hipda.data.favorite.FavoriteError
+import net.jejer.hipda.data.favorite.FavoriteMutationResult
 import net.jejer.hipda.data.network.ForumDoh
 import net.jejer.hipda.data.network.NetworkAdvisory
 import net.jejer.hipda.data.network.NetworkQuickAction
@@ -96,12 +98,14 @@ import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.common.AttachmentDownloadHandler
+import net.jejer.hipda.feature.common.FeatureTipController
 import net.jejer.hipda.feature.common.FloatingRefreshConfig
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.HiThemeSettingsAdapter
 import net.jejer.hipda.feature.common.HiUnreadPulsePill
 import net.jejer.hipda.feature.common.ImageViewerBoundsRegistry
 import net.jejer.hipda.feature.common.LocalAutoHideTopBarOnScroll
+import net.jejer.hipda.feature.common.LocalFeatureTipController
 import net.jejer.hipda.feature.common.LocalFloatingRefreshConfig
 import net.jejer.hipda.feature.common.LocalReadingTypographyController
 import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
@@ -788,6 +792,11 @@ fun NextAppRoot(
             ReadLaterActions(coroutineScope, snackbarController, resources)
         } else null
         val remarks = hostViewModel.remarks?.let { rememberRemarks(it, snackbarController) }
+        val seenFeatureTips by hostViewModel.seenFeatureTips.collectAsStateWithLifecycle()
+        val attentionTids by hostViewModel.attentionTids.collectAsStateWithLifecycle()
+        val featureTipController = remember(seenFeatureTips, hostViewModel) {
+            seenFeatureTips?.let { FeatureTipController(it, hostViewModel::markFeatureTipSeen) }
+        }
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = settings.autoHideTopBarOnScroll)
         val isDarkThemeNow = HiTheme.state.darkTheme
         val onToggleSidebarTheme = remember(isDarkThemeNow, hostViewModel) {
@@ -831,6 +840,7 @@ fun NextAppRoot(
             LocalSidebarQuickToggles provides sidebarQuickToggles,
             LocalRemarks provides remarks,
             LocalReadLater provides readLater,
+            LocalFeatureTipController provides featureTipController,
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 val feedbackGlass = if (feedbackOpen) rememberHiGlassState() else null
@@ -1093,6 +1103,46 @@ fun NextAppRoot(
                         listAuthorId = target.authorId,
                         listAvatarUrl = target.avatarUrl,
                         isAuthorBlocked = target.isAuthorBlocked,
+                        isAttention = args.tid in attentionTids,
+                        onToggleAttention = {
+                            if (account == null) {
+                                coroutineScope.launch {
+                                    snackbarController.show(
+                                        message = resources.getString(R.string.thread_detail_login_to_operate),
+                                        target = PaneSnackbarTarget.ContentArea,
+                                        actionLabel = resources.getString(R.string.common_action_login),
+                                        onAction = openLogin,
+                                    )
+                                }
+                            } else {
+                                coroutineScope.launch {
+                                    val (targetAdded, result) = hostViewModel.toggleThreadAttention(args.tid) ?: return@launch
+                                    when (result) {
+                                        is FavoriteMutationResult.Success -> snackbarController.show(
+                                            message = resources.getString(
+                                                if (targetAdded) R.string.forum_peek_snackbar_attention_added
+                                                else R.string.thread_detail_snackbar_attention_removed,
+                                            ),
+                                            target = PaneSnackbarTarget.ContentArea,
+                                        )
+                                        is FavoriteError.AuthRequired -> snackbarController.show(
+                                            message = resources.getString(R.string.thread_detail_login_to_operate),
+                                            target = PaneSnackbarTarget.ContentArea,
+                                            actionLabel = resources.getString(R.string.common_action_login),
+                                            onAction = openLogin,
+                                        )
+                                        is FavoriteError.SiteError -> snackbarController.show(
+                                            message = result.message.ifBlank { resources.getString(R.string.common_error_load_failed) },
+                                            target = PaneSnackbarTarget.ContentArea,
+                                        )
+                                        is FavoriteError -> snackbarController.show(
+                                            message = resources.getString(R.string.common_error_load_failed),
+                                            target = PaneSnackbarTarget.ContentArea,
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         onOpenUserProfile = hostViewModel::pushUserProfile,
                         initialCached = remember(target) { hostViewModel.peekCachedThreadPage1(args.tid, args.listFingerprint) },
                         loadPreview = hostViewModel::loadThreadPreview,

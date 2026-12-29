@@ -58,11 +58,27 @@ class FullEditorViewModelTest {
         val raw = "[table][b][i]中文[/i][/b][/table]"
         val at = raw.indexOf("文")
         val doc = EditorBodyDocument.parse(raw, at, at)
-        assertEquals(setOf("b", "i"), doc.activeTags())
-        assertEquals("[table][b]中文[/b][/table]", doc.applyTag("i", null).serialize())
+        // [b] is stripped into WYSIWYG span; unsupported [table] and [i] stay verbatim.
+        assertEquals("[table][i]中文[/i][/table]", doc.activeText().text)
+        assertEquals(setOf("b"), doc.activeTags())
         assertEquals(raw, doc.serialize())
+        // Collapsed caret inside [b]: toggling bold turns off typingStyle for new text without stripping existing span.
+        val toggledOff = doc.applyTag("b", null)
+        assertTrue("b" !in toggledOff.activeTags())
+        assertEquals("[table][b][i]中[/b]字[b]文[/i][/b][/table]", toggledOff.insertTextAtCursor("字").serialize())
+        // Selecting the formatted range and toggling bold removes the [b] span cleanly.
+        val boldSpan = doc.activeText().spans.single()
+        val unbolded = doc.updateSelection(doc.activeTextBlockId, boldSpan.start, boldSpan.end).applyTag("b", null)
+        assertEquals("[table][i]中文[/i][/table]", unbolded.serialize())
+
+        // Paste markdown bold converts to visible plain text + style span (no raw [b] brackets).
+        val base = EditorBodyDocument.parse("**粗体**")
         val paste = requireNotNull(suggestPaste(EditorBodyBlock.Text("t0", ""), "**粗体**", 6))
         assertEquals("[b]粗体[/b]", paste.replacement)
+        val pastedDoc = paste.apply(base)
+        assertEquals("粗体", pastedDoc.activeText().text)
+        assertEquals("[b]粗体[/b]", pastedDoc.serialize())
+
         assertEquals(listOf(net.jejer.hipda.parser.threaddetail.ContentBlock.Code("[b]x[/b]")), previewBlocks("[code][b]x[/b][/code]"))
         assertTrue(bbsRanges("[i]未关闭").isEmpty())
         assertEquals("https://www.4d4y.com/", normalizeLinkInput("www.4d4y.com"))
@@ -79,21 +95,34 @@ class FullEditorViewModelTest {
 
     @Test
     fun bbcode_wrapsReverseSelection_andPlacesEmptyCaretInsideEveryPair() {
-        for (format in BBCode.entries) {
+        for (format in listOf(BBCode.Bold, BBCode.Quote)) {
             val tag = format.tag
             val selected = EditorBodyDocument.parse("前中后", 2, 1).wrapSelection(format)
+            // Visible text has ZERO raw BBCode tags!
+            assertEquals("前中后", selected.activeText().text)
             assertEquals("前[$tag]中[/$tag]后", selected.serialize())
-            // Non-empty selection stays selected INSIDE the newly added tags so users can stack styles.
-            val expectedInnerStart = "前[$tag]".length
-            assertEquals(expectedInnerStart, selected.activeSelectionStart)
-            assertEquals(expectedInnerStart + 1, selected.activeSelectionEnd)
+            assertEquals(1, selected.activeSelectionStart)
+            assertEquals(2, selected.activeSelectionEnd)
+
+            // Collapsed caret toggle sets typingStyle without inserting raw brackets.
             val before = EditorBodyDocument.parse("前文\n[attachimg]123[/attachimg]\n后文").selectTextBlockByOrdinal(1, 1, 1)
             val after = before.wrapSelection(format)
-            assertEquals("前文\n[attachimg]123[/attachimg]\n后[$tag][/$tag]文", after.serialize())
-            assertEquals(1 + "[$tag]".length, after.activeSelectionStart)
-            assertEquals(after.activeSelectionStart, after.activeSelectionEnd)
-            assertEquals(before.insertedImageIds(), after.insertedImageIds())
+            assertEquals("后文", after.activeText().text)
+            assertEquals(1, after.activeSelectionStart)
+            assertEquals(1, after.activeSelectionEnd)
+            val typed = after.insertTextAtCursor("新")
+            assertEquals("后新文", typed.activeText().text)
+            assertEquals("前文\n[attachimg]123[/attachimg]\n后[$tag]新[/$tag]文", typed.serialize())
+            assertEquals(before.insertedImageIds(), typed.insertedImageIds())
         }
+
+        // Link insertion writes visible label only and puts caret right after link.
+        val linked = EditorBodyDocument.parse("前中后", 1, 2)
+            .applyTag("url", "https://www.4d4y.com", "链接")
+        assertEquals("前链接后", linked.activeText().text)
+        assertEquals("前[url=https://www.4d4y.com/]链接[/url]后", linked.serialize())
+        assertEquals(3, linked.activeSelectionStart)
+        assertEquals(3, linked.activeSelectionEnd)
     }
 
     @Test
@@ -103,16 +132,35 @@ class FullEditorViewModelTest {
         assertEquals(1, resilient.size)
         assertEquals("b", resilient.single().tag)
 
-        // Stacking Bold + Color + Size preserves inner selection cleanly.
+        // Stacking Bold + Color + Size keeps visible text completely clean and emits canonical BBCode.
         val stacked = EditorBodyDocument.parse("hello", 0, 5)
             .wrapSelection(BBCode.Bold)
             .applyTag("color", "#C62828")
             .applyTag("size", "5")
-        assertEquals("[b][color=#C62828][size=5]hello[/size][/color][/b]", stacked.serialize())
+        assertEquals("hello", stacked.activeText().text)
+        assertEquals("[size=5][color=#C62828][b]hello[/b][/color][/size]", stacked.serialize())
         assertEquals(
-            mapOf("b" to null, "color" to "#C62828", "size" to "5"),
+            mapOf("size" to "5", "color" to "#C62828", "b" to null),
             stacked.activeTagParams(),
         )
+
+        // Moving cursor to very end and typing appends plain unstyled text cleanly.
+        val appended = stacked
+            .updateSelection(stacked.activeTextBlockId, 5, 5)
+            .insertTextAtCursor("!")
+        assertEquals("hello!", appended.activeText().text)
+        assertEquals("[size=5][color=#C62828][b]hello[/b][/color][/size]!", appended.serialize())
+
+        // Image insertion splits spans cleanly without corrupting styles.
+        val split = stacked
+            .updateSelection(stacked.activeTextBlockId, 2, 2)
+            .insertImageAtCursor("777")
+        assertEquals("[size=5][color=#C62828][b]he[/b][/color][/size]\n[attachimg]777[/attachimg]\n[size=5][color=#C62828][b]llo[/b][/color][/size]", split.serialize())
+
+        // Round-trip parse -> serialize preserves visible text & styles.
+        val reparsed = EditorBodyDocument.parse(stacked.serialize())
+        assertEquals("hello", reparsed.activeText().text)
+        assertEquals(stacked.serialize(), reparsed.serialize())
 
         // Font scale single source of truth.
         assertEquals(0.86f, bbsRelativeFontScale("2"), 0.001f)

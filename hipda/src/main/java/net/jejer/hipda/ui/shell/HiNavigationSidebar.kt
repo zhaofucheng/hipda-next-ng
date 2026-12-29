@@ -1228,7 +1228,7 @@ private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
                             R.string.shell_switch_to_tabs_dialog_path,
                             stringResource(R.string.shell_nav_mine),
                             stringResource(R.string.shell_sidebar_settings),
-                            stringResource(R.string.settings_group_reading_interaction),
+                            stringResource(R.string.settings_group_page_layout),
                             stringResource(R.string.settings_forum_switch_title),
                         ),
                         style = MaterialTheme.typography.labelLarge,

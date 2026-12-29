@@ -449,4 +449,33 @@ class ThreadPeekPreviewDialogTest {
         waitForIdle()
         assertEquals(1, dismissals)
     }
+
+    @Test
+    fun headerAttentionButton_togglesAndReflectsState() = withAnimatorDurationScale(0f) {
+        val attention = mutableStateOf(false)
+        var toggles = 0
+        val cached = sampleCachedSuccess()
+        setContent {
+            HiTheme {
+                CompositionLocalProvider(LocalPostImageQuality provides PostImageQuality.CLICK_TO_LOAD) {
+                    ThreadPeekPreviewDialog(
+                        navArgs = ThreadNavArgs("777001", title = "速览关注测试"),
+                        initialCached = cached,
+                        loadPreview = { _, _, _ -> error("已缓存") },
+                        onDismiss = {},
+                        onOpenThread = {},
+                        isAttention = attention.value,
+                        onToggleAttention = {
+                            toggles++
+                            attention.value = !attention.value
+                        },
+                    )
+                }
+            }
+        }
+        onNodeWithContentDescription("关注").assertIsDisplayed().performClick()
+        waitForIdle()
+        assertEquals(1, toggles)
+        onNodeWithContentDescription("取消关注").assertIsDisplayed()
+    }
 }

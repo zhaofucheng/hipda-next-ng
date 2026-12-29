@@ -259,10 +259,11 @@ class ForumSidebarSwitchTest {
             errorLogStore = SettingsErrorLogStore { "" },
         )
 
+        var activeGroup by mutableStateOf(SettingsGroup.ReadingAndInteraction)
         setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 SettingsDetailPane(
-                    group = SettingsGroup.ReadingAndInteraction,
+                    group = activeGroup,
                     viewModel = vm,
                     onOpenSystemNotificationSettings = { false },
                     showBack = true,
@@ -273,6 +274,12 @@ class ForumSidebarSwitchTest {
                 )
             }
         }
+        waitForIdle()
+
+        // 「版块切换」已迁出「阅读与交互」
+        onNodeWithText("版块切换").assertDoesNotExist()
+
+        activeGroup = SettingsGroup.PageLayout
         waitForIdle()
 
         onNodeWithText("版块切换").performScrollTo().assertIsDisplayed()
@@ -304,7 +311,7 @@ class ForumSidebarSwitchTest {
         // 两段说明和路径各自是独立的 Text，允许窄屏自动换行。
         onNodeWithText(res.getString(R.string.shell_switch_to_tabs_dialog_message), useUnmergedTree = true).assertIsDisplayed()
         onNodeWithText(res.getString(R.string.shell_switch_to_tabs_dialog_return, "侧边栏"), useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("我的 › 设置 › 阅读与交互 › 版块切换", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("我的 › 设置 › 页面布局 › 版块切换", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(ForumSwitchStyle.SIDEBAR, harness.settingsRepo.settings.value.forumSwitchStyle)
 
         onNodeWithText("已知悉").assertIsDisplayed().performClick()
@@ -345,7 +352,7 @@ class ForumSidebarSwitchTest {
         }
         onNodeWithContentDescription("展开侧栏", substring = true).performClick()
         onNodeWithText("侧边栏").performScrollTo().performClick()
-        onNodeWithText("我的 › 设置 › 阅读与交互 › 版块切换", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        onNodeWithText("我的 › 设置 › 页面布局 › 版块切换", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("已知悉").assertIsDisplayed().performClick()
         onNode(tabMatcher("今日新帖")).assertIsDisplayed()
         assertTrue(harness.settingsRepo.settings.value.eInkModeEnabled)

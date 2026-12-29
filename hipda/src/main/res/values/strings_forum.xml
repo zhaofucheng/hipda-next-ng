@@ -44,9 +44,17 @@
     <string name="forum_peek_no_preview">请进入帖子查看完整内容</string>
     <string name="forum_peek_image_position">查看第 %1$d 张图片，共 %2$d 张</string>
     <string name="forum_peek_images_click_to_view">含 %1$d 张图片 · 点此查看</string>
+    <string name="forum_peek_snackbar_attention_added">你已关注此帖，有更新时会消息通知你</string>
     <string name="forum_digest_expand_cd">展开摘要</string>
     <string name="forum_digest_collapse_cd">收起摘要</string>
     <string name="forum_digest_tip_expanded">已开启摘要预览，加载后会显示在标题下方</string>
     <string name="forum_digest_tip_expanded_no_prefetch">已开启摘要预览。可在「设置 › 图片与存储」开启帖子预加载</string>
     <string name="forum_digest_tip_collapsed">已收起帖子摘要</string>
+    <string name="forum_tip_fmt">小技巧：%1$s；%2$s%3$s</string>
+    <string name="forum_tip_long_press_preview">长按帖子可速览首楼、看图或待读</string>
+    <string name="forum_tip_long_press_last_page">长按帖子可直达末页</string>
+    <string name="forum_tip_nav_sidebar">右滑屏幕可拉出侧边栏</string>
+    <string name="forum_tip_nav_tabs">左右滑列表可切换版块</string>
+    <string name="forum_tip_nav_wide">点顶栏版块名可快速回顶</string>
+    <string name="forum_tip_sticky_suffix">，点「置顶帖」可收起</string>
 </resources>

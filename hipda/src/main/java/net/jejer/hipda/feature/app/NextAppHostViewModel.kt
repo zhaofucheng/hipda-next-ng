@@ -1,5 +1,8 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.data.favorite.FavoriteKind
+import net.jejer.hipda.data.favorite.FavoriteMutationResult
+import net.jejer.hipda.data.favorite.FavoriteRepository
 import net.jejer.hipda.data.user.UserRemarkStore
 import android.content.Intent
 import android.os.SystemClock
@@ -90,7 +93,9 @@ class NextAppHostViewModel internal constructor(
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     internal val updateController: UpdateController? = null,
     internal val remarks: UserRemarkStore? = null,
-    private val postUpdateRecommendDelayMs: Long = 12_000L,
+    private val postUpdateRecommendDelayMs: Long = 5 * 60_000L,
+    private val featureTipStore: FeatureTipStore? = null,
+    private val favoriteRepository: FavoriteRepository? = null,
 ) : ViewModel() {
 
     @Inject
@@ -101,6 +106,8 @@ class NextAppHostViewModel internal constructor(
         releaseNotesPromptStore: ReleaseNotesPromptStore,
         updateController: UpdateController,
         remarks: UserRemarkStore,
+        featureTipStore: FeatureTipStore,
+        favoriteRepository: FavoriteRepository,
     ) : this(
         settingsRepository = settingsRepository,
         threadDetailRepository = threadDetailRepository,
@@ -109,6 +116,8 @@ class NextAppHostViewModel internal constructor(
         currentVersionCode = BuildConfig.VERSION_CODE,
         updateController = updateController,
         remarks = remarks,
+        featureTipStore = featureTipStore,
+        favoriteRepository = favoriteRepository,
     )
 
     constructor(
@@ -144,6 +153,30 @@ class NextAppHostViewModel internal constructor(
     private val _showSettingsResetNotice = MutableStateFlow(false)
     val showSettingsResetNotice: StateFlow<Boolean> = _showSettingsResetNotice.asStateFlow()
 
+    private val _seenFeatureTips = MutableStateFlow<Set<FeatureTip>?>(null)
+    val seenFeatureTips: StateFlow<Set<FeatureTip>?> = _seenFeatureTips.asStateFlow()
+
+    val attentionTids: StateFlow<Set<String>> = favoriteRepository?.attentionTids ?: EmptyAttentionTidsFlow
+    private val pendingAttentionTids = mutableSetOf<String>()
+
+    /** 在速览等入口直接切换帖子关注状态，复用 [FavoriteRepository] 避免重复实现。 */
+    suspend fun toggleThreadAttention(tid: String): Pair<Boolean, FavoriteMutationResult>? {
+        val repo = favoriteRepository ?: return null
+        val cleanTid = tid.trim()
+        if (cleanTid.isEmpty() || !pendingAttentionTids.add(cleanTid)) return null
+        return try {
+            val targetAdded = !repo.isAttention(cleanTid)
+            val result = if (targetAdded) {
+                repo.add(FavoriteKind.ATTENTION, cleanTid)
+            } else {
+                repo.remove(FavoriteKind.ATTENTION, cleanTid)
+            }
+            targetAdded to result
+        } finally {
+            pendingAttentionTids.remove(cleanTid)
+        }
+    }
+
     private val _pendingIntents = MutableStateFlow<List<Intent>>(emptyList())
     internal val pendingIntents: StateFlow<List<Intent>> = _pendingIntents.asStateFlow()
 
@@ -178,6 +211,18 @@ class NextAppHostViewModel internal constructor(
     }
 
     init {
+        featureTipStore?.let { store ->
+            viewModelScope.launch {
+                val loaded = try {
+                    store.loadSeenTips()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptySet()
+                }
+                _seenFeatureTips.update { current -> loaded + current.orEmpty() }
+            }
+        }
         updateController?.autoCheckOnLaunch()
         notificationScheduler?.let { scheduler ->
             viewModelScope.launch {
@@ -234,6 +279,21 @@ class NextAppHostViewModel internal constructor(
                             schedulePostUpdateRecommendPrompt()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /** 标记指定场景提示为已读并异步持久化，立即隐藏提示条。 */
+    fun markFeatureTipSeen(tip: FeatureTip) {
+        _seenFeatureTips.update { (it ?: emptySet()) + tip }
+        featureTipStore?.let { store ->
+            viewModelScope.launch {
+                try {
+                    store.markSeen(tip)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
                 }
             }
         }
@@ -1107,6 +1167,7 @@ class NextAppHostViewModel internal constructor(
 }
 
 private val EmptyPrefetchedTidsFlow: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+private val EmptyAttentionTidsFlow: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 private val EmptyPreviewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>> = MutableStateFlow(emptyMap())
 
 private fun NextAppState.clearDetailIf(condition: Boolean): NextAppState =
