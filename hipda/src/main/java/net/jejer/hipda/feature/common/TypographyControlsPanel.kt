@@ -7,44 +7,42 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -57,12 +55,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,15 +80,20 @@ import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiSwitch
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.LocalOnlineFontManager
 import net.jejer.hipda.ui.designsystem.OnlineFontItem
 import net.jejer.hipda.ui.designsystem.OnlineFontManager
+import net.jejer.hipda.ui.designsystem.contrastingContent
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
+import net.jejer.hipda.ui.designsystem.hiAccent
+import net.jejer.hipda.ui.designsystem.hiFloatingSurface
 import net.jejer.hipda.ui.designsystem.hiListDividerColor
 import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.resolveOnlineFontManager
+import net.jejer.hipda.ui.designsystem.state.displayDownloadProgress
 
 private val DownloadArrowVectorIcon: ImageVector by lazy {
     ImageVector.Builder("Typography.Download", 24.dp, 24.dp, 24f, 24f).apply {
@@ -141,7 +143,6 @@ private sealed interface SpecimenCardModel {
     data class Online(
         val item: OnlineFontItem,
         val installed: Boolean,
-        val lastModifiedMs: Long = 0L,
     ) : SpecimenCardModel {
         override val key: String get() = "online_${item.fontId}"
         override val fontId: String get() = item.fontId
@@ -217,14 +218,7 @@ internal fun sortSpecimenFontIds(
     return result
 }
 
-/**
- * 阅读 App 风格共用排版面板（由 `SettingsGroup.Typography` 与浮窗 `ReadingTypographySheet` 复用）：
- * - 可选实时阅读预览画布（设置页显示，浮窗卡片隐藏以便大幅露出背后正文）；
- * - 独立标题/正文字号 + 联动开关 + 恢复默认；
- * - 4 档行距预设 + 0.05× 细调滑块（逐档轻触感）；
- * - 紧凑 3 列字样卡片（内置系统字体 + 6 款高区分度精选字体，未下载即用真实子集字形预览 + 「+ 更多字体」）。
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 设置页和 Aa 共用排版控件。拖动只改本地预览，松手才更新阅读界面。 */
 @Composable
 fun TypographyControlsPanel(
     controller: ReadingTypographyController,
@@ -278,14 +272,13 @@ fun TypographyControlsPanel(
                 fontId == AppSettings.READING_FONT_SYSTEM_DEFAULT ->
                     SpecimenCardModel.BuiltIn(fontId, sysDefaultLabel, "清晰均衡")
                 fontId == AppSettings.READING_FONT_SYSTEM_SERIF ->
-                    SpecimenCardModel.BuiltIn(fontId, sysSerifLabel, "系统衬线")
+                    SpecimenCardModel.BuiltIn(fontId, sysSerifLabel, "适合长文")
                 curatedById.containsKey(fontId) -> {
                     val item = curatedById.getValue(fontId)
                     val local = localById[fontId]
                     SpecimenCardModel.Online(
                         item = item,
                         installed = local != null,
-                        lastModifiedMs = local?.lastModifiedMs ?: 0L,
                     )
                 }
                 localById.containsKey(fontId) -> {
@@ -311,43 +304,32 @@ fun TypographyControlsPanel(
             LiveTypographyPreviewCanvas()
         }
 
-        // 字号调节区块（标题/正文联动或独立）
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 10.dp)) {
+        Column(
+            Modifier.fillMaxWidth().readerControlGroup(compactMode),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 10.dp),
+        ) {
             HiCappedFontScale {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = stringResource(R.string.settings_font_size_title),
-                        style = if (compactMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilterChip(
-                        selected = controller.linkTitleBodyFontSize,
-                        onClick = {
-                            haptics.tap()
-                            val nextLinked = !controller.linkTitleBodyFontSize
-                            controller.onSetLinkTitleBodyFontSize(nextLinked)
-                            if (nextLinked) {
-                                val synced = controller.bodyFontSizeSp.coerceIn(
-                                    AppSettings.MIN_TITLE_FONT_SIZE_SP,
-                                    AppSettings.MAX_TITLE_FONT_SIZE_SP,
-                                )
-                                controller.onSetTitleFontSizeSp(synced)
-                                controller.onSetBodyFontSizeSp(synced)
-                            }
-                        },
-                        border = if (HiTheme.state.eInkMode) FilterChipDefaults.filterChipBorder(
-                            enabled = true, selected = controller.linkTitleBodyFontSize,
-                            borderColor = HiEInkTokens.WireframeBorder,
-                            selectedBorderColor = HiEInkTokens.InkBlack,
-                            selectedBorderWidth = 1.5.dp,
-                        ) else FilterChipDefaults.filterChipBorder(enabled = true, selected = controller.linkTitleBodyFontSize),
-                        label = { Text(stringResource(R.string.typography_link_title_body), maxLines = 1) },
-                    )
+                    Row(
+                        Modifier.toggleable(
+                            value = controller.linkTitleBodyFontSize,
+                            role = Role.Switch,
+                            onValueChange = { linked ->
+                                haptics.tap()
+                                if (linked) controller.onSetLinkedFontSizeSp(controller.bodyFontSizeSp)
+                                else controller.onSetLinkTitleBodyFontSize(false)
+                            },
+                        ).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(stringResource(R.string.typography_link_title_body), style = MaterialTheme.typography.bodyMedium)
+                        HiSwitch(checked = controller.linkTitleBodyFontSize, onCheckedChange = null)
+                    }
                     TextButton(
                         onClick = {
                             haptics.tap()
@@ -355,6 +337,7 @@ fun TypographyControlsPanel(
                             val prevBodySp = controller.bodyFontSizeSp
                             val prevLinked = controller.linkTitleBodyFontSize
                             val prevLineHeight = controller.lineHeightMultiplier
+                            val prevDivider = controller.readingDividerStyle
                             val prevFontId = controller.readingFontId
                             fontManager.clearPendingSelection()
                             controller.onResetDefaults()
@@ -364,37 +347,36 @@ fun TypographyControlsPanel(
                                     target = PaneSnackbarTarget.ContentArea,
                                     actionLabel = undoLabel,
                                     onAction = {
-                                        controller.onSetLinkTitleBodyFontSize(prevLinked)
-                                        controller.onSetTitleFontSizeSp(prevTitleSp)
-                                        controller.onSetBodyFontSizeSp(prevBodySp)
+                                        if (prevLinked) {
+                                            controller.onSetLinkedFontSizeSp(prevBodySp)
+                                        } else {
+                                            controller.onSetLinkTitleBodyFontSize(false)
+                                            controller.onSetTitleFontSizeSp(prevTitleSp)
+                                            controller.onSetBodyFontSizeSp(prevBodySp)
+                                        }
                                         controller.onSetLineHeightMultiplier(prevLineHeight)
+                                        controller.onSetReadingDividerStyle(prevDivider)
                                         fontManager.clearPendingSelection()
                                         controller.onSelectReadingFont(prevFontId)
                                     },
                                 )
                             }
                         },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
                     ) {
-                        Text(stringResource(R.string.typography_reset_defaults), maxLines = 1)
+                        Text(stringResource(R.string.typography_reset_defaults), color = cs.onSurfaceVariant, maxLines = 1)
                     }
                 }
             }
 
             if (controller.linkTitleBodyFontSize) {
-                val unifiedSp = controller.bodyFontSizeSp.coerceIn(
-                    AppSettings.MIN_TITLE_FONT_SIZE_SP,
-                    AppSettings.MAX_TITLE_FONT_SIZE_SP,
-                )
                 FontSizeSpStepperRow(
                     label = stringResource(R.string.typography_unified_size_label),
-                    valueSp = unifiedSp,
+                    accessibleLabel = stringResource(R.string.settings_font_size_title),
+                    valueSp = controller.bodyFontSizeSp,
                     minSp = AppSettings.MIN_TITLE_FONT_SIZE_SP,
                     maxSp = AppSettings.MAX_TITLE_FONT_SIZE_SP,
-                    onValueChange = { next ->
-                        controller.onSetTitleFontSizeSp(next)
-                        controller.onSetBodyFontSizeSp(next)
-                    },
+                    onValueChange = controller.onSetLinkedFontSizeSp,
                 )
             } else {
                 FontSizeSpStepperRow(
@@ -412,201 +394,95 @@ fun TypographyControlsPanel(
                     onValueChange = controller.onSetBodyFontSizeSp,
                 )
             }
-        }
-
-        HorizontalDivider(
-            color = hiListDividerColor(cs, themeState),
-            thickness = hiListDividerThickness(themeState),
-        )
-
-        // 行距调节区块（4 档预设 + 连续跟手滑块）
-        val lineHeightTarget = controller.lineHeightMultiplier.coerceIn(
-            AppSettings.MIN_LINE_HEIGHT_MULTIPLIER,
-            AppSettings.MAX_LINE_HEIGHT_MULTIPLIER,
-        )
-        val lineHeightSliderState = remember {
-            SliderState(
-                value = lineHeightTarget,
-                steps = 0,
-                trackRange = AppSettings.MIN_LINE_HEIGHT_MULTIPLIER..AppSettings.MAX_LINE_HEIGHT_MULTIPLIER,
-            )
-        }
-        var lastCommittedLineHeight by remember { mutableFloatStateOf(lineHeightTarget) }
-        LaunchedEffect(lineHeightTarget, lineHeightSliderState.isDragging) {
-            if (!lineHeightSliderState.isDragging) {
-                lastCommittedLineHeight = lineHeightTarget
-                if (abs(lineHeightSliderState.value - lineHeightTarget) > 0.001f) {
-                    lineHeightSliderState.value = lineHeightTarget
-                }
+            HiCappedFontScale {
+                LineHeightControl(controller.lineHeightMultiplier, controller.onSetLineHeightMultiplier)
+                ReadingDividerControl(controller.readingDividerStyle, controller.onSetReadingDividerStyle)
             }
         }
-        val displayedLineHeight = if (lineHeightSliderState.isDragging) lastCommittedLineHeight else lineHeightTarget
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 8.dp)) {
-            HiCappedFontScale {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+
+        if (!compactMode || themeState.eInkMode) {
+            HorizontalDivider(color = hiListDividerColor(cs, themeState), thickness = hiListDividerThickness(themeState))
+        }
+
+        HiCappedFontScale {
+            val fontActions = ButtonDefaults.textButtonColors(
+                contentColor = cs.textAccentOn(cs.hiFloatingSurface()),
+            )
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = stringResource(R.string.settings_line_spacing_title),
-                        style = if (compactMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface,
+                        text = stringResource(R.string.settings_font_family_title),
+                        style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = String.format(Locale.US, "%.2f×", displayedLineHeight),
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = cs.primary,
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                LINE_HEIGHT_PRESET_CHIPS.forEach { preset ->
-                    val active = abs(displayedLineHeight - preset.multiplier) < 0.025f
-                    Surface(
+                    TextButton(
                         onClick = {
                             haptics.tap()
-                            lastCommittedLineHeight = preset.multiplier
-                            lineHeightSliderState.value = preset.multiplier
-                            controller.onSetLineHeightMultiplier(preset.multiplier)
+                            showOnlineLibrarySheet = true
                         },
-                        shape = HiShapeTokens.Small,
-                        color = when {
-                            themeState.eInkMode -> HiEInkTokens.PaperWhite
-                            active -> cs.primaryContainer.copy(alpha = 0.85f)
-                            else -> cs.surfaceContainerHighest.copy(alpha = 0.55f)
-                        },
-                        border = when {
-                            themeState.eInkMode -> BorderStroke(if (active) 1.25.dp else 0.75.dp, if (active) HiEInkTokens.InkBlack else HiEInkTokens.SubtleDivider)
-                            active -> BorderStroke(1.dp, cs.primary.copy(alpha = 0.45f))
-                            else -> null
-                        },
-                        modifier = Modifier.weight(1f).height(if (compactMode) 30.dp else 34.dp),
+                        colors = fontActions,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = stringResource(preset.labelRes),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                color = if (active) cs.primary else cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(stringResource(R.string.typography_more_fonts))
                     }
                 }
-            }
-            val lineHeightInteraction = remember { MutableInteractionSource() }
-            Slider(
-                state = lineHeightSliderState,
-                onValueChange = { raw ->
-                    val clamped = raw.coerceIn(
-                        AppSettings.MIN_LINE_HEIGHT_MULTIPLIER,
-                        AppSettings.MAX_LINE_HEIGHT_MULTIPLIER,
-                    )
-                    lineHeightSliderState.value = clamped
-                    val snapped = AppSettings.snapLineHeightMultiplier(clamped)
-                    if (abs(snapped - lastCommittedLineHeight) > 0.001f) {
-                        lastCommittedLineHeight = snapped
-                        haptics.tap()
-                        controller.onSetLineHeightMultiplier(snapped)
-                    }
-                },
-                colors = SliderDefaults.colors(
-                    inactiveTrackColor = if (HiTheme.state.eInkMode) HiEInkTokens.SubtleDivider else cs.surfaceContainerHighest,
-                ),
-                interactionSource = lineHeightInteraction,
-                thumb = {
-                    Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
-                        SliderDefaults.Thumb(interactionSource = lineHeightInteraction)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
-                    .heightIn(min = 48.dp),
-            )
-        }
-
-        HorizontalDivider(
-            color = hiListDividerColor(cs, themeState),
-            thickness = hiListDividerThickness(themeState),
-        )
-
-        // 紧凑 3 列字样卡片网格（9 个元素刚好 3×3 整齐排布）
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 8.dp)) {
-            if (!compactMode) {
-                Text(
-                    text = stringResource(R.string.settings_font_family_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = cs.onSurface,
-                )
-            }
-
-            val cols = 3
-            val totalCells = cards.size + 1
-            val rows = (totalCells + cols - 1) / cols
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (rowIdx in 0 until rows) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    // 收起时只加载前两行字样，系统默认、当前选用和最近安装的字体已排在前面。
+                    val minCardWidth = with(LocalDensity.current) { 75.sp.toDp() } + 20.dp
+                    val cols = if (maxWidth >= minCardWidth * 3 + 16.dp) 3 else 2
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    val limit = cols * 2
+                    val visible = if (expanded) cards.size else minOf(cards.size, limit)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        for (colIdx in 0 until cols) {
-                            val cellIdx = rowIdx * cols + colIdx
-                            when {
-                                cellIdx < cards.size -> {
-                                    val card = cards[cellIdx]
-                                    val dlState = downloadStates[card.fontId]
-                                    FontSpecimenCard(
-                                        card = card,
-                                        isActive = controller.readingFontId == card.fontId,
-                                        downloadState = dlState,
-                                        onClick = {
-                                            when {
-                                                fontManager.downloadStates.value[card.fontId] is FontDownloadState.Downloading -> {
-                                                    haptics.tap()
-                                                    fontManager.cancelDownload(card.fontId)
-                                                }
-                                                card is SpecimenCardModel.Online && !card.installed -> {
-                                                    haptics.tap()
-                                                    fontManager.startDownload(context, card.item) { installedId ->
-                                                        controller.onSelectReadingFont(installedId)
+                        for (start in 0 until visible step cols) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                repeat(cols) { offset ->
+                                    val card = cards.getOrNull(start + offset)
+                                    if (card == null) {
+                                        Spacer(Modifier.weight(1f))
+                                    } else key(card.key) {
+                                        FontSpecimenCard(
+                                            card = card,
+                                            isActive = controller.readingFontId == card.fontId,
+                                            downloadState = downloadStates[card.fontId],
+                                            onClick = {
+                                                haptics.tap()
+                                                when {
+                                                    fontManager.downloadStates.value[card.fontId] is FontDownloadState.Downloading ->
+                                                        fontManager.cancelDownload(card.fontId)
+                                                    card is SpecimenCardModel.Online && !card.installed ->
+                                                        fontManager.startDownload(context, card.item, controller.onSelectReadingFont)
+                                                    else -> {
+                                                        fontManager.clearPendingSelection()
+                                                        controller.onSelectReadingFont(card.fontId)
                                                     }
                                                 }
-                                                else -> {
+                                            },
+                                            onLongClick = if (
+                                                (card is SpecimenCardModel.Online && card.installed) ||
+                                                card is SpecimenCardModel.LocalCustom
+                                            ) {
+                                                {
                                                     haptics.tap()
-                                                    fontManager.clearPendingSelection()
-                                                    controller.onSelectReadingFont(card.fontId)
+                                                    pendingDeleteFont = card.fontId to card.displayName
                                                 }
-                                            }
-                                        },
-                                        onLongClick = if (
-                                            (card is SpecimenCardModel.Online && card.installed) ||
-                                            card is SpecimenCardModel.LocalCustom
-                                        ) {
-                                            {
-                                                haptics.tap()
-                                                pendingDeleteFont = card.fontId to card.displayName
-                                            }
-                                        } else null,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                            } else null,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
-                                cellIdx == cards.size -> {
-                                    MoreFontsEntryCard(
-                                        onClick = {
-                                            haptics.tap()
-                                            showOnlineLibrarySheet = true
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                else -> Spacer(Modifier.weight(1f))
+                            }
+                        }
+                        if (cards.size > limit) {
+                            TextButton(onClick = { expanded = !expanded }, colors = fontActions) {
+                                Text(
+                                    if (expanded) stringResource(R.string.reader_fonts_collapse)
+                                    else stringResource(R.string.reader_fonts_expand, cards.size - limit),
+                                )
                             }
                         }
                     }
@@ -660,7 +536,50 @@ fun TypographyControlsPanel(
 }
 
 @Composable
-private fun LiveTypographyPreviewCanvas() {
+private fun TypographyPreset(
+    label: String,
+    active: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val ink = HiTheme.state.eInkMode
+    val accent = cs.hiAccent()
+    val foreground = if (active) accent.contrastingContent() else cs.onSurfaceVariant
+    Surface(
+        selected = active,
+        onClick = onClick,
+        modifier = modifier,
+        shape = HiShapeTokens.Small,
+        color = if (active) accent else cs.surface,
+        border = BorderStroke(
+            if (active) 1.dp else 0.75.dp,
+            when {
+                ink -> HiEInkTokens.InkBlack
+                active -> foreground.copy(alpha = 0.4f)
+                else -> cs.outlineVariant
+            },
+        ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+        ) {
+            if (active) Icon(Icons.Rounded.Check, null, Modifier.size(13.dp), tint = foreground)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active || ink && HiTheme.state.eInkBoldText) FontWeight.SemiBold else FontWeight.Normal,
+                color = foreground,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun LiveTypographyPreviewCanvas() {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
     Surface(
@@ -683,15 +602,46 @@ private fun LiveTypographyPreviewCanvas() {
             Text(
                 text = stringResource(R.string.settings_font_preview_read_title),
                 style = HiTheme.typography.threadTitleRead,
-                color = cs.onSurfaceVariant,
+                color = if (themeState.eInkMode) HiEInkTokens.visitedText(themeState.eInkBoldText) else cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            HorizontalDivider(color = hiListDividerColor(cs, themeState), thickness = hiListDividerThickness(themeState))
+            ReadingDivider()
             Text(
                 text = stringResource(R.string.settings_font_preview_body),
                 style = HiTheme.typography.postBody,
                 color = cs.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FontSizeSpStepperRow(
+    label: String,
+    valueSp: Int,
+    minSp: Int,
+    maxSp: Int,
+    accessibleLabel: String = label,
+    onValueChange: (Int) -> Unit,
+) {
+    val haptics = rememberHiHaptics()
+    val size = valueSp.coerceIn(minSp, maxSp)
+    var preview by remember(size) { mutableIntStateOf(size) }
+    HiCappedFontScale {
+        Column {
+            ReaderStepSlider(
+                label, preview, minSp..maxSp, step = 1, display = "${preview}sp",
+                accessibleLabel = accessibleLabel, fontSize = true,
+                change = { preview = it },
+                commit = {
+                    if (preview != size) {
+                        haptics.tap()
+                        onValueChange(preview)
+                    }
+                },
             )
         }
     }
@@ -699,111 +649,34 @@ private fun LiveTypographyPreviewCanvas() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FontSizeSpStepperRow(
-    label: String,
-    valueSp: Int,
-    minSp: Int,
-    maxSp: Int,
-    onValueChange: (Int) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
+private fun LineHeightControl(value: Float, onValueChange: (Float) -> Unit) {
+    val range = AppSettings.MIN_LINE_HEIGHT_MULTIPLIER..AppSettings.MAX_LINE_HEIGHT_MULTIPLIER
+    val slider = remember(value) { SliderState(value.coerceIn(range), steps = 0, trackRange = range) }
+    val preview by remember(slider) { derivedStateOf { AppSettings.snapLineHeightMultiplier(slider.value) } }
     val haptics = rememberHiHaptics()
-    val safeVal = valueSp.coerceIn(minSp, maxSp)
-    val targetFloat = safeVal.toFloat()
-    val sliderState = remember(minSp, maxSp) {
-        SliderState(
-            value = targetFloat,
-            steps = (maxSp - minSp - 1).coerceAtLeast(0),
-            trackRange = minSp.toFloat()..maxSp.toFloat(),
-        )
-    }
-    var lastCommittedSp by remember(minSp, maxSp) { mutableIntStateOf(safeVal) }
-    LaunchedEffect(targetFloat, sliderState.isDragging) {
-        if (!sliderState.isDragging) {
-            lastCommittedSp = safeVal
-            if (sliderState.value != targetFloat) {
-                sliderState.value = targetFloat
-            }
+    val label = stringResource(R.string.settings_line_spacing_title)
+    val display = String.format(Locale.US, "%.2f×", preview)
+    fun commit(next: Float) {
+        slider.value = next
+        if (abs(next - value) > 0.001f) {
+            haptics.tap()
+            onValueChange(next)
         }
     }
-    val displaySp = if (sliderState.isDragging) lastCommittedSp else safeVal
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        HiCappedFontScale {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "${displaySp}sp",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                    color = cs.primary,
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        ReaderControlLabel(label, display)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LINE_HEIGHT_PRESET_CHIPS.forEach { preset ->
+                TypographyPreset(
+                    label = stringResource(preset.labelRes),
+                    active = abs(preview - preset.multiplier) < 0.025f,
+                    modifier = Modifier.weight(1f).height(34.dp),
+                    onClick = { commit(preset.multiplier) },
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            val decCd = stringResource(R.string.settings_font_size_decrease)
-            IconButton(
-                onClick = {
-                    if (safeVal > minSp) {
-                        haptics.tap()
-                        onValueChange(safeVal - 1)
-                    }
-                },
-                enabled = safeVal > minSp,
-                modifier = Modifier.defaultMinSize(48.dp, 48.dp).semantics { contentDescription = decCd },
-            ) {
-                Text("A-", style = MaterialTheme.typography.titleSmall, color = if (safeVal > minSp) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.4f))
-            }
-            val sliderInteraction = remember { MutableInteractionSource() }
-            Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                Slider(
-                    state = sliderState,
-                    onValueChange = { raw ->
-                        val clamped = raw.coerceIn(minSp.toFloat(), maxSp.toFloat())
-                        sliderState.value = clamped
-                        val next = clamped.roundToInt().coerceIn(minSp, maxSp)
-                        if (next != lastCommittedSp) {
-                            lastCommittedSp = next
-                            haptics.tap()
-                            onValueChange(next)
-                        }
-                    },
-                    colors = SliderDefaults.colors(
-                    inactiveTrackColor = if (HiTheme.state.eInkMode) HiEInkTokens.SubtleDivider else cs.surfaceContainerHighest,
-                ),
-                    interactionSource = sliderInteraction,
-                    thumb = {
-                        Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
-                            SliderDefaults.Thumb(interactionSource = sliderInteraction)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp)
-                        .heightIn(min = 48.dp)
-                        .semantics { stateDescription = "${displaySp}sp" },
-                )
-            }
-            val incCd = stringResource(R.string.settings_font_size_increase)
-            IconButton(
-                onClick = {
-                    if (safeVal < maxSp) {
-                        haptics.tap()
-                        onValueChange(safeVal + 1)
-                    }
-                },
-                enabled = safeVal < maxSp,
-                modifier = Modifier.defaultMinSize(48.dp, 48.dp).semantics { contentDescription = incCd },
-            ) {
-                Text("A+", style = MaterialTheme.typography.titleMedium, color = if (safeVal < maxSp) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.4f))
-            }
+        ReaderSlider(slider, label, display, Modifier.fillMaxWidth()) {
+            commit(AppSettings.snapLineHeightMultiplier(slider.value))
         }
     }
 }
@@ -844,7 +717,7 @@ private fun FontSpecimenCard(
     }
     val border = when {
         themeState.eInkMode -> BorderStroke(if (isActive) 1.5.dp else 0.75.dp, if (isActive) HiEInkTokens.InkBlack else HiEInkTokens.SubtleDivider)
-        isActive -> BorderStroke(1.5.dp, cs.primary)
+        isActive -> BorderStroke(1.5.dp, cs.hiAccent())
         else -> BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = 0.5f))
     }
 
@@ -853,7 +726,7 @@ private fun FontSpecimenCard(
         color = bgColor,
         border = border,
         modifier = modifier
-            .height(72.dp)
+            .heightIn(min = 72.dp)
             .clip(HiShapeTokens.Medium)
             .hiPressScale(interaction)
             .combinedClickable(
@@ -875,7 +748,7 @@ private fun FontSpecimenCard(
                     fontFamily = previewFamily,
                     fontSize = 15.sp,
                 ),
-                color = if (isActive) cs.primary else cs.onSurface,
+                color = if (isActive) cs.onPrimaryContainer else cs.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -883,14 +756,15 @@ private fun FontSpecimenCard(
 
             if (downloadState is FontDownloadState.Downloading) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val progress = displayDownloadProgress(downloadState.progress)
                     LinearProgressIndicator(
-                        progress = { downloadState.progress },
+                        progress = { progress },
                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(HiShapeTokens.Full),
                     )
                     Text(
-                        text = "${(downloadState.progress * 100).roundToInt()}% · 取消",
+                        text = "${(progress * 100).roundToInt()}% · 取消",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = cs.primary,
+                        color = cs.textAccentOn(bgColor),
                         maxLines = 1,
                     )
                 }
@@ -911,10 +785,10 @@ private fun FontSpecimenCard(
                     )
                     when {
                         isActive -> Box(
-                            modifier = Modifier.size(16.dp).clip(CircleShape).background(cs.primary),
+                            modifier = Modifier.size(16.dp).clip(CircleShape).background(cs.hiAccent()),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = cs.onPrimary, modifier = Modifier.size(11.dp))
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = cs.hiAccent().contrastingContent(), modifier = Modifier.size(11.dp))
                         }
                         !isInstalled -> Icon(
                             imageVector = DownloadArrowVectorIcon,
@@ -925,43 +799,6 @@ private fun FontSpecimenCard(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MoreFontsEntryCard(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MaterialTheme.colorScheme
-    val themeState = HiTheme.state
-    val interaction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = HiShapeTokens.Medium,
-        color = if (themeState.eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (themeState.eInkMode) 1.dp else 0.75.dp,
-            color = if (themeState.eInkMode) HiEInkTokens.WireframeBorder else cs.primary.copy(alpha = 0.45f),
-        ),
-        modifier = modifier.height(72.dp).hiPressScale(interaction),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = stringResource(R.string.typography_more_fonts),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = cs.primary,
-                maxLines = 1,
-                softWrap = false,
-            )
         }
     }
 }

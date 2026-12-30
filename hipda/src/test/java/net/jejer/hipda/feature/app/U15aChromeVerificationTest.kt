@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.ui.designsystem.HiLightBackground
 import android.Manifest
 import android.app.Application
 import android.graphics.Bitmap
@@ -39,15 +40,10 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import kotlin.math.abs
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.local.BrowseHistoryEntity
 import net.jejer.hipda.data.post.PrePostResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.feature.common.FeatureScreenshotQualifiers
 import net.jejer.hipda.feature.common.SettingsGroup
@@ -101,7 +97,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * U15a 验收专项测试与滚动态纯色顶栏 Roborazzi 截图基线：
  * 1. `749×559` 收起侧栏无 `SidebarAccountRow`，底部固定区放「设置」且所有入口完整落在可视区内，点击进入设置；
- * 2. 四处纯色顶栏（`HiSolidTopBar`、`MineSolidTopBar`、`SettingsSolidTopBar`、`FullEditorTopBar`）静止态底线 alpha=0、滚动后 0.5dp 底线可见；
+ * 2. 四处纯色顶栏（`HiSolidTopBar`、`MineSolidTopBar`、`SettingsSolidTopBar`、`FullEditorTopBar`）静止和滚动时底线均可见；
  * 3. 登录页顶栏 48dp 高度与左右对齐（单栏 411dp 与 749dp 模态）；
  * 4. 完整编辑器版块/分类下拉无障碍描述合并「标签 + 已选值」；
  * 5. 四张纯色顶栏滚动态截图（设置、我的子页、浏览历史、完整编辑器），与既有静止态基线成对供独立审查员目视。
@@ -124,12 +120,13 @@ class U15aChromeVerificationTest {
         withAnimatorDurationScale(0f) {
             var selectedEntry by mutableStateOf<ShellSidebarEntry>(ShellSidebarEntry.Forum(2))
             setContent {
-                HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                     HiAdaptiveShell(
                         selected = ShellDestination.Forum,
                         onSelect = {},
                         sidebarState = HiSidebarState(
                             selectedEntry = selectedEntry,
+                            unreadSmsCount = 1,
                             followedForumIds = ForumMetadataRegistry.DefaultFollowedForumIds,
                         ),
                         onSelectSidebarEntry = { selectedEntry = it },
@@ -161,7 +158,8 @@ class U15aChromeVerificationTest {
             val expectedEntries = listOf(
                 HiShellTestTags.SidebarToggleButton,
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew),
-                HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms),
+                HiShellTestTags.sidebarEntry(ShellSidebarEntry.HotDay),
+                HiShellTestTags.sidebarEntry(ShellSidebarEntry.History),
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify),
                 HiShellTestTags.SidebarMineGroup,
                 HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(2)),
@@ -173,10 +171,16 @@ class U15aChromeVerificationTest {
                 val b = onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue(
                     "收起轨入口 $tag 必须完整可见且不被截半：bounds=$b, root=$rootBounds",
-                    b.top >= rootBounds.top && b.bottom <= rootBounds.bottom,
+                    b.top >= rootBounds.top && b.bottom <= rootBounds.bottom &&
+                        with(density) { b.height.toDp() >= 48.dp && b.width.toDp() >= 48.dp },
                 )
             }
 
+            // 提醒和短消息共用消息入口，只有短消息未读时直接打开对应页。
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).assertDoesNotExist()
+            onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify)).performClick()
+            waitForIdle()
+            assertEquals(ShellSidebarEntry.Sms, selectedEntry)
             onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Settings)).performClick()
             waitForIdle()
             assertEquals(ShellSidebarEntry.Settings, selectedEntry)
@@ -184,7 +188,7 @@ class U15aChromeVerificationTest {
 
     @Test
     @Config(qualifiers = FeatureScreenshotQualifiers.PHONE_411_891)
-    fun allSolidTopBars_bottomDividerTransparentAtRest_andVisibleAfterScroll() = withAnimatorDurationScale(0f) {
+    fun allSolidTopBars_bottomDividerVisibleBeforeAndAfterScroll() = withAnimatorDurationScale(0f) {
         val cs = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false)
         var mode by mutableIntStateOf(0)
         var scrolled by mutableStateOf(false)
@@ -198,7 +202,7 @@ class U15aChromeVerificationTest {
         }
 
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 when (mode) {
                     0 -> Box(Modifier.fillMaxWidth().testTag("bar_host")) {
                         HiSolidTopBar(title = "通用纯色顶栏", isScrolled = scrolled, showBack = true, onBack = {})
@@ -222,16 +226,16 @@ class U15aChromeVerificationTest {
             scrolled = false
             waitForIdle()
             val restBmp = onNodeWithTag("bar_host").captureToImage().asAndroidBitmap()
-            assertRowMatchesColor("$name 静止态底缘不得绘制底线（alpha=0）", restBmp, restBmp.height - 1, cs.surface)
+            assertRowMatchesColor("$name 静止态底线可见", restBmp, restBmp.height - 1, expectedDividerColor)
 
             scrolled = true
             waitForIdle()
             val scrolledBmp = onNodeWithTag("bar_host").captureToImage().asAndroidBitmap()
             assertRowMatchesColor("$name 滚动态底缘应显现 0.5dp 细线", scrolledBmp, scrolledBmp.height - 1, expectedDividerColor)
-            assertRowMatchesColor("$name 滚动态主体背景应切换为 surfaceContainer", scrolledBmp, scrolledBmp.height - 6, cs.surfaceContainer)
+            assertRowMatchesColor("$name 滚动态主体背景应保持为 surfaceContainer", scrolledBmp, scrolledBmp.height - 6, cs.surfaceContainer)
         }
 
-        // FullEditorTopBar：通过真实正文滚动驱动 isScrolled，校验静止无底线、滚后显现 0.5dp 细线
+        // 完整编辑器通过真实正文滚动验证边界稳定。
         mode = 3
         waitForIdle()
         runOnIdle {
@@ -242,7 +246,7 @@ class U15aChromeVerificationTest {
 
         val barBottomPx = with(density) { 48.dp.roundToPx() }
         val editorRestBmp = onRoot().captureToImage().asAndroidBitmap()
-        assertRowMatchesColor("FullEditorTopBar 静止态底缘不得绘制底线（alpha=0）", editorRestBmp, barBottomPx - 1, cs.surface)
+        assertRowMatchesColor("FullEditorTopBar 静止态底线可见", editorRestBmp, barBottomPx - 1, expectedDividerColor)
 
         val editorVerticalScroller = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and !hasSetTextAction()
         onNode(editorVerticalScroller).performTouchInput { swipeUp(startY = bottom * 0.8f, endY = top + 120f) }
@@ -253,13 +257,13 @@ class U15aChromeVerificationTest {
 
     @Test
     @Config(qualifiers = FeatureScreenshotQualifiers.PHONE_411_891)
-    fun solidTopBar_scrolledDividerFadesInOverTimeUnderNormalMotionScale() = withAnimatorDurationScale(1f) {
+    fun solidTopBar_scrolledDividerStableUnderNormalMotionScale() = withAnimatorDurationScale(1f) {
         val cs = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false)
         var scrolled by mutableStateOf(false)
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 Box(Modifier.fillMaxWidth().testTag("bar_host")) {
-                    HiSolidTopBar(title = "淡入动效校验", isScrolled = scrolled)
+                    HiSolidTopBar(title = "滚动校验", isScrolled = scrolled)
                 }
             }
         }
@@ -271,7 +275,7 @@ class U15aChromeVerificationTest {
             scrolled = true
             mainClock.advanceTimeByFrame()
             val frame0Bmp = onNodeWithTag("bar_host").captureToImage().asAndroidBitmap()
-            assertRowMatchesColor("滚动切换首帧底线应从透明开始淡入而非硬切", frame0Bmp, frame0Bmp.height - 1, cs.surface)
+            assertRowMatchesColor("滚动切换首帧底线稳定", frame0Bmp, frame0Bmp.height - 1, expectedDividerColor)
 
             mainClock.advanceTimeBy(500L)
             val settledBmp = onNodeWithTag("bar_host").captureToImage().asAndroidBitmap()
@@ -285,7 +289,7 @@ class U15aChromeVerificationTest {
     @Config(qualifiers = FeatureScreenshotQualifiers.PHONE_411_891)
     fun loginTopBar_phone411_is48dpAndAlignedWithOtherTopBars() = withAnimatorDurationScale(0f) {
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 LoginScreenContent(
                     uiState = LoginUiState(username = "hipda_user"),
                     onUsernameChange = {},
@@ -313,7 +317,7 @@ class U15aChromeVerificationTest {
     @Config(qualifiers = FeatureScreenshotQualifiers.FOLD8_LANDSCAPE_749_559)
     fun loginTopBar_modal749_is48dpAndAlignedWithOtherTopBars() = withAnimatorDurationScale(0f) {
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 LoginScreenContent(
                     uiState = LoginUiState(username = "hipda_user"),
                     onUsernameChange = {},
@@ -368,7 +372,7 @@ class U15aChromeVerificationTest {
         vm.open(FullEditorRequest.NewThread(initialFid = null))
 
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 FullEditorScreen(viewModel = vm, onOpenLogin = {})
             }
         }
@@ -410,7 +414,7 @@ class U15aChromeVerificationTest {
     fun u15a_topbar_settings_scrolled_w749_light() = withAnimatorDurationScale(0f) {
         val cs = hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = false)
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 val vm = remember { previewSettingsVm(AppSettings(themeMode = ThemeMode.LIGHT)) }
                 SettingsDetailPane(
                     group = SettingsGroup.Appearance,
@@ -445,7 +449,7 @@ class U15aChromeVerificationTest {
             FavoriteThreadItem("34689%02d".format(idx), "第 $idx 条收藏主题：验证纯色顶栏滚动后底线显现", "2026-11-26 08:%02d".format(idx), "Discovery")
         }
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 FavoritesScreenContent(
                     uiState = FavoritesUiState(
                         selectedKind = FavoriteKind.FAVORITE,
@@ -523,7 +527,7 @@ class U15aChromeVerificationTest {
         vm.open(FullEditorRequest.NewThread(initialFid = 2))
 
         setContent {
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 FullEditorScreen(viewModel = vm, onOpenLogin = {})
             }
         }
@@ -531,7 +535,7 @@ class U15aChromeVerificationTest {
         runOnIdle {
             vm.selectCategory("56")
             vm.onSubjectChanged("完整编辑器顶栏滚动态细线基线")
-            val body = (1..45).joinToString("\n") { "第 $it 行正文内容：向下滚动后顶栏切换为 surfaceContainer 并淡入 0.5dp 细线。" }
+            val body = (1..45).joinToString("\n") { "第 $it 行正文内容：向下滚动后顶栏保持独立背景与细线。" }
             vm.onTextBlockChanged(vm.uiState.value.body.firstTextBlockId, body, 0, 0)
         }
         waitForIdle()

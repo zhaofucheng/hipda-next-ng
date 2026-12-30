@@ -475,7 +475,7 @@ class TargetSdk36OverlaySafeInsetsTest {
             rootHeightPx = rootBounds.height.toInt(),
         )
         composeRule.waitForIdle()
-        val drawerEntryNav = composeRule.onNodeWithText("今日新帖").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val drawerEntryNav = composeRule.onNodeWithText("新帖").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("S1: 240dp 侧栏模态抽屉项须避让左 48dp 三键导航，实际 left=${with(density) { drawerEntryNav.left.toDp() }}", drawerEntryNav.left >= navLeftPx - 1f)
 
         // API 29+ 验证双侧 44dp 横向挖孔
@@ -490,7 +490,7 @@ class TargetSdk36OverlaySafeInsetsTest {
             )
             composeRule.waitForIdle()
 
-            val drawerEntry = composeRule.onNodeWithText("今日新帖").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val drawerEntry = composeRule.onNodeWithText("新帖").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val modalContent = composeRule.onNodeWithText("模态编辑器内容").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("S1: 240dp 侧栏模态抽屉项须避让左 44dp 横向挖孔，实际 left=${with(density) { drawerEntry.left.toDp() }}", drawerEntry.left >= cutoutLeftPx - 1f)
             assertTrue("S1: 居中模态编辑器须避让左 44dp 挖孔，实际 left=${with(density) { modalContent.left.toDp() }}", modalContent.left >= cutoutLeftPx - 1f)

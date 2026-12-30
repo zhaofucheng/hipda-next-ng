@@ -1,10 +1,13 @@
 package net.jejer.hipda.ui.designsystem
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.Modifier
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -32,6 +35,18 @@ import net.jejer.hipda.ui.designsystem.motion.LocalHiMotionDurationScale
 import net.jejer.hipda.ui.designsystem.motion.ProvideHiMotionDurationScale
 import net.jejer.hipda.ui.designsystem.motion.rememberSystemMotionDurationScale
 
+@Composable
+internal fun rememberHiPaletteBase(seed: HiThemeSeed, dark: Boolean): ColorScheme {
+    if (seed is HiThemeSeed.Wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val context = LocalContext.current
+        return remember(dark, context, LocalConfiguration.current) {
+            (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).toSubduedDynamic(dark)
+        }
+    }
+    val color = (seed as? HiThemeSeed.ColorSeed)?.color ?: HiColorPresets.Brand.color
+    return remember(color, dark) { hiBaseColorScheme(color, dark) }
+}
+
 // Turning off interface transitions must not silently pause user media.
 internal val LocalGifAutoplay = compositionLocalOf { true }
 
@@ -50,8 +65,13 @@ object HiShapeTokens {
     val Small: RoundedCornerShape = RoundedCornerShape(8.dp)
     val Medium: RoundedCornerShape = RoundedCornerShape(12.dp)
     val Large: RoundedCornerShape = RoundedCornerShape(20.dp)
+    val Sheet: RoundedCornerShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     val Full: Shape = CircleShape
 }
+
+@Composable
+internal fun Modifier.hiSheetBorder(): Modifier =
+    if (HiTheme.state.eInkMode) border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Sheet) else this
 
 /** 映射到 Material 3 的形状表（extraLarge 保持 20dp，保证底部面板与对话框圆角统一为大 20dp）。 */
 val HiShapes: Shapes = Shapes(
@@ -89,6 +109,7 @@ data class HiThemeState(
     val threadListLayout: HiThreadListLayout = HiThreadListLayout.STANDARD,
     val threadListOrder: HiThreadListOrder = HiThreadListOrder.TITLE_TOP,
     val threadListZebra: Boolean = false,
+    val eInkBoldText: Boolean = false,
 ) {
     val isNgClassic: Boolean
         get() = !eInkMode && !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC
@@ -167,6 +188,7 @@ fun HiTheme(
     threadListZebra: Boolean = false,
     fontFamily: FontFamily = FontFamily.Default,
     animationsEnabled: Boolean = true,
+    eInkBoldText: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = if (eInkMode) {
@@ -179,37 +201,17 @@ fun HiTheme(
         }
     }
     val effectivePureBlackFlag = !eInkMode && darkBackground == HiDarkBackground.PURE_BLACK
-    val colorScheme: ColorScheme = if (eInkMode) {
-        remember { hiEInkColorScheme() }
-    } else if (seed is HiThemeSeed.Wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val context = LocalContext.current
-        val configuration = LocalConfiguration.current
-        remember(darkTheme, darkBackground, lightBackground, context, configuration) {
-            val base = (if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
-                .toSubduedDynamic(darkTheme = darkTheme)
-            when {
-                darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
-                darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
-                !darkTheme && lightBackground != HiLightBackground.STANDARD -> base.toLightBackground(lightBackground)
-                else -> base
-            }
-        }
+    val boldInk = eInkMode && eInkBoldText
+    val effectiveSeed = seed.effectiveSeed(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    val colorScheme = if (eInkMode) {
+        remember(boldInk) { hiEInkColorScheme(boldInk) }
     } else {
-        remember(seed, darkTheme, darkBackground, lightBackground) {
-            val resolvedSeed = when (seed) {
-                HiThemeSeed.Wallpaper -> HiColorPresets.Brand.color
-                is HiThemeSeed.ColorSeed -> seed.color
-            }
-            hiColorSchemeFromSeed(
-                seedColor = resolvedSeed,
-                darkTheme = darkTheme,
-                pureBlack = effectivePureBlackFlag,
-                lightBackground = lightBackground,
-                darkBackground = darkBackground,
-            )
+        val base = rememberHiPaletteBase(effectiveSeed, darkTheme)
+        remember(base, effectiveSeed, darkTheme, darkBackground, lightBackground) {
+            base.withBackgroundStyle(darkTheme, lightBackground, darkBackground, (effectiveSeed as? HiThemeSeed.ColorSeed)?.color)
         }
     }
-    val typographyTokens = remember(fontSizeStep, lineHeightPreset, titleFontSizeSp, bodyFontSizeSp, lineHeightMultiplier, fontFamily) {
+    val typographyTokens = remember(fontSizeStep, lineHeightPreset, titleFontSizeSp, bodyFontSizeSp, lineHeightMultiplier, fontFamily, boldInk) {
         hiTypographyTokens(
             fontSizeStep = fontSizeStep,
             lineHeightPreset = lineHeightPreset,
@@ -217,6 +219,7 @@ fun HiTheme(
             titleFontSizeSp = titleFontSizeSp,
             bodyFontSizeSp = bodyFontSizeSp,
             lineHeightMultiplier = lineHeightMultiplier,
+            boldInk = boldInk,
         )
     }
     val effectiveLightBackground = when {
@@ -226,7 +229,7 @@ fun HiTheme(
     }
     val themeState = remember(
         themeMode, darkTheme, darkBackground, seed, effectiveLightBackground,
-        navBarTinted, eInkMode, showAvatars,
+        navBarTinted, eInkMode, boldInk, showAvatars,
         threadListLayout, threadListOrder, threadListZebra,
     ) {
         val effectivePureBlack = darkTheme && effectivePureBlackFlag
@@ -234,11 +237,12 @@ fun HiTheme(
             themeMode = themeMode,
             darkTheme = darkTheme,
             pureBlack = effectivePureBlack,
-            seed = seed.effectiveSeed(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S),
+            seed = effectiveSeed,
             lightBackground = effectiveLightBackground,
             darkBackground = darkBackground,
             navBarTinted = !eInkMode && navBarTinted,
             eInkMode = eInkMode,
+            eInkBoldText = boldInk,
             showAvatars = showAvatars,
             threadListLayout = threadListLayout,
             threadListOrder = threadListOrder,
@@ -252,6 +256,8 @@ fun HiTheme(
     val effectiveGlassEnv = if (eInkMode) EInkDegradedGlassState else inheritedGlassEnv
     ProvideHiMotionDurationScale(motionDurationScale = effectiveMotionScale) {
         CompositionLocalProvider(
+            // Screens that draw their own background have no Surface to supply the foreground.
+            LocalContentColor provides colorScheme.onSurface,
             LocalGifAutoplay provides (!eInkMode && systemScale.scaleFactor > 0f),
             LocalHiTypographyTokens provides typographyTokens,
             LocalHiThemeState provides themeState,

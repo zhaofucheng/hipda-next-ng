@@ -533,7 +533,7 @@ class SearchTopCompactTest {
                     submittedQuery = query
                     return SearchResult.Success(1, fullText, SearchPage("sid-u28", 1, emptyList(), emptyMeta()))
                 }
-                override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
+                override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int) =
                     SearchResult.Success(1, false, SearchPage("sid", 1, emptyList(), emptyMeta()))
                 override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
                 override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()

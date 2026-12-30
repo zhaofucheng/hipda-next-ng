@@ -31,6 +31,13 @@ data class ThreadListItem(
     }
 }
 
+/** Discuz 热门列表的时间范围与当前选中项原文。 */
+enum class HotPeriod(val hours: Int, val siteLabel: String) {
+    DAY(24, "一天"),
+    TWO_DAYS(48, "两天"),
+    WEEK(168, "周"),
+}
+
 /**
  * Identifies a forum thread list view (`fid`, optional sort override, optional Discuz! `typeId`).
  *
@@ -40,10 +47,10 @@ data class ThreadListQuery(
     val fid: Int,
     val sortByPostTime: Boolean? = null,
     val typeId: String? = null,
-    val hotDay: Boolean = false,
+    val hotPeriod: HotPeriod? = null,
 ) {
     init {
-        require(!hotDay || (fid == 2 && sortByPostTime == false && typeId == null))
+        require(hotPeriod == null || (fid == 2 && sortByPostTime == false && typeId == null))
     }
 }
 
@@ -71,6 +78,8 @@ enum class ThreadListBackfillStopReason {
  * Sealed outcome of loading a thread list batch ([ThreadListBatchResult] or [ThreadListError]).
  */
 sealed interface ThreadListLoadResult
+
+data class FilteredThreadBatch(val raw: List<ThreadSummary>, val items: List<ThreadListItem>)
 
 /**
  * Shared failure hierarchy returned by [ThreadListRepository].
@@ -119,6 +128,8 @@ data class ThreadListBatchResult(
     val meta: DiscuzPageMeta,
     val stopReason: ThreadListBackfillStopReason = ThreadListBackfillStopReason.TARGET_REACHED,
     val partialError: ThreadListError? = null,
+    /** 实际返回的版块页，登录、跳转或错误页不可据此确认权限。 */
+    val verifiedForumId: Int? = null,
 ) : ThreadListLoadResult
 
 /**
@@ -138,6 +149,7 @@ data class ThreadListLoadState(
     val error: ThreadListError? = null,
     val stopReason: ThreadListBackfillStopReason? = null,
     val forumServer: String? = null,
+    val refreshError: Boolean = false,
 )
 
 internal val AppSettings.threadListServer: String

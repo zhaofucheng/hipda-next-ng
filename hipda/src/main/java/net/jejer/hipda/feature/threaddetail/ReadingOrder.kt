@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail
 
+import net.jejer.hipda.data.threaddetail.ThreadDetailError
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.feature.common.ThreadNavArgs
@@ -27,10 +28,9 @@ internal fun displayLatest(floors: List<PostFloor>, first: PostFloor?): List<Pos
 internal data class ReplyLanding(
     val page: ThreadDetailLoadResult.Success,
     val target: PostFloor,
-    val approximate: Boolean,
 )
 
-/** 总量变化不能证明历史顺序。只验证候选和最多一个相邻页，无法核实则显示最近回复。 */
+/** 只查候选、最多一个相邻页和末页。不可用旧楼消费本次新增。 */
 internal suspend fun ThreadDetailRepository.findNewReplies(
     tid: String,
     forumName: String?,
@@ -39,24 +39,32 @@ internal suspend fun ThreadDetailRepository.findNewReplies(
     estimated: Boolean,
     current: ThreadDetailLoadResult.Success?,
     prefetch: ReadingPagePrefetch?,
+    onError: (ThreadDetailError) -> Unit = {},
 ): ReplyLanding? {
     if (delta !in 1..total || total >= Int.MAX_VALUE - 1) return null
     val candidate = total - delta + 2
-    fun valid(page: ThreadDetailLoadResult.Success?) =
-        page?.takeIf { it.tid == tid && it.pageNumber in 1..it.lastPage && it.page.floors.isNotEmpty() }
+    val newRange = candidate..(total + 1)
+    fun valid(page: ThreadDetailLoadResult?): ThreadDetailLoadResult.Success? = when (page) {
+        is ThreadDetailLoadResult.Success -> page.takeIf {
+            it.tid == tid && it.pageNumber in 1..it.lastPage && it.page.floors.isNotEmpty()
+        }
+        is ThreadDetailError -> { onError(page); null }
+        null -> null
+    }
+    fun firstNew(page: ThreadDetailLoadResult.Success) =
+        filterBlockedFloors(page.page.floors).firstOrNull { it.floor in newRange }
     suspend fun getPage(number: Int): ThreadDetailLoadResult.Success? {
         val cached = current?.takeIf { it.pageNumber == number } ?: prefetch?.peek(number)
         return valid(cached ?: loadPageFresh(
             tid, number, recordHistory = false, forumName = forumName, bypassCache = true,
-        ) as? ThreadDetailLoadResult.Success)?.takeIf { it.pageNumber == number }
+        ))?.takeIf { it.pageNumber == number }
     }
     var tail = valid(current)?.takeIf { !it.hasNextPage && it.page.floors.last().floor >= total + 1 && !estimated }
     suspend fun last(): ThreadDetailLoadResult.Success? {
         tail?.let { return it }
         val cached = current?.lastPage?.let { prefetch?.peek(it) }
             ?.takeIf { !estimated && !it.hasNextPage && (it.page.floors.lastOrNull()?.floor ?: 0) >= total + 1 }
-        tail = valid(cached ?: loadLastPage(tid, recordHistory = false, forumName = forumName)
-            as? ThreadDetailLoadResult.Success)?.takeIf { !it.hasNextPage }
+        tail = valid(cached ?: loadLastPage(tid, recordHistory = false, forumName = forumName))?.takeIf { !it.hasNextPage }
         return tail
     }
     val reference = if (estimated || current?.page?.postsPerPageEstimate == null) last() ?: return null else current
@@ -70,18 +78,26 @@ internal suspend fun ThreadDetailRepository.findNewReplies(
             else -> last() ?: return null
         }
         val range = page.page.floors
+        var target = firstNew(page)
         val neighbor = when {
             candidate < range.first().floor -> page.pageNumber - 1
-            candidate > range.last().floor -> page.pageNumber + 1
+            target == null && range.last().floor < newRange.last -> page.pageNumber + 1
             else -> null
         }
-        if (neighbor != null && neighbor in 1..page.lastPage) page = getPage(neighbor) ?: return null
-        val target = filterBlockedFloors(page.page.floors).firstOrNull { it.floor == candidate }
+        if (neighbor != null && neighbor in 1..page.lastPage) {
+            val adjacent = tail?.takeIf { it.pageNumber == neighbor } ?: getPage(neighbor) ?: return null
+            val other = firstNew(adjacent)
+            if (other != null) {
+                page = adjacent
+                target = other
+            }
+        }
         if (target != null && (page.hasNextPage || page.page.floors.last().floor == total + 1)) {
-            return ReplyLanding(page, target, false)
+            return ReplyLanding(page, target)
         }
     }
     val recent = last() ?: return null
-    val target = filterBlockedFloors(recent.page.floors).firstOrNull { it.floor > 1 } ?: return null
-    return ReplyLanding(recent, target, true)
+    if (recent.page.floors.last().floor < newRange.last) return null
+    val target = firstNew(recent) ?: return null
+    return ReplyLanding(recent, target)
 }

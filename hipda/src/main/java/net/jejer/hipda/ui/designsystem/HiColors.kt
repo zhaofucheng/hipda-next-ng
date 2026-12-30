@@ -4,16 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -60,8 +60,12 @@ object HiEInkTokens {
     val InkBlack = Color(0xFF000000)
     val InkVisited = Color(0xFF666666)
     val InkSecondary = Color(0xFF444444)
+    val InkStrongSecondary = Color(0xFF222222)
+    fun visitedText(bold: Boolean): Color = if (bold) InkSecondary else InkVisited
     val WireframeBorder = Color(0xFF1A1A1A)
+    val ReadingDivider = Color(0xFF666666)
     val SubtleDivider = Color(0xFF333333)
+    val InactiveTrack = Color(0xFF888888)
 }
 
 /** 墨水屏下为无边框容器按钮提供清晰细黑框，普通主题返回 `null`。 */
@@ -69,7 +73,7 @@ fun hiTonalButtonBorder(eInkMode: Boolean): BorderStroke? =
     if (eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
 
 /** 墨水屏（E-Ink）专用纯黑白高对比 [ColorScheme]：所有容器表面均为纯白，靠清晰黑框区分层级。 */
-fun hiEInkColorScheme(): ColorScheme = lightColorScheme(
+fun hiEInkColorScheme(boldInk: Boolean = true): ColorScheme = lightColorScheme(
     primary = HiEInkTokens.InkBlack,
     onPrimary = HiEInkTokens.PaperWhite,
     primaryContainer = HiEInkTokens.PaperWhite,
@@ -88,7 +92,7 @@ fun hiEInkColorScheme(): ColorScheme = lightColorScheme(
     surface = HiEInkTokens.PaperWhite,
     onSurface = HiEInkTokens.InkBlack,
     surfaceVariant = HiEInkTokens.PaperWhite,
-    onSurfaceVariant = HiEInkTokens.InkSecondary,
+    onSurfaceVariant = if (boldInk) HiEInkTokens.InkStrongSecondary else HiEInkTokens.InkSecondary,
     surfaceTint = HiEInkTokens.PaperWhite,
     inverseSurface = HiEInkTokens.InkBlack,
     inverseOnSurface = HiEInkTokens.PaperWhite,
@@ -132,17 +136,21 @@ fun hiFloatingBorderColor(colorScheme: ColorScheme, themeState: HiThemeState): C
     else -> colorScheme.outlineVariant.copy(alpha = 0.58f)
 }
 
-/**
- * 导航栏着色开启时，顶部状态栏与底部虚拟导航栏统一的实色着色值；墨水屏模式下恒保持纯白不着色。
- */
-fun resolveSystemBarTintColor(colorScheme: ColorScheme, themeState: HiThemeState): Color? {
-    if (themeState.eInkMode || !themeState.navBarTinted) return null
-    return if (themeState.darkTheme) {
-        colorScheme.primary.copy(alpha = 0.24f).compositeOver(colorScheme.surfaceContainer)
-    } else {
-        colorScheme.primary
-    }
-}
+/** 手选色只用于显式强调；容器与辅助文字继续使用各风格的 Material 色阶。 */
+internal fun ColorScheme.hiAccent(theme: HiThemeState): Color =
+    if (theme.eInkMode) HiEInkTokens.InkBlack else (theme.seed as? HiThemeSeed.ColorSeed)?.color ?: primary
+
+@Composable
+@ReadOnlyComposable
+internal fun ColorScheme.hiAccent(): Color = hiAccent(HiTheme.state)
+
+@Composable
+@ReadOnlyComposable
+internal fun ColorScheme.hiFloatingSurface(): Color =
+    if (HiTheme.state.darkTheme) surfaceContainerHigh else surface
+
+fun resolveSystemBarTintColor(colorScheme: ColorScheme, themeState: HiThemeState): Color? =
+    if (themeState.eInkMode || !themeState.navBarTinted) null else colorScheme.hiAccent(themeState)
 
 /** 主题配色种子：默认 HiPDA 蓝，Android 12+ 可选跟随壁纸。 */
 @Immutable
@@ -274,7 +282,10 @@ fun hiColorSchemeFromSeed(
     pureBlack: Boolean = false,
     lightBackground: HiLightBackground = HiLightBackground.STANDARD,
     darkBackground: HiDarkBackground = if (pureBlack) HiDarkBackground.PURE_BLACK else HiDarkBackground.DARK,
-): ColorScheme {
+): ColorScheme = hiBaseColorScheme(seedColor, darkTheme)
+    .withBackgroundStyle(darkTheme, lightBackground, darkBackground, seedColor)
+
+internal fun hiBaseColorScheme(seedColor: Color, darkTheme: Boolean): ColorScheme {
     val (_, seedChroma, seedHue) = seedColor.toOklch()
     val isAchromatic = seedChroma < ACHROMATIC_SEED_CHROMA_THRESHOLD
     val basePrimaryChroma = if (isAchromatic) 0f else (seedChroma * 0.90f).coerceIn(PRIMARY_CHROMA_MIN, PRIMARY_CHROMA_MAX_LIGHT)
@@ -304,7 +315,7 @@ fun hiColorSchemeFromSeed(
     fun n(tone: Float) = oklchTone(tone, neutralChroma, seedHue)
     fun nv(tone: Float) = oklchTone(tone, neutralVariantChroma, seedHue)
 
-    val base = if (!darkTheme) {
+    return if (!darkTheme) {
         lightColorScheme(
             primary = p(40f),
             onPrimary = Color.White,
@@ -383,28 +394,34 @@ fun hiColorSchemeFromSeed(
             surfaceContainerHighest = n(22f),
         )
     }
+}
 
-    return when {
-        darkTheme && darkBackground == HiDarkBackground.PURE_BLACK -> base.toPureBlack()
-        darkTheme && darkBackground == HiDarkBackground.GRAY -> base.toDarkGray()
-        !darkTheme && lightBackground == HiLightBackground.NG_CLASSIC -> {
-            // 经典模式让列表、导航和 Material 控件共用色板原色。实色上的前景单独按对比度选取。
-            val ngPrimary = seedColor.copy(alpha = 1f)
-            val selection = ngPrimary.copy(alpha = 0.14f).compositeOver(HiNgClassicTokens.WindowBackground)
-            base.toLightBackground(HiLightBackground.NG_CLASSIC).copy(
-                primary = ngPrimary,
-                onPrimary = ngPrimary.contrastingContent(),
-                primaryContainer = selection,
-                onPrimaryContainer = p(20f),
-                // Navigation uses secondaryContainer. Do not introduce a second accent in NG.
-                secondaryContainer = selection,
-                onSecondaryContainer = p(20f),
-                surfaceTint = ngPrimary,
-            )
-        }
-        !darkTheme && lightBackground != HiLightBackground.STANDARD -> base.toLightBackground(lightBackground)
-        else -> base
+/** 使用未套风格的色阶，避免预览时二次调色。壁纸保留系统提供的强调色。 */
+internal fun ColorScheme.withBackgroundStyle(
+    darkTheme: Boolean,
+    light: HiLightBackground,
+    dark: HiDarkBackground,
+    seedColor: Color?,
+): ColorScheme {
+    if (darkTheme) return when (dark) {
+        HiDarkBackground.PURE_BLACK -> toPureBlack()
+        HiDarkBackground.GRAY -> toDarkGray()
+        HiDarkBackground.DARK -> this
     }
+    val mapped = toLightBackground(light)
+    if (light != HiLightBackground.NG_CLASSIC || seedColor == null) return mapped
+    val accent = seedColor.copy(alpha = 1f)
+    val selection = accent.copy(alpha = 0.14f).compositeOver(mapped.surface)
+    val label = primary.atOklchTone(20f)
+    return mapped.copy(
+        primary = accent,
+        onPrimary = accent.contrastingContent(),
+        primaryContainer = selection,
+        onPrimaryContainer = label,
+        secondaryContainer = selection,
+        onSecondaryContainer = label,
+        surfaceTint = accent,
+    )
 }
 
 /**

@@ -145,8 +145,8 @@ class HiShellBoundsGuardTest(
         val tolerancePx = 2f
         val sidebarTopEntries = listOf(
             ShellSidebarEntry.TodayNew,
-            ShellSidebarEntry.Search,
-            ShellSidebarEntry.Sms,
+            ShellSidebarEntry.HotDay,
+            ShellSidebarEntry.History,
             ShellSidebarEntry.Notify,
         )
 
@@ -180,7 +180,11 @@ class HiShellBoundsGuardTest(
                     val node = onAllNodes(
                         androidx.compose.ui.test.hasTestTag(HiShellTestTags.sidebarEntry(entry)),
                     ).fetchSemanticsNodes().firstOrNull()
-                    node?.let { entry to it.boundsInRoot }
+                    node?.let {
+                        // 矮窗末行可部分露出，触控高度按整行测量，可见范围按裁剪后的边界检查。
+                        assertTrue("入口 $entry 触摸目标高度应 ≥ 44dp", with(density) { it.size.height.toDp() } >= 43.5.dp)
+                        entry to it.boundsInRoot
+                    }
                 }
                 assertTrue("mode=$mode ${widthDp}x${heightDp} 应渲染主功能入口", visibleEntryBounds.size >= 3)
                 visibleEntryBounds.forEach { (entry, bounds) ->
@@ -194,10 +198,6 @@ class HiShellBoundsGuardTest(
                     assertTrue(
                         "$tag 触摸目标宽度应 ≥ 48dp",
                         with(density) { bounds.width.toDp() } >= 47.5.dp,
-                    )
-                    assertTrue(
-                        "$tag 触摸目标高度应 ≥ 44dp（含 48dp 行高槽位）",
-                        with(density) { bounds.height.toDp() } >= 43.5.dp,
                     )
                 }
                 for (i in 0 until visibleEntryBounds.lastIndex) {

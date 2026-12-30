@@ -3,6 +3,8 @@
     <!-- 帖子详情顶栏与只看过滤文案 -->
     <string name="thread_detail_action_author_only">只看楼主</string>
     <string name="thread_detail_action_view_all">看全部</string>
+    <string name="thread_detail_latest_all">全部回复，最新优先</string>
+    <string name="thread_detail_pin_unavailable">%1$s（不可用）</string>
     <string name="thread_detail_filter_user_only">只看 %1$s</string>
     <string name="thread_detail_filter_exit">退出只看</string>
 
@@ -84,6 +86,7 @@
     <string name="thread_detail_jump_total_suffix">/ %1$d</string>
     <string name="thread_detail_jump_first_floor">顶楼</string>
     <string name="thread_detail_jump_latest_reply">最新回复</string>
+    <string name="thread_detail_jump_reading_end">阅读底部</string>
     <string name="thread_detail_jump_action_close">关闭</string>
     <string name="thread_detail_jump_action_go">跳转</string>
     <string name="thread_detail_jump_preview_page">第 %1$d / %2$d 页</string>
@@ -118,7 +121,6 @@
     <string name="thread_export_progress">正在拉取第 %1$d / %2$d 页…</string>
     <string name="thread_export_saved">已导出至所选文件</string>
     <string name="thread_export_failed">导出失败</string>
-    <string name="thread_export_partial_warning">第 %1$s 页加载失败，已导出其余楼层</string>
     <string name="thread_video_play_inline">原地播放</string>
     <string name="thread_video_open_external">打开应用</string>
     <string name="thread_video_fullscreen">全屏</string>
@@ -132,5 +134,10 @@
     <string name="thread_share_copy_code">复制口令</string>
     <string name="thread_share_copied_opening">已复制口令，正在打开%1$s</string>
     <string name="thread_share_copied_only">已复制%1$s口令，请打开应用查看</string>
-    <string name="thread_detail_feature_tip">小技巧：点楼号或长按正文可引用、只看和备注；长按底部翻页 ↑/↓ 箭头可到顶或到底；点顶栏标题看全文、长按回顶；点右上角「Aa」可添加喜欢的字体、调节字号与悬浮按钮</string>
+    <string name="thread_detail_feature_tip">底部按钮太低？点 Aa → 悬浮按钮，调高翻页和回复按钮。</string>
+    <string name="thread_detail_feature_tip_more">从「更多 → 字号与排版 → 悬浮按钮」调节底部间距。</string>
+    <string name="thread_detail_title_tip">长按帖子标题可回到顶部。</string>
+    <string name="thread_detail_title_copy_failed">复制失败，请重试</string>
+    <string name="thread_detail_new_reply_boundary">最近回复</string>
+    <string name="thread_last_page_fallback">未定位到末页，已按常规方式打开</string>
 </resources>

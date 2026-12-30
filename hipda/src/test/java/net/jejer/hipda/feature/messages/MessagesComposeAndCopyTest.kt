@@ -31,12 +31,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.message.MessageResult
+import net.jejer.hipda.data.message.NotifyEntry
 import net.jejer.hipda.data.message.SmsSendOutcome
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.feature.common.*
+import net.jejer.hipda.parser.message.NotifyItem
+import net.jejer.hipda.parser.message.NotifyKind
 import net.jejer.hipda.parser.message.SmsConversationItem
 import net.jejer.hipda.parser.message.SmsListPage
 import net.jejer.hipda.parser.message.SmsMessageItem
@@ -82,7 +85,8 @@ class MessagesComposeAndCopyTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         var loginClicks = 0
         try {
-            val renderer: MessagesPaneRenderer = MessagesPaneRendererImpl(smsRepo, FakeNotifyRepository(), authRepo, idleGateway(scope))
+            val notifyRepo = FakeNotifyRepository()
+            val renderer: MessagesPaneRenderer = MessagesPaneRendererImpl(smsRepo, notifyRepo, authRepo, idleGateway(scope))
             setContent {
                 var activeEntry by remember { mutableStateOf<ShellSidebarEntry>(ShellSidebarEntry.Sms) }
                 val snackbarHostState = remember { SnackbarHostState() }
@@ -128,7 +132,7 @@ class MessagesComposeAndCopyTest {
             assertEquals(1, loginClicks)
             assertEquals(0, smsRepo.sendCallCount.get())
 
-            // 切到「提醒」标签：未登录态不显示「全部已读」也不显示「发送短消息」按钮；登录后仅显示「全部已读」
+            // 提醒页不显示发送入口。登录后有可处理的未读明细才显示已读按钮。
             onNodeWithText("提醒").performClick()
             waitForIdle()
             onNodeWithContentDescription("发送短消息").assertDoesNotExist()
@@ -137,6 +141,11 @@ class MessagesComposeAndCopyTest {
             authRepo.signIn(SavedAccount("10000", "HiUser", "0".repeat(32), lastLoginAt = 100L))
             waitForIdle()
             onNodeWithContentDescription("发送短消息").assertDoesNotExist()
+            onNodeWithText("全部已读").assertDoesNotExist()
+            notifyRepo.replaceEntries(listOf(
+                NotifyEntry("notice", NotifyItem(NotifyKind.SYSTEM, "公告", "", null, null, null, null, null, "刚刚", true), false),
+            ))
+            waitForIdle()
             onNodeWithText("全部已读").assertIsDisplayed()
             assertGlassSurfaceCountAtMost(0)
         } finally {

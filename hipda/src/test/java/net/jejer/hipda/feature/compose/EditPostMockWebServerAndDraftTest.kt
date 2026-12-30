@@ -245,7 +245,7 @@ class EditPostMockWebServerAndDraftTest {
                     }
 
                     target.contains("viewthread.php?tid=2607001") ->
-                        gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div id=\"postlist\"></div>"))
+                        gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div class='alert_right'>编辑成功</div>"))
 
                     else -> MockResponse.Builder().code(404).build()
                 }

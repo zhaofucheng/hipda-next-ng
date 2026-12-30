@@ -743,10 +743,10 @@ class ThreadInteractFrameAnchorTest {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             items(items = uiState.floors, key = { "floor:${it.postId}" }) { item ->
-                val hlToken = if (delayHighlightUntilConsume && uiState.pendingScroll != null) {
+                val highlight = if (delayHighlightUntilConsume && uiState.pendingScroll != null) {
                     null
                 } else {
-                    uiState.highlightedFloor?.takeIf { it.postId == item.postId }?.tokenId
+                    uiState.highlightedFloor?.takeIf { it.postId == item.postId }
                 }
                 PostFloorCard(
                     item = item,
@@ -755,7 +755,7 @@ class ThreadInteractFrameAnchorTest {
                     onOpenImageViewer = {},
                     onAuthorClick = { _, _ -> },
                     onJumpToFloor = vm::jumpToFloor,
-                    highlightToken = hlToken,
+                    highlight = highlight,
                     onHighlightFinished = vm::onHighlightFinished,
                 )
             }

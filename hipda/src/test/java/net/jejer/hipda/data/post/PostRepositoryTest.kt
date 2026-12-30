@@ -284,7 +284,7 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=2602293&page=2")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div id=\"postlist\"></div>")))
+        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div class='alert_right'>编辑成功</div>")))
 
         val updatedText = "${info.text} 新增\uD842\uDFB7"
         val submitResult = stack.postRepo.submitPost(
@@ -528,6 +528,27 @@ class PostRepositoryTest {
     }
 
     @Test
+    fun editRequiresTheRightThreadAndSuccessEvidenceAndNeverReplays() = runBlocking {
+        val stack = createStack()
+        val edit = PostSubmitRequest.EditPost(
+            fid = 2, tid = "123", pid = "555", content = "只修改这几个字",
+            prePostInfo = minimalPrePostInfo(formhash = "editfh").copy(useSignature = false),
+        )
+        fun redirect(tid: String) = MockResponse.Builder().code(302)
+            .addHeader("Location", "/forum/viewthread.php?tid=$tid").build()
+        server.enqueue(redirect("124"))
+        assertEquals(PostSubmitResult.Unconfirmed, stack.postRepo.submitPost(edit))
+        assertFalse("usesig" in decodeGbkFormPairs(server.takeRequest().body!!.utf8()).toMap())
+        server.enqueue(redirect("123"))
+        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div class='alert_error'>内容无效</div>")))
+        assertEquals(PostSubmitResult.SiteError("内容无效"), stack.postRepo.submitPost(edit))
+        server.enqueue(redirect("123"))
+        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
+        assertEquals(PostSubmitResult.Unconfirmed, stack.postRepo.submitPost(edit))
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test
     fun editPostAndDeletePost_neverAppendTailEvenWhenTailEnabled_andDeleteFirstPostSetsThreadDeleted() = runBlocking {
         val stack = createStack()
         settingsRepository.setTailEnabled(true)
@@ -541,7 +562,7 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=777&page=1")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
+        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div class='alert_right'>编辑成功</div>")))
 
         val editRes = stack.postRepo.submitPost(
             PostSubmitRequest.EditPost(
@@ -665,7 +686,7 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=123")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
+        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div class='alert_right'>编辑成功</div>")))
         val editDuringCooldown = stack.postRepo.submitPost(
             PostSubmitRequest.EditPost(fid = 2, tid = "123", pid = "456", content = "冷却期编辑", prePostInfo = info),
         )
@@ -704,7 +725,7 @@ class PostRepositoryTest {
                 .addHeader("Location", "/forum/viewthread.php?tid=123")
                 .build(),
         )
-        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser")))
+        server.enqueue(gbkHtmlResponse(PostTestFixtures.loggedInHtml("10000", "HiUser", "<div class='alert_right'>编辑成功</div>")))
         val editNoCooldown = stack.postRepo.submitPost(
             PostSubmitRequest.EditPost(fid = 2, tid = "123", pid = "456", content = "普通编辑", prePostInfo = info),
         )

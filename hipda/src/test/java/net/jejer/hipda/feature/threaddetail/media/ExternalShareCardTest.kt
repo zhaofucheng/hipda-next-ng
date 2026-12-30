@@ -27,6 +27,11 @@ class ExternalShareCardTest {
             "https://item.m.jd.com/product/10001234.html" to ExternalSharePlatform.JD,
             "https://3.cn/-abC123" to ExternalSharePlatform.JD,
             "https://u.jd.com/aB_123" to ExternalSharePlatform.JD,
+            "https://post.smzdm.com/p/179114/" to ExternalSharePlatform.SMZDM,
+            "https://post.m.smzdm.com/p/a5pzr743/" to ExternalSharePlatform.SMZDM,
+            "https://post.smzdm.com/talk/p/a0x6dp6w/" to ExternalSharePlatform.SMZDM,
+            "https://wiki.smzdm.com/p/e5r6r6o/" to ExternalSharePlatform.SMZDM,
+            "https://test.smzdm.com/p/12208/" to ExternalSharePlatform.SMZDM,
             "https://yangkeduo.com/goods.html?goods_id=123" to ExternalSharePlatform.PINDUODUO,
             "https://mobile.yangkeduo.com/goods2.html?ps=aBc_12&from=app" to ExternalSharePlatform.PINDUODUO,
             "https://pinduoduo.com/goods.html?from=app&goods_id=456" to ExternalSharePlatform.PINDUODUO,
@@ -54,6 +59,12 @@ class ExternalShareCardTest {
             "https://item.jd.com/help", "https://item.jd.com/123.html.extra",
             "https://item.jd.com.example.org/123.html", "https://notitem.jd.com/123.html",
             "https://item.jd.com@other.com/123.html", "https://user@item.jd.com/123.html",
+            "https://smzdm.com/", "https://www.smzdm.com/p/", "https://m.smzdm.com/p/help/",
+            "https://www.smzdm.com/p/123/extra", "https://www.smzdm.com/p/123.html",
+            "https://www.smzdm.com:8181/p/123/", "https://item.jd.com:8181/123.html",
+            "https://smzdm.com.evil.test/p/123/", "https://other.com@www.smzdm.com/p/123/",
+            "https://go.smzdm.com/123/", "https://post.smzdm.com/settings/", "https://search.smzdm.com/?s=x",
+            "smzdm://youhui/123", "https://www.smzdm.com/p/123%2F456/",
             "https://mobile.yangkeduo.com/", "https://pinduoduo.com/?goods_id=123",
             "https://notyangkeduo.com/goods.html?goods_id=123",
             "https://yangkeduo.com/help?goods_id=123", "https://yangkeduo.com/goods.html?goods_id=",
@@ -66,6 +77,37 @@ class ExternalShareCardTest {
             "https://item.taobao.com/", "https://goofish.com/?from=app", "https://hongguo.com/",
         )
         for (url in urls) assertTrue(url, ExternalShareParser.parseText(url).isEmpty())
+    }
+
+    @Test
+    fun smzdmDealUsesPackageBoundDeepLinkAndPreservesOriginalOnDenial() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val attempts = mutableListOf<Intent>()
+        var denied = false
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) {
+                attempts += intent
+                if (denied) throw SecurityException()
+            }
+        }
+        val url = "https://www.smzdm.com/p/123456789/?zdm_ss=Android_1&from=share#comments"
+        val share = ExternalShareParser.extractFromSpans(listOf(
+            InlineSpan.Link("【什么值得买】 今日好价", url),
+        )).single()
+        assertEquals(ExternalSharePlatform.SMZDM, share.platform)
+        assertEquals("今日好价", share.title)
+        assertEquals(url, share.targetUrl)
+        for (link in listOf(url, "http://m.smzdm.com/p/123456789", "https://smzdm.com/p/123456789/")) {
+            assertEquals("smzdm://youhui/123456789", ExternalShareParser.parseText("($link)。").single().appDeepLink)
+        }
+        assertEquals(ExternalShareLaunchOutcome.OPENED_DIRECT, launchExternalShare(context, share) { error("已直达") })
+        assertEquals("com.smzdm.client.android", attempts.single().`package`)
+        assertEquals("smzdm://youhui/123456789", attempts.single().dataString)
+        denied = true
+        val web = mutableListOf<String>()
+        assertEquals(ExternalShareLaunchOutcome.FALLBACK_WEB, launchExternalShare(context, share) { web += it })
+        assertEquals(listOf(url), web)
+        assertEquals(2, attempts.size)
     }
 
     @Test
@@ -127,6 +169,7 @@ class ExternalShareCardTest {
         }
         for ((url, pkg) in listOf(
             "https://item.jd.com/123.html" to "com.jingdong.app.mall",
+            "https://post.smzdm.com/talk/p/a0x6dp6w/" to "com.smzdm.client.android",
             "https://yangkeduo.com/goods.html?goods_id=123" to "com.xunmeng.pinduoduo",
             "https://m.weibo.cn/detail/123" to "com.sina.weibo",
             "https://zhihu.com/question/123" to "com.zhihu.android",

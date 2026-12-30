@@ -120,10 +120,12 @@ class NotificationPollingWorker @AssistedInject constructor(
                                 endMinutes = current.silentEndMinutes,
                             )
                         ) {
-                            notifyRepository.postNotificationIfChanged(snapshot) {
-                                !appVisibilityProvider.isAppVisible() && authRepository.currentAccount.value?.uid == owner &&
-                                    canPostNotifications(applicationContext) && notificationPoster.tryPostUnread(snapshot)
-                            }
+                            fun canPublish() = !appVisibilityProvider.isAppVisible() &&
+                                authRepository.currentAccount.value?.uid == owner && canPostNotifications(applicationContext)
+                            notifyRepository.postNotificationIfChanged(
+                                snapshot,
+                                updateExisting = { if (canPublish()) notificationPoster.updateExistingUnread(snapshot) },
+                            ) { canPublish() && notificationPoster.tryPostUnread(snapshot) }
                         }
                     } else {
                         notifyRepository.clearNotificationAlertWatermark()

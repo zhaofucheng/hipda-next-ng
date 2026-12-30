@@ -1,9 +1,9 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
@@ -23,7 +23,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -50,12 +49,7 @@ import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.glass.GlassEnvironmentState
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import net.jejer.hipda.ui.designsystem.topbar.HiSolidTopBar
-import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiShellTestTags
-import net.jejer.hipda.ui.shell.HiSidebarAccount
-import net.jejer.hipda.ui.shell.HiSidebarState
-import net.jejer.hipda.ui.shell.ShellDestination
-import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -126,7 +120,6 @@ class U5aTopBarHeightAlignmentTest {
                             title = "短消息",
                             showBack = true,
                             onBack = {},
-                            isScrolled = false,
                             actions = {
                                 IconButton(onClick = {}, modifier = Modifier.defaultMinSize(48.dp, 48.dp)) { Icon(Icons.Rounded.Edit, "新短消息") }
                             },
@@ -240,7 +233,7 @@ class U5aTopBarHeightAlignmentTest {
             useUnmergedTree = true,
         ).assertIsDisplayed().fetchSemanticsNode()
         val middleTitleNode = composeRule.onNode(
-            hasText("Discovery") and hasAnyAncestor(hasTestTag(HiShellTestTags.ContentContainer)),
+            hasText(ForumMetadataRegistry.resolve(2).topBarTitle) and hasAnyAncestor(hasTestTag(HiShellTestTags.ContentContainer)),
             useUnmergedTree = true,
         ).assertIsDisplayed().fetchSemanticsNode()
 

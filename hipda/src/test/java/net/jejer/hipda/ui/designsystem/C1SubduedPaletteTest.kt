@@ -328,28 +328,34 @@ class C1SubduedPaletteTest {
     }
 
     @Test
-    fun segmentedControlAndSidebar_contrastGatesHoldAcrossAll20PresetsAnd6States() {
+    fun allBackgrounds_keepPresetContrastAndHeaderSeparation() {
         assertEquals(20, HiColorPresets.ALL.size)
         HiColorPresets.ALL.forEach { preset ->
-            listOf(
-                Triple("light/standard", false, hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = HiLightBackground.STANDARD)),
-                Triple("light/pureWhite", false, hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = HiLightBackground.PURE_WHITE)),
-                Triple("light/warmPaper", false, hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = HiLightBackground.WARM_PAPER)),
-                Triple("light/paleGreen", false, hiColorSchemeFromSeed(preset.color, darkTheme = false, lightBackground = HiLightBackground.PALE_GREEN)),
-                Triple("dark", true, hiColorSchemeFromSeed(preset.color, darkTheme = true, pureBlack = false)),
-                Triple("pureBlack", true, hiColorSchemeFromSeed(preset.color, darkTheme = true, pureBlack = true)),
-            ).forEach { (mode, darkTheme, scheme) ->
+            val light = HiLightBackground.entries.map { style ->
+                HiThemeState(HiThemeMode.LIGHT, false, false, preset.toSeed(), lightBackground = style, navBarTinted = true)
+            }
+            val dark = HiDarkBackground.entries.map { style ->
+                HiThemeState(HiThemeMode.DARK, true, style == HiDarkBackground.PURE_BLACK, preset.toSeed(), darkBackground = style, navBarTinted = true)
+            }
+            (light + dark).forEach { state ->
+                val mode = if (state.darkTheme) state.darkBackground.name else state.lightBackground.name
+                val scheme = hiColorSchemeFromSeed(
+                    preset.color, state.darkTheme, lightBackground = state.lightBackground, darkBackground = state.darkBackground,
+                )
+                assertTrue("$mode 顶栏应区别于正文", scheme.surfaceContainer != scheme.background)
+                assertEquals(preset.color, resolveSystemBarTintColor(scheme, state))
                 val track = scheme.surfaceContainer
-                val thumb = if (darkTheme) scheme.surfaceContainerHighest else scheme.surfaceContainerLowest
-                val textOnThumb = wcagContrastRatio(thumb, scheme.primary)
+                val selection = hiSelectionColors(scheme.hiAccent(state), track)
+                val thumb = selection.fill
+                val textOnThumb = wcagContrastRatio(thumb, selection.content)
                 val unselectedOnTrack = wcagContrastRatio(track, scheme.onSurfaceVariant)
                 val thumbVsTrack = wcagContrastRatio(thumb, track)
                 val sidebarPillVsRail = wcagContrastRatio(scheme.secondaryContainer, scheme.surfaceContainerLow)
                 val sidebarTextOnPill = wcagContrastRatio(scheme.secondaryContainer, scheme.onSecondaryContainer)
 
                 assertTrue("${preset.id}/$mode segmented selected text vs thumb = $textOnThumb (< 4.5)", textOnThumb >= 4.5f)
-                assertTrue("${preset.id}/$mode segmented unselected text vs track = $unselectedOnTrack (< 4.5)", unselectedOnTrack >= 4.5f)
-                assertTrue("${preset.id}/$mode segmented thumb vs track = $thumbVsTrack (< 1.15)", thumbVsTrack >= 1.15f)
+                assertTrue("${preset.id}/$mode segmented unselected text vs track = $unselectedOnTrack", unselectedOnTrack >= 4.5f)
+                assertTrue("${preset.id}/$mode segmented boundary", thumbVsTrack >= 1.15f || selection.boundary.alpha > 0f)
                 assertTrue("${preset.id}/$mode sidebar secondaryContainer vs surfaceContainerLow = $sidebarPillVsRail (<= 1.0)", sidebarPillVsRail > 1.0f)
                 assertTrue("${preset.id}/$mode sidebar onSecondaryContainer vs secondaryContainer = $sidebarTextOnPill (< 4.5)", sidebarTextOnPill >= 4.5f)
             }

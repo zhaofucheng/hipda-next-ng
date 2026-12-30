@@ -26,6 +26,7 @@ import coil3.request.SuccessResult
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableSharedFlow
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
 import net.jejer.hipda.feature.common.ImageViewerPageMeta
 import net.jejer.hipda.feature.common.LocalHiImageLoader
@@ -81,6 +82,35 @@ class ImageViewerSessionTest {
         composeRule.onNodeWithText("已下载 1 KB").assertIsDisplayed()
         composeRule.runOnIdle { state = OriginalDownloadState.Completed(File("unused"), "image/png", 2048) }
         composeRule.onNodeWithText("原图 · 2 KB").assertIsDisplayed().assertHasNoClickAction()
+    }
+
+    @Test
+    fun eInkOriginal_coarseProgressKeepsSizeCancelAndRetry() {
+        val url = "https://img.example.invalid/one.jpg"
+        val stream = MutableSharedFlow<OriginalDownloadState>(extraBufferCapacity = 2)
+        val downloader = FakeOriginalImageDownloader { stream }
+        val loader = ViewerTestImageLoader.solid()
+        val args = ImageViewerLaunchArgs(listOf(url))
+        composeRule.setContent {
+            CompositionLocalProvider(LocalHiImageLoader provides loader) {
+                HiTheme(eInkMode = true) { ImageViewerOverlay(args, {}, downloader, FakeImageViewerMediaActions()) }
+            }
+        }
+        composeRule.onNodeWithText("查看原图").performClick()
+        composeRule.runOnIdle { stream.tryEmit(OriginalDownloadState.Downloading(512, 2048, 0.25f)) }
+        composeRule.onNodeWithText("20% · 2 KB").assertIsDisplayed()
+        composeRule.runOnIdle { stream.tryEmit(OriginalDownloadState.Downloading(1536, 2048, 0.75f)) }
+        composeRule.mainClock.advanceTimeBy(550)
+        composeRule.onNodeWithText("70% · 2 KB").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("正在加载图片，点击取消").performClick()
+        composeRule.onNodeWithText("查看原图").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { stream.tryEmit(OriginalDownloadState.Downloading(1024, null, null)) }
+        composeRule.onNodeWithText("加载中").assertIsDisplayed()
+        composeRule.runOnIdle { stream.tryEmit(OriginalDownloadState.Failed) }
+        composeRule.onNodeWithText("重试原图").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("正在加载图片，点击取消").assertIsDisplayed()
+        assertEquals(1, downloader.cancelledCount.get())
+        assertEquals(3, downloader.requestedUrls.size)
     }
 
     @Test

@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -228,14 +229,17 @@ class FloorContextMenuTest {
         assertEquals(-20, anchor.offset)
 
         // 首个可见楼层是 15 楼，楼主自己的回复在 17 楼。
-        val badge = composeRule.onNodeWithText("楼主").assertIsDisplayed().assertIsNotSelected()
+        // 只看楼主后首楼会同时显示楼主徽标按钮和同名排序标签。
+        val opBadge = hasText("楼主") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val badge = composeRule.onNode(opBadge).assertIsDisplayed().assertIsNotSelected()
             .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         assertEquals("只看楼主", badge.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
         badge.performTouchInput { click() }
         composeRule.waitForIdle()
         assertEquals(LoadCall(1, ThreadDetailFilter.AuthorOnly("1001")), repo.loadCalls.last())
         composeRule.onNodeWithText("只看楼主").assertIsDisplayed()
-        val selected = composeRule.onNodeWithText("楼主").assertIsSelected()
+        composeRule.onNode(hasText("楼主") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertIsSelected()
+        val selected = composeRule.onNode(opBadge).assertIsSelected()
         assertEquals("看全部", selected.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
         assertEquals(listOf(HapticFeedbackType.ContextClick), taps)
         composeRule.runOnIdle { disabled.value = setOf(HapticAction.READING) }
@@ -245,7 +249,7 @@ class FloorContextMenuTest {
         val restored = listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }
         assertEquals(anchor.key, restored.key)
         assertEquals(anchor.offset, restored.offset)
-        composeRule.onNodeWithText("楼主").assertIsNotSelected()
+        composeRule.onNode(opBadge).assertIsNotSelected()
         assertTrue(profiles.isEmpty() && replies.isEmpty())
         composeRule.onNodeWithContentDescription("回复第 17 楼").performTouchInput { click() }
         assertEquals(17, replies.single().quoteFloor)
@@ -334,6 +338,9 @@ class FloorContextMenuTest {
 
         assertEquals(ThreadDetailFilter.UserOnly("2008"), detailRepo.loadCalls.last().filter)
         composeRule.onNodeWithText("只看 坛友8").assertIsDisplayed()
+        composeRule.onNodeWithText("只看此人筛选结果楼层").performTouchInput { longClick() }
+        composeRule.onNodeWithText("只看此人").assertDoesNotExist()
+        composeRule.onNodeWithText("复制").performClick()
         composeRule.onNodeWithContentDescription("退出只看")
             .assertIsDisplayed()
             .assertWidthIsAtLeast(48.dp)

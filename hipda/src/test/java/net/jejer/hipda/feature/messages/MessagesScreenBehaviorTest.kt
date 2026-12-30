@@ -38,7 +38,9 @@ import net.jejer.hipda.data.auth.*
 import net.jejer.hipda.data.message.*
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.access.*
+import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.di.MessagesUiModule
+import net.jejer.hipda.feature.app.MultiPaneTestHarness
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.parser.common.*
 import net.jejer.hipda.parser.message.*
@@ -275,7 +277,7 @@ class MessagesScreenBehaviorTest {
                 onSend = { _, _, msg -> if (msg == "尾条成功") SmsSendOutcome.Sent else SmsSendOutcome.Error("500") },
             )
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(scope)) { clock.get() }
+            val vm = SmsConversationViewModel(smsRepo, FakeAuthRepository(signedIn = true), idleGateway(scope), parserDispatcher = Dispatchers.Main.immediate) { clock.get() }
             try {
                 setContent {
                     val snackbarHostState = remember { SnackbarHostState() }
@@ -291,6 +293,7 @@ class MessagesScreenBehaviorTest {
                 }
                 waitForIdle()
 
+                onNodeWithText("历史首条").assertIsDisplayed()
                 // 连续构造：[历史首条, 失败第一条, 失败第二条, 尾条成功]
                 onNode(hasSetTextAction()).performTextInput("失败第一条")
                 onNodeWithContentDescription("发送").performClick()
@@ -621,7 +624,12 @@ class MessagesScreenBehaviorTest {
             }
             override fun onUnreadBatchOpened(batchId: Long, sms: Boolean, notify: Boolean) {
                 assertEquals(7L, batchId)
-                batch.value = if (sms && notify) null else batch.value?.copy(notifyUnreadCount = 0)
+                batch.value = batch.value?.let { current ->
+                    current.copy(
+                        smsUnreadCount = if (sms) 0 else current.smsUnreadCount,
+                        notifyUnreadCount = if (notify) 0 else current.notifyUnreadCount,
+                    ).takeIf { it.smsUnreadCount > 0 || it.notifyUnreadCount > 0 }
+                }
             }
         }
         setContent {
@@ -636,7 +644,7 @@ class MessagesScreenBehaviorTest {
         gate.complete(MessageResult.Error("offline"))
         waitForIdle()
         onNodeWithText("短消息加载失败").assertIsDisplayed()
-        onNodeWithText("暂无未读内容").assertDoesNotExist()
+        onNodeWithText("先到的提醒").assertIsDisplayed()
         onNodeWithText("重试").performClick()
         waitForIdle()
         onNodeWithText("重试成功").assertIsDisplayed()
@@ -648,6 +656,170 @@ class MessagesScreenBehaviorTest {
         assertEquals(1, notify.notifyUnreadCount.value)
         assertTrue(base.markedSingleKeys.isEmpty())
         assertEquals(0, base.markAllCalls)
+    }
+
+    @Test
+    fun quickSheet_pillClickKeepsSheetOpenWhileHeaderDropsToZero() = withAnimatorDurationScale(0f) {
+        val app = MultiPaneTestHarness()
+        app.smsUnread.value = 0
+        app.notifyUnread.value = 1
+        val base = FakeNotifyRepository()
+        val response = CompletableDeferred<Unit>()
+        val notify = object : NotifyRepository by base {
+            override val notifyUnreadCount = app.notifyUnread
+            override val notifications = MutableStateFlow<List<NotifyEntry>>(emptyList())
+            override val unreadPillBatch = MutableStateFlow<UnreadPillBatch?>(UnreadPillBatch(1, "42", 0, 1))
+            override suspend fun getUnreadNotifications(priority: AccessPriority): MessageResult<NotifyFeed> {
+                notifyUnreadCount.value = 0
+                unreadPillBatch.value = null
+                response.await()
+                val item = NotifyItem(NotifyKind.SYSTEM, "刚收到的提醒", "", null, null, null, null, null, "刚刚", false)
+                notifications.value = listOf(NotifyEntry("n", item, isRead = false))
+                notifyUnreadCount.value = 1
+                return MessageResult.Success(NotifyFeed(notifications.value, fakePageMeta(), true))
+            }
+        }
+        val renderer = MessagesPaneRendererImpl(FakeSmsRepository(), notify, app.authRepo, app.gateway)
+        setContent { app.RenderRoot(messagesPaneRenderer = renderer) }
+        onNodeWithText("1 条新提醒").performClick()
+        waitForIdle()
+        assertEquals(0, app.notifyUnread.value)
+        onNodeWithText("未读消息与提醒").assertIsDisplayed()
+        response.complete(Unit)
+        waitForIdle()
+        onNodeWithText("刚收到的提醒").assertIsDisplayed()
+        onNodeWithText("未读消息与提醒").performTouchInput {
+            swipeDown(startY = centerY, endY = centerY + 400f, durationMillis = 160)
+        }
+        waitForIdle()
+        onNodeWithText("未读消息与提醒").assertDoesNotExist()
+        onNodeWithText("1 条新提醒").assertDoesNotExist()
+        onNodeWithContentDescription("展开侧栏，1 条未读").assertIsDisplayed()
+        app.settingsRepo.updateSettings { it.copy(forumSwitchStyle = ForumSwitchStyle.TABS) }
+        waitForIdle()
+        onNodeWithContentDescription("消息，1 条未读").assertIsDisplayed()
+        assertFalse(notify.notifications.value.single().isRead)
+        assertTrue(base.markedSingleKeys.isEmpty())
+        assertEquals(0, base.markAllCalls)
+    }
+
+    @Test
+    fun quickSheet_onlyConfirmedLastThreadClosesPreviewBeforeReturn() = withAnimatorDurationScale(0f) {
+        val entries = listOf("甲", "乙").mapIndexed { index, name ->
+            NotifyEntry(name, NotifyItem(NotifyKind.THREAD, "回复$name", "", null, null, null,
+                "1001", (10 + index).toString(), "刚刚", true), false)
+        }
+        val repo = FakeNotifyRepository(initialEntries = entries)
+        val sms = FakeSmsRepository()
+        var detail by mutableStateOf<ThreadNavArgs?>(null)
+        var opened by mutableStateOf(true)
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                if (opened) UnreadQuickSheetOverlay("10000", sms, repo, { opened = false }, {}, { detail = it },
+                    { _, _, _ -> }, {}, visible = detail == null)
+            }
+        }
+        onNodeWithText("回复甲").performClick()
+        waitForIdle()
+        onNodeWithText("未读消息与提醒").assertDoesNotExist()
+        assertEquals(2, repo.notifyUnreadCount.value)
+        // 目标未显示就返回，保留原来的两条。
+        runOnIdle { detail = null }
+        onNodeWithText("回复甲").assertIsDisplayed().performClick()
+        waitForIdle()
+        checkNotNull(detail?.onNoticeDisplayed).invoke()
+        waitForIdle()
+        assertTrue(opened)
+        runOnIdle { detail = null }
+        onNodeWithText("回复甲").assertDoesNotExist()
+        onNodeWithText("回复乙").assertIsDisplayed().performClick()
+        waitForIdle()
+        assertTrue(opened)
+        checkNotNull(detail?.onNoticeDisplayed).invoke()
+        waitForIdle()
+        assertFalse(opened)
+        runOnIdle { detail = null }
+        onNodeWithText("未读消息与提醒").assertDoesNotExist()
+        assertEquals(listOf("甲", "乙"), repo.markedSingleKeys)
+    }
+
+    @Test
+    fun quickSheet_staleThreadAndBatchCannotReadUpdatedReply() = withAnimatorDurationScale(0f) {
+        val first = NotifyEntry("thread", NotifyItem(NotifyKind.THREAD, "关注的帖子", "第一条回复",
+            null, null, null, "1001", "11", "刚刚", true), false)
+        val next = first.copy(item = first.item.copy(info = "第二条回复"))
+        val repo = FakeNotifyRepository(listOf(first))
+        val sms = FakeSmsRepository()
+        var detail by mutableStateOf<ThreadNavArgs?>(null)
+        setContent {
+            HiTheme {
+                UnreadQuickSheetOverlay("10000", sms, repo, { error("还有新回复") }, {}, { detail = it },
+                    { _, _, _ -> }, {}, visible = detail == null)
+            }
+        }
+        onNodeWithText("关注的帖子").performClick()
+        runOnIdle { repo.replaceEntries(listOf(next)) }
+        checkNotNull(detail?.onNoticeDisplayed).invoke()
+        assertTrue(repo.markedSingleKeys.isEmpty())
+        assertEquals(null, repo.visibleBatch(listOf(first)))
+        assertNotNull(repo.visibleBatch(listOf(next)))
+        runOnIdle { detail = null }
+        onNodeWithText("第二条回复").assertIsDisplayed()
+        assertEquals(1, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun quickSheet_markAllClosesOnceAfterReadingAnInlineNotice() = withAnimatorDurationScale(0f) {
+        val item = NotifyItem(NotifyKind.SYSTEM, "公告甲", "内容", null, null, null, null, null, "刚刚", true)
+        val repo = FakeNotifyRepository(listOf(NotifyEntry("a", item, false), NotifyEntry("b", item.copy(title = "公告乙"), false)))
+        val sms = FakeSmsRepository()
+        var dismissed = 0
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                UnreadQuickSheetOverlay("10000", sms, repo, { dismissed++ }, {}, {}, { _, _, _ -> }, {})
+            }
+        }
+        onNodeWithText("公告甲").performClick()
+        waitForIdle()
+        assertEquals(listOf("a"), repo.markedSingleKeys)
+        assertEquals(0, dismissed)
+        onNodeWithText("提醒已读").performClick()
+        waitForIdle()
+        assertEquals(0, repo.notifyUnreadCount.value)
+        assertEquals(1, dismissed)
+        onNodeWithText("未读消息与提醒").assertDoesNotExist()
+    }
+
+    @Test
+    fun quickSheet_markAllPreservesUnreadSmsUntilConversationIsRead() = withAnimatorDurationScale(0f) {
+        val repo = FakeNotifyRepository(
+            initialEntries = listOf(NotifyEntry("a", NotifyItem(NotifyKind.SYSTEM, "公告", "内容",
+                null, null, null, null, null, "刚刚", true), false)),
+            initialSmsUnread = 1,
+        )
+        val sms = FakeSmsRepository(initialConversations = listOf(
+            SmsConversationItem("21", "Anna", null, "10:00", "一条私信", true),
+        ))
+        var conversation by mutableStateOf<SmsConversationArgs?>(null)
+        var closed = false
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                UnreadQuickSheetOverlay("10000", sms, repo, { closed = true }, { conversation = it }, {},
+                    { _, _, _ -> }, {}, visible = conversation == null)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("提醒已读").performClick()
+        waitForIdle()
+        assertEquals(1, repo.markAllCalls)
+        assertEquals(1, repo.smsUnreadCount.value)
+        assertFalse(closed)
+        onNodeWithText("一条私信").assertIsDisplayed().performClick()
+        waitForIdle()
+        assertFalse(closed)
+        repo.markSmsConversationRead(checkNotNull(conversation).uid)
+        waitForIdle()
+        assertTrue(closed)
     }
 
     @Test
@@ -688,11 +860,243 @@ class MessagesScreenBehaviorTest {
     }
 
     @Test
+    fun quickSheet_completeCacheRemainsActionableAfterRefreshFailure() = withAnimatorDurationScale(0f) {
+        val base = FakeNotifyRepository(listOf(
+            NotifyEntry("cached", NotifyItem(NotifyKind.SYSTEM, "离线公告", "", null, null, null, null, null, "刚刚", true), false),
+        ))
+        val repo = object : NotifyRepository by base {
+            override suspend fun getUnreadNotifications(priority: AccessPriority) = MessageResult.Error("离线")
+        }
+        var closed = false
+        val sms = FakeSmsRepository()
+        setContent {
+            HiTheme {
+                UnreadQuickSheetOverlay("10000", sms, repo, { closed = true }, {}, {}, { _, _, _ -> }, {})
+            }
+        }
+        onNodeWithText("离线公告").assertIsDisplayed()
+        onNodeWithText("提醒已读").assertIsEnabled().performClick()
+        waitForIdle()
+        assertTrue(closed)
+        assertEquals(1, base.markAllCalls)
+        assertEquals(0, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun quickSheet_failedRefreshStillAllowsReadingCachedRowsOnly() = withAnimatorDurationScale(0f) {
+        val entry = NotifyEntry("a", NotifyItem(NotifyKind.SYSTEM, "缓存公告", "", null, null, null, null, null, "刚刚", true), false)
+        val base = FakeNotifyRepository(listOf(entry))
+        val repo = object : NotifyRepository by base {
+            override val notifyUnreadCount = MutableStateFlow(2)
+            override suspend fun getUnreadNotifications(priority: AccessPriority) = MessageResult.Error("离线")
+            override fun unreadBatchForMarking() = NotificationReadBatch(null, setOf("a", "unloaded"), 2)
+            override suspend fun markNotificationsRead(batch: NotificationReadBatch): Boolean {
+                assertTrue(batch.partial)
+                assertEquals(setOf("a"), batch.keys)
+                base.markNotificationRead("a")
+                notifyUnreadCount.value = 1
+                return true
+            }
+        }
+        val sms = FakeSmsRepository()
+        setContent {
+            HiTheme {
+                UnreadQuickSheetOverlay("10000", sms, repo, { error("仍有一条未读") }, {}, {}, { _, _, _ -> }, {})
+            }
+        }
+        onNodeWithText("缓存公告").assertIsDisplayed()
+        assertEquals(null, repo.visibleBatch(repo.notifications.value))
+        onNodeWithText("标记 1 条已读").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(listOf("a"), base.markedSingleKeys)
+        assertEquals(0, base.markAllCalls)
+        assertEquals(1, repo.notifyUnreadCount.value)
+        onNodeWithText("缓存公告").assertDoesNotExist()
+        onNodeWithText("提醒已读").assertDoesNotExist()
+        onNodeWithText("重试").assertIsEnabled()
+    }
+
+    @Test
+    fun quickSheet_partialNoticeRequiresRetryAndDoesNotAcknowledgeOrMarkUnseenRows() = withAnimatorDurationScale(0f) {
+        val a = NotifyEntry("a", NotifyItem(NotifyKind.SYSTEM, "提醒甲", "内容甲", null, null, null, null, null, "刚刚", true), false)
+        val b = a.copy(key = "b", item = a.item.copy(title = "提醒乙"))
+        val batch = MutableStateFlow<UnreadPillBatch?>(UnreadPillBatch(9, "10000", 0, 2))
+        val response = CompletableDeferred<Unit>()
+        val loads = AtomicInteger()
+        val base = FakeNotifyRepository()
+        val repo = object : NotifyRepository by base {
+            override val unreadPillBatch = batch
+            override val notifyUnreadCount = MutableStateFlow(2)
+            override val notifications = MutableStateFlow<List<NotifyEntry>>(emptyList())
+            override suspend fun getUnreadNotifications(priority: AccessPriority): MessageResult<NotifyFeed> {
+                notifications.value = if (loads.incrementAndGet() == 1) listOf(a) else {
+                    assertEquals(AccessPriority.UserExplicit, priority)
+                    response.await()
+                    listOf(a, b)
+                }
+                return MessageResult.Success(NotifyFeed(notifications.value, fakePageMeta(), true))
+            }
+            override fun onUnreadBatchOpened(batchId: Long, sms: Boolean, notify: Boolean) {
+                if (notify) batch.value = null
+            }
+        }
+        val sms = FakeSmsRepository()
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                UnreadQuickSheetOverlay("10000", sms, repo, {}, {}, {}, { _, _, _ -> }, {})
+            }
+        }
+        waitForIdle()
+        onNodeWithText("提醒甲").assertIsDisplayed()
+        onNodeWithText("已显示 1 条，另 1 条待加载").assertIsDisplayed()
+        onNodeWithText("提醒已读").assertDoesNotExist()
+        onNodeWithText("标记 1 条已读").assertIsEnabled()
+        assertEquals(9L, batch.value?.id)
+        assertPendingRetryIsStable("提醒甲")
+        assertEquals(9L, batch.value?.id)
+        response.complete(Unit)
+        waitForIdle()
+        onNodeWithText("重试").assertDoesNotExist()
+        onNodeWithText("提醒乙").assertIsDisplayed()
+        assertEquals(2, loads.get())
+        assertEquals(null, batch.value)
+        assertEquals(2, repo.notifyUnreadCount.value)
+        assertTrue(base.markedSingleKeys.isEmpty())
+    }
+
+    private fun ComposeUiTest.assertPendingRetryIsStable(title: String) {
+        val row = onNodeWithText(title)
+        val gap = onNodeWithText("已显示 1 条，另 1 条待加载")
+        val retry = onNodeWithText("重试")
+        val before = listOf(row, gap, retry).map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        retry.performClick()
+        waitForIdle()
+        retry.assertIsNotEnabled().performTouchInput { click() }
+        waitForIdle()
+        assertEquals(before, listOf(row, gap, retry).map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot })
+    }
+
+    @Test
+    fun notifyList_partialRetryKeepsRowsStableUntilUnreadDetailsArrive() = withAnimatorDurationScale(0f) {
+        val a = NotifyEntry("a", NotifyItem(NotifyKind.THREAD, "已有回复", "", null, null, null, "1001", "11", "刚刚", true), false)
+        val b = a.copy(key = "b", item = a.item.copy(title = "补齐的回复", pid = "12"))
+        val response = CompletableDeferred<Unit>()
+        val requests = AtomicInteger()
+        val repo = object : NotifyRepository by FakeNotifyRepository() {
+            override val notifyUnreadCount = MutableStateFlow(2)
+            override val notifications = MutableStateFlow(listOf(a))
+            override suspend fun getNotifications(priority: AccessPriority): MessageResult<NotifyFeed> {
+                if (requests.incrementAndGet() > 1) {
+                    assertEquals(AccessPriority.UserExplicit, priority)
+                    response.await()
+                    notifications.value = listOf(a, b)
+                }
+                return MessageResult.Success(NotifyFeed(notifications.value, fakePageMeta(), true))
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val renderer = MessagesPaneRendererImpl(FakeSmsRepository(), repo, FakeAuthRepository(), idleGateway(scope))
+            setContent {
+                HiTheme {
+                    renderer.ListContent(
+                        ShellSidebarEntry.Notify, false, false, null, null, {}, {}, { error("重试误打开了提醒") },
+                        { _, _, _ -> }, {}, PaddingValues(0.dp), rememberLazyListState(),
+                    )
+                }
+            }
+            onNodeWithText("标记 1 条已读").assertIsEnabled()
+            assertPendingRetryIsStable("已有回复")
+            onNodeWithText("标记 1 条已读").assertIsNotEnabled()
+            onNodeWithText("全部已读").assertDoesNotExist()
+            response.complete(Unit)
+            waitForIdle()
+            onNodeWithText("重试").assertDoesNotExist()
+            onNodeWithText("补齐的回复").assertIsDisplayed()
+            onNodeWithText("全部已读").assertIsEnabled()
+            assertEquals(2, requests.get())
+            assertEquals(2, repo.notifyUnreadCount.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun quickSheet_plainSystemNoticeExpandsBeforeReadAndStaysVisible() = withAnimatorDurationScale(0f) {
+        val body = "第一行\n第二行\n第三行\n第四行\n最后一行"
+        val entry = NotifyEntry("s", NotifyItem(NotifyKind.SYSTEM, "公告全文", body, null, null, null, null, null, "刚刚", true), false)
+        val repo = FakeNotifyRepository(initialEntries = listOf(entry))
+        val sms = FakeSmsRepository()
+        var closed = false
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                UnreadQuickSheetOverlay("10000", sms, repo, { closed = true }, {}, { error("no target") }, { _, _, _ -> }, {})
+            }
+        }
+        waitForIdle()
+        val before = onNodeWithText(body, useUnmergedTree = true).fetchSemanticsNode().size.height
+        assertEquals(1, repo.notifyUnreadCount.value)
+        onNodeWithText("公告全文").performClick()
+        waitForIdle()
+        assertTrue(onNodeWithText(body, useUnmergedTree = true).fetchSemanticsNode().size.height > before)
+        assertFalse(closed)
+        assertEquals(listOf("s"), repo.markedSingleKeys)
+        assertEquals(0, repo.notifyUnreadCount.value)
+        onNodeWithText("公告全文").performClick()
+        waitForIdle()
+        assertTrue(closed)
+    }
+
+    @Test
+    fun notifyList_reopeningGreyRowDoesNotConsumeUnresolvedOrVisibleUnread() = withAnimatorDurationScale(0f) {
+        val item = NotifyItem(NotifyKind.THREAD, "已读回复", "", null, null, null, "1001", "11", "刚刚", false)
+        val base = FakeNotifyRepository(listOf(
+            NotifyEntry("opened", item, isRead = true),
+            NotifyEntry("new", item.copy(title = "另一个回复", pid = "12", isNew = true), isRead = false),
+        ))
+        val repo = object : NotifyRepository by base {
+            override val notifyUnreadCount = MutableStateFlow(2)
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val opened = mutableListOf<ThreadNavArgs>()
+        try {
+            val renderer = MessagesPaneRendererImpl(FakeSmsRepository(), repo, FakeAuthRepository(), idleGateway(scope))
+            setContent {
+                HiTheme {
+                    renderer.ListContent(
+                        ShellSidebarEntry.Notify, false, false, null, null, {}, {}, { opened += it },
+                        { _, _, _ -> }, {}, PaddingValues(0.dp), rememberLazyListState(),
+                    )
+                }
+            }
+            onNodeWithText("已显示 1 条，另 1 条待加载").assertIsDisplayed()
+            onNodeWithText("已读回复").performClick()
+            waitForIdle()
+            assertEquals("11", opened.single().targetPid)
+            assertTrue(opened.single().onNoticeDisplayed == null)
+            onNodeWithText("重试").assertIsDisplayed()
+            assertTrue(base.markedSingleKeys.isEmpty())
+            assertEquals(2, repo.notifyUnreadCount.value)
+            // 独立的完整轮询下调待核对数，不能改写另一条明细的未读状态。
+            runOnIdle { repo.notifyUnreadCount.value = 1 }
+            onNodeWithText("已显示 1 条，另 1 条待加载").assertDoesNotExist()
+            onNodeWithText("另一个回复").assertIsDisplayed().performClick()
+            waitForIdle()
+            assertEquals("12", opened.last().targetPid)
+            assertTrue(opened.last().onNoticeDisplayed != null)
+            assertTrue(base.markedSingleKeys.isEmpty())
+            assertFalse(base.notifications.value.last().isRead)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun notifyList_doesNotAutoClearOnEntry_marksSingleReadWithTargetPid_andMarkAllReadShowsSnackbar() = withAnimatorDurationScale(0f) {
         val entries = listOf(
             NotifyEntry("k1", NotifyItem(NotifyKind.THREAD, "第一篇提醒帖子", "Alice 回复了您的帖子", "Alice", "20001", null, "1001", "5001", "10 分钟前", true), isRead = false),
             NotifyEntry("k2", NotifyItem(NotifyKind.QUOTE, "第二篇引用帖子", "", "Bob", "20002", null, "2602293", "556677", "5 分钟前", true, "原帖内容", "同意楼上观点"), isRead = false),
-            NotifyEntry("k3", NotifyItem(NotifyKind.SYSTEM, "系统信息", "您的帖子已被加精", null, null, null, null, null, "刚刚", true), isRead = false),
+            NotifyEntry("k3", NotifyItem(NotifyKind.SYSTEM, "系统信息", "您的帖子已被加精\n第二行\n第三行\n第四行\n第五行", null, null, null, null, null, "刚刚", true), isRead = false),
         )
         val notifyRepo = FakeNotifyRepository(initialEntries = entries)
         val openedThreads = mutableListOf<ThreadNavArgs>()
@@ -727,6 +1131,10 @@ class MessagesScreenBehaviorTest {
 
             onNodeWithText("第二篇引用帖子").performClick()
             waitForIdle()
+            assertTrue(notifyRepo.markedSingleKeys.isEmpty())
+            assertEquals(3, notifyRepo.notifyUnreadCount.value)
+            kotlinx.coroutines.runBlocking { checkNotNull(openedThreads.single().onNoticeDisplayed).invoke() }
+            waitForIdle()
             assertEquals(listOf("k2"), notifyRepo.markedSingleKeys)
             assertEquals(2, notifyRepo.notifyUnreadCount.value)
             assertFalse(notifyRepo.notifications.value.first { it.key == "k1" }.isRead)
@@ -736,12 +1144,22 @@ class MessagesScreenBehaviorTest {
             assertEquals("2602293", openedThreads.single().tid)
             assertEquals("556677", openedThreads.single().targetPid)
 
+            val info = entries.last().item.info
+            val before = onNodeWithText(info, useUnmergedTree = true).fetchSemanticsNode().size.height
+            onNodeWithText("系统信息").performClick()
+            waitForIdle()
+            assertTrue(onNodeWithText(info, useUnmergedTree = true).fetchSemanticsNode().size.height > before)
+            assertEquals(listOf("k2", "k3"), notifyRepo.markedSingleKeys)
+            assertEquals(1, notifyRepo.notifyUnreadCount.value)
+            assertEquals(1, openedThreads.size)
+
             onNodeWithText("全部已读").performClick()
             waitForIdle()
             assertEquals(1, notifyRepo.markAllCalls)
+            onNodeWithText("全部已读").assertDoesNotExist()
             assertEquals(0, notifyRepo.notifyUnreadCount.value)
             assertTrue(notifyRepo.notifications.value.all { it.isRead })
-            onNodeWithText("已全部标为已读").assertIsDisplayed()
+            onNodeWithText("提醒已全部标为已读").assertIsDisplayed()
             assertGlassSurfaceCountAtMost(0)
         } finally {
             scope.cancel()
@@ -1121,17 +1539,19 @@ internal class FakeNotifyRepository(
     override suspend fun getNotifications(priority: AccessPriority): MessageResult<NotifyFeed> =
         MessageResult.Success(NotifyFeed(_entries.value, fakePageMeta(), hasFeedContainer = true))
 
-    override suspend fun markNotificationRead(key: String) {
-        markedSingleKeys += key
-        val next = _entries.value.map { if (it.key == key) it.copy(isRead = true) else it }
+    fun replaceEntries(next: List<NotifyEntry>) {
         _entries.value = next
         _notifyUnread.value = next.count { !it.isRead }
     }
 
+    override suspend fun markNotificationRead(key: String) {
+        markedSingleKeys += key
+        replaceEntries(_entries.value.map { if (it.key == key) it.copy(isRead = true) else it })
+    }
+
     override suspend fun markAllNotificationsRead() {
         markAllCalls++
-        _entries.value = _entries.value.map { it.copy(isRead = true) }
-        _notifyUnread.value = 0
+        replaceEntries(_entries.value.map { it.copy(isRead = true) })
     }
 
     override suspend fun pollUnreadCounts(priority: AccessPriority): NotificationPollResult = NotificationPollResult.Failed("unused")

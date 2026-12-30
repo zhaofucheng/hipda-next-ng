@@ -1,9 +1,11 @@
 package net.jejer.hipda.feature.threaddetail
 
-import androidx.compose.ui.test.longClick
 import android.app.Application
+import android.content.ClipboardManager
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -17,8 +19,10 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -26,9 +30,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -38,8 +46,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import net.jejer.hipda.data.settings.AppSettings
 import androidx.compose.ui.unit.sp
+import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
@@ -52,6 +60,7 @@ import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.threaddetail.PollVoteResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
@@ -71,9 +80,9 @@ import net.jejer.hipda.parser.threaddetail.PostFloor
 import net.jejer.hipda.parser.threaddetail.ThreadDetailPage
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiFontSizeStep
-import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
+import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -94,6 +103,44 @@ class ThreadDetailFullTitleTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun shortTitle_headerAndTopBar_shareDialogAndLongPress_withoutChangingPage() {
+        val title = "短标题"
+        val repo = FullTitleTestRepository(title, totalPages = 1)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        val list = LazyListState()
+        composeRule.setContent {
+            HiTheme {
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "3812", title = title),
+                    chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = list, viewModel = vm,
+                )
+            }
+        }
+        val heading = composeRule.onNodeWithText(title)
+        val config = heading.assertIsDisplayed().fetchSemanticsNode().config
+        assertEquals("查看完整标题", config[SemanticsActions.OnClick].label)
+        assertEquals("回到顶部", config[SemanticsActions.OnLongClick].label)
+        heading.performTouchInput { longClick() }
+        composeRule.onNodeWithText("复制标题").assertDoesNotExist()
+        heading.performClick()
+        composeRule.onNodeWithText("长按帖子标题可回到顶部。").assertIsDisplayed()
+        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.runOnIdle { list.requestScrollToItem(5) }
+        heading.assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("复制标题").performClick()
+        composeRule.onNodeWithText("复制标题").assertDoesNotExist()
+        val clipboard = ApplicationProvider.getApplicationContext<Application>().getSystemService(ClipboardManager::class.java)
+        assertEquals(title, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(5, list.firstVisibleItemIndex)
+        heading.performTouchInput { longClick() }
+        composeRule.onNodeWithText("复制标题").assertDoesNotExist()
+        assertEquals(0, list.firstVisibleItemIndex)
+        assertEquals(0, list.firstVisibleItemScrollOffset)
+        assertEquals(listOf(1), repo.requestedPages)
+    }
 
     @Test
     @Config(qualifiers = FeatureScreenshotQualifiers.PHONE_411_891)
@@ -220,7 +267,7 @@ class ThreadDetailFullTitleTest {
         assertEquals("正文仅剩留白时顶栏必须接过标题", 1f, findTopBarTitleAlpha(LONG_TITLE_88_CHARS), 0.001f)
         assertEquals(1, composeRule.onAllNodesWithText(LONG_TITLE_88_CHARS).fetchSemanticsNodes().size)
 
-        // ① 滚到标题半露（isScrolledState == true 且 offset + size > 0）：顶栏标题仍透明，长按顶栏标题区回 (0, 0)
+        // ① 标题半露时只由正文标题响应手势。
         val halfOffset = initialTitleItem.size / 2
         composeRule.runOnIdle { listState.requestScrollToItem(index = 0, scrollOffset = halfOffset) }
         composeRule.waitForIdle()
@@ -233,8 +280,8 @@ class ThreadDetailFullTitleTest {
 
         composeRule.onNode(hasScrollToTopLabel).performTouchInput { longClick() }
         composeRule.waitForIdle()
-        assertEquals("半露态长按顶栏标题区应滚回 index=0", 0, listState.firstVisibleItemIndex)
-        assertEquals("半露态长按顶栏标题区应滚回 offset=0", 0, listState.firstVisibleItemScrollOffset)
+        assertEquals("半露态长按正文标题应滚回 index=0", 0, listState.firstVisibleItemIndex)
+        assertEquals("半露态长按正文标题应滚回 offset=0", 0, listState.firstVisibleItemScrollOffset)
 
         // ② 滚到 index = 1, scrollOffset = 0（标题项仍在 visibleItemsInfo 但 offset + size <= 0）：顶栏标题透明度为 1
         composeRule.runOnIdle { listState.requestScrollToItem(index = 1, scrollOffset = 0) }
@@ -278,7 +325,7 @@ class ThreadDetailFullTitleTest {
                 val cs = MaterialTheme.colorScheme
                 fallback = cs.primary
                 bodyBackground = cs.background
-                barBackground = if (HiTheme.state.isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
+                barBackground = cs.surfaceContainer
                 ThreadDetailPane(
                     args = ThreadNavArgs(tid = "3811", title = title, titleColor = raw.value),
                     chromeSpec = DetailChromeSpec(showBack = true),
@@ -436,6 +483,114 @@ class ThreadDetailFullTitleTest {
         composeRule.runOnIdle { eInk.value = false }
         dragUp()
         assertPinned()
+    }
+
+    @Test
+    fun newReplies_realLandingShowsOneBoundary_withoutChangingFloorHeightOrOffset() =
+        verifyReplyLanding(direct = false, previous = 8, ink = true)
+
+    @Test
+    @Config(qualifiers = "w340dp-h760dp-xhdpi", fontScale = 1.3f)
+    fun newReplies_directLastReplyKeepsBoundaryAtCenter() =
+        verifyReplyLanding(direct = true, previous = 18, ink = false)
+
+    @Test
+    fun newReplies_recentCountChangedKeepsOneBoundaryWithoutBottomNotice() =
+        verifyReplyLanding(direct = true, previous = 12, ink = false, total = 18)
+
+    @Test
+    @Config(qualifiers = "w340dp-h760dp-xhdpi", fontScale = 1.3f)
+    fun readingOrderSegment_actualSelectedColorStaysReadableOnAllThreeSurfaces() {
+        val mode = mutableStateOf("light")
+        composeRule.setContent {
+            HiTheme(
+                themeMode = if (mode.value == "dark") HiThemeMode.DARK else HiThemeMode.LIGHT,
+                eInkMode = mode.value == "ink",
+            ) {
+                ReadingOrderBar(
+                    state = ThreadDetailUiState(
+                        replyTotal = 321, replyDelta = 5, latestFirst = mode.value == "dark",
+                        filter = if (mode.value == "ink") ThreadDetailFilterUi.AuthorOnly() else ThreadDetailFilterUi.All,
+                    ),
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).testTag("order"),
+                    onSelect = {}, onNewReplies = {},
+                )
+            }
+        }
+        for ((theme, title) in listOf("light" to "默认", "dark" to "最新", "ink" to "楼主")) {
+            composeRule.runOnIdle { mode.value = theme }
+            val selected = composeRule.onNodeWithText(title).assertIsSelected().fetchSemanticsNode()
+            val results = mutableListOf<TextLayoutResult>()
+            selected.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            val bar = composeRule.onNodeWithTag("order")
+            val origin = bar.fetchSemanticsNode().boundsInRoot.topLeft
+            val bitmap = bar.captureToImage().asAndroidBitmap()
+            val x = (selected.boundsInRoot.left - origin.x + with(composeRule.density) { 6.dp.toPx() }).toInt()
+            val y = (selected.boundsInRoot.center.y - origin.y).toInt()
+            assertWcagContrastAtLeast(4.5f, Color(bitmap.getPixel(x, y)), results.single().layoutInput.style.color, theme)
+        }
+    }
+
+    private fun verifyReplyLanding(direct: Boolean, previous: Int, ink: Boolean, total: Int = 19) {
+        val repo = FullTitleTestRepository("追更", totalPages = 1)
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        val list = LazyListState()
+        val marker = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "最近回复")
+        fun floorBounds() = list.layoutInfo.visibleItemsInfo.single { it.key == "floor:3813_p1_${previous + 2}" }.let { it.offset to it.size }
+        val gate = CompletableDeferred<Unit>()
+        if (direct) repo.gateForPage[1] = gate
+        composeRule.setContent {
+            HiTheme(eInkMode = ink, themeMode = if (total == 18) HiThemeMode.DARK else HiThemeMode.LIGHT) {
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "3813", replyCountAtOpen = total, previousReplies = previous, openNewReplies = direct),
+                    chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = list, viewModel = vm,
+                )
+            }
+        }
+        try {
+            composeRule.onNode(marker).assertDoesNotExist()
+            composeRule.mainClock.autoAdvance = false
+            if (direct) composeRule.runOnIdle { gate.complete(Unit) }
+            else composeRule.onNodeWithText("+${total - previous}", substring = true).performClick()
+            // VM 在主线程发出滚动，实际测量与可见确认需要分别交还主线程处理。
+            for (frame in 1..30) {
+                composeRule.mainClock.advanceTimeByFrame()
+                composeRule.waitForIdle()
+                if (vm.uiState.value.highlightedFloor != null) break
+            }
+            val state = vm.uiState.value
+            assertTrue(
+                "delta=${state.replyDelta} pending=${state.pendingScroll} landing=${state.landingPid} " +
+                    "highlight=${state.highlightedFloor} visible=${list.layoutInfo.visibleItemsInfo.map { it.key to it.offset }}",
+                state.highlightedFloor?.isNewReplyBoundary == true,
+            )
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNode(marker).assertIsDisplayed()
+            val bounds = floorBounds()
+            val layout = list.layoutInfo
+            val center = (layout.viewportEndOffset - layout.afterContentPadding) / 2
+            assertEquals("阅读区中点，含页尾只有一条短回复", center.toFloat(), bounds.first.toFloat(), 2f)
+            assertNull(vm.uiState.value.notice)
+            composeRule.mainClock.advanceTimeBy(1_300)
+            composeRule.onNode(marker).assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(10_000)
+            composeRule.onNode(marker).assertIsDisplayed()
+            assertEquals(bounds, floorBounds())
+            composeRule.mainClock.autoAdvance = true
+            composeRule.onRoot().performTouchInput {
+                down(this.center)
+                moveBy(Offset(0f, 100f))
+                moveBy(Offset(0f, 50f))
+                cancel()
+            }
+            composeRule.waitForIdle()
+            composeRule.onNode(marker).assertDoesNotExist()
+            assertEquals(bounds.second, floorBounds().second)
+            assertEquals(listOf(1), repo.requestedPages)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
     }
 
     @Test

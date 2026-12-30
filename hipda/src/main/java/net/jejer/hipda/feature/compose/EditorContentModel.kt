@@ -37,10 +37,23 @@ data class EditorBodyDocument(
     val nextBlockSeq: Int,
     val typingStyle: RichTypingStyle? = null,
     private val imported: ImportedBody? = null,
+    internal val unsafeEdit: Boolean = false,
 ) {
     /** 共用原文和首次解析的不可变块。只改标题、分类、选区时，原网页的字体和段落设置原样提交。 */
     @Immutable
-    data class ImportedBody(val raw: String, val blocks: List<EditorBodyBlock>)
+    data class ImportedBody(val raw: String, val blocks: List<EditorBodyBlock>, val marks: List<SourceMark>)
+
+    private fun changed(index: Int, edit: TextChange?, next: EditorBodyDocument): EditorBodyDocument {
+        if (imported == null) return next
+        if (edit == null || imported.marks.isEmpty()) return next.copy(imported = imported)
+        var offset = 0
+        for (i in 0 until index) offset += when (val block = blocks[i]) {
+            is EditorBodyBlock.Text -> block.text.length
+            is EditorBodyBlock.Image -> block.markup.orEmpty().length
+        }
+        val marks = imported.marks.shifted(offset, edit) ?: return copy(unsafeEdit = true)
+        return next.copy(imported = imported.copy(marks = marks))
+    }
 
     val firstTextBlockId: String get() = (blocks.first() as EditorBodyBlock.Text).id
     val lastTextBlockId: String get() = (blocks.last() as EditorBodyBlock.Text).id
@@ -85,16 +98,13 @@ data class EditorBodyDocument(
                 }
             }
         }
-        return serializeRichTextToBbcode(source.toString(), styles)
+        val text = source.toString()
+        return imported?.render(text, styles) ?: serializeRichTextToBbcode(text, styles)
     }
 
     fun updateTextBlock(blockId: String, newText: String, selectionStart: Int, selectionEnd: Int): EditorBodyDocument {
         val idx = blocks.indexOfFirst { it.id == blockId && it is EditorBodyBlock.Text }
         if (idx < 0) return this
-        if ('[' in newText && ATTACH_IMG_REGEX.findAll(newText).any { it.groups[1] != null || it.groups[2] != null }) {
-            val parsed = parse(newText, selectionStart, selectionEnd, seqStart = nextBlockSeq)
-            return normalize(blocks.subList(0, idx) + parsed.blocks + blocks.subList(idx + 1, blocks.size), parsed.activeTextBlockId, parsed.activeSelectionStart, parsed.activeSelectionEnd, parsed.nextBlockSeq)
-        }
         val existing = blocks[idx] as EditorBodyBlock.Text
         val edited = applyPlainTextEdit(
             oldText = existing.text,
@@ -105,6 +115,14 @@ data class EditorBodyDocument(
             newSelEnd = selectionEnd,
             explicitTypingStyle = if (activeTextBlockId == blockId) typingStyle else null,
         )
+        if (edited.change != null && '[' in newText && ATTACH_IMG_REGEX.findAll(newText).any { it.groups[1] != null || it.groups[2] != null }) {
+            val parsed = if (imported == null) parse(newText, selectionStart, selectionEnd, seqStart = nextBlockSeq)
+            else fromParsed(newText, RichTextParseResult(newText, edited.spans, edited.selectionStart, edited.selectionEnd), nextBlockSeq, true)
+            return changed(idx, edited.change, normalize(
+                blocks.subList(0, idx) + parsed.blocks + blocks.subList(idx + 1, blocks.size),
+                parsed.activeTextBlockId, parsed.activeSelectionStart, parsed.activeSelectionEnd, parsed.nextBlockSeq,
+            ))
+        }
         if (existing.text == edited.text &&
             existing.spans == edited.spans &&
             activeTextBlockId == blockId &&
@@ -112,13 +130,13 @@ data class EditorBodyDocument(
             activeSelectionEnd == edited.selectionEnd &&
             typingStyle == edited.typingStyle
         ) return this
-        return copy(
+        return changed(idx, edited.change, copy(
             blocks = blocks.toMutableList().apply { this[idx] = existing.copy(text = edited.text, spans = edited.spans) },
             activeTextBlockId = blockId,
             activeSelectionStart = edited.selectionStart,
             activeSelectionEnd = edited.selectionEnd,
             typingStyle = edited.typingStyle,
-        )
+        ))
     }
 
     internal fun replaceTextBlockRich(
@@ -135,13 +153,15 @@ data class EditorBodyDocument(
         val s = selectionStart.coerceIn(0, newText.length)
         val e = selectionEnd.coerceIn(0, newText.length)
         val cleanSpans = normalizeRichSpans(newText.length, newSpans)
-        return copy(
+        val edit = if (existing.text == newText) null
+        else textChange(existing.text, newText, activeSelectionStart, activeSelectionEnd, s, e)
+        return changed(idx, edit, copy(
             blocks = blocks.toMutableList().apply { this[idx] = existing.copy(text = newText, spans = cleanSpans) },
             activeTextBlockId = blockId,
             activeSelectionStart = s,
             activeSelectionEnd = e,
             typingStyle = nextTypingStyle,
-        )
+        ))
     }
 
     fun updateSelection(blockId: String, selectionStart: Int, selectionEnd: Int): EditorBodyDocument {
@@ -169,7 +189,12 @@ data class EditorBodyDocument(
         val beforeSpans = shiftAndSliceRichSpans(cur.spans, 0, start)
         val afterText = cur.text.substring(end)
         val afterSpans = shiftAndSliceRichSpans(cur.spans, end, cur.text.length)
-        val imgBlock = EditorBodyBlock.Image("i${seq++}", cleanId)
+        val markup = if (imported == null) null else buildString {
+            if (beforeText.isNotEmpty() && beforeText.last() != '\n') append('\n')
+            append("[attachimg]").append(cleanId).append("[/attachimg]")
+            if (afterText.isNotEmpty() && afterText.first() != '\n') append('\n')
+        }
+        val imgBlock = EditorBodyBlock.Image("i${seq++}", cleanId, markup)
         val afterBlock = EditorBodyBlock.Text("t${seq++}", afterText, afterSpans)
         val updated = buildList(blocks.size + 2) {
             addAll(blocks.subList(0, idx))
@@ -178,7 +203,9 @@ data class EditorBodyDocument(
             add(afterBlock)
             addAll(blocks.subList(idx + 1, blocks.size))
         }
-        return copy(blocks = updated, activeTextBlockId = afterBlock.id, activeSelectionStart = 0, activeSelectionEnd = 0, nextBlockSeq = seq, typingStyle = null)
+        return changed(idx, TextChange(start, end, start + markup.orEmpty().length), copy(
+            blocks = updated, activeTextBlockId = afterBlock.id, activeSelectionStart = 0, activeSelectionEnd = 0, nextBlockSeq = seq, typingStyle = null,
+        ))
     }
 
     fun removeImageBlock(blockId: String): EditorBodyDocument {
@@ -186,12 +213,19 @@ data class EditorBodyDocument(
         if (idx < 0) return this
         val prevText = blocks.getOrNull(idx - 1) as? EditorBodyBlock.Text
         val seam = prevText?.text?.length ?: 0
-        return normalize(blocks.filterIndexed { i, _ -> i != idx }, prevText?.id ?: "t$nextBlockSeq", seam, seam, nextBlockSeq)
+        val length = (blocks[idx] as EditorBodyBlock.Image).markup.orEmpty().length
+        return changed(idx, TextChange(0, length, 0), normalize(
+            blocks.filterIndexed { i, _ -> i != idx }, prevText?.id ?: "t$nextBlockSeq", seam, seam, nextBlockSeq,
+        ))
     }
 
-    fun removeImagesByImageId(imageId: String): EditorBodyDocument =
-        if (blocks.none { it is EditorBodyBlock.Image && it.imageId == imageId }) this
-        else normalize(blocks.filterNot { it is EditorBodyBlock.Image && it.imageId == imageId }, activeTextBlockId, activeSelectionStart, activeSelectionEnd, nextBlockSeq)
+    fun removeImagesByImageId(imageId: String): EditorBodyDocument {
+        var next = this
+        for (block in blocks.asReversed()) {
+            if (block is EditorBodyBlock.Image && block.imageId == imageId) next = next.removeImageBlock(block.id)
+        }
+        return next
+    }
 
     fun insertTextAtCursor(snippet: String): EditorBodyDocument {
         if (snippet.isEmpty()) return this
@@ -246,10 +280,14 @@ data class EditorBodyDocument(
 
         fun empty(): EditorBodyDocument = EditorBodyDocument(listOf(EditorBodyBlock.Text("t0", "")), "t0", 0, 0, 1)
 
-        fun parse(raw: String, selectionStart: Int? = null, selectionEnd: Int? = null, seqStart: Int = 0): EditorBodyDocument {
+        fun parse(raw: String, selectionStart: Int? = null, selectionEnd: Int? = null, seqStart: Int = 0, preserveSource: Boolean = false): EditorBodyDocument {
             // Parse styles once across the whole post. Slice both text and media from the same
             // coordinates, including the original line separators and any spanning styles.
-            val parsed = parseBbcodeToRichText(raw, selectionStart, selectionEnd)
+            val parsed = parseBbcodeToRichText(raw, selectionStart, selectionEnd, preserveSource, importLayout = true)
+            return fromParsed(raw, parsed, seqStart, preserveSource || parsed.sourceMarks != null)
+        }
+
+        private fun fromParsed(raw: String, parsed: RichTextParseResult, seqStart: Int, preserve: Boolean): EditorBodyDocument {
             val text = parsed.text
             val out = mutableListOf<EditorBodyBlock>()
             var seq = seqStart
@@ -270,15 +308,15 @@ data class EditorBodyDocument(
                 val id = match.groupValues[1]
                 val external = match.groups[2]?.value?.let { SafeLinkPolicy.sanitizeHttpUrl(it) }
                 if (id.isEmpty() && external == null) continue
-                val from = trimTrailingNl(text, cursor, match.range.first)
-                val to = trimLeadingNl(text, match.range.last + 1, text.length)
+                val from = if (preserve) match.range.first else trimTrailingNl(text, cursor, match.range.first)
+                val to = if (preserve) match.range.last + 1 else trimLeadingNl(text, match.range.last + 1, text.length)
                 addText(from, false)
                 out += EditorBodyBlock.Image("i${seq++}", external ?: id, text.substring(from, to),
                     shiftAndSliceRichSpans(parsed.spans, from, to), external)
                 cursor = to
             }
             addText(text.length, true)
-            val imported = if (parsed.importedLayout) ImportedBody(raw, out) else null
+            val imported = if (preserve) ImportedBody(raw, out, parsed.sourceMarks.orEmpty()) else null
             return EditorBodyDocument(out, checkNotNull(active).id, start, end, seq, imported = imported)
         }
 

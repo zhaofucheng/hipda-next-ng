@@ -17,6 +17,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextDecoration
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.threaddetail.PostFloorCard
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.InlineSpan
 import net.jejer.hipda.parser.threaddetail.PostFloor
@@ -87,6 +88,32 @@ class ContentAccentTest {
     }
 
     @Test
+    fun darkAuthorAdjustsOnActualBackgroundWithoutChangingIconsOrLightColor() {
+        var dark by mutableStateOf(false)
+        var preset by mutableStateOf(HiColorPresets.DeepPurple)
+        var bg = Color.Unspecified
+        var text = Color.Unspecified
+        var icon = Color.Unspecified
+        compose.setContent {
+            HiTheme(themeMode = if (dark) HiThemeMode.DARK else HiThemeMode.LIGHT, seed = preset.toSeed()) {
+                val cs = MaterialTheme.colorScheme
+                bg = cs.surfaceContainer
+                text = cs.identityAccentOn(bg)
+                icon = cs.identityAccentOn(bg, icon = true)
+            }
+        }
+        for (night in listOf(false, true, false)) {
+            dark = night
+            for (color in listOf(HiColorPresets.DeepPurple, HiColorPresets.Brand, HiColorPresets.Yellow)) {
+                preset = color
+                compose.waitForIdle()
+                assertEquals(color.color, icon)
+                assertEquals(if (night) TextColorContrastAdjuster.adjustForBackground(color.color, bg) else color.color, text)
+            }
+        }
+    }
+
+    @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun floorAuthorBadgeLinksQuoteJumpAndAttachmentPaintSelectedPixels() {
         val blocks = listOf(
@@ -114,7 +141,13 @@ class ContentAccentTest {
                 val image = compose.onNodeWithText(label, useUnmergedTree = true).captureToImage().asAndroidBitmap()
                 val pixels = IntArray(image.width * image.height)
                 image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
-                assertTrue("${choice.id} $label 应显示原色", choice.color.toArgb() in pixels)
+                val expected = when (label) {
+                    "楼主" -> TextColorContrastAdjuster.adjustForBackground(
+                        choice.color, choice.color.copy(alpha = 0.12f).compositeOver(Color.White),
+                    )
+                    else -> choice.color
+                }
+                assertTrue("${choice.id} $label 应显示 $expected", expected.toArgb() in pixels)
             }
         }
     }

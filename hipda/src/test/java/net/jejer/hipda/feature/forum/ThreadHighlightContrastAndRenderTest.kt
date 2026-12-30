@@ -135,7 +135,7 @@ class ThreadHighlightContrastAndRenderTest {
                 val rowBackgrounds = listOf(
                     "evenBg" to scheme.background,
                     "oddSurfaceContainer" to scheme.surfaceContainer,
-                    "selectedComposite" to resolveThreadRowSelectedBackground(scheme, isDark = darkTheme),
+                    "selectedComposite" to resolveThreadRowSelectedBackground(scheme),
                 )
 
                 rowBackgrounds.forEach { (bgLabel, bg) ->
@@ -226,7 +226,7 @@ class ThreadHighlightContrastAndRenderTest {
         assertTrue(wcagContrastRatio(parsedBoundary, warmScheme.surfaceContainer) < 4.5f)
 
         val todayNewSearchRepo = object : SearchRepository by OfflineSearchRepository() {
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult =
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): SearchResult =
                 SearchResult.Success(
                     page = page,
                     fullText = false,
@@ -333,7 +333,7 @@ class ThreadHighlightContrastAndRenderTest {
         waitForIdle()
 
         val cs = requireNotNull(observedScheme)
-        val selectedBg = resolveThreadRowSelectedBackground(cs, isDark = false)
+        val selectedBg = resolveThreadRowSelectedBackground(cs)
         val unreadStyle = textLayoutOf(onNodeWithText("选中未读绿字加粗行", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()).layoutInput.style
         val visitedStyle = textLayoutOf(onNodeWithText("选中已读绿字加粗行", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()).layoutInput.style
 

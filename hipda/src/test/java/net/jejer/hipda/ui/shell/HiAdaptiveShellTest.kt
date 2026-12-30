@@ -872,7 +872,7 @@ class HiAdaptiveShellTest {
 
         val hotDesc = onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.HotDay)).assertIsDisplayed()
             .fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-        assertTrue("D 版热帖，近一天" in hotDesc)
+        assertTrue("D 版热帖，可切换时间范围" in hotDesc)
 
         // 折叠轨只保留一个消息入口，角标封顶，读屏仍须播报完整总数。
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Sms)).assertDoesNotExist()
@@ -937,8 +937,13 @@ class HiAdaptiveShellTest {
         waitForIdle()
         val drawerNode = onNodeWithTag(HiShellTestTags.SidebarModalDrawer).fetchSemanticsNode()
         assertEquals("浮层宽度应为 240dp", 240f, with(density) { drawerNode.boundsInRoot.width.toDp().value }, 1.5f)
-        // 559dp < 760dp：“我的”分组默认收起
+        // 收起常用只改变抽屉结构。关闭再开也不恢复五个入口。
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.FavoritesAndAttention)).assertDoesNotExist()
+        onNodeWithText("常用").performClick()
+        waitForIdle()
+        onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
+        onNodeWithTag(HiShellTestTags.SidebarMineGroup).assertDoesNotExist()
+        assertNull(lastSelectedEntry)
 
         // 3. 浮层展开时锁定无障碍与点击：底层内容在默认无障碍树不可见，点原底层区域落到暗罩仅关闭浮层不触发底层点击
         onNodeWithTag("underlying_action").assertDoesNotExist()
@@ -952,6 +957,7 @@ class HiAdaptiveShellTest {
         onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
+        onNodeWithTag(HiShellTestTags.SidebarMineGroup).assertDoesNotExist()
         runOnUiThread { requireNotNull(hostBackDispatcher).onBackPressed() }
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
@@ -1021,7 +1027,7 @@ class HiAdaptiveShellTest {
         assertEquals("内容区应声明 isTraversalGroup", true, contentNode.config.getOrNull(SemanticsProperties.IsTraversalGroup))
         assertNotNull("内容区应声明 paneTitle", contentNode.config.getOrNull(SemanticsProperties.PaneTitle))
 
-        // “我的”分组默认收起，历史记录是常驻入口。
+        // “我的”分组默认收起，历史与“我的”同级。
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.FavoritesAndAttention)).assertDoesNotExist()
         onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.History)).assertIsDisplayed()
         onNodeWithTag(HiShellTestTags.SidebarMineGroup).performClick()
@@ -1099,7 +1105,7 @@ class HiAdaptiveShellTest {
         waitForIdle()
 
         assertEquals(HI_CHROME_MAX_FONT_SCALE, observedOuterScale, 0.001f)
-        val sidebarTextHeightAt125 = onNodeWithText("今日新帖", useUnmergedTree = true)
+        val sidebarTextHeightAt125 = onNodeWithText("新帖", useUnmergedTree = true)
             .fetchSemanticsNode().size.height
         val uncappedHeightAt125 = onNodeWithTag("uncapped_body_text").fetchSemanticsNode().size.height
 
@@ -1107,7 +1113,7 @@ class HiAdaptiveShellTest {
         waitForIdle()
 
         assertEquals(2.0f, observedOuterScale, 0.001f)
-        val sidebarTextHeightAt200 = onNodeWithText("今日新帖", useUnmergedTree = true)
+        val sidebarTextHeightAt200 = onNodeWithText("新帖", useUnmergedTree = true)
             .fetchSemanticsNode().size.height
         val uncappedHeightAt200 = onNodeWithTag("uncapped_body_text").fetchSemanticsNode().size.height
 
@@ -1160,6 +1166,75 @@ class HiAdaptiveShellTest {
             onNodeWithTag(HiShellTestTags.navItem(ShellDestination.Forum))
                 .fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w933dp-h696dp-xhdpi")
+    fun sidebarCommonGroup_restoresSelectionAndUnreadWithoutNavigating() = withAnimatorDurationScale(0f) {
+        var unread by mutableIntStateOf(0)
+        var navigations = 0
+        val restore = StateRestorationTester(this)
+        restore.setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                HiAdaptiveShell(
+                    selected = ShellDestination.Mine,
+                    onSelect = { navigations++ },
+                    onSelectSidebarEntry = { navigations++ },
+                    sidebarState = HiSidebarState(
+                        selectedEntry = ShellSidebarEntry.MyReplies,
+                        unreadSmsCount = minOf(unread, 1),
+                        unreadNotifyCount = (unread - 1).coerceAtLeast(0),
+                    ),
+                ) { _, _ -> Box(Modifier.fillMaxSize()) }
+            }
+        }
+        waitForIdle()
+        val header = onNodeWithText("常用")
+        val mine = onNodeWithTag(HiShellTestTags.SidebarMineGroup)
+        val replies = onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.MyReplies))
+        val messages = onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify))
+        fun SemanticsNodeInteraction.descriptions() =
+            fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertEquals("已展开", header.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        mine.performClick()
+        waitForIdle()
+        replies.assertIsDisplayed()
+        header.performClick()
+        waitForIdle()
+        assertEquals("已收起", header.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertTrue(header.fetchSemanticsNode().config[SemanticsProperties.Selected])
+        assertTrue(header.descriptions().none { "未读" in it })
+        for (entry in listOf(ShellSidebarEntry.TodayNew, ShellSidebarEntry.HotDay, ShellSidebarEntry.History, ShellSidebarEntry.Notify)) {
+            onNodeWithTag(HiShellTestTags.sidebarEntry(entry)).assertDoesNotExist()
+        }
+        mine.assertDoesNotExist()
+        replies.assertDoesNotExist()
+        onNodeWithTag(HiShellTestTags.SidebarManageForumsButton).assertIsDisplayed()
+        onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.Settings)).assertIsDisplayed()
+        unread = 1
+        waitForIdle()
+        assertTrue(header.descriptions().contains("常用，1 条未读"))
+        unread = 100
+        waitForIdle()
+        assertTrue(header.descriptions().contains("常用，100 条未读"))
+        onNodeWithText("99+", useUnmergedTree = true).assertIsDisplayed()
+        restore.emulateSaveAndRestore()
+        waitForIdle()
+        mine.assertDoesNotExist()
+        onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
+        waitForIdle()
+        header.assertDoesNotExist()
+        mine.assertIsDisplayed()
+        assertTrue(messages.descriptions().contains("消息，100 条未读"))
+        onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
+        waitForIdle()
+        messages.assertDoesNotExist()
+        header.performClick()
+        waitForIdle()
+        replies.assertIsDisplayed()
+        assertTrue(header.descriptions().none { "未读" in it })
+        assertTrue(messages.descriptions().contains("消息，100 条未读"))
+        assertEquals(0, navigations)
     }
 
     @Test
@@ -2049,6 +2124,7 @@ class HiAdaptiveShellTest {
     @Config(qualifiers = "w840dp-h600dp-xhdpi")
     fun navigationSidebar_minWidthKeepsQuickLabelsAndScrolledForumOnToggle() = withAnimatorDurationScale(0f) {
         val forums = ForumMetadataRegistry.BuiltInForums.map { it.fid }
+        val listState = LazyListState()
         val quick = SidebarQuickTogglesState(
             expanded = true,
             onExpandedChange = {},
@@ -2085,12 +2161,13 @@ class HiAdaptiveShellTest {
                         onSelectEntry = {},
                         onManageForumsClick = {},
                         modifier = Modifier.width(if (expanded) 176.dp else 64.dp),
+                        listState = listState,
                     )
                 }
             }
         }
         waitForIdle()
-        for (label in listOf("横屏", "横屏三栏", "悬浮刷新", "音量翻页", "触感 · 标")) {
+        for (label in listOf("横屏", "横屏三栏", "悬浮刷新", "音量翻页", "标准触感")) {
             val layout = navItemLabelLayout(label)
             assertFalse("176dp 侧栏不应截断 $label", layout.isLineEllipsized(0))
         }
@@ -2098,15 +2175,33 @@ class HiAdaptiveShellTest {
             .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1080f) }
         waitForIdle()
         val visibleForum = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Forum(forums[4]))
-        val original = onNodeWithTag(visibleForum).fetchSemanticsNode().boundsInRoot.center.y
-        val listTop = onNodeWithTag(HiShellTestTags.SidebarList).fetchSemanticsNode().boundsInRoot.top
-        repeat(2) {
-            onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
-            waitForIdle()
-            val forumY = onNodeWithTag(visibleForum).fetchSemanticsNode().boundsInRoot.center.y
-            val newTop = onNodeWithTag(HiShellTestTags.SidebarList).fetchSemanticsNode().boundsInRoot.top
-            assertEquals("收放时同一版块应保持相对位置", original - listTop, forumY - newTop, 2f)
+        fun relativeForumY() = onNodeWithTag(visibleForum).fetchSemanticsNode().boundsInRoot.center.y -
+            onNodeWithTag(HiShellTestTags.SidebarList).fetchSemanticsNode().boundsInRoot.top
+        fun verifyRoundTrip() {
+            val original = relativeForumY()
+            repeat(2) {
+                onNodeWithTag(HiShellTestTags.SidebarToggleButton).performClick()
+                waitForIdle()
+                assertEquals("收放时同一版块应保持相对位置", original, relativeForumY(), 2f)
+            }
         }
+        verifyRoundTrip()
+
+        runOnIdle { listState.requestScrollToItem(0) }
+        waitForIdle()
+        val header = onNodeWithText("常用")
+        val headerY = header.fetchSemanticsNode().boundsInRoot.top
+        header.performClick()
+        waitForIdle()
+        assertEquals(headerY, header.fetchSemanticsNode().boundsInRoot.top, 1f)
+        onNodeWithTag(HiShellTestTags.SidebarMineGroup).assertDoesNotExist()
+        runOnIdle {
+            val firstForum = listState.layoutInfo.visibleItemsInfo.first { it.key == "forum_${forums.first()}" }
+            listState.requestScrollToItem(firstForum.index + 2, 24)
+        }
+        waitForIdle()
+        verifyRoundTrip()
+        assertEquals(24, listState.firstVisibleItemScrollOffset)
     }
 
     // ---- (j) E3 收口 R-C4d S1/S2 与 R-E0 S4（单栏二级页退场胶囊 & 合并未读角标） ----
@@ -2114,7 +2209,8 @@ class HiAdaptiveShellTest {
     @Test
     @Config(qualifiers = "w933dp-h696dp-xhdpi")
     fun navigationSidebar_initialMountPreservesExternalScrolledListState() = withAnimatorDurationScale(1f) {
-        val preScrolled = LazyListState(firstVisibleItemIndex = 6, firstVisibleItemScrollOffset = 24)
+        // 无快捷开关时，常用组头、五项、分隔及版块标题后是第一个版块。
+        val preScrolled = LazyListState(firstVisibleItemIndex = 8, firstVisibleItemScrollOffset = 24)
         val manyForums = ForumMetadataRegistry.BuiltInForums.map { it.fid }
         setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
@@ -2137,7 +2233,8 @@ class HiAdaptiveShellTest {
             }
         }
         waitForIdle()
-        assertEquals("R-C4d S2：首次挂载不得归零外部传入或已恢复的 firstVisibleItemIndex", 6, preScrolled.firstVisibleItemIndex)
+        assertEquals("R-C4d S2：首次挂载不得归零外部传入或已恢复的 firstVisibleItemIndex", 8, preScrolled.firstVisibleItemIndex)
+        assertEquals("forum_2", preScrolled.layoutInfo.visibleItemsInfo.first().key)
         assertEquals("R-C4d S2：首次挂载不得归零外部传入或已恢复的 scrollOffset", 24, preScrolled.firstVisibleItemScrollOffset)
     }
 

@@ -13,7 +13,6 @@ import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -28,7 +27,6 @@ import net.jejer.hipda.data.auth.AuthRequiredReason
 import net.jejer.hipda.data.auth.AuthState
 import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.auth.LoginResult
-import net.jejer.hipda.data.auth.SilentReloginFailureReason
 import net.jejer.hipda.data.auth.SilentReloginResult
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.HttpClientModule
@@ -40,10 +38,6 @@ import net.jejer.hipda.data.network.access.ChallengeSolver
 import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
-import net.jejer.hipda.data.settings.PaneSplit
-import net.jejer.hipda.data.settings.SettingsRepository
-import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.parser.SampleTestLoader
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
@@ -161,10 +155,20 @@ class UserRepositoryTest {
         assertTrue(profile.detail.contains("注册日期: 2011-4-13"))
         assertTrue(profile.detail.contains("积分: 6"))
         assertFalse(profile.detail.contains("信用评价"))
+        assertFalse(profile.detail.contains("注册 IP"))
+        assertFalse(profile.detail.contains("eccredit.php"))
 
         val recorded = server.takeRequest()
         assertEquals("GET", recorded.method)
         assertEquals("/forum/space.php?uid=10000", recorded.target)
+    }
+
+    @Test
+    fun getUserProfile_rejectsMismatchedUid() = runBlocking {
+        val sample = SampleTestLoader.loadSample("user_info/user_profile.html")
+        val repo = createRepository()
+        server.enqueue(userTestGbkHtmlResponse(sample))
+        assertTrue(repo.getUserProfile("20000") is UserError.InvalidPage)
     }
 
     @Test

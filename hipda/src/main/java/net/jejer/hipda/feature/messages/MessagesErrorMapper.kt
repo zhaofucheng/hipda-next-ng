@@ -2,8 +2,6 @@ package net.jejer.hipda.feature.messages
 
 import android.content.res.Resources
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.auth.*
@@ -13,27 +11,19 @@ import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.ui.challenge.ChallengeFailureKind
 
-private data class MessagesAuthKey(val uid: String?, val lastLoginAt: Long?, val sessionEpoch: Long, val isSignedIn: Boolean, val isSessionExpired: Boolean)
-
 /** 订阅账号登录、切号、退登与同号重登恢复事件，供列表与对话 ViewModel 共享。 */
 internal fun CoroutineScope.observeMessageAuthChanges(
     authRepository: AuthRepository,
     hasLoginError: () -> Boolean,
     onChange: (uidChanged: Boolean, signedIn: Boolean) -> Unit,
 ) = launch {
-    var prevKey: MessagesAuthKey? = null
-    combine(authRepository.currentAccount, authRepository.authState) { account, state ->
-        MessagesAuthKey(account?.uid, account?.lastLoginAt, authRepository.sessionEpoch, state is AuthState.SignedIn, state is AuthState.SessionExpired)
-    }.distinctUntilChanged().collect { key ->
+    var prevKey: AuthSessionKey? = null
+    authRepository.sessionKeys().collect { key ->
         val prev = prevKey
         prevKey = key
         if (prev == null) return@collect
         val uidChanged = key.uid != prev.uid
-        val recovered = !uidChanged && key.uid != null && (
-            key.lastLoginAt != prev.lastLoginAt || key.sessionEpoch != prev.sessionEpoch ||
-                (key.isSignedIn && prev.isSessionExpired) || (key.isSignedIn && !prev.isSignedIn && hasLoginError())
-            )
-        if (uidChanged || recovered) onChange(uidChanged, key.uid != null)
+        if (uidChanged || key.recoveredFrom(prev, hasLoginError)) onChange(uidChanged, key.uid != null)
     }
 }
 

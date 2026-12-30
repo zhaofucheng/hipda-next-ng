@@ -11,7 +11,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -41,6 +40,7 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.currentHiImageLoader
 import net.jejer.hipda.feature.common.hasCachedOriginal
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
+import net.jejer.hipda.feature.threaddetail.PostHorizontalPadding
 import net.jejer.hipda.feature.threaddetail.PostMaxContentWidth
 
 private const val MAX_PREFETCH_IMAGES = 4
@@ -94,16 +94,8 @@ internal class ThreadImageRequests(private val scope: CoroutineScope? = null) {
     }
 
     private fun isPermanentImageError(throwable: Throwable): Boolean {
-        if (throwable is coil3.network.HttpException) {
-            val code = throwable.response.code
-            return code == 404 || code == 410 || code == 403 || code == 400
-        }
-        val name = throwable.javaClass.simpleName
-        val msg = throwable.message.orEmpty()
-        return (name == "IllegalStateException" && msg.contains("Unable to decode", ignoreCase = true)) ||
-            msg.contains("Unable to decode", ignoreCase = true) ||
-            msg.contains("Failed to create image decoder", ignoreCase = true) ||
-            throwable is java.net.UnknownHostException && msg.contains("hi-pda.com", ignoreCase = true)
+        val code = (throwable as? coil3.network.HttpException)?.response?.code
+        return code == 404 || code == 410
     }
 
     suspend fun load(
@@ -275,7 +267,7 @@ internal fun rememberThreadImageRequests(
                 snapshotFlow {
                     val layout = listState.layoutInfo
                     val width = with(density) {
-                        minOf(layout.viewportSize.width, PostMaxContentWidth.roundToPx()) - 2 * 16.dp.roundToPx()
+                        minOf(layout.viewportSize.width, PostMaxContentWidth.roundToPx()) - 2 * PostHorizontalPadding.roundToPx()
                     }
                     val visible = layout.visibleItemsInfo.filter { (it.key as? String)?.startsWith("floor:") == true }
                     val last = visible.lastOrNull()

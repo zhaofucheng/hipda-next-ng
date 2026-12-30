@@ -15,7 +15,6 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -55,6 +54,7 @@ import net.jejer.hipda.ui.designsystem.*
 import net.jejer.hipda.ui.designsystem.feedback.*
 import net.jejer.hipda.ui.designsystem.motion.*
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
+import net.jejer.hipda.ui.designsystem.state.HiPullToRefreshBox
 
 private const val SMS_EMOJI_SCALE: Float = 1.4f
 private val BUBBLE_MAX_WIDTH = 296.dp
@@ -67,8 +67,9 @@ fun SmsConversationScreen(
     onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit, onOpenLogin: () -> Unit,
     contentPadding: PaddingValues, viewModel: SmsConversationViewModel, modifier: Modifier = Modifier,
     emojiPanelSlot: (@Composable (QuickReplyEmojiPanelHost) -> Unit)? = null,
+    hasUnread: Boolean = false,
 ) {
-    LaunchedEffect(args.uid, args.username) { viewModel.bindConversation(args) }
+    LaunchedEffect(args) { viewModel.bindConversation(args, hasUnread) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val effectiveEmojiSlot = rememberResolvedEmojiPanelSlot(emojiPanelSlot)
     val hasEmojiSlot = effectiveEmojiSlot != null
@@ -116,7 +117,6 @@ fun SmsConversationScreen(
         }
     }
 
-    val isScrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
     var showClearDialog by remember { mutableStateOf(false) }
     val layoutDir = LocalLayoutDirection.current
     val peerUid = uiState.peerUid.trim().ifEmpty { args.uid.trim() }
@@ -139,7 +139,7 @@ fun SmsConversationScreen(
         Column(Modifier.fillMaxSize()) {
             var menuExpanded by remember { mutableStateOf(false) }
             MessagesSolidTopBarFrame(
-                title = displayPeerTitle, showBack = showBack, onBack = onBack, isScrolled = isScrolled,
+                title = displayPeerTitle, showBack = showBack, onBack = onBack,
                 onTitleClick = if (peerUid.isNotEmpty()) ({ onOpenUserProfile(peerUid, peerName, false) }) else null,
                 actions = {
                     if (args.uid.isNotBlank() && !uiState.isClearing) {
@@ -162,7 +162,7 @@ fun SmsConversationScreen(
                     stringResource(R.string.common_empty_sms), PaddingValues(0.dp), viewModel::refresh, onOpenLogin,
                     skeleton = { MessagesListSkeleton(compact = false, contentPadding = PaddingValues(0.dp)) },
                 ) {
-                    PullToRefreshBox(isRefreshing = uiState.isRefreshing, onRefresh = { viewModel.refresh() }, modifier = Modifier.fillMaxSize()) {
+                    HiPullToRefreshBox(isRefreshing = uiState.isRefreshing, onRefresh = { viewModel.refresh() }, modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = listState, modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(12.dp + contentPadding.calculateStartPadding(layoutDir), 12.dp, 12.dp + contentPadding.calculateEndPadding(layoutDir), 12.dp),

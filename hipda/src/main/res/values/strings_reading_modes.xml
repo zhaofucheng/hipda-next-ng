@@ -8,13 +8,12 @@
     <string name="reading_order_default">恢复默认顺序</string>
     <string name="reading_order_latest">最新回复优先</string>
     <string name="reading_order_op">只看楼主</string>
-    <string name="reading_previous">回到上次阅读</string>
-    <string name="reading_recent">查看最近回复</string>
+    <string name="reading_previous">回到查看新增前的位置</string>
     <string name="reading_none_op">楼主暂无其他回复</string>
     <string name="reading_export_filtered">按当前筛选导出</string>
     <string name="reading_export_missing">第 %1$s 页未能加载</string>
     <string name="reading_export_continue">继续部分导出</string>
-    <string name="reading_retry_mode">切换失败，点此重试</string>
-    <string name="reading_older">更早回复</string>
-    <string name="reading_newer">更新回复</string>
+    <string name="reading_refreshed">已刷新</string>
+    <string name="reading_older">下一页，更早的回复</string>
+    <string name="reading_newer">上一页，更新的回复</string>
 </resources>

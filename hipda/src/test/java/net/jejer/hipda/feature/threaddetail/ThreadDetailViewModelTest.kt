@@ -18,8 +18,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -42,6 +44,7 @@ import net.jejer.hipda.data.auth.AuthState
 import net.jejer.hipda.data.auth.LoginResult
 import net.jejer.hipda.data.auth.SilentReloginResult
 import net.jejer.hipda.data.local.ReadingFilterMode
+import net.jejer.hipda.data.settings.ThreadTopBarAction
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.access.AccessPriority
@@ -129,7 +132,7 @@ class ThreadDetailViewModelTest {
         composeRule.onNodeWithContentDescription("最新回复优先").performClick()
         assertEquals(ReadingOrder.Latest, selected)
         composeRule.runOnIdle { loading = true }
-        composeRule.onNodeWithText("+12", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("+12", substring = true).assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -434,6 +437,69 @@ class ThreadDetailViewModelTest {
 
         assertEquals(ThreadDetailFilterUi.All, vm.uiState.value.filter)
         composeRule.onNodeWithText("测试帖子第 1 页第 1 楼内容").assertIsDisplayed()
+    }
+
+    @Test
+    fun noReplies_keepsAuthorBadgeWithoutFilterAndOmitsOrderMenu() {
+        val repo = ProgrammableThreadDetailRepository().apply {
+            nextResultProvider = { tid, page, filter ->
+                val result = buildSampleSuccess(tid, page, filter)
+                result.copy(page = result.page.copy(lastPage = 1, floors = result.page.floors.take(1)))
+            }
+        }
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        composeRule.setContent {
+            HiTheme {
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "2602293", title = "暂无回复", replyCountAtOpen = 0),
+                    chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, viewModel = vm,
+                )
+            }
+        }
+        composeRule.onNodeWithText("楼主").assertIsDisplayed().assertHasNoClickAction()
+        composeRule.onNodeWithText("最新").assertDoesNotExist()
+        composeRule.runOnIdle { vm.toggleThreadTopBarPinnedAction(ThreadTopBarAction.AUTHOR_ONLY) }
+        composeRule.onNodeWithContentDescription("只看楼主").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.onNodeWithText("收藏").assertIsDisplayed()
+        composeRule.onNodeWithText("只看楼主").assertDoesNotExist()
+        composeRule.onNodeWithText("最新回复优先").assertDoesNotExist()
+        composeRule.onNodeWithText("只看楼主（不可用）").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("从顶栏移出").performClick()
+        composeRule.onNodeWithText("只看楼主（不可用）").assertDoesNotExist()
+        assertFalse(ThreadTopBarAction.AUTHOR_ONLY in vm.threadTopBarPinnedActions.value)
+    }
+
+    @Test
+    fun filteredMenu_explainsLatestRestoresAllAndDoesNotSortSingleUser() {
+        val vm = ThreadDetailViewModel(ProgrammableThreadDetailRepository(), createIdleGateway())
+        composeRule.setContent {
+            HiTheme {
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "2602293", title = "筛选回复"),
+                    chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, viewModel = vm,
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.onNodeWithText("只看楼主").performClick()
+        composeRule.onNodeWithContentDescription("退出只看").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.onNodeWithText("全部回复，最新优先").assertIsDisplayed()
+        composeRule.onNodeWithText("看全部").performClick()
+        composeRule.runOnIdle {
+            assertEquals(ThreadDetailFilterUi.All, vm.uiState.value.filter)
+            assertFalse(vm.uiState.value.latestFirst)
+            vm.filterByUser("202", "回帖坛友2")
+        }
+        composeRule.onNodeWithContentDescription("退出只看").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("更多").performClick()
+        composeRule.onNodeWithText("收藏").assertIsDisplayed()
+        composeRule.onNodeWithText("最新回复优先").assertDoesNotExist()
+        composeRule.onNodeWithText("全部回复，最新优先").assertDoesNotExist()
+        composeRule.onNodeWithText("只看楼主").assertDoesNotExist()
     }
 
     @Test

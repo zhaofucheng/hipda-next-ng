@@ -339,7 +339,7 @@ class ForumTopBarNarrowTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun exactThresholdBoundary_withAndWithoutSidebar() {
-        var widthDp by mutableStateOf(211.dp)
+        var widthDp by mutableStateOf(207.dp)
         var hasSidebar by mutableStateOf(false)
 
         composeRule.setContent {
@@ -366,9 +366,9 @@ class ForumTopBarNarrowTest {
         }
         composeRule.waitForIdle()
 
-        // 无侧栏按钮：16 + 4 + 3*48 + 48 = 212dp
+        // 无侧栏按钮：12 + 4 + 3*48 + 48 = 208dp
         composeRule.onNodeWithContentDescription("分类").assertDoesNotExist()
-        composeRule.runOnIdle { widthDp = 212.dp }
+        composeRule.runOnIdle { widthDp = 208.dp }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("分类").assertIsDisplayed()
 
@@ -385,7 +385,7 @@ class ForumTopBarNarrowTest {
     }
 
     private fun requiredWidthForAllActions(hasSidebar: Boolean): Dp {
-        val padding = if (hasSidebar) 8.dp else 20.dp
+        val padding = if (hasSidebar) 8.dp else 16.dp
         val buttons = if (hasSidebar) 4 else 3
         return padding + 48.dp * buttons + 48.dp
     }

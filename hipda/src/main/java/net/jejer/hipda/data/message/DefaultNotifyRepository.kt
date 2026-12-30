@@ -34,6 +34,7 @@ import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.di.ApplicationScope
 import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.parser.common.PromptCounts
+import net.jejer.hipda.parser.message.NotifyItem
 import net.jejer.hipda.parser.message.NotifyParser
 import net.jejer.hipda.parser.message.SmsListPage
 import net.jejer.hipda.parser.message.SmsParser
@@ -46,7 +47,7 @@ class DefaultNotifyRepository internal constructor(
     private val readStateStore: NotifyReadStateStore,
     private val nowMs: () -> Long,
     private val scope: CoroutineScope,
-    snapshotClockMs: () -> Long = nowMs,
+    private val snapshotClockMs: () -> Long = nowMs,
 ) : NotifyRepository {
 
     @Inject
@@ -75,6 +76,8 @@ class DefaultNotifyRepository internal constructor(
         val localUnreadKeys: Set<String> = emptySet(),
         val loadedEntries: List<NotifyEntry> = emptyList(),
         val lastServerNotifyCount: Int = 0,
+        // A rise after zero may be a new row or an update to an existing unread thread.
+        val sawZeroHeader: Boolean = false,
         val suppressedServerNotifyCount: Int = 0,
         val smsSummaries: Map<String, String> = emptyMap(),
         val smsUnreadCount: Int = 0,
@@ -83,20 +86,28 @@ class DefaultNotifyRepository internal constructor(
         val effectiveServerNotifyCount: Int
             get() = (lastServerNotifyCount - suppressedServerNotifyCount).coerceAtLeast(0)
 
+        fun serverCountAfterReading(count: Int): Int =
+            if (needsReconciliation) lastServerNotifyCount else (lastServerNotifyCount - count).coerceAtLeast(0)
+
+        val needsReconciliation: Boolean
+            get() = sawZeroHeader && effectiveServerNotifyCount > 0 && localUnreadKeys.isNotEmpty()
         val notifyUnreadCount: Int
-            get() = maxOf(localUnreadKeys.size, effectiveServerNotifyCount)
+            // Do not sum two potentially overlapping sets. Reserve one slot until the feed identifies them.
+            get() = maxOf(localUnreadKeys.size + (if (needsReconciliation) 1 else 0), effectiveServerNotifyCount)
     }
 
     private val stateLock = Any()
     private val storeMutex = Mutex()
     private val liveSettings = settingsRepository.settings as? StateFlow<AppSettings>
     private var server = liveSettings?.value?.forumServer?.trim()
-    private var epoch = authRepository.sessionEpoch
-    private val smsPages = UnreadPageCache<SmsListPage>(stateLock, scope, snapshotClockMs)
-    private val notifyPages = UnreadPageCache<NotifyFeed>(stateLock, scope, snapshotClockMs)
+    private val smsPages = UnreadPageCache<SmsListPage>(stateLock, scope, clockMs = snapshotClockMs)
+    private val notifyPages = UnreadPageCache<NotifyFeed>(stateLock, scope, finishStartedRequest = true, clockMs = snapshotClockMs)
+    private var pendingNoticeSince: Long? = null
+    private var partialNotice = false
     private val generation = MutableStateFlow(0L)
     private val pill = UnreadPillTracker()
     private var notifyRevision = 0L
+    private var smsRevision = 0L
     override val unreadPillBatch = pill.batch
     override val unreadGeneration: StateFlow<Long>
         get() {
@@ -117,6 +128,8 @@ class DefaultNotifyRepository internal constructor(
 
     private val _smsUnreadCount = MutableStateFlow(0)
     override val smsUnreadCount: StateFlow<Int> = _smsUnreadCount.asStateFlow()
+    private val _unreadSmsPeers = MutableStateFlow(UnreadSmsPeers(null, emptyMap(), 0))
+    override val unreadSmsPeers = _unreadSmsPeers.asStateFlow()
 
     override fun canBackfillSmsPreview(accountUid: String, peerUid: String): Boolean = synchronized(stateLock) {
         syncAccountChangeIfNeeded()
@@ -149,7 +162,11 @@ class DefaultNotifyRepository internal constructor(
     private suspend fun loadNotifications(priority: AccessPriority, reuseSnapshot: Boolean): MessageResult<NotifyFeed> {
         val (startUid, startGen) = ensureAccountSynchronized()
         val lane = if (priority == AccessPriority.BackgroundSilent) 1 else 0
-        val result = notifyPages.load(reuseSnapshot, lane = lane) { version ->
+        // 保留进行中的请求合并，但从快览进入消息页时不能重放明细不全的快照。
+        val reuse = reuseSnapshot && synchronized(stateLock) {
+            !partialNotice && state.loadedEntries.count { !it.isRead } == state.notifyUnreadCount
+        }
+        val result = notifyPages.load(reuse, lane = lane) { version ->
             fetchNotifications(priority, startUid, startGen, version)
         }
         if (!isGenerationCurrent(startGen)) return MessageResult.AuthRequired()
@@ -161,6 +178,10 @@ class DefaultNotifyRepository internal constructor(
     ): MessageResult<NotifyFeed> {
         if (!isGenerationCurrent(startGen)) return MessageResult.AuthRequired()
         val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(settingsRepository.settings.first().forumServer)
+        synchronized(stateLock) {
+            if (!isGenerationCurrent(startGen) || !notifyPages.isCurrent(version)) return MessageResult.AuthRequired()
+            if (!partialNotice && state.effectiveServerNotifyCount > 0 && pendingNoticeSince == null) pendingNoticeSince = snapshotClockMs()
+        }
         val response = try {
             forumHttpClient.getHtml(
                 relativePath = NOTIFY_PATH,
@@ -173,7 +194,8 @@ class DefaultNotifyRepository internal constructor(
             return mapExceptionToMessageResult(e)
         }
 
-        val page = NotifyParser.parseNotifyList(response.parsedDocumentOrParse(), avatarBaseUrl = avatarBaseUrl)
+        val doc = response.parsedDocumentOrParse()
+        val page = NotifyParser.parseNotifyList(doc, avatarBaseUrl = avatarBaseUrl)
         val siteError = page.meta.errorMessage
         if (!page.hasFeedContainer && !siteError.isNullOrBlank()) {
             return MessageResult.Error(siteError)
@@ -184,7 +206,20 @@ class DefaultNotifyRepository internal constructor(
             return MessageResult.AuthRequired(null)
         }
 
-        val keyedItems = page.items.map { item -> NotifyEntry.computeKey(item) to item }.distinctBy { it.first }
+        val keyedItems = linkedMapOf<String, NotifyItem>()
+        for (item in page.items) {
+            val key = NotifyEntry.computeKey(item)
+            val prior = keyedItems[key]
+            keyedItems[key] = when {
+                prior == null -> item
+                item.isNew != prior.isNew -> if (item.isNew) item else prior
+                item.info.length + item.title.length > prior.info.length + prior.title.length -> item
+                else -> prior
+            }
+        }
+        val feed = keyedItems.map { (key, item) -> NotifyEntry(key, item, isRead = false) }
+        val versions = feed.unreadVersions()
+        val zeroHeader = page.meta.hasCompleteNotifyCounts && page.meta.promptCounts.notifyTotal == 0
         val effectiveOwnerUid = currentUid ?: page.meta.session.uid
 
         return storeMutex.withLock {
@@ -194,63 +229,73 @@ class DefaultNotifyRepository internal constructor(
             }
 
             if (!notifyPages.isCurrent(version)) return@withLock MessageResult.Error("提醒已更新，请重试")
-            val expectedServerNewCount = synchronized(stateLock) { state.effectiveServerNotifyCount }
-            if (keyedItems.isEmpty() && synchronized(stateLock) { state.notifyUnreadCount > 0 }) {
+            val (before, wasPartial) = synchronized(stateLock) { state to partialNotice }
+            val expectedServerNewCount = before.effectiveServerNotifyCount
+            val confirmedEmpty = keyedItems.isEmpty() && doc.selectFirst(".nodata") != null &&
+                doc.selectFirst("ul.feed li") == null && page.meta.promptCounts.notifyTotal == 0
+            if (keyedItems.isEmpty() && before.notifyUnreadCount > 0 && (!confirmedEmpty || before.localUnreadKeys.isNotEmpty())) {
                 return@withLock MessageResult.Error("未获取到未读提醒")
             }
-            val persisted = if (!effectiveOwnerUid.isNullOrBlank()) {
+            val merge = if (!effectiveOwnerUid.isNullOrBlank()) {
                 try {
                     readStateStore.syncLoadedFeedWithNewFlags(
                         effectiveOwnerUid,
                         keyedItems.map { (key, item) -> key to item.isNew },
                         expectedServerNewCount = expectedServerNewCount,
+                        excludeKnownUnread = before.needsReconciliation,
+                        allowFallback = !wasPartial,
+                        versions = versions,
+                        confirmedNewFlags = page.meta.hasCompleteNotifyCounts && page.meta.promptCounts.thread > 0 &&
+                            before.suppressedServerNotifyCount == 0,
                     )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: IOException) {
-                    val (currentRead, currentUnread) = synchronized(stateLock) { state.readKeys to state.localUnreadKeys }
-                    val archived = keyedItems.filter { (key, item) -> key !in currentRead && key !in currentUnread && !item.isNew }.map { it.first }
-                    val mergedRead = (currentRead + archived).distinct()
-                    val mergedReadSet = mergedRead.toSet()
-                    AccountNotifyReadState(
-                        readKeys = mergedRead,
-                        unreadKeys = (keyedItems.map { it.first } + currentUnread)
-                            .distinct()
-                            .filterNot { it in mergedReadSet },
-                    )
+                    null
                 }
-            } else {
-                val readKeys = keyedItems.filter { !it.second.isNew }.map { it.first }.distinct()
-                val readSetFallback = readKeys.toSet()
-                AccountNotifyReadState(
-                    readKeys = readKeys,
-                    unreadKeys = keyedItems.map { it.first }.distinct().filterNot { it in readSetFallback },
-                )
-            }
-            val readSet = persisted.readKeys.toSet()
-            val entries = keyedItems.map { (key, item) ->
-                NotifyEntry(
-                    key = key,
-                    item = item,
-                    isRead = key in readSet,
-                )
+            } else null
+            val persisted = merge?.state
+            val readSet = persisted?.readKeys?.toSet() ?: before.readKeys
+            val unreadSet = persisted?.unreadKeys?.toSet()
+                ?: (before.localUnreadKeys + keyedItems.filterValues { it.isNew }.keys) - readSet
+            val stale = merge?.stale.orEmpty()
+            val previous = if (stale.isEmpty()) emptyMap() else before.loadedEntries.associateBy { it.key }
+            val entries = feed.mapNotNull { entry ->
+                when {
+                    entry.key in stale -> previous[entry.key]
+                    entry.key in unreadSet -> entry
+                    else -> entry.copy(isRead = true)
+                }
+            } + before.loadedEntries.filter { it.key in unreadSet && it.key !in keyedItems }
+            val resolved = merge?.resolved ?: keyedItems.keys.count { key ->
+                key in unreadSet && (!before.needsReconciliation || key !in before.localUnreadKeys)
             }
 
             val committed = synchronized(stateLock) {
                 if (!isGenerationCurrent(currentGen) || !notifyPages.isCurrent(version)) {
                     false
                 } else {
+                    val changedHeader = state.lastServerNotifyCount != before.lastServerNotifyCount
+                    val remainingHeader = when {
+                        changedHeader -> state.lastServerNotifyCount
+                        confirmedEmpty || resolved >= expectedServerNewCount -> 0
+                        before.needsReconciliation -> expectedServerNewCount - resolved
+                        else -> expectedServerNewCount
+                    }
+                    // A partial response protects the unresolved count against ordinary page headers.
+                    // The next complete poll may reconcile it without waiting out a failed-GET timeout.
+                    partialNotice = remainingHeader > 0
+                    pendingNoticeSince = null
                     updateStateLocked(
                         state.copy(
                             activeOwnerUid = state.activeOwnerUid ?: effectiveOwnerUid,
                             hydratedOwnerUid = effectiveOwnerUid ?: state.hydratedOwnerUid,
                             readKeys = readSet,
-                            localUnreadKeys = persisted.unreadKeys.toSet(),
+                            localUnreadKeys = unreadSet,
                             loadedEntries = entries,
                             // A short feed is not proof that all header-only notifications were loaded.
-                            lastServerNotifyCount = expectedServerNewCount.takeIf { expected ->
-                                expected > keyedItems.count { (key, item) -> item.isNew || key in persisted.unreadKeys }
-                            } ?: 0,
+                            lastServerNotifyCount = remainingHeader,
+                            sawZeroHeader = if (remainingHeader == 0) zeroHeader else changedHeader || before.needsReconciliation,
                             suppressedServerNotifyCount = 0,
                         ),
                     )
@@ -271,15 +316,26 @@ class DefaultNotifyRepository internal constructor(
         }
     }
 
-    override suspend fun markNotificationRead(key: String) {
+    override suspend fun markNotificationRead(key: String) = markRead(key, unreadGeneration.value, null)
+
+    override suspend fun markNotificationRead(entry: NotifyEntry, generation: Long?) {
+        if (!entry.isRead) markRead(entry.key, generation, entry)
+    }
+
+    private suspend fun markRead(key: String, generation: Long?, expected: NotifyEntry?) {
         val trimmedKey = key.trim()
         if (trimmedKey.isEmpty()) return
 
         withContext(NonCancellable) {
             val (ownerUid, gen) = ensureAccountSynchronized()
+            if (generation != gen) return@withContext
             storeMutex.withLock {
                 syncAccountChangeIfNeeded()
                 if (!isGenerationCurrent(gen)) return@withLock
+                // 详情页实际显示时再核对，不能用旧页回执清掉刚合并进来的新回复。
+                if (expected != null && synchronized(stateLock) {
+                    state.loadedEntries.none { it.key == trimmedKey && !it.isRead && it.eventVersion == expected.eventVersion }
+                }) return@withLock
 
                 val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
                 val persisted = if (!effectiveUid.isNullOrBlank()) {
@@ -304,17 +360,12 @@ class DefaultNotifyRepository internal constructor(
                     val newEntries = state.loadedEntries.map { entry ->
                         if (entry.key == trimmedKey && !entry.isRead) entry.copy(isRead = true) else entry
                     }
-                    val newServerCount = if (wasUnread && state.lastServerNotifyCount > 0) {
-                        (state.lastServerNotifyCount - 1).coerceAtLeast(0)
-                    } else {
-                        state.lastServerNotifyCount
-                    }
                     updateStateLocked(
                         state.copy(
                             readKeys = newReadKeys,
                             localUnreadKeys = newUnreadKeys,
                             loadedEntries = newEntries,
-                            lastServerNotifyCount = newServerCount,
+                            lastServerNotifyCount = state.serverCountAfterReading(if (wasUnread) 1 else 0),
                         ),
                     )
                 }
@@ -329,6 +380,8 @@ class DefaultNotifyRepository internal constructor(
             expected = state.notifyUnreadCount,
             ownerUid = state.activeOwnerUid,
             serverCount = state.lastServerNotifyCount,
+            needsReconciliation = state.needsReconciliation,
+            versions = state.loadedEntries.unreadVersions(),
         )
     }
 
@@ -339,22 +392,32 @@ class DefaultNotifyRepository internal constructor(
     override suspend fun markNotificationsRead(batch: NotificationReadBatch): Boolean {
         val (owner, gen) = ensureAccountSynchronized()
         if (owner == null || owner != batch.ownerUid || gen != batch.generation) return false
-        val keys = if (batch.expected > batch.keys.size) {
+        var versions = batch.versions
+        val requested = if (!batch.partial && batch.expected > batch.keys.size) {
             // Do not clear a header count on trust. If the detail snapshot has changed or is
             // partial, leave it visible so the user can review it before confirming again.
             val result = getNotifications(AccessPriority.UserExplicit)
             if (result !is MessageResult.Success || !isGenerationCurrent(gen)) return false
             val loaded = result.data.entries.filterNot { it.isRead }.mapTo(mutableSetOf()) { it.key }
-            if (loaded.size != batch.expected || !loaded.containsAll(batch.keys)) return false
+            // A newly resolved row wasn't in the list the user confirmed. Show it first.
+            if (batch.needsReconciliation || loaded.size != batch.expected || !loaded.containsAll(batch.keys)) return false
+            versions = versions + result.data.entries.unreadVersions().filterKeys { it !in batch.keys }
             loaded
         } else batch.keys
-        if (keys.isEmpty()) return notifyUnreadCount.value == 0
+        if (requested.isEmpty()) return notifyUnreadCount.value == 0
 
         return withContext(NonCancellable) {
             storeMutex.withLock {
                 if (!isGenerationCurrent(gen)) return@withLock false
+                val keys = synchronized(stateLock) {
+                    val current = state.loadedEntries.unreadVersions()
+                    requested.filterTo(mutableSetOf()) { it in state.localUnreadKeys && current[it] == versions[it] }
+                }
+                if (keys.isEmpty()) return@withLock notifyUnreadCount.value == 0
+                val confirmedAll = !batch.partial && keys.size == requested.size
                 val persisted = try {
-                    readStateStore.markAllRead(owner, keys, batch.serverCount, nowMs())
+                    if (confirmedAll) readStateStore.markAllRead(owner, keys, batch.serverCount, nowMs())
+                    else readStateStore.markRead(owner, keys)
                 } catch (_: IOException) {
                     return@withLock false
                 }
@@ -369,10 +432,12 @@ class DefaultNotifyRepository internal constructor(
                             loadedEntries = state.loadedEntries.map { entry ->
                                 if (entry.key in keys) entry.copy(isRead = true) else entry
                             },
-                            suppressedServerNotifyCount = batch.serverCount,
+                            lastServerNotifyCount = if (confirmedAll) state.lastServerNotifyCount
+                            else state.serverCountAfterReading(keys.size),
+                            suppressedServerNotifyCount = if (confirmedAll) batch.serverCount else state.suppressedServerNotifyCount,
                         ),
                     )
-                    state.notifyUnreadCount == 0
+                    if (batch.partial) keys.size == requested.size else state.notifyUnreadCount == 0
                 }
             }
         }
@@ -444,12 +509,15 @@ class DefaultNotifyRepository internal constructor(
         page.meta.errorMessage?.takeIf { it.isNotBlank() }?.let { return MessageResult.Error(it) }
         val prompts = page.meta.promptCounts
         val items = page.items.distinctBy { it.uid.trim() }.map { if (it.isNew) it else it.copy(isNew = true) }
-        if ((!page.hasContainer && doc.selectFirst(".nodata") == null) ||
+        val skippedRows = doc.select("ul.pm_list > li").size > page.items.size
+        val confirmedEmpty = doc.selectFirst(".nodata") != null
+        if ((!page.hasContainer && !confirmedEmpty) ||
+            (poll && initialSmsCount > 0 && items.isEmpty() && !confirmedEmpty && !page.meta.hasPmCount) ||
             (items.isEmpty() && (prompts.pm > 0 || doc.selectFirst("ul.pm_list li") != null)) ||
-            items.any { it.uid.isBlank() }
+            items.any { it.uid.isBlank() } || (poll && skippedRows)
         ) return MessageResult.Error("未获取到完整的未读短消息列表")
 
-        val hasNotifyPrompt = doc.hasNotificationPrompts()
+        val hasNotifyPrompt = page.meta.hasCompleteNotifyCounts
         val clearSuppression = synchronized(stateLock) {
             if (!isGenerationCurrent(gen)) return MessageResult.AuthRequired()
             if (!smsPages.isCurrent(version)) return MessageResult.Error("短消息已更新，请重试")
@@ -458,18 +526,24 @@ class DefaultNotifyRepository internal constructor(
                 (state.smsUnreadCount > initialSmsCount && state.smsUnreadCount > maxOf(items.size, prompts.pm))
             ) return MessageResult.Error("短消息已更新，请重试")
             // A PM header must never undo a concurrent notice load or mark-read action.
-            val useHeader = poll && hasNotifyPrompt && notifyRevision == notifyVersion
-            val serverCount = if (useHeader) prompts.notifyTotal.coerceAtLeast(0) else state.lastServerNotifyCount
+            val useHeader = poll && notifyRevision == notifyVersion && (hasNotifyPrompt || prompts.notifyTotal > state.lastServerNotifyCount)
+            val serverCount = if (useHeader) notifyCountFromHeaderLocked(prompts, poll = true) else state.lastServerNotifyCount
             val clear = useHeader && serverCount == 0 && state.suppressedServerNotifyCount > 0
             val summaries = items.associate { item ->
                 val uid = item.uid.trim()
                 uid to item.summary.trim().ifBlank { state.smsSummaries[uid].orEmpty() }
             }
+            // A sheet can enrich a poll, but a partial list cannot confirm that a missing
+            // conversation was read elsewhere. Keep known peers until the next complete poll.
+            val partial = !poll && (skippedRows || items.size < state.smsUnreadCount ||
+                !summaries.keys.containsAll(state.unreadSmsUids))
+            val peers = if (partial) state.smsSummaries + summaries else summaries
             updateStateLocked(
                 state.copy(
-                    smsSummaries = summaries,
-                    smsUnreadCount = maxOf(items.size, prompts.pm),
+                    smsSummaries = peers,
+                    smsUnreadCount = maxOf(peers.size, prompts.pm, if (partial) state.smsUnreadCount else 0),
                     lastServerNotifyCount = serverCount,
+                    sawZeroHeader = state.sawZeroHeader || (useHeader && serverCount == 0),
                     suppressedServerNotifyCount = if (clear) 0 else state.suppressedServerNotifyCount,
                 ),
             )
@@ -479,19 +553,46 @@ class DefaultNotifyRepository internal constructor(
         return MessageResult.Success(page.copy(items = items))
     }
 
-    override fun updateFromPageMeta(promptCounts: PromptCounts) {
+    private fun notifyCountFromHeaderLocked(prompts: PromptCounts, poll: Boolean = false): Int {
+        val count = prompts.notifyTotal.coerceAtLeast(0)
+        // notice.php may reset the header even if its response was lost. Allow one normal poll
+        // interval for retry. A valid detail page settles it sooner, including an empty inbox.
+        val retrying = pendingNoticeSince?.let {
+            snapshotClockMs() - it <= ForegroundUnreadPoller.FOREGROUND_POLL_INTERVAL_MS
+        } == true
+        if (count < state.lastServerNotifyCount && state.effectiveServerNotifyCount > 0 &&
+            (notifyPages.isLoading() || retrying || (partialNotice && !poll))
+        ) {
+            return state.lastServerNotifyCount
+        }
+        if (count != state.lastServerNotifyCount) pendingNoticeSince = null
+        if (count == 0) partialNotice = false
+        return count
+    }
+
+    override fun unreadRevision(): UnreadRevision = synchronized(stateLock) {
+        syncAccountChangeIfNeeded()
+        UnreadRevision(state.accountGeneration, notifyRevision, smsRevision)
+    }
+
+    override fun updateFromPageMeta(promptCounts: PromptCounts) = updateFromPageMeta(promptCounts, null, true)
+
+    override fun updateFromPageMeta(promptCounts: PromptCounts, revision: UnreadRevision?, complete: Boolean) {
         syncAccountChangeIfNeeded()
         var clearRequest: Pair<String, Long>? = null
         synchronized(stateLock) {
             if (state.activeOwnerUid == null && state.hasSignedOut) return
-            val serverNotify = promptCounts.notifyTotal.coerceAtLeast(0)
+            if (revision != null && revision.generation != state.accountGeneration) return
+            val useNotice = (revision == null || revision.notices == notifyRevision) &&
+                (complete || promptCounts.notifyTotal > state.lastServerNotifyCount)
+            val serverNotify = if (useNotice) notifyCountFromHeaderLocked(promptCounts) else state.lastServerNotifyCount
             val shouldClearPersisted = serverNotify == 0 && state.suppressedServerNotifyCount > 0
             val ownerUid = state.activeOwnerUid
             if (shouldClearPersisted && !ownerUid.isNullOrBlank()) {
                 clearRequest = ownerUid to state.accountGeneration
             }
             val nextSuppressed = if (serverNotify == 0) 0 else state.suppressedServerNotifyCount
-            val nextSmsCount = if (promptCounts.pm > 0) {
+            val nextSmsCount = if (promptCounts.pm > 0 && (revision == null || revision.sms == smsRevision)) {
                 maxOf(state.smsUnreadCount, promptCounts.pm)
             } else {
                 state.smsUnreadCount
@@ -500,6 +601,7 @@ class DefaultNotifyRepository internal constructor(
             updateStateLocked(
                 state.copy(
                     lastServerNotifyCount = serverNotify,
+                    sawZeroHeader = state.sawZeroHeader || (useNotice && serverNotify == 0),
                     suppressedServerNotifyCount = nextSuppressed,
                     smsUnreadCount = nextSmsCount,
                 ),
@@ -541,7 +643,7 @@ class DefaultNotifyRepository internal constructor(
             val uid = item.uid.trim()
             if (uid.isBlank() || (!item.isNew && uid !in summaries)) return@map item
             if (item.isNew) summaries[uid] = item.summary.trim().ifBlank { summaries[uid].orEmpty() }
-            if (item.isNew) item else item.copy(isNew = true)
+            if (item.isNew) item else item.copy(isNew = true, summary = summaries[uid].orEmpty().ifBlank { item.summary })
         }
         val count = maxOf(state.smsUnreadCount, summaries.size, page.meta.promptCounts.pm)
         if (count != state.smsUnreadCount || summaries != state.smsSummaries) {
@@ -573,7 +675,6 @@ class DefaultNotifyRepository internal constructor(
         val trimmedUid = uid.trim()
         if (trimmedUid.isEmpty()) return
         syncAccountChangeIfNeeded()
-        var clearWatermarkTarget: Pair<String, Long>? = null
         synchronized(stateLock) {
             smsPages.invalidate()
             val currentUids = state.unreadSmsUids
@@ -599,28 +700,14 @@ class DefaultNotifyRepository internal constructor(
                     )
                 }
             }
-            val ownerUid = state.activeOwnerUid
-            if (state.smsUnreadCount == 0 && state.notifyUnreadCount == 0 && !ownerUid.isNullOrBlank()) {
-                clearWatermarkTarget = ownerUid to state.accountGeneration
-            }
-        }
-        clearWatermarkTarget?.let { (ownerUid, expectedGen) ->
-            scope.launch {
-                storeMutex.withLock {
-                    if (isGenerationCurrent(expectedGen)) {
-                        try {
-                            readStateStore.updateLastNotifiedFingerprint(ownerUid, "")
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: IOException) {
-                        }
-                    }
-                }
-            }
         }
     }
 
-    override suspend fun postNotificationIfChanged(snapshot: UnreadSnapshot, submit: () -> Boolean): Boolean {
+    override suspend fun postNotificationIfChanged(
+        snapshot: UnreadSnapshot,
+        updateExisting: () -> Unit,
+        submit: () -> Boolean,
+    ): Boolean {
         val (ownerUid, gen) = ensureAccountSynchronized()
         if (snapshot.generation != null && snapshot.generation != gen) return false
         val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
@@ -632,6 +719,9 @@ class DefaultNotifyRepository internal constructor(
         ) return false
         val smsUidsKey = batch.unreadSmsUids.sorted().joinToString(",")
         val notifyKeysKey = batch.localUnreadKeys.sorted().joinToString(",")
+        val summaryHashes = batch.smsSummaries.entries.asSequence()
+            .filter { it.value.isNotBlank() }.sortedBy { it.key }
+            .joinToString(",") { it.key + ":" + it.value.trim().hashCode() }
         val latestSms = snapshot.latestUnreadSms
         val fingerprint = buildString {
             append(snapshot.smsUnreadCount.coerceAtLeast(0))
@@ -645,6 +735,8 @@ class DefaultNotifyRepository internal constructor(
             append(snapshot.notifyUnreadCount.coerceAtLeast(0))
             append('|')
             append(notifyKeysKey)
+            append('|')
+            append(summaryHashes)
         }
         return storeMutex.withLock {
             if (!isGenerationCurrent(gen)) return@withLock false
@@ -659,27 +751,60 @@ class DefaultNotifyRepository internal constructor(
                 state.smsSummaries == batch.smsSummaries && state.localUnreadKeys == batch.localUnreadKeys &&
                     state.smsUnreadCount == batch.smsUnreadCount && state.notifyUnreadCount == batch.notifyUnreadCount
             }
-            if (current?.lastNotifiedFingerprint == fingerprint || !batchCurrent() || !submit()) {
-                false
+            val previous = current?.lastNotifiedFingerprint.orEmpty()
+            if (previous == fingerprint || !batchCurrent()) return@withLock false
+            val shouldPost = hasNewAlert(previous, snapshot, batch)
+            if (shouldPost) {
+                if (!submit()) return@withLock false
             } else {
-                if (!batchCurrent()) return@withLock false
-                try {
-                    readStateStore.updateLastNotifiedFingerprint(effectiveUid, fingerprint)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: IOException) {
-                }
-                true
+                updateExisting()
+            }
+            if (!batchCurrent()) return@withLock false
+            // Advance the comparison baseline even when only resolving IDs or reading a subset.
+            try {
+                readStateStore.updateLastNotifiedFingerprint(effectiveUid, fingerprint)
+            } catch (_: IOException) {
+            }
+            shouldPost
+        }
+    }
+
+    private fun hasNewAlert(previous: String, snapshot: UnreadSnapshot, batch: InternalState): Boolean {
+        val parts = previous.split('|')
+        if (parts.size !in 6..7) return true
+        fun ids(value: String) = if (value.isEmpty()) emptySet() else value.split(',').toSet()
+        val oldSmsCount = parts[0].toIntOrNull() ?: return true
+        val oldNotifyCount = parts[4].toIntOrNull() ?: return true
+        if (hasNewUnread(snapshot.smsUnreadCount, batch.unreadSmsUids, oldSmsCount, ids(parts[1])) ||
+            hasNewUnread(snapshot.notifyUnreadCount, batch.localUnreadKeys, oldNotifyCount, ids(parts[5]))
+        ) return true
+        // More than one peer: the aggregate notification has no single preview, but a peer
+        // can still receive new mail without changing the number of unread conversations.
+        if (parts.size == 7 && parts[6].isNotEmpty()) {
+            for (token in parts[6].split(',')) {
+                val text = batch.smsSummaries[token.substringBefore(':')] ?: continue
+                if (text.isNotBlank() && text.trim().hashCode().toString() != token.substringAfter(':')) return true
             }
         }
+        val sms = snapshot.latestUnreadSms ?: return false
+        return parts[2] == sms.uid.trim() && parts[3].isNotEmpty() && sms.summary.isNotBlank() &&
+            parts[3] != sms.summary.trim().hashCode().toString()
     }
 
     override suspend fun clearNotificationAlertWatermark() {
         val (ownerUid, gen) = ensureAccountSynchronized()
         val effectiveUid = ownerUid ?: synchronized(stateLock) { state.activeOwnerUid }
         if (effectiveUid.isNullOrBlank()) return
+        clearWatermarkIfEmpty(effectiveUid, gen)
+    }
+
+    private suspend fun clearWatermarkIfEmpty(effectiveUid: String, gen: Long) {
         storeMutex.withLock {
-            if (!isGenerationCurrent(gen)) return@withLock
+            val clear = synchronized(stateLock) {
+                isGenerationCurrent(gen) && state.activeOwnerUid == effectiveUid &&
+                    state.smsUnreadCount == 0 && state.notifyUnreadCount == 0
+            }
+            if (!clear) return@withLock
             try {
                 readStateStore.updateLastNotifiedFingerprint(effectiveUid, "")
             } catch (e: CancellationException) {
@@ -717,10 +842,8 @@ class DefaultNotifyRepository internal constructor(
             val newUid = authRepository.currentAccount.value?.uid
             val previousUid = state.activeOwnerUid
             val newServer = liveSettings?.value?.forumServer?.trim() ?: observedServer ?: server
-            val newEpoch = authRepository.sessionEpoch
             val serverChanged = server != null && server != newServer
             server = newServer
-            epoch = newEpoch
             when {
                 !serverChanged && previousUid == newUid -> Triple(
                     newUid,
@@ -742,6 +865,8 @@ class DefaultNotifyRepository internal constructor(
                 else -> {
                     smsPages.invalidate()
                     notifyPages.invalidate()
+                    pendingNoticeSince = null
+                    partialNotice = false
                     val nextGen = state.accountGeneration + 1L
                     updateStateLocked(
                         InternalState(
@@ -817,18 +942,30 @@ class DefaultNotifyRepository internal constructor(
 
     private fun updateStateLocked(next: InternalState) {
         if (next.notifyUnreadCount != state.notifyUnreadCount || next.localUnreadKeys != state.localUnreadKeys ||
-            next.lastServerNotifyCount != state.lastServerNotifyCount || next.suppressedServerNotifyCount != state.suppressedServerNotifyCount
+            next.lastServerNotifyCount != state.lastServerNotifyCount || next.suppressedServerNotifyCount != state.suppressedServerNotifyCount ||
+            next.loadedEntries !== state.loadedEntries && next.loadedEntries != state.loadedEntries
         ) {
             notifyRevision++
             notifyPages.dropSnapshot()
         }
+        if (next.smsUnreadCount != state.smsUnreadCount || next.smsSummaries != state.smsSummaries) smsRevision++
+        val clear = next.accountGeneration == state.accountGeneration &&
+            next.smsUnreadCount == 0 && next.notifyUnreadCount == 0 &&
+            (state.smsUnreadCount > 0 || state.notifyUnreadCount > 0)
         state = next
+        if (clear && next.activeOwnerUid != null) scope.launch {
+            clearWatermarkIfEmpty(next.activeOwnerUid, next.accountGeneration)
+        }
         generation.value = next.accountGeneration
         pill.update(
             next.activeOwnerUid, next.accountGeneration, next.smsUnreadCount, next.notifyUnreadCount,
             next.smsSummaries, next.localUnreadKeys,
         )
         _smsUnreadCount.value = next.smsUnreadCount
+        val previousPeers = _unreadSmsPeers.value
+        if (previousPeers.ownerUid != next.activeOwnerUid || previousPeers.summaries != next.smsSummaries ||
+            previousPeers.count != next.smsUnreadCount
+        ) _unreadSmsPeers.value = UnreadSmsPeers(next.activeOwnerUid, next.smsSummaries, next.smsUnreadCount)
         _notifyUnreadCount.value = next.notifyUnreadCount
         _notifications.value = next.loadedEntries
     }
@@ -840,9 +977,6 @@ class DefaultNotifyRepository internal constructor(
         private const val NEW_PM_PATH = "pm.php?filter=newpm"
     }
 }
-
-internal fun org.jsoup.nodes.Document.hasNotificationPrompts(): Boolean =
-    selectFirst("#prompt_threads, #prompt_friend, #prompt_systempm") != null
 
 internal fun <T> mapExceptionToMessageResult(e: Exception): MessageResult<T> = when (e) {
     is ChallengeAbandonedException -> MessageResult.ChallengeAbandoned

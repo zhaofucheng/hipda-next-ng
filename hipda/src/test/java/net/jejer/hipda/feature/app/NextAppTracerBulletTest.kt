@@ -199,7 +199,7 @@ class NextAppTracerBulletTest {
 
         // 单栏进入帖子详情二级页：底部导航胶囊应退场
         composeRule.onNodeWithTag(HiShellTestTags.BottomPill).assertDoesNotExist()
-        assertEquals("首次进帖应发出 1 次详情请求", 1, harness.threadDetailRepo.loadPageCalls.get())
+        assertEquals("首次进帖加载首页，预读相邻页和末页各一次", listOf(1, 2, 3), harness.threadDetailRepo.requestedPages.toList())
         assertEquals("应通过真实工厂路径恰好创建 1 个 ThreadDetailViewModel", 1, harness.createdDetailVms.size)
         val detailVmBefore = harness.createdDetailVms.single()
 
@@ -210,7 +210,7 @@ class NextAppTracerBulletTest {
         val visibleFloorTopBefore = composeRule.onNodeWithText(visibleFloorText).fetchSemanticsNode().boundsInRoot.top
 
         val listCallsSnapshot = harness.threadListRepo.refreshCalls.get()
-        val detailCallsSnapshot = harness.threadDetailRepo.loadPageCalls.get()
+        val detailCallsSnapshot = harness.threadDetailRepo.requestedPages.toList()
 
         // 411dp → 749dp（展开三栏）
         windowSizeState.value = DpSize(749.dp, 559.dp)
@@ -218,7 +218,7 @@ class NextAppTracerBulletTest {
 
         composeRule.onNodeWithTag(HiShellTestTags.NavigationSidebar).assertIsDisplayed()
         assertEquals("411→749dp 列表请求增量必须为 0", listCallsSnapshot, harness.threadListRepo.refreshCalls.get())
-        assertEquals("411→749dp 详情请求增量必须为 0", detailCallsSnapshot, harness.threadDetailRepo.loadPageCalls.get())
+        assertEquals("411→749dp 详情请求增量必须为 0", detailCallsSnapshot, harness.threadDetailRepo.requestedPages.toList())
         assertEquals("411→749dp 不得重新创建 ThreadDetailViewModel", 1, harness.createdDetailVms.size)
         val detailVmAt749 = ViewModelProvider(
             harness.hostViewModel.viewModelStoreOwnerForThread(targetTid, harness.vmFactory),
@@ -241,7 +241,7 @@ class NextAppTracerBulletTest {
         composeRule.onNodeWithTag(HiShellTestTags.BottomPill).assertDoesNotExist()
         composeRule.onNodeWithContentDescription("返回").assertIsDisplayed()
         assertEquals("749→411dp 列表请求增量必须为 0", listCallsSnapshot, harness.threadListRepo.refreshCalls.get())
-        assertEquals("749→411dp 详情请求增量必须为 0", detailCallsSnapshot, harness.threadDetailRepo.loadPageCalls.get())
+        assertEquals("749→411dp 详情请求增量必须为 0", detailCallsSnapshot, harness.threadDetailRepo.requestedPages.toList())
         assertEquals("749→411dp 不得重新创建 ThreadDetailViewModel", 1, harness.createdDetailVms.size)
         assertEquals("749→411dp 详情滚动位不变", detailScrollPosBefore, readFirstVerticalScrollValue(), 1f)
 
@@ -460,9 +460,9 @@ class NextAppTracerBulletTest {
         assertEquals(1, harness.threadListRepo.refreshCalls.get())
         assertEquals(0, harness.searchRepo.newPostsCalls.get())
 
-        // 2. 宽屏点击左栏「今日新帖」：列表必须切到 SearchRepository.getNewPosts，不能停在旧版块
+        // 2. 宽屏点击左栏「新帖」：列表必须切到 SearchRepository.getNewPosts，不能停在旧版块
         composeRule.onNode(
-            hasText("今日新帖") and hasAnyAncestor(hasTestTag(HiShellTestTags.NavigationSidebar)),
+            hasText("新帖") and hasAnyAncestor(hasTestTag(HiShellTestTags.NavigationSidebar)),
         ).performClick()
         composeRule.waitForIdle()
 
@@ -472,13 +472,13 @@ class NextAppTracerBulletTest {
         assertEquals("点击今日新帖必须触发 SearchRepository.getNewPosts（首屏 5 条自动预取第 2 页）", 2, harness.searchRepo.newPostsCalls.get())
         composeRule.onNodeWithText("今日新帖测试标题 9001").assertIsDisplayed()
 
-        // 3. 缩窄至 411dp 单栏：今日新帖标签选中、列表来源与侧栏高亮保持一致
+        // 3. 缩窄至 411dp 单栏：新帖标签选中、列表来源与侧栏高亮保持一致
         windowSizeState.value = DpSize(411.dp, 891.dp)
         composeRule.waitForIdle()
 
         assertEquals(ForumListSource.TodayNew, harness.hostViewModel.state.value.activeForumSource)
         assertEquals(ShellSidebarEntry.TodayNew, harness.hostViewModel.state.value.selectedSidebarEntry)
-        composeRule.onAllNodesWithText("今日新帖")[1].assertIsSelected()
+        composeRule.onNodeWithText("新帖").assertIsSelected()
         composeRule.onNodeWithText("今日新帖测试标题 9001").assertIsDisplayed()
 
         // 4. 窄屏切去「消息」再切回「论坛」：不得把 TodayNew 错映回 Forum(fid)
@@ -497,8 +497,16 @@ class NextAppTracerBulletTest {
         assertEquals(6, harness.threadListRepo.lastQuery?.fid)
         composeRule.onNodeWithText("测试帖子标题 6001").assertIsDisplayed()
 
-        // 6. 窄屏切回「今日新帖」标签：selectedSidebarEntry 必须是 TodayNew，不能硬编码 Forum(fid)
-        composeRule.onNodeWithText("今日新帖").performClick()
+        // 热帖与 Discovery 共用 fid，切换标签时要保留独立来源。
+        composeRule.onNodeWithText("热帖").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ForumListSource.HotDay, harness.hostViewModel.state.value.activeForumSource)
+        assertEquals(ShellSidebarEntry.HotDay, harness.hostViewModel.state.value.selectedSidebarEntry)
+        assertEquals(24, harness.threadListRepo.lastQuery?.hotPeriod?.hours)
+        composeRule.onNodeWithText("近一天").assertIsDisplayed()
+
+        // 6. 窄屏切回「新帖」标签：selectedSidebarEntry 必须是 TodayNew，不能硬编码 Forum(fid)
+        composeRule.onNodeWithText("新帖").performClick()
         composeRule.waitForIdle()
         assertEquals(ForumListSource.TodayNew, harness.hostViewModel.state.value.activeForumSource)
         assertEquals(ShellSidebarEntry.TodayNew, harness.hostViewModel.state.value.selectedSidebarEntry)
@@ -598,7 +606,7 @@ class NextAppTracerBulletTest {
 
             assertEquals("旋转前应通过真实 BasicMultiPaneContainer 创建 1 个 ThreadDetailViewModel", 1, harness.createdDetailVms.size)
             val vmBefore = harness.createdDetailVms.single()
-            assertEquals("首次进帖应触发 1 次 loadPage", 1, harness.threadDetailRepo.loadPageCalls.get())
+            assertEquals("首次进帖加载首页和两页预读", listOf(1, 2, 3), harness.threadDetailRepo.requestedPages.toList())
 
             // 验证 owner 实现 HasDefaultViewModelProviderFactory 且其 CreationExtras 满足 Dagger HiltViewModelFactory 的 SavedStateHandle 创建条件
             val ownerBefore: ViewModelStoreOwner = hostBefore.viewModelStoreOwnerForThread(
@@ -647,7 +655,7 @@ class NextAppTracerBulletTest {
             assertSame("旋转后应复用同一个 tid ViewModelStore", ownerBefore.viewModelStore, ownerAfter.viewModelStore)
             val vmAfter = ViewModelProvider(ownerAfter)["thread:2048", ThreadDetailViewModel::class.java]
             assertSame("旋转/配置变化后必须是同一个 ThreadDetailViewModel 实例", vmBefore, vmAfter)
-            assertEquals("旋转后不应重拉 loadPage", 1, harness.threadDetailRepo.loadPageCalls.get())
+            assertEquals("旋转后不应重拉已加载页", listOf(1, 2, 3), harness.threadDetailRepo.requestedPages.toList())
         } finally {
             controller.destroy()
             RotationHarnessActivity.activeHarness = null
@@ -694,10 +702,10 @@ class NextAppTracerBulletTest {
 
         val vmBefore = harness.createdDetailVms.single()
         val listCallsBefore = harness.threadListRepo.refreshCalls.get()
-        val detailCallsBefore = harness.threadDetailRepo.loadPageCalls.get()
+        val detailCallsBefore = harness.threadDetailRepo.requestedPages.toList()
 
         // 实时切换深色 + 纯黑 + 第 5 档字号 (18sp)，并在 NextAppRoot 内部真实 HiTheme 子树中采集状态
-        harness.settingsRepo.updateSettings(AppSettings(themeMode = ThemeMode.DARK, pureBlack = true, fontStep = 4))
+        harness.settingsRepo.updateSettings(harness.settingsRepo.settingsFlow.value.copy(themeMode = ThemeMode.DARK, pureBlack = true, fontStep = 4))
         composeRule.runOnIdle { harness.hostViewModel.openLoginOverlay(LoginOverlayMode.AccountMenu) }
         composeRule.waitForIdle()
 
@@ -712,7 +720,7 @@ class NextAppTracerBulletTest {
 
         assertEquals("切主题不应丢失详情滚动位置", detailScrollBefore, readFirstVerticalScrollValue(), 2f)
         assertEquals("切主题列表请求增量为 0", listCallsBefore, harness.threadListRepo.refreshCalls.get())
-        assertEquals("切主题详情请求增量为 0", detailCallsBefore, harness.threadDetailRepo.loadPageCalls.get())
+        assertEquals("切主题详情请求增量为 0", detailCallsBefore, harness.threadDetailRepo.requestedPages.toList())
         assertEquals("切主题不得重建 ThreadDetailViewModel", 1, harness.createdDetailVms.size)
         assertSame("切主题后必须是同一个 ThreadDetailViewModel", vmBefore, harness.createdDetailVms.single())
     }
@@ -795,7 +803,7 @@ class NextAppTracerBulletTest {
     // ---- Test Helpers & Offline Fakes ----
 
     class TestHarness(refreshGate: CompletableDeferred<Unit>? = null) {
-        val settingsRepo = FakeSettingsRepository()
+        val settingsRepo = FakeSettingsRepository(AppSettings(forumSwitchStyle = ForumSwitchStyle.TABS))
         val authRepo = FakeAuthRepository()
         val smsUnread = MutableStateFlow(2)
         val notifyUnread = MutableStateFlow(5)
@@ -950,7 +958,7 @@ class NextAppTracerBulletTest {
             recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
         ): SearchResult = getNewPosts(page, searchId, priority)
 
-        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult {
+        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): SearchResult {
             newPostsCalls.incrementAndGet()
             newPostsPages += page
             val items = (1..5).map { idx ->
@@ -1052,7 +1060,7 @@ class NextAppTracerBulletTest {
     }
 
     class FakeThreadDetailRepository : ThreadDetailRepository {
-        val loadPageCalls = AtomicInteger(0)
+        val requestedPages = CopyOnWriteArrayList<Int>()
 
         override suspend fun loadPage(
             tid: String,
@@ -1062,7 +1070,7 @@ class NextAppTracerBulletTest {
             forumName: String?,
             priority: AccessPriority,
         ): ThreadDetailLoadResult {
-            loadPageCalls.incrementAndGet()
+            requestedPages += page
             val floors = (1..30).map { idx ->
                 PostFloor(
                     postId = "${tid}_$idx",

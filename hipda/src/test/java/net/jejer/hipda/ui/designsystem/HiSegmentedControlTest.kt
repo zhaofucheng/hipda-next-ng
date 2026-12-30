@@ -53,11 +53,11 @@ class HiSegmentedControlTest {
     fun reducedMotionDrawsIndicatorAtNewSelectionOnFirstFrame() = checkSelection(scale = 0f, themeMode = HiThemeMode.LIGHT)
 
     @Test
-    fun darkModeUsesSurfaceContainerHighestThumbOnSurfaceContainerTrack() =
+    fun darkModeKeepsPresetOnSurfaceContainerTrack() =
         checkSelection(scale = 0f, themeMode = HiThemeMode.DARK, pureBlack = false)
 
     @Test
-    fun pureBlackModeUsesSurfaceContainerHighestThumbOnSurfaceContainerTrack() =
+    fun pureBlackModeKeepsPresetOnSurfaceContainerTrack() =
         checkSelection(scale = 0f, themeMode = HiThemeMode.DARK, pureBlack = true)
 
     @Test
@@ -129,12 +129,9 @@ class HiSegmentedControlTest {
                     override val scaleFactor = scale
                 },
             ) {
-                indicatorColor = if (HiTheme.state.darkTheme) {
-                    MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLowest.toArgb()
-                }
-                trackColor = MaterialTheme.colorScheme.surfaceContainer.toArgb()
+                val track = MaterialTheme.colorScheme.surfaceContainer
+                indicatorColor = hiSelectionColors(MaterialTheme.colorScheme.hiAccent(), track).fill.toArgb()
+                trackColor = track.toArgb()
                 HiSegmentedControl(labels, selected.intValue, Modifier.testTag("segments")) { selected.intValue = it }
             }
         }
@@ -155,6 +152,7 @@ class HiSegmentedControlTest {
             } else {
                 assertEquals(indicatorColor to trackColor, indicatorEndColors())
             }
+            mainClock.advanceTimeBy(1_000L)
         } finally {
             mainClock.autoAdvance = true
         }

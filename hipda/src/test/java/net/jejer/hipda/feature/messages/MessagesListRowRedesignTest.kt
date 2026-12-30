@@ -15,7 +15,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -89,7 +88,7 @@ import org.robolectric.annotation.GraphicsMode
  * 2. 短消息与提醒时间四档（今日 `HH:mm` / 昨天 / 当年 `MM-dd` / 跨年 `yyyy-MM-dd`）+ 透传（注入时钟，含动态切日）+ `tnum`；
  * 3. 去掉常驻 `⋮`、长按菜单与原 `⋮` 菜单一致且回调正确、清空中转圈占用时间位；
  * 4. 未登录与错误态均不显示「全部已读」，登录后恢复；
- * 5. 顶栏底线静止不可见、滚动后 0.5dp 淡入可见；
+ * 5. 顶栏底线在静止及滚动后均可见；
  * 6. 未读点位于时间左侧不改变标题/发件人起点 x，提醒引文无 3dp 主色竖条；
  * 7. 窄中栏 `< 300dp` 20dp 内联头像 + 16dp 分隔线，宽栏 40dp 头像 + 68dp 分隔线，选中态隐藏紧邻上下分隔线。
  */
@@ -429,13 +428,12 @@ class MessagesListRowRedesignTest {
         }
 
     @Test
-    fun messagesTopBar_bottomDividerHiddenAtRest_fadesInOnScroll() = withAnimatorDurationScale(1f) {
-        var scrolled by mutableStateOf(false)
+    fun messagesTopBar_bottomDividerVisibleAtRest() = withAnimatorDurationScale(1f) {
         setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 Box(Modifier.fillMaxWidth().testTag("msg_top_bar_host")) {
                     MessagesSolidTopBarFrame(
-                        title = "短消息", showBack = false, onBack = null, isScrolled = scrolled,
+                        title = "短消息", showBack = false, onBack = null,
                     )
                 }
             }
@@ -449,25 +447,11 @@ class MessagesListRowRedesignTest {
             return maxChannelDelta(bmp.getPixel(bmp.width / 2, yDiv), bmp.getPixel(bmp.width / 2, yAbove))
         }
 
-        assertEquals("静止态消息顶栏底线必须完全不可见（delta=0）", 0, bottomLineDelta())
-
-        mainClock.autoAdvance = false
-        try {
-            scrolled = true
-            Snapshot.sendApplyNotifications()
-            repeat(3) { mainClock.advanceTimeByFrame() }
-            val midDelta = bottomLineDelta()
-            mainClock.advanceTimeBy(1_000L)
-            val settledDelta = bottomLineDelta()
-            assertTrue("滚动后顶栏底线必须淡入可见（settledDelta=$settledDelta）", settledDelta >= 10)
-            assertTrue("底线淡入过程应平滑而非瞬跳（midDelta=$midDelta, settledDelta=$settledDelta）", midDelta in 1 until settledDelta)
-        } finally {
-            mainClock.autoAdvance = true
-        }
+        assertTrue("静止态消息顶栏底线可见", bottomLineDelta() >= 10)
     }
 
     @Test
-    fun messagesListScreen_realListScrollRevealsTopBarDivider() = withAnimatorDurationScale(0f) {
+    fun messagesListScreen_realListScrollPreservesTopBarDivider() = withAnimatorDurationScale(0f) {
         val items = (1..20).map { i ->
             SmsConversationItem("200$i", "User$i", null, "2026-11-29 09:${"%02d".format(i)}", "第 $i 条摘要", isNew = i == 1)
         }
@@ -497,17 +481,15 @@ class MessagesListRowRedesignTest {
 
             val dividerY = with(density) { (48.dp + HI_HIGHLIGHTER_TAB_ROW_HEIGHT).toPx().roundToInt() }
             val restBmp = onRoot().captureToImage().asAndroidBitmap()
-            assertEquals(
-                "列表静止在顶部时标签栏底缘应与背景完全一致",
-                0,
-                maxChannelDelta(restBmp.getPixel(restBmp.width / 2, dividerY), surfaceArgb),
-            )
+            assertTrue("标签栏底色区别于正文", surfaceArgb != surfaceContainerArgb)
+            val restDelta = maxChannelDelta(restBmp.getPixel(restBmp.width / 2, dividerY), surfaceContainerArgb)
+            assertTrue("静止时标签栏底线可见", restDelta >= 10)
 
             runOnIdle { requireNotNull(capturedListState).requestScrollToItem(3, 20) }
             waitForIdle()
             val scrolledBmp = onRoot().captureToImage().asAndroidBitmap()
             val scrolledDelta = maxChannelDelta(scrolledBmp.getPixel(scrolledBmp.width / 2, dividerY), surfaceContainerArgb)
-            assertTrue("列表滚动后标签栏底缘应显示 0.5dp 底线（delta=$scrolledDelta）", scrolledDelta >= 10)
+            assertEquals("滚动前后底线不变", restDelta, scrolledDelta)
         } finally {
             scope.cancel()
         }
@@ -642,7 +624,7 @@ class MessagesListRowRedesignTest {
             val renderer = MessagesPaneRendererImpl(repo, notify, auth, idleGateway(scope))
             setContent {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
-                    renderer.UnreadQuickSheetContent({}, {}, {}, { _, _, _ -> }, {}, {})
+                    renderer.UnreadQuickSheetContent({}, {}, {}, { _, _, _ -> }, {})
                 }
             }
             waitForIdle()

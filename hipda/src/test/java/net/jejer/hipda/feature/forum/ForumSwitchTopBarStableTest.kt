@@ -141,7 +141,7 @@ class ForumSwitchTopBarStableTest {
             waitForIdle()
 
             val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-            val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+            val expandedTabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
             val baselineFirstRowY = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().positionInRoot.y
             val baselineRowInsetPx = baselineFirstRowY - expandedTabBounds.bottom
             val expectedCollapsedTabTop = expandedTabBounds.top - titleRowHeightPx
@@ -158,7 +158,7 @@ class ForumSwitchTopBarStableTest {
             }
             waitForIdle()
 
-            val collapsedTabBefore = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+            val collapsedTabBefore = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
             assertEquals("前置条件：版块 A 上行应完全收起", expectedCollapsedTabTop, collapsedTabBefore.top, 2f)
 
             val widthPx = with(density) { 411.dp.toPx() }
@@ -172,7 +172,7 @@ class ForumSwitchTopBarStableTest {
                 }
                 repeat(90) { frame ->
                     mainClock.advanceTimeByFrame()
-                    val tabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+                    val tabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
                     assertEquals(
                         "验收 1：第 $frame 帧顶栏上行必须全程保持收起（标签行 top 不得跳动）",
                         expectedCollapsedTabTop,
@@ -202,7 +202,7 @@ class ForumSwitchTopBarStableTest {
             assertTrue("应逐帧捕获到版块 B 入场帧（实际=$bVisibleFrameCount）", bVisibleFrameCount > 0)
             assertTrue("版块 B 首帧应从右侧滑入（firstLeft=$firstBLeftPx）", (firstBLeftPx ?: 0f) > widthPx * 0.40f)
 
-            val settledTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+            val settledTabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
             val settledBFirstTop = onNodeWithText("版块6 帖子 1").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
             assertEquals("结束后标签行 top 应仍为收起态", expectedCollapsedTabTop, settledTabBounds.top, 2f)
             assertEquals("结束后标签行 bottom 应仍为收起态", expectedCollapsedTabBottom, settledTabBounds.bottom, 2f)
@@ -227,7 +227,7 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val expandedTabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         val baselineRowInsetPx = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().boundsInRoot.top - expandedTabBounds.bottom
         var bVisibleFrames = 0
 
@@ -238,7 +238,7 @@ class ForumSwitchTopBarStableTest {
             }
             repeat(90) { frame ->
                 mainClock.advanceTimeByFrame()
-                val tabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+                val tabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
                 assertEquals("验收 2：第 $frame 帧顶栏上行必须保持展开", expandedTabBounds.top, tabBounds.top, 1.5f)
                 if (onAllNodesWithText("版块6 帖子 1").fetchSemanticsNodes().isNotEmpty()) {
                     bVisibleFrames += 1
@@ -251,7 +251,7 @@ class ForumSwitchTopBarStableTest {
 
         assertEquals(ForumListSource.Forum(6), harness.hostViewModel.state.value.activeForumSource)
         assertTrue("应捕获到版块 B 入场帧", bVisibleFrames > 0)
-        assertEquals("结束后上行保持展开", expandedTabBounds.top, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals("结束后上行保持展开", expandedTabBounds.top, onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
         onNodeWithContentDescription("发新帖").assertIsDisplayed()
         assertEquals(
             "展开态切到版块 B 后第一条帖子应位于展开顶栏正下方",
@@ -275,7 +275,7 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
 
         val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-        val expandedTabTop = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top
+        val expandedTabTop = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top
         val expectedCollapsedTabTop = expandedTabTop - titleRowHeightPx
 
         // 将版块 A 向下滚动至第 10 项附近（同时完全收起上行）
@@ -295,7 +295,7 @@ class ForumSwitchTopBarStableTest {
         val visibleItemsOnA = visibleThreadTitles("版块2 帖子 ")
         val firstVisibleNumOnA = visibleItemsOnA.minOf { it.removePrefix("版块2 帖子 ").toInt() }
         assertTrue("版块 A 应已滚动至第 10 项附近（firstVisible=$firstVisibleNumOnA, scroll=$scrollValueOnA）", firstVisibleNumOnA >= 9)
-        assertEquals("版块 A 上行应处于收起态", expectedCollapsedTabTop, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals("版块 A 上行应处于收起态", expectedCollapsedTabTop, onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
 
         // 左滑到未访问的版块 B
         onRoot().performTouchInput {
@@ -304,7 +304,7 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
         assertEquals(ForumListSource.Forum(6), harness.hostViewModel.state.value.activeForumSource)
         onNodeWithText("版块6 帖子 1").assertIsDisplayed()
-        assertEquals("切到 B 后上行保持收起", expectedCollapsedTabTop, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals("切到 B 后上行保持收起", expectedCollapsedTabTop, onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
 
         // 右滑回版块 A：A 必须恢复到原第 10 项附近滚动位置，且上行仍收起
         onRoot().performTouchInput {
@@ -315,7 +315,7 @@ class ForumSwitchTopBarStableTest {
         assertEquals("滑回版块 A 后滚动位置必须保持不变", scrollValueOnA, readVerticalScrollValue(), 2f)
         assertEquals(visibleItemsOnA, visibleThreadTitles("版块2 帖子 "))
         onNodeWithText("版块2 帖子 $firstVisibleNumOnA").assertIsDisplayed()
-        assertEquals("滑回版块 A 后上行必须仍保持收起", expectedCollapsedTabTop, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals("滑回版块 A 后上行必须仍保持收起", expectedCollapsedTabTop, onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
     }
 
     /** 验收 4：版块 A 下滑收起上行后，点版块标签切到未访问版块 B → 上行保持收起、第一条帖子紧贴标签行底边无空条。 */
@@ -332,7 +332,7 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
 
         val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-        val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val expandedTabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         val baselineRowInsetPx = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().boundsInRoot.top - expandedTabBounds.bottom
         val expectedCollapsedTabTop = expandedTabBounds.top - titleRowHeightPx
 
@@ -345,7 +345,7 @@ class ForumSwitchTopBarStableTest {
             up()
         }
         waitForIdle()
-        assertEquals(expectedCollapsedTabTop, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals(expectedCollapsedTabTop, onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
 
         // 逐帧点击「Buy & Sell」标签，验证首帧即无空条且上行保持收起
         var sawBFirstFrame = false
@@ -354,7 +354,7 @@ class ForumSwitchTopBarStableTest {
             onNode(tabMatcher("Buy & Sell")).performClick()
             repeat(15) { frame ->
                 mainClock.advanceTimeByFrame()
-                val tabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+                val tabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
                 assertEquals("标签点击第 $frame 帧上行必须保持收起", expectedCollapsedTabTop, tabBounds.top, 1.5f)
                 onAllNodesWithText("版块6 帖子 1").fetchSemanticsNodes().firstOrNull()?.let { bFirst ->
                     sawBFirstFrame = true
@@ -373,7 +373,7 @@ class ForumSwitchTopBarStableTest {
 
         assertTrue("标签点击后应捕获到版块 B 首帧", sawBFirstFrame)
         assertEquals(ForumListSource.Forum(6), harness.hostViewModel.state.value.activeForumSource)
-        val settledTab = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val settledTab = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         assertEquals(expectedCollapsedTabTop, settledTab.top, 2f)
         assertEquals(
             settledTab.bottom + baselineRowInsetPx,
@@ -396,7 +396,7 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
 
         val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-        val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val expandedTabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         val baselineRowInsetPx = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().boundsInRoot.top - expandedTabBounds.bottom
         val expectedCollapsedTabTop = expandedTabBounds.top - titleRowHeightPx
 
@@ -410,7 +410,7 @@ class ForumSwitchTopBarStableTest {
             up()
         }
         waitForIdle()
-        assertEquals(expectedCollapsedTabTop, onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
+        assertEquals(expectedCollapsedTabTop, onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top, 2f)
 
         // 2. 左滑到未访问的 B，确认收起且贴合无空条
         onRoot().performTouchInput {
@@ -418,7 +418,7 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
         assertEquals(ForumListSource.Forum(6), harness.hostViewModel.state.value.activeForumSource)
-        val collapsedTabOnB = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val collapsedTabOnB = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         assertEquals(expectedCollapsedTabTop, collapsedTabOnB.top, 2f)
         assertEquals(
             collapsedTabOnB.bottom + baselineRowInsetPx,
@@ -437,7 +437,7 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        val reExpandedTab = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val reExpandedTab = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         assertEquals("向上拖动少量距离后上行应重新展开、标签行回到原位", expandedTabBounds.top, reExpandedTab.top, 2f)
         onNodeWithContentDescription("发新帖").assertIsDisplayed()
         assertEquals(
@@ -462,7 +462,7 @@ class ForumSwitchTopBarStableTest {
         waitForIdle()
 
         val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-        val expandedTabBounds = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val expandedTabBounds = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         val baselineRowInsetPx = onNodeWithText("版块2 帖子 1").fetchSemanticsNode().boundsInRoot.top - expandedTabBounds.bottom
 
         // 按住向下拖约 60% 上行高度（手指不抬起，停留在部分收起态），再经 selectForumSource 切到未访问的 B
@@ -473,7 +473,7 @@ class ForumSwitchTopBarStableTest {
         }
         waitForIdle()
 
-        val partialTabBefore = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+        val partialTabBefore = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
         val partialCollapsePx = expandedTabBounds.top - partialTabBefore.top
         assertTrue(
             "应处于部分收起态（0 < c < $titleRowHeightPx，实际=$partialCollapsePx）",
@@ -486,7 +486,7 @@ class ForumSwitchTopBarStableTest {
             runOnIdle { harness.hostViewModel.selectForumSource(ForumListSource.Forum(6)) }
             repeat(15) { frame ->
                 mainClock.advanceTimeByFrame()
-                val tabAfter = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot
+                val tabAfter = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot
                 assertEquals("部分收起态切版块第 $frame 帧标签行 top 不得跳动", partialTabBefore.top, tabAfter.top, 2f)
                 onAllNodesWithText("版块6 帖子 1").fetchSemanticsNodes().firstOrNull()?.let { bFirst ->
                     sawBOnFirstFrame = true
@@ -662,7 +662,7 @@ class ForumSwitchTopBarStableTest {
             waitForIdle()
 
             val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-            val expandedTabTop = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top
+            val expandedTabTop = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top
 
             // 把 A 滚到接近底部；若对照组要求展开上行，再略微向下轻拖重新展开上行（仍在 A 下半段）
             touchDragVerticalOnList(deltaY = -420f, steps = 10)
@@ -682,7 +682,7 @@ class ForumSwitchTopBarStableTest {
             }
             waitForIdle()
 
-            val curTabTop = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.top
+            val curTabTop = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.top
             if (collapseTopBarOnA) {
                 assertTrue("A 上行应已收起", expandedTabTop - curTabTop >= 90f)
             } else {
@@ -806,7 +806,7 @@ class ForumSwitchTopBarStableTest {
         yAboveBottomRatio: Float = 0.55f,
     ) {
         val rootNode = onRoot().fetchSemanticsNode()
-        val tabBottom = onNode(tabMatcher("今日新帖")).fetchSemanticsNode().boundsInRoot.bottom
+        val tabBottom = onNode(tabMatcher("新帖")).fetchSemanticsNode().boundsInRoot.bottom
         val startX = rootNode.boundsInRoot.width * startXFraction
         val endX = rootNode.boundsInRoot.width * endXFraction
         val y = (tabBottom + (rootNode.boundsInRoot.height - tabBottom) * yAboveBottomRatio)
@@ -963,7 +963,7 @@ class ForumSwitchTopBarStableTest {
                 page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
             ) = getNewPosts(page, searchId, priority)
 
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult {
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): SearchResult {
                 val items = (1..30).map { i ->
                     SearchItem("${9000 + i}", null, "今日新帖 $i", null, "作者$i", "$i", null, "刚刚", "Discovery")
                 }

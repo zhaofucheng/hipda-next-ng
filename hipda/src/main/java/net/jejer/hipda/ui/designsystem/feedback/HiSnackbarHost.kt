@@ -2,7 +2,11 @@ package net.jejer.hipda.ui.designsystem.feedback
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.togetherWith
@@ -40,6 +44,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -57,27 +62,50 @@ import net.jejer.hipda.ui.designsystem.motion.hiSlideOutVertically
 private const val SNACKBAR_SHORT_TIMEOUT_MS: Long = 1_800L
 private const val SNACKBAR_LONG_TIMEOUT_MS: Long = 5_500L
 
+private fun Density.dismissThreshold(width: Float) = minOf(64.dp.toPx(), width * 0.30f)
+
 /** 仅在条内跟手，垂直手势交给列表。 */
 @Composable
-internal fun Modifier.horizontalDismiss(key: Any?, onDismiss: () -> Unit): Modifier {
-    val offset = remember(key) { mutableFloatStateOf(0f) }
+internal fun Modifier.horizontalDismiss(key: Any?, onDismiss: () -> Unit, revealLabel: String? = null): Modifier {
+    val track = !HiTheme.isReducedMotion
+    val offset = remember(key, track) { mutableFloatStateOf(0f) }
     val dismissAction = androidx.compose.runtime.rememberUpdatedState(onDismiss)
-    return graphicsLayer { translationX = offset.floatValue }
-        .pointerInput(key) {
-            detectHorizontalDragGestures(
-                onDragCancel = { offset.floatValue = 0f },
-                onDragEnd = {
-                    if (kotlin.math.abs(offset.floatValue) >= minOf(64.dp.toPx(), size.width * 0.30f)) {
-                        dismissAction.value()
-                    }
-                    offset.floatValue = 0f
-                },
-            ) { change, amount ->
-                change.consume()
-                offset.floatValue += amount
-            }
+    val gesture = pointerInput(key, track) {
+        var distance = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { distance = 0f },
+            onDragCancel = { offset.floatValue = 0f },
+            onDragEnd = {
+                if (kotlin.math.abs(distance) >= dismissThreshold(size.width.toFloat())) dismissAction.value()
+                offset.floatValue = 0f
+            },
+        ) { change, amount ->
+            change.consume()
+            distance += amount
+            if (track) offset.floatValue = distance
         }
+    }
+    // 墨水屏保留相同手势，只在松手确认后刷新，不逐帧移动文字。
+    if (!track) return gesture
+    val reveal = if (revealLabel == null) gesture else {
+        val cs = MaterialTheme.colorScheme
+        val text = rememberTextMeasurer().measure(revealLabel, style = MaterialTheme.typography.labelMedium)
+        gesture.drawBehind {
+            val dx = offset.floatValue
+            val distance = kotlin.math.abs(dx)
+            if (distance < text.size.width + 8.dp.toPx()) return@drawBehind
+            val limit = dismissThreshold(size.width)
+            val inset = minOf(distance, limit) / 2
+            val x = if (dx > 0f) inset else size.width - inset
+            val active = distance >= limit
+            drawRect(if (active) cs.errorContainer else cs.surfaceContainerHigh)
+            drawText(text, color = if (active) cs.onErrorContainer else cs.onSurfaceVariant,
+                topLeft = Offset(x - text.size.width / 2f, center.y - text.size.height / 2f))
+        }
+    }
+    return reveal.graphicsLayer { translationX = offset.floatValue }
 }
+
 private val SNACKBAR_HORIZONTAL_MARGIN: Dp = 16.dp
 private val SNACKBAR_MAX_WIDTH: Dp = 600.dp
 

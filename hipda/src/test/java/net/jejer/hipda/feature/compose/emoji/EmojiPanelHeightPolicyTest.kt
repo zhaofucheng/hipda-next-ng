@@ -10,7 +10,6 @@ import net.jejer.hipda.R
 import net.jejer.hipda.di.ComposeEmojiModule
 import net.jejer.hipda.emoji.EmojiMap
 import net.jejer.hipda.feature.compose.QuickReplyEmojiPanelRenderer
-import net.jejer.hipda.feature.compose.calculateEmojiPanelHeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -37,11 +36,9 @@ class EmojiPanelHeightPolicyTest {
         assertEquals(143.85f, resolveEmojiPanelHeight(0.dp, 411.dp).value, 0.01f)
         assertEquals(0f, resolveEmojiPanelHeight(0.dp, 0.dp).value, 0.001f)
 
-        // 沿用记忆键盘高度时直接等高返回，兼容 QuickReplySheet.calculateEmojiPanelHeight 入口
+        // 沿用记忆键盘高度时直接等高返回
         assertEquals(260f, resolveEmojiPanelHeight(260.dp, 891.dp).value, 0.001f)
         assertEquals(310f, resolveEmojiPanelHeight(310.dp, 600.dp).value, 0.001f)
-        assertEquals(167.65f, calculateEmojiPanelHeight(0.dp, 479.dp).value, 0.01f)
-        assertEquals(143.85f, calculateEmojiPanelHeight(0.dp, 411.dp).value, 0.01f)
     }
 
     @Test

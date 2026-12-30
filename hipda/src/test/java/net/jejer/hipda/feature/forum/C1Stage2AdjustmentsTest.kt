@@ -79,7 +79,7 @@ class C1Stage2AdjustmentsTest {
                 val rowBgs = listOf(
                     "even" to scheme.background,
                     "odd" to scheme.surfaceContainer,
-                    "selected" to resolveThreadRowSelectedBackground(scheme, isDark),
+                    "selected" to resolveThreadRowSelectedBackground(scheme),
                 )
                 val fg = resolveThreadAvatarPlaceholderForeground(scheme)
                 rowBgs.forEach { (bgName, rowBg) ->

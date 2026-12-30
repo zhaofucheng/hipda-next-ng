@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.data.threadlist.ThreadListRepository
 import android.content.Context
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
@@ -17,6 +18,8 @@ import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.update.UpdateController
+import net.jejer.hipda.data.update.UpdateState
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.data.user.BuddyListType
 import net.jejer.hipda.data.user.UserRepository
@@ -42,6 +45,7 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
     private val userRepository: UserRepository,
     private val updateController: UpdateController,
     private val forumClient: OkHttpClient? = null,
+    private val threadLists: ThreadListRepository? = null,
 ) : SettingsProfilePaneRenderer {
 
     constructor(
@@ -103,7 +107,7 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
                     SettingsViewModel(
                         settingsRepository, notificationScheduler,
                         AndroidSettingsCacheManager(appContext, imageLoader, forumClient?.cache),
-                        AndroidSettingsErrorLogStore(appContext), notificationPoster,
+                        AndroidSettingsErrorLogStore(appContext), notificationPoster, authRepository, threadLists,
                     )
                 }
             }
@@ -115,7 +119,7 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
     override fun ManageForumsContent(onBack: () -> Unit, contentPadding: PaddingValues) {
         val vm = settingsViewModel()
         val ui by vm.uiState.collectAsStateWithLifecycle()
-        ManageForumsScreen(ui.settings.followedForums, vm::addFollowedForum, vm::removeFollowedForum, vm::moveFollowedForum, onBack, contentPadding)
+        ManageForumsScreen(ui.settings.followedForums, vm::addFollowedForum, vm::removeFollowedForum, vm::moveFollowedForum, onBack, contentPadding, access = ui.forumAccess)
     }
 
     @Composable
@@ -158,7 +162,13 @@ class SettingsProfilePaneRendererImpl @Inject constructor(
         }
         val settingsState by settingsVm.uiState.collectAsStateWithLifecycle()
         val opener = remember(appContext) { AndroidSystemNotificationSettingsOpener(appContext) }
-        val updateState by updateController.state.collectAsStateWithLifecycle()
+        val updateState = if (group == SettingsGroup.About) {
+            remember(updateController) {
+                updateController.state.distinctUntilChangedBy { state ->
+                    if (state is UpdateState.Downloading) state.preparing else state
+                }
+            }.collectAsStateWithLifecycle(initialValue = updateController.state.value).value
+        } else UpdateState.Idle
 
         SettingsDetailPane(
             group = group,

@@ -7,9 +7,12 @@ import okhttp3.HttpUrl
 import org.jsoup.nodes.Element
 
 /** A 302/303 from post.php is the write receipt. Loading the destination is a separate read. */
-internal fun evaluatePostRedirect(source: HttpUrl, code: Int, location: String?): PostSubmitResult {
+internal fun evaluatePostRedirect(source: HttpUrl, code: Int, location: String?, deletion: Boolean = false): PostSubmitResult {
     if (code != 302 && code != 303) return PostSubmitResult.Unconfirmed
     val target = source.forumTarget(location) ?: return PostSubmitResult.Unconfirmed
+    if (deletion && target.pathSegments.last() == "forumdisplay.php" &&
+        target.queryParameter("fid") == source.queryParameter("fid")
+    ) return PostSubmitResult.Success(source.queryParameter("tid") ?: return PostSubmitResult.Unconfirmed, threadDeleted = true)
     return when (target.pathSegments.last()) {
         "logging.php" -> PostSubmitResult.AuthRequired(AuthRequiredReason.SESSION_STILL_UNAUTHENTICATED)
         "memcp.php" -> if (target.queryParameter("action") == "bind") PostSubmitResult.RealNameBindRequired
@@ -18,7 +21,7 @@ internal fun evaluatePostRedirect(source: HttpUrl, code: Int, location: String?)
     }
 }
 
-private fun HttpUrl.forumTarget(location: String?): HttpUrl? {
+internal fun HttpUrl.forumTarget(location: String?): HttpUrl? {
     val target = resolve(location?.takeIf { it.isNotBlank() } ?: return null) ?: return null
     return target.takeIf {
         it.scheme == scheme && it.host == host && it.port == port && it.username.isEmpty() && it.password.isEmpty() &&
@@ -29,7 +32,7 @@ private fun HttpUrl.forumTarget(location: String?): HttpUrl? {
 private fun HttpUrl.threadReceipt(target: HttpUrl): PostSubmitResult.Success? {
     val tid = (target.queryParameterValues("tid") + target.queryParameterValues("ptid")).singleOrNull()
         ?.takeIf(DiscuzUrlHelper::isValidId) ?: return null
-    if (queryParameter("action") == "reply" && tid != queryParameter("tid")) return null
+    if (queryParameter("action") in listOf("reply", "edit") && tid != queryParameter("tid")) return null
     val pid = when (target.pathSegments.last()) {
         "viewthread.php" -> {
             if (target.queryParameter("tid") != tid) return null
@@ -61,6 +64,11 @@ internal suspend fun evaluatePostHtml(source: HttpUrl, response: ForumHtmlRespon
         if (error != null) return@parseDocument PostSubmitResult.SiteError(DefaultPostRepository.decodeNumericEntitiesForEditor(error))
         val alert = doc.selectFirst("div.alert_right, div.alert_info") ?: return@parseDocument PostSubmitResult.Unconfirmed
         val message = alert.alertText()
+        val isEdit = source.queryParameter("action") == "edit"
+        if (isEdit && message != null && editConfirmation.containsMatchIn(message)) {
+            val tid = source.queryParameter("tid") ?: return@parseDocument PostSubmitResult.Unconfirmed
+            return@parseDocument PostSubmitResult.Success(tid)
+        }
         if (!alert.hasClass("alert_right") && (message == null || !publishedMessage.containsMatchIn(message))) {
             return@parseDocument if (message == null) PostSubmitResult.Unconfirmed else PostSubmitResult.SiteError(message)
         }
@@ -73,6 +81,7 @@ internal suspend fun evaluatePostHtml(source: HttpUrl, response: ForumHtmlRespon
 }
 
 // A success message alone cannot establish the new thread ID or the reply target.
+private val editConfirmation = Regex("^(?:您的?)?(?:回复|主题|帖子)?(?:已)?(?:编辑|修改)成功")
 private val publishedMessage = Regex("^(?:您的?)?(?:回复|主题|帖子|发帖)(?:已)?(?:发布|发表|发送)?成功")
 
 internal suspend fun ForumHtmlResponse.siteAlertMessage(): String? = parseDocument { doc, meta ->

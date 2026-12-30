@@ -29,7 +29,37 @@ class UserParserTest {
         assertTrue(profile.detail.contains("用户组: 初级会员"))
         assertTrue(profile.detail.contains("注册日期: 2011-4-13"))
         assertTrue(profile.detail.contains("积分: 6"))
-        assertFalse(profile.detail.contains("信用评价"), "Only first 2 blocktitle sections should be included")
+        assertFalse(profile.detail.contains("信用评价"))
+        assertFalse(profile.detail.contains("注册 IP"))
+        assertFalse(profile.detail.contains("上次访问 IP"))
+        assertTrue(profile.detail.contains("上次访问:"))
+        assertTrue(profile.detail.contains("在线时间:"))
+        assertNull(profile.managementRole)
+        assertFalse(profile.detail.contains("eccredit.php"))
+    }
+
+    @Test
+    fun parseUserInfo_onlyRecognizesExplicitRoleAndOmitsPrivateAddresses() {
+        fun read(group: String) = UserParser.parseUserInfo(
+            """
+                <div id="profilecontent"><div class="itemtitle">
+                <h1>管理员</h1><ul><li>(UID: 1001)</li></ul></div>
+                <h3 class="blocktitle">用户组：<a>$group</a></h3>
+                <div class="s_clear"><ul class="commonlist">
+                <li>注册IP：192.0.2.1</li><li>上次访问 ip: 192.0.2.2</li>
+                <li>帖子: 310 篇</li><li>签名: 超级版主</li></ul></div>
+                <h3 class="blocktitle">积分: 60000</h3></div>
+            """.trimIndent(),
+        )
+        val ordinary = read("正式会员")
+        assertNull(ordinary.managementRole)
+        assertFalse(ordinary.detail.contains("192.0.2."))
+        assertTrue(ordinary.detail.contains("帖子: 310 篇"))
+        assertEquals("管理员", read("管理猿").managementRole)
+        assertEquals("超级版主", read("超级版主").managementRole)
+        val moderator = read("版主")
+        assertEquals("版主", moderator.managementRole)
+        assertFalse(moderator.detail.contains("用户组"))
     }
 
     @Test

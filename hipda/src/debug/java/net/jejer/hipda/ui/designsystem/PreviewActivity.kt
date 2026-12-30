@@ -1249,7 +1249,7 @@ fun ShellPreviewScreen(
 
 @Composable
 private fun sidebarEntryTitle(entry: ShellSidebarEntry): String = when (entry) {
-    ShellSidebarEntry.TodayNew -> stringResource(R.string.shell_sidebar_today_new)
+    ShellSidebarEntry.TodayNew -> stringResource(R.string.shell_sidebar_new_short)
     ShellSidebarEntry.HotDay -> stringResource(R.string.shell_sidebar_hot_day)
     ShellSidebarEntry.Search -> stringResource(R.string.shell_sidebar_search)
     ShellSidebarEntry.Sms -> stringResource(R.string.shell_sidebar_sms)

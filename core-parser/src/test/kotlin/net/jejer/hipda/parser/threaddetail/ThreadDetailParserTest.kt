@@ -46,6 +46,20 @@ class ThreadDetailParserTest {
     }
 
     @Test
+    fun navUsesLastValidForumLinkForBothIdAndName() {
+        for ((parent, child, name) in listOf(Triple(12, 40, "Palm芝麻宝典"), Triple(7, 62, "Joggler"))) {
+            val page = ThreadDetailParser.parse(
+                """<div id="nav"><a href="forumdisplay.php?fid=$parent">父版</a> »
+                   <a href="/forum/forumdisplay.php?fid=$child&amp;page=2">$name</a>
+                   <a href="forumdisplay.php?fid=0">无效</a><a href="post.php?fid=1">发帖</a> » 标题</div>""",
+            )
+            assertEquals(child, page.fid)
+            assertEquals(name, page.forumName)
+            assertEquals("标题", page.title)
+        }
+    }
+
+    @Test
     fun parse_realSampleThreadP1_extractsPageFloorsAttachmentsSmiliesQuotesAndDoesNotMutateDom() {
         val doc = SampleFixtures.parseSampleDocument("thread_detail/thread_p1.html")
         val beforeHtml = doc.outerHtml()
@@ -64,6 +78,7 @@ class ThreadDetailParserTest {
         assertTrue(page.title.contains("发帖原则"))
         assertTrue(page.meta.session.isLoggedIn)
         assertEquals(page.floors.first().uid, authorId)
+        assertEquals(ThreadAuthorStats(2003, 4704, isOnline = false), page.authorStats)
 
         // 1 楼：图片附件（aimg + div#aimg_4134918_menu 尺寸 3.52 KB = 3604L）、红字 rawColor、签名
         val floor1 = page.floors[0]
@@ -143,6 +158,39 @@ class ThreadDetailParserTest {
     }
 
     @Test
+    fun authorStats_requireMatchingFirstFloorUidAndKeepOnlyValidFields() {
+        fun stats(fields: String, floor: Int = 1, popup: String = ""): ThreadAuthorStats? {
+            val html = """
+                <div id="wrap"><div id="postlist"><div id="post_10"><table><tr>
+                <td class="postauthor">
+                  <div class="postinfo"><a href="space.php?uid=42">楼主</a></div>
+                  <div style="display:none"><dl class="profile"><dt>UID</dt><dd>42</dd><dt>帖子</dt><dd>77</dd></dl></div>
+                  <div class="userinfopanel"><div class="popuserinfo"><p>$popup</p></div></div>
+                  <dl class="profile">$fields</dl>
+                </td><td class="postcontent"><div class="postinfo">
+                  <strong><a><em>$floor</em></a></strong>
+                  <div class="posterinfo"><div class="authorinfo"><em>发表于 2026-11-25</em></div></div>
+                </div></td></tr></table></div></div></div>
+            """.trimIndent()
+            return ThreadDetailParser.parse(html).authorStats
+        }
+        val uid = "<dt>UID</dt><dd>42&nbsp;</dd>"
+        val count = "<dt>帖子</dt><dd>1,234</dd>"
+        assertEquals(ThreadAuthorStats(null, 1234), stats("$count$uid<dt>注册时间</dt><dd>未知</dd>"))
+        assertEquals(ThreadAuthorStats(2010, null), stats("$uid<dt>注册时间</dt><dd>2010-8-12</dd><dt>帖子</dt><dd>-1</dd>"))
+        assertNull(stats("$uid<dt>积分</dt><dd>5</dd>"))
+        assertNull(stats(count))
+        assertNull(stats("<dt>UID</dt><dd>13</dd>$count"))
+        val link = """<a href="space.php?uid=42">楼主</a>"""
+        val online = "$link<em> 当前在线 </em>"
+        assertEquals(ThreadAuthorStats(null, null, true), stats(uid, popup = online))
+        assertEquals(ThreadAuthorStats(null, 1234, null), stats("$uid$count", popup = online.replace("uid=42", "uid=13")))
+        assertNull(stats(uid, popup = "$link<em>在线时间 6 小时</em>"))
+        assertNull(stats(uid, popup = "$link<em>隐身</em>"))
+        assertNull(stats("$uid$count", floor = 2, popup = online))
+    }
+
+    @Test
     fun parse_realSampleThreadP2_decodesDoubleEscapedEmojiAndEstimatesPostsPerPage() {
         val doc = SampleFixtures.parseSampleDocument("thread_detail/thread_p2.html")
         val beforeHtml = doc.outerHtml()
@@ -152,6 +200,7 @@ class ThreadDetailParserTest {
         assertEquals(beforeHtml, doc.outerHtml())
         assertTrue(page.hasPostList)
         assertEquals(2, page.page)
+        assertNull(page.authorStats)
         assertEquals(10, page.lastPage)
         assertEquals(50, page.floors.size)
         assertEquals(50, page.postsPerPageEstimate)

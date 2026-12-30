@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -33,6 +35,7 @@ import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.auth.LoginResult
 import net.jejer.hipda.data.auth.SilentReloginResult
 import net.jejer.hipda.data.local.BrowseHistoryEntity
+import net.jejer.hipda.data.local.BrowseHistoryDao
 import net.jejer.hipda.data.local.HiDatabase
 import net.jejer.hipda.data.network.ChallengeDetector
 import net.jejer.hipda.data.network.access.AccessPriority
@@ -53,6 +56,7 @@ import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.threadlist.DefaultThreadListRepository
+import net.jejer.hipda.data.threadlist.HotPeriod
 import net.jejer.hipda.feature.messages.FakeNotifyRepository
 import net.jejer.hipda.data.threadlist.ThreadListBackfillStopReason
 import net.jejer.hipda.data.threadlist.ThreadListBatchResult
@@ -102,6 +106,56 @@ class ForumViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun accountRestoredInsideInitialRefresh_replacesGuestOnceWithoutSwitchingForums() = runTest {
+        val auth = TestAuthRepository(initialAccount = null)
+        val gate = CompletableDeferred<Unit>()
+        val owners = mutableListOf<String?>()
+        val repo = TestThreadListRepository { query ->
+            owners += auth.currentAccount.value?.uid
+            if (owners.size == 1) {
+                // 对应仓库取到访客缓存后、第一次检查缓存归属前恢复了账号。
+                auth.signIn(SavedAccount(uid = "42", username = "HiUser", passwordMd5 = "0".repeat(32), lastLoginAt = 100L))
+                throw CancellationException("Forum or account changed")
+            }
+            gate.await()
+            successBatch(query, listOf(summary("2001", "恢复后帖子")))
+        }
+        val vm = ForumViewModel(repo, TestSearchRepository(), TestSettingsRepository(), auth, idleGateway())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        assertEquals(listOf(null, "42"), owners)
+        assertTrue(vm.uiState.value.isLoading)
+        vm.bindSource(ForumListSource.Forum(2))
+        vm.refreshIfIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(2, 2), repo.refreshQueries.map { it.fid })
+        assertEquals("2001", vm.uiState.value.items.single().tid)
+        assertFalse(vm.uiState.value.isLoading)
+        assertNull(vm.uiState.value.error)
+    }
+
+    @Test
+    fun interruptedFirstLoad_recoversOnce_thenOffersManualRetry() = runTest {
+        var attempts = 0
+        val repo = TestThreadListRepository { query ->
+            if (++attempts <= 2) throw CancellationException("cache replaced")
+            successBatch(query, listOf(summary("2002", "重试后帖子")))
+        }
+        val vm = ForumViewModel(repo, TestSearchRepository(), TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        assertEquals(2, attempts)
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals(UiErrorAction.Retry, vm.uiState.value.error?.action)
+        vm.refreshIfIdle()
+        advanceUntilIdle()
+        assertEquals(3, attempts)
+        assertEquals("2002", vm.uiState.value.items.single().tid)
+        assertNull(vm.uiState.value.error)
     }
 
     /** 验收 1（B4-E1 ①）：冷启动 currentAccount=null 报 AuthRequired 后，Tink 异步发射 SavedAccount 自动重拉恢复。 */
@@ -415,6 +469,15 @@ class ForumViewModelTest {
         )
         assertEquals(listOf("9101", "9102", "9103"), vm.uiState.value.items.map(ThreadListItem::tid))
         assertFalse("到达第 3 / 3 页后 hasMore 应为 false", vm.uiState.value.hasMore)
+        vm.selectPeriod(ForumListSource.TodayNew, 4)
+        advanceUntilIdle()
+        assertEquals(4, vm.uiState.value.periodHours)
+        assertEquals(listOf("9101"), vm.uiState.value.items.map(ThreadListItem::tid))
+        assertEquals(1 to null, recordedCalls.last())
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(2 to "sid-initial-777", recordedCalls.last())
+        assertEquals(listOf(24, 24, 24, 4, 4), searchRepo.requestHours)
         collector.cancel()
     }
 
@@ -432,12 +495,16 @@ class ForumViewModelTest {
             val settingsRepo = TestSettingsRepository()
             val authRepo = TestAuthRepository()
             val blacklistRepo = TestBlacklistRepository()
+            val readSubscriptions = AtomicInteger()
+            val history = db.browseHistoryDao()
             val realThreadRepo = DefaultThreadListRepository(
                 forumHttpClient = ForumHttpClient(idleGateway(), settingsRepo, authRepo),
                 authRepository = authRepo,
                 settingsRepository = settingsRepo,
                 blacklistRepository = blacklistRepo,
-                browseHistoryDao = db.browseHistoryDao(),
+                browseHistoryDao = object : BrowseHistoryDao by history {
+                    override fun observeReadStates() = history.observeReadStates().onStart { readSubscriptions.incrementAndGet() }
+                },
                 notifyRepository = FakeNotifyRepository(),
             )
             val newPostsCallCount = AtomicInteger(0)
@@ -448,8 +515,10 @@ class ForumViewModelTest {
                     fullText = false,
                     searchPage = SearchPage(
                         searchId = "sid-live",
-                        maxPage = 1,
-                        items = listOf(
+                        maxPage = 3,
+                        items = if (page == 2) listOf(
+                            SearchItem("9203", null, "过滤后的下一页", null, "Spammer", "11", null, "刚刚", "Discovery"),
+                        ) else listOf(
                             SearchItem("9201", null, "正常作者帖子", null, "GoodUser", "10", null, "刚刚", "Discovery"),
                             SearchItem("9202", null, "将被拉黑作者帖子", null, "Spammer", "11", null, "1分钟前", "Discovery"),
                         ),
@@ -502,6 +571,15 @@ class ForumViewModelTest {
             assertTrue("写入 BrowseHistoryDao 后今日新帖对应项应立刻切换已读态", afterVisited.items.single().isVisited)
             assertEquals(callsBefore, newPostsCallCount.get())
 
+            val before = readSubscriptions.get()
+            vm.loadMore()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.autoLoadMorePaused)
+            assertEquals("9201", vm.uiState.value.items.single().tid)
+            vm.refresh()
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.refreshBatch)
+            assertEquals("追加和刷新不重新订阅读取记录", before, readSubscriptions.get())
             collector.cancel()
         } finally {
             db.close()
@@ -547,6 +625,49 @@ class ForumViewModelTest {
         assertEquals("新站同号", vm.uiState.value.items.single().summary.title)
         assertNull(vm.uiState.value.refreshBatch)
         assertEquals(4, calls)
+    }
+
+    @Test
+    fun periodSwitch_cancelsAppendAndKeepsHotAndNewIndependent() = runTest {
+        val blocked = CompletableDeferred<Unit>()
+        val requests = mutableListOf<Pair<Int, String?>>()
+        val search = TestSearchRepository { page, id ->
+            requests += page to id
+            if (id == "old") blocked.await()
+            val sid = if (requests.size == 1) "old" else "new"
+            val item = SearchItem("$page", null, sid, null, "甲", "1", null, "刚刚", "讨论")
+            SearchResult.Success(page, false, SearchPage(sid, 2, listOf(item), emptyMeta()))
+        }
+        val vm = ForumViewModel(TestThreadListRepository(), search, TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        val observed = mutableListOf<ForumUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect { observed += it } }
+        vm.bindSource(ForumListSource.TodayNew)
+        advanceUntilIdle()
+        vm.loadMore()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isLoadingMore)
+        vm.selectPeriod(ForumListSource.TodayNew, 1)
+        advanceUntilIdle()
+        blocked.complete(Unit)
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(1 to null, 2 to "old", 1 to null, 2 to "new"), requests)
+        assertTrue(observed.filter { it.periodHours == 1 }.all { state -> state.items.none { it.summary.title == "old" } })
+        assertEquals(listOf("new", "new"), vm.uiState.value.items.map { it.summary.title })
+        vm.selectPeriod(ForumListSource.TodayNew, 1)
+        advanceUntilIdle()
+        assertEquals(4, requests.size)
+        vm.bindSource(ForumListSource.HotDay)
+        advanceUntilIdle()
+        assertEquals(24, vm.uiState.value.periodHours)
+        vm.selectPeriod(ForumListSource.HotDay, 48)
+        advanceUntilIdle()
+        assertEquals(48, vm.uiState.value.periodHours)
+        assertEquals(1, vm.selectedPeriodHours(ForumListSource.TodayNew))
+        vm.bindSource(ForumListSource.TodayNew)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.periodHours)
+        assertEquals(48, vm.selectedPeriodHours(ForumListSource.HotDay))
     }
 
     @Test
@@ -655,6 +776,17 @@ class ForumViewModelTest {
     }
 
     @Test
+    fun coldStart_usesPreferredForumBeforeFirstBind() = runTest {
+        val settings = TestSettingsRepository(AppSettings(followedForums = listOf(6, 2)))
+        val repo = TestThreadListRepository()
+        val vm = ForumViewModel(repo, TestSearchRepository(), settings, TestAuthRepository(), idleGateway())
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        assertEquals(listOf(6), repo.refreshQueries.map { it.fid })
+    }
+
+    @Test
     fun displayPreferences_doNotRestartQueriesAndDisabledSwitchRefreshReusesCache() = runTest {
         val settings = TestSettingsRepository(AppSettings(refreshOnForumSwitch = false))
         val repo = TestThreadListRepository()
@@ -674,6 +806,54 @@ class ForumViewModelTest {
         assertEquals(0L, vm.uiState.value.scrollResetToken)
         assertEquals("2001", vm.uiState.value.items.single().tid)
         collector.cancel()
+    }
+
+    @Test
+    fun disabledSwitchRefresh_evictedQueryLoadsAgainWithoutManualRetry() = runTest {
+        val repo = TestThreadListRepository()
+        val settings = TestSettingsRepository(AppSettings(refreshOnForumSwitch = false))
+        val vm = ForumViewModel(repo, TestSearchRepository(), settings, TestAuthRepository(), idleGateway())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+        vm.bindSource(ForumListSource.Forum(6))
+        advanceUntilIdle()
+        repo.evict(repo.refreshQueries.first())
+        vm.bindSource(ForumListSource.Forum(2))
+        advanceUntilIdle()
+        assertEquals(listOf(2, 6, 2), repo.refreshQueries.map { it.fid })
+        assertEquals("2001", vm.uiState.value.items.single().tid)
+        assertFalse(vm.uiState.value.isLoading)
+    }
+
+    @Test
+    fun todayNew_retryTargetsFailedOperationEvenWhenPreviousListHasMore() = runTest {
+        val pages = mutableListOf<Int>()
+        val search = TestSearchRepository { page, _ ->
+            pages += page
+            if (pages.size in setOf(2, 4, 6)) SearchError.NetworkError("offline")
+            else SearchResult.Success(page, false, SearchPage(
+                "id", 2, listOf(SearchItem("91$page", null, "新帖", null, "甲", "1", null, "刚刚", "讨论")), emptyMeta(),
+            ))
+        }
+        val vm = ForumViewModel(TestThreadListRepository(), search, TestSettingsRepository(), TestAuthRepository(), idleGateway())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        vm.bindSource(ForumListSource.TodayNew)
+        advanceUntilIdle()
+        vm.refresh()
+        advanceUntilIdle()
+        vm.retry()
+        advanceUntilIdle()
+        vm.loadMore()
+        advanceUntilIdle()
+        vm.retry()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.hasMore)
+        vm.refresh()
+        advanceUntilIdle()
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(listOf(1, 1, 1, 2, 2, 1, 1), pages)
+        assertNull(vm.uiState.value.error)
     }
 
     @Test
@@ -1001,18 +1181,18 @@ class ForumViewModelTest {
     }
 
     @Test
-    fun hotDay_usesSameFixedQueryForRefreshAndPagingWithoutChangingDiscovery() = runTest {
+    fun hotDay_usesSelectedPeriodForRefreshAndPagingWithoutChangingDiscovery() = runTest {
         val repo = TestThreadListRepository { query ->
-            successBatch(query, listOf(summary(if (query.hotDay) "2202" else "2101", "主题")))
+            successBatch(query, listOf(summary(if (query.hotPeriod != null) "2202" else "2101", "主题")))
         }
         val vm = ForumViewModel(repo, TestSearchRepository(), TestSettingsRepository(), TestAuthRepository(), idleGateway())
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
         vm.setSortByPostTime(true)
         advanceUntilIdle()
-        assertFalse(repo.refreshQueries.any { it.hotDay })
+        assertFalse(repo.refreshQueries.any { it.hotPeriod != null })
         vm.bindSource(ForumListSource.HotDay)
         advanceUntilIdle()
-        val hot = ThreadListQuery(2, sortByPostTime = false, hotDay = true)
+        val hot = ThreadListQuery(2, sortByPostTime = false, hotPeriod = HotPeriod.DAY)
         assertEquals(hot, repo.refreshQueries.last())
         assertEquals("2202", vm.uiState.value.items.single().tid)
         vm.setSortByPostTime(false)
@@ -1023,11 +1203,22 @@ class ForumViewModelTest {
         vm.refresh()
         advanceUntilIdle()
         assertEquals(hot, repo.refreshQueries.last())
+        vm.selectPeriod(ForumListSource.HotDay, 168)
+        advanceUntilIdle()
+        val week = hot.copy(hotPeriod = HotPeriod.WEEK)
+        assertEquals(week, repo.refreshQueries.last())
+        assertEquals(168, vm.uiState.value.periodHours)
+        val count = repo.refreshQueries.size
+        vm.selectPeriod(ForumListSource.HotDay, 168)
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(count, repo.refreshQueries.size)
+        assertEquals(week, repo.loadMoreQueries.last())
         vm.bindSource(ForumListSource.Forum(2))
         advanceUntilIdle()
         assertTrue(vm.uiState.value.sortByPostTime)
         assertEquals("2101", vm.uiState.value.items.single().tid)
-        assertNull(adjacentForumSource(ForumListSource.HotDay, listOf(2, 6), 1))
+        assertEquals(168, vm.selectedPeriodHours(ForumListSource.HotDay))
         collector.cancel()
     }
 
@@ -1231,7 +1422,11 @@ class ForumViewModelTest {
         override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
         override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
             onGetNewPosts(page, searchId)
-        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) = onGetNewPosts(page, searchId)
+        val requestHours = mutableListOf<Int>()
+        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): SearchResult {
+            requestHours += hours
+            return onGetNewPosts(page, searchId)
+        }
         override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
         override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()
         override suspend fun recordSearchHistory(query: String) = emptyList<String>()
@@ -1251,6 +1446,8 @@ class ForumViewModelTest {
         val loadMoreQueries = CopyOnWriteArrayList<ThreadListQuery>()
         private val states = LinkedHashMap<ThreadListQuery, MutableStateFlow<ThreadListLoadState>>()
 
+        fun evict(query: ThreadListQuery) { states.remove(query) }
+
         private fun stateFor(q: ThreadListQuery) = states.getOrPut(q) { MutableStateFlow(ThreadListLoadState(query = q)) }
 
         fun setVisited(tid: String, visited: Boolean) {
@@ -1265,7 +1462,13 @@ class ForumViewModelTest {
         override suspend fun refresh(query: ThreadListQuery, minVisibleItems: Int, maxAutoBackfillPages: Int, priority: AccessPriority): ThreadListLoadResult {
             refreshQueries += query
             stateFor(query).update { it.copy(isLoading = true, error = null) }
-            val result = onRefresh(query)
+            val result = try {
+                onRefresh(query)
+            } catch (cancelled: CancellationException) {
+                // 与真实仓库一样，取消只释放加载标记，不制造失败或已完成的空页。
+                stateFor(query).update { it.copy(isLoading = false) }
+                throw cancelled
+            }
             when (result) {
                 is ThreadListBatchResult -> stateFor(query).value = ThreadListLoadState(
                     query = query,

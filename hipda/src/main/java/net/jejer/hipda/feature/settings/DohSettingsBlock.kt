@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.settings
 
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -264,7 +265,7 @@ private fun DohNodeRow(
         ink -> Modifier.border(1.dp, colors.outline, HiShapeTokens.Small)
         else -> Modifier.background(background, HiShapeTokens.Small)
     }
-    Row(Modifier.fillMaxWidth().then(highlight), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(HiShapeTokens.Small).then(highlight), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f)
                 .selectable(selected, enabled = canSelect, role = Role.RadioButton) { tests.choose(route, hosts) }

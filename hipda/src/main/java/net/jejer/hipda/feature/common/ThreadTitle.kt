@@ -24,8 +24,6 @@ import androidx.compose.ui.unit.sp
 import net.jejer.hipda.R
 import net.jejer.hipda.data.favorite.FavoriteCacheSnapshot
 import net.jejer.hipda.data.favorite.FavoriteKind
-import net.jejer.hipda.ui.designsystem.HiEInkTokens
-import net.jejer.hipda.ui.designsystem.HiTheme
 
 internal val LocalThreadRelations = compositionLocalOf<FavoriteCacheSnapshot?> { null }
 private val MarkSize = Placeholder(14.sp, 14.sp, PlaceholderVerticalAlign.TextCenter)
@@ -50,17 +48,17 @@ internal fun ThreadTitle(
         Text(title, modifier, color, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         return
     }
-    val tint = if (HiTheme.state.eInkMode) HiEInkTokens.InkBlack else MaterialTheme.colorScheme.contentAccentOn(rowBackground)
+    val tint = MaterialTheme.colorScheme.identityAccentOn(rowBackground, icon = true)
     val favorite = stringResource(R.string.thread_mark_favorite)
     val attention = stringResource(R.string.thread_mark_attention)
-    val inline = remember(pin, star, heart, tint, favorite, attention) {
+    val inline = remember(pin, star, heart, tint, rowBackground, favorite, attention) {
         buildMap {
             putAll(pin)
             if (star) put("star", InlineTextContent(MarkSize) {
-                Icon(Icons.Rounded.Star, favorite, Modifier.fillMaxSize(), tint)
+                Icon(Icons.Rounded.Star, favorite, Modifier.fillMaxSize().accentBacking(true, rowBackground), tint)
             })
             if (heart) put("heart", InlineTextContent(MarkSize) {
-                Icon(HiTopBarIcons.AttentionFilled, attention, Modifier.fillMaxSize(), tint)
+                Icon(HiTopBarIcons.AttentionFilled, attention, Modifier.fillMaxSize().accentBacking(true, rowBackground), tint)
             })
         }
     }

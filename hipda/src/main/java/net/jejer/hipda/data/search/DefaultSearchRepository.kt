@@ -99,7 +99,9 @@ class DefaultSearchRepository @Inject constructor(
         page: Int,
         searchId: String?,
         priority: AccessPriority,
+        hours: Int,
     ): SearchResult {
+        if (hours !in NewPostHours) return SearchError.InvalidInput("新帖时间范围无效")
         if (page < 1) {
             return SearchError.InvalidInput("页码必须大于等于 1")
         }
@@ -111,6 +113,7 @@ class DefaultSearchRepository @Inject constructor(
         }
 
         val relativePath = buildNewPostsPath(
+            hours = hours,
             page = page,
             searchId = normalizedSearchId,
         )
@@ -120,7 +123,7 @@ class DefaultSearchRepository @Inject constructor(
             page = page,
             fullText = false,
             priority = priority,
-            defaultErrorMessage = "加载今日新帖失败",
+            defaultErrorMessage = "加载新帖失败",
         )
     }
 
@@ -296,7 +299,6 @@ class DefaultSearchRepository @Inject constructor(
     }
 
     internal companion object {
-        private const val NEW_POSTS_PATH = "search.php?srchfrom=86400&searchsubmit=yes"
         private const val MY_THREADS_PATH_PREFIX = "my.php?item=threads&page="
         private const val MY_REPLIES_PATH_PREFIX = "my.php?item=posts&page="
         private const val FORUM_ALL = "all"
@@ -350,11 +352,11 @@ class DefaultSearchRepository @Inject constructor(
             return if (page > 1) "$base&page=$page" else base
         }
 
-        internal fun buildNewPostsPath(page: Int, searchId: String?): String {
+        private fun buildNewPostsPath(page: Int, searchId: String?, hours: Int): String {
             val base = if (searchId != null) {
                 searchByIdPath(searchId, SearchSortOrder.LAST_POST)
             } else {
-                NEW_POSTS_PATH
+                "search.php?srchfrom=${hours * 3600}&searchsubmit=yes"
             }
             return if (page > 1) "$base&page=$page" else base
         }

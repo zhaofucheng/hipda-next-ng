@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
@@ -204,8 +205,9 @@ private fun OriginalFileAction(
     onClick: () -> Unit,
 ) {
     val active = state as? OriginalDownloadState.Downloading
+    val eInk = HiTheme.state.eInkMode
     val completed = state as? OriginalDownloadState.Completed
-    val transfer = imageBytes(url?.takeIf { cachedBytes == null && completed == null && active == null })
+    val transfer = imageBytes(url?.takeIf { cachedBytes == null && completed == null && active == null }, totalOnly = true)
     val totalBytes = completed?.bytes?.takeIf { it > 0 } ?: active?.totalBytes ?: cachedBytes ?: transfer?.total ?: metadataBytes
     val size = ImageSizeFormatter.formatOrNull(totalBytes)
     val ready = completed != null || (fullyDecoded && active == null)
@@ -216,7 +218,7 @@ private fun OriginalFileAction(
         state == OriginalDownloadState.Failed -> stringResource(R.string.image_original_retry)
         else -> stringResource(R.string.image_viewer_action_view_original)
     }
-    val title = if (size == null || decoding || (active != null && active.progress == null)) label else "$label · $size"
+    val title = if (size == null || decoding || (!eInk && active != null && active.progress == null)) label else "$label · $size"
     if (ready || decoding) {
         Surface(shape = HiShapeTokens.Full, color = ImageViewerPalette.OriginalPillBackground) {
             Text(title, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge,
@@ -230,11 +232,13 @@ private fun OriginalFileAction(
     ) {
         if (active != null) {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                val p = active.progress
-                if (p != null) {
-                    CircularProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(20.dp), ImageViewerPalette.AccentProgress, 2.dp, ImageViewerPalette.ProgressTrack)
-                } else HiLoadingSpinner(Modifier.size(20.dp), 2.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
-                Icon(Icons.Rounded.Close, null, tint = ImageViewerPalette.ForegroundPrimary, modifier = Modifier.size(11.dp))
+                if (!eInk) {
+                    val p = active.progress
+                    if (p != null) {
+                        CircularProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(20.dp), ImageViewerPalette.AccentProgress, 2.dp, ImageViewerPalette.ProgressTrack)
+                    } else HiLoadingSpinner(Modifier.size(20.dp), 2.dp, ImageViewerPalette.AccentProgress, ImageViewerPalette.ProgressTrack)
+                }
+                Icon(Icons.Rounded.Close, null, tint = ImageViewerPalette.ForegroundPrimary, modifier = Modifier.size(if (eInk) 16.dp else 11.dp))
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {

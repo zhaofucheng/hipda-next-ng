@@ -41,6 +41,18 @@ class MultiPaneBackStackTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun reselectHistory_returnsToCoveredListOnlyInSidebarSinglePane() {
+        val vm = NextAppHostViewModel()
+        vm.selectSidebarEntry(ShellSidebarEntry.History)
+        vm.openThread(ThreadNavArgs("101", fid = 2))
+        vm.selectSidebarEntry(ShellSidebarEntry.History, ShellPaneLayoutMode.CompactThreePane)
+        assertEquals("101", vm.state.value.selectedThread?.tid)
+        vm.selectSidebarEntry(ShellSidebarEntry.History, ShellPaneLayoutMode.SidebarSinglePane)
+        assertNull(vm.state.value.selectedThread)
+        assertEquals(ShellSidebarEntry.History, vm.state.value.selectedSidebarEntry)
+    }
+
+    @Test
     fun shortcuts_preserveForumAndThreadAcrossManageReorderAndUpdateFeedback() {
         val vm = NextAppHostViewModel()
         vm.syncDefaultForum(listOf(6, 2, 7))
@@ -69,7 +81,7 @@ class MultiPaneBackStackTest {
     @Test
     fun pureBackPriority_fiveForumsAndFiveThreads_firstBackClearsDetail_secondBackPassesToSystem() {
         val vm = NextAppHostViewModel()
-        listOf(6, 7, 59, 12, 6).forEach { fid -> vm.selectSidebarEntry(ShellSidebarEntry.Forum(fid)) }
+        listOf(6, 7, 62, 12, 6).forEach { fid -> vm.selectSidebarEntry(ShellSidebarEntry.Forum(fid)) }
         listOf("6001", "6002", "6003", "6004", "6005").forEach { tid ->
             vm.openThread(ThreadNavArgs(tid, "标题 $tid", 6))
         }
@@ -318,7 +330,7 @@ class MultiPaneBackStackTest {
             val openedVm = harness.createdDetailVms.single()
             assertNotNull(harness.hostViewModel.state.value.selectedThread)
 
-            composeRule.onNodeWithText("今日新帖").performClick()
+            composeRule.onNodeWithText("新帖").performClick()
             composeRule.waitForIdle()
 
             assertEquals(ForumListSource.TodayNew, harness.hostViewModel.state.value.activeForumSource)

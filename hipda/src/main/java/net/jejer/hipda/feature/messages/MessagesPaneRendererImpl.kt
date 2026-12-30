@@ -87,7 +87,11 @@ class MessagesPaneRendererImpl @Inject constructor(
                 content
             }
         }
-        SmsConversationScreen(args, showBack, onBack, onOpenUserProfile, onOpenLogin, contentPadding, vm, emojiPanelSlot = slot)
+        val hasUnread = notifyRepository.unreadSmsPeers?.value?.let { peers ->
+            peers.ownerUid == currentAccount?.uid && args.uid in peers.summaries
+        } == true
+        SmsConversationScreen(args, showBack, onBack, onOpenUserProfile, onOpenLogin, contentPadding, vm,
+            emojiPanelSlot = slot, hasUnread = hasUnread)
     }
 
     @Composable
@@ -97,7 +101,7 @@ class MessagesPaneRendererImpl @Inject constructor(
         onOpenThread: (ThreadNavArgs) -> Unit,
         onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit,
         onOpenAllMessages: () -> Unit,
-        onAllNotificationsMarkedRead: () -> Unit,
+        visible: Boolean,
     ) {
         val account by authRepository.currentAccount.collectAsStateWithLifecycle()
         val generation = notifyRepository.unreadGeneration?.collectAsStateWithLifecycle()?.value
@@ -115,7 +119,7 @@ class MessagesPaneRendererImpl @Inject constructor(
                 onOpenThread = onOpenThread,
                 onOpenUserProfile = onOpenUserProfile,
                 onOpenAllMessages = onOpenAllMessages,
-                onAllNotificationsMarkedRead = onAllNotificationsMarkedRead,
+                visible = visible,
             )
         }
     }

@@ -6,9 +6,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -21,7 +21,10 @@ import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Optional
 import javax.inject.Inject
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.compositionContext
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -30,6 +33,8 @@ import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.ui.designsystem.motion.HiWindowMotionScale
 import net.jejer.hipda.data.message.ForegroundUnreadPoller
 import net.jejer.hipda.data.message.NotifyRepository
+import net.jejer.hipda.data.message.UnreadSnapshot
+import net.jejer.hipda.parser.message.SmsConversationItem
 import net.jejer.hipda.data.settings.SettingsRepository
 import net.jejer.hipda.feature.common.AppIntentConstants
 import net.jejer.hipda.feature.common.ImageViewerRenderer
@@ -47,6 +52,26 @@ import net.jejer.hipda.service.canPostNotifications
 import net.jejer.hipda.ui.designsystem.applyHiEdgeToEdge
 import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.isSystemNightModeActive
+
+/** 窗口脱离后 Compose 会关闭原重组器。重新挂载时让内容从视图树取得新的父上下文。 */
+internal fun ComponentActivity.setHiWindowContent(
+    motion: HiWindowMotionScale = HiWindowMotionScale(),
+    content: @Composable () -> Unit,
+) {
+    val root = checkNotNull(window.decorView.findViewById<View>(android.R.id.content))
+    val listener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) {
+            view.compositionContext = view.createLifecycleAwareWindowRecomposer(motion, lifecycle)
+        }
+
+        override fun onViewDetachedFromWindow(view: View) {
+            view.compositionContext = null
+        }
+    }
+    root.addOnAttachStateChangeListener(listener)
+    if (root.isAttachedToWindow) listener.onViewAttachedToWindow(root)
+    setContent(content = content)
+}
 
 /**
  * 正式主入口 Activity：承载新版 Compose 外壳 [NextAppRoot]，统一接管桌面图标启动、
@@ -171,8 +196,7 @@ class MainActivity : ComponentActivity() {
         }
         bindForegroundUnreadPolling(authRepository, hostViewModel) { foregroundUnreadPoller.get() }
         bindSystemNotificationLifecycle()
-        val recomposer = window.decorView.createLifecycleAwareWindowRecomposer(HiWindowMotionScale(), lifecycle)
-        setContent(parent = recomposer) {
+        setHiWindowContent {
             // Share the existing system contrast and transparency observer across the whole window.
             ProvideGlassEnvironment {
                 NextAppRoot(
@@ -204,7 +228,7 @@ class MainActivity : ComponentActivity() {
         // 1. 仅在明确退出登录/切号、或未读数由 >0 降为 0 时清理状态栏残留通知（避免冷启动尚未水合的 (null, 0, 0) 误清）
         lifecycleScope.launch {
             var signedInUid: String? = null
-            var hadUnread = false
+            var previousTotal = 0
             combine(
                 authRepository.currentAccount.map { it?.uid }.distinctUntilChanged(),
                 notifyRepository.smsUnreadCount,
@@ -213,25 +237,18 @@ class MainActivity : ComponentActivity() {
                 .distinctUntilChanged()
                 .collect { (uid, sms, notify) ->
                     val switchedOrLoggedOut = signedInUid != null && uid != signedInUid
-                    if (uid != null) {
-                        signedInUid = uid
-                    } else {
-                        signedInUid = null
+                    signedInUid = uid
+                    val totalUnread = sms + notify
+                    if (switchedOrLoggedOut || (previousTotal > 0 && totalUnread == 0)) {
+                        notificationPoster.get().cancel()
+                    } else if (uid != null && totalUnread in 1 until previousTotal && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                        val peer = notifyRepository.unreadSmsPeers?.value?.takeIf { it.ownerUid == uid && sms == 1 }
+                            ?.summaries?.entries?.singleOrNull()
+                        notificationPoster.get().updateExistingUnread(
+                            UnreadSnapshot(sms, notify, peer?.let { SmsConversationItem(it.key, "", null, "", it.value, true) }),
+                        )
                     }
-                    val totalUnread = sms.coerceAtLeast(0) + notify.coerceAtLeast(0)
-                    when {
-                        switchedOrLoggedOut -> {
-                            hadUnread = totalUnread > 0
-                            notificationPoster.get().cancel()
-                        }
-                        totalUnread > 0 -> {
-                            hadUnread = true
-                        }
-                        hadUnread -> {
-                            hadUnread = false
-                            notificationPoster.get().cancel()
-                        }
-                    }
+                    previousTotal = totalUnread
                 }
         }
         // 2. Android 13+ 登录后温和请求一次通知权限（仅首引一次，拒绝后不再重复打扰）

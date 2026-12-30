@@ -131,6 +131,7 @@ class DefaultSmsRepository internal constructor(
         val version = previewVersion.get()
         val generation = notifyRepository.unreadGeneration?.value
         val readAtStart = readVersion.get()
+        val revision = notifyRepository.unreadRevision()
         if (unreadOnly) notifyRepository.getUnreadSmsPage(priority)?.let { return it }
         val path = if (unreadOnly) NEW_PM_PATH else PRIVATE_PM_PATH
         val response = try {
@@ -160,9 +161,7 @@ class DefaultSmsRepository internal constructor(
             notifyRepository.updateSmsUnreadState(page.items.map { it.uid }.toSet(), page.items.size)
             page
         } else notifyRepository.mergeSmsList(page)
-        if (doc.hasNotificationPrompts()) {
-            notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
-        }
+        notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0), revision, page.meta.hasCompleteNotifyCounts)
         val owner = accountUidAtStart ?: page.meta.session.uid
         if (owner != null && owner == authRepository.currentAccount.value?.uid) {
             cacheList(owner, merged.items, unreadOnly, version, generation)
@@ -221,6 +220,7 @@ class DefaultSmsRepository internal constructor(
         val accountUidAtStart = authRepository.currentAccount.value?.uid
         val generation = notifyRepository.unreadGeneration?.value
         val version = previewVersion.get()
+        val revision = notifyRepository.unreadRevision()
         val encodedUid = encodeQueryValue(trimmedUid)
         val avatarBaseUrl = DiscuzUrlHelper.avatarBaseUrl(settingsRepository.settings.first().forumServer)
         currentCoroutineContext().ensureActive()
@@ -255,9 +255,7 @@ class DefaultSmsRepository internal constructor(
                 uid = trimmedUid,
                 hadUnreadMessages = page.messages.any { it.isNew },
             )
-            if (doc.hasNotificationPrompts()) {
-                notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0))
-            }
+            notifyRepository.updateFromPageMeta(page.meta.promptCounts.copy(pm = 0), revision, page.meta.hasCompleteNotifyCounts)
         }
         val owner = accountUidAtStart ?: page.myUid
         val last = page.messages.lastOrNull()

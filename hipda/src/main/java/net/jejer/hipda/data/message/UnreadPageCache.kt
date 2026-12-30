@@ -5,10 +5,11 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 
-/** A single session's last successful page. All callers share the GET until the last waiter leaves. */
+/** A single session's last successful page. A notice.php GET can also change server prompts. */
 internal class UnreadPageCache<T>(
     private val lock: Any,
     private val scope: CoroutineScope,
+    private val finishStartedRequest: Boolean = false,
     private val clockMs: () -> Long,
 ) {
     private class Flight<T>(
@@ -32,6 +33,8 @@ internal class UnreadPageCache<T>(
 
     fun isCurrent(version: Long): Boolean = synchronized(lock) { version == revision }
 
+    fun isLoading(): Boolean = synchronized(lock) { flights.values.any { !it.result.isCompleted } }
+
     suspend fun load(
         reuseSnapshot: Boolean,
         lane: Int = 0,
@@ -54,7 +57,12 @@ internal class UnreadPageCache<T>(
                         }
                         result
                     }
-                }).also { flights[lane] = it }
+                }).also { flight ->
+                    flights[lane] = flight
+                    if (finishStartedRequest) flight.result.invokeOnCompletion {
+                        synchronized(lock) { if (flights[lane] === flight) flights.remove(lane) }
+                    }
+                }
             }
             shared.waiters++
             shared
@@ -64,7 +72,7 @@ internal class UnreadPageCache<T>(
             if (isCurrent(request.version)) result else MessageResult.Error("未读状态已更新，请重试")
         } finally {
             synchronized(lock) {
-                if (--request.waiters == 0) {
+                if (--request.waiters == 0 && (!finishStartedRequest || !request.result.isActive)) {
                     if (flights[request.lane] === request) flights.remove(request.lane)
                     request.result.cancel()
                 }

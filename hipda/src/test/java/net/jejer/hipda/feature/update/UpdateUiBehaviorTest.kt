@@ -161,6 +161,7 @@ class UpdateUiBehaviorTest {
     @Test
     fun downloadingState_rendersProgressCancelBackCallsCancelOnlyAndOutsideClickDoesNotDismiss() = withAnimatorDurationScale(0f) {
         val total = 10L * 1024L * 1024L
+        var ink by mutableStateOf(false)
         val downloaded = 4L * 1024L * 1024L
         val controller = FakeUpdateController(
             UpdateState.Downloading(
@@ -171,7 +172,7 @@ class UpdateUiBehaviorTest {
         )
 
         setContent {
-            HiTheme {
+            HiTheme(eInkMode = ink) {
                 UpdateDialogHost(
                     controller = controller,
                     externalLinkOpener = ExternalLinkOpener { true },
@@ -184,6 +185,13 @@ class UpdateUiBehaviorTest {
         onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.4f, 0f..1f))).assertIsDisplayed()
         onNodeWithText("4 MB / 10 MB").assertIsDisplayed()
         onNodeWithText("40%").assertIsDisplayed()
+        ink = true
+        controller.mutableState.value = UpdateState.Downloading(sampleManifest, total * 49 / 100, total)
+        waitForIdle()
+        onNodeWithText("40%").assertIsDisplayed()
+        onNodeWithText("10 MB").assertIsDisplayed()
+        onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.4f, 0f..1f))).assertIsDisplayed()
+        ink = false
         controller.mutableState.value = UpdateState.Downloading(sampleManifest, downloaded, total, retry = 1)
         waitForIdle()
         onNodeWithText("正在自动重试（1/2）…").assertIsDisplayed()
@@ -210,6 +218,26 @@ class UpdateUiBehaviorTest {
         // 点「取消」按钮再调 cancel() 1 次
         onNodeWithText("取消").assertIsDisplayed().performClick()
         assertEquals(2, controller.cancelCalls)
+        assertEquals(0, controller.dismissCalls)
+    }
+
+    @Test
+    fun failure_keepsRetryWhenBrowserIsUnavailableAndDialogCanWaitForOtherOverlays() = withAnimatorDurationScale(0f) {
+        val controller = FakeUpdateController(UpdateState.Failed(null, UpdateFailure.Check))
+        val visible = androidx.compose.runtime.mutableStateOf(false)
+        setContent {
+            HiTheme {
+                UpdateDialogHost(controller, ExternalLinkOpener { false }, onOpenFeedback = {}, showDialog = visible.value)
+            }
+        }
+        onNodeWithText("前往 GitHub 下载").assertDoesNotExist()
+        visible.value = true
+        waitForIdle()
+        onNodeWithText("前往 GitHub 下载").performClick()
+        waitForIdle()
+        onNodeWithText("未找到可用的浏览器").assertIsDisplayed()
+        onNodeWithText("前往反馈帖").assertIsDisplayed()
+        onNodeWithText("重试").assertIsDisplayed()
         assertEquals(0, controller.dismissCalls)
     }
 
@@ -387,8 +415,22 @@ class UpdateUiBehaviorTest {
         onNodeWithText("检查更新").assertHasClickAction().performClick()
         assertEquals(2, controller.checkNowCalls)
 
-        // 4. Downloading（以及 Available）：summary 为「发现新版本 0.6.0」，可点击
-        controller.mutableState.value = UpdateState.Downloading(sampleManifest, 2_000_000L, 4_000_000L)
+        // 4. 只在控制器接受检查请求时开放入口。
+        for ((state, label) in listOf(
+            UpdateState.Downloading(sampleManifest, 2_000_000L, 4_000_000L) to "正在下载…",
+            UpdateState.Downloading(sampleManifest, 0, 4_000_000L, preparing = true) to "正在准备安装包…",
+            UpdateState.NeedsInstallPermission(sampleManifest) to "等待安装授权",
+            UpdateState.NeedsInstallPermission(sampleManifest, preparing = true) to "正在准备安装包…",
+            UpdateState.ConfirmInstall(sampleManifest, Intent("confirm")) to "等待系统确认",
+            UpdateState.Installing(sampleManifest) to "正在安装…",
+        )) {
+            controller.mutableState.value = state
+            waitForIdle()
+            onNodeWithText(label).assertIsDisplayed()
+            onNodeWithText("检查更新").assertHasNoClickAction()
+        }
+        assertEquals(2, controller.checkNowCalls)
+        controller.mutableState.value = UpdateState.Available(sampleManifest)
         waitForIdle()
         onNodeWithText("发现新版本 0.6.0").assertIsDisplayed()
         onNodeWithText("检查更新").assertHasClickAction().performClick()
@@ -845,6 +887,7 @@ class UpdateUiBehaviorTest {
         failBoth = true
         onNodeWithText("打开系统设置").performClick()
         waitForIdle()
+        onNodeWithText("无法打开系统设置，请在系统设置中允许本应用安装未知应用。").assertIsDisplayed()
         assertEquals(
             listOf(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Settings.ACTION_SECURITY_SETTINGS),
             attemptedActions.toList(),

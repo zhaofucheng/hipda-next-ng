@@ -64,6 +64,22 @@ class DataStoreSettingsRepositoryTest {
     private val selectedDoh = DohSettings(custom = listOf(customDoh)).select(customDoh)
 
     @Test
+    fun linkedSizes_useCommonRangeAndPersistTogether() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        repo.setLinkTitleBodyFontSize(false)
+        repo.setBodyFontSizeSp(12)
+        repo.setTitleFontSizeSp(23)
+        for ((input, expected) in listOf(12 to 13, 19 to 19, 32 to 28)) {
+            repo.setLinkedFontSizeSp(input)
+            val saved = DataStoreSettingsRepository(store).settings.first()
+            assertEquals(true, saved.linkTitleBodyFontSize)
+            assertEquals(expected, saved.titleFontSizeSp)
+            assertEquals(expected, saved.bodyFontSizeSp)
+        }
+    }
+
+    @Test
     fun explicitResetPreservesPermissionPromptOnly() = runTest {
         val repository = DataStoreSettingsRepository(createDataStore(newSettingsFile(), backgroundScope))
         repository.setNotificationsEnabled(false)
@@ -202,6 +218,19 @@ class DataStoreSettingsRepositoryTest {
 
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun restrictedForumOrder_isScopedToAccountAndRemovedIndependently() = runTest {
+        val repository = DataStoreSettingsRepository(createDataStore(newSettingsFile(), backgroundScope))
+        val shared = listOf(2, 6)
+        repository.setForumOrder(shared, "11", mapOf(5 to 0, 59 to 2))
+        repository.setForumOrder(shared, "22", mapOf(65 to 2))
+        val both = repository.settings.first()
+        assertEquals(shared, both.followedForums)
+        assertEquals(mapOf("11" to mapOf(5 to 0, 59 to 2), "22" to mapOf(65 to 2)), both.restrictedForumPositions)
+        repository.setForumOrder(shared, "11", emptyMap())
+        assertEquals(mapOf("22" to mapOf(65 to 2)), repository.settings.first().restrictedForumPositions)
     }
 
     @Test
@@ -743,6 +772,23 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(0.72f, midRight.floatingRefreshXRatio, 0.001f)
         assertEquals(0.65f, midRight.floatingRefreshYRatio, 0.001f)
         assertTrue(midRight.floatingRefreshOnRight)
+    }
+
+    @Test
+    fun inkReadingGuide_defaultsOnWithoutEnablingSwipeAndPreservesExplicitOff() = runTest {
+        val store = createDataStore(newSettingsFile(), backgroundScope)
+        val repo = DataStoreSettingsRepository(store)
+        val initial = repo.settings.first()
+        assertTrue(initial.eInkReadingGuide)
+        assertEquals(SwipePagingMode.OFF, initial.swipePagingMode)
+        repo.setEInkReadingGuide(false)
+        repo.setEInkModeEnabled(true)
+        val restored = DataStoreSettingsRepository(store).settings.first()
+        assertFalse(restored.eInkReadingGuide)
+        assertEquals(SwipePagingMode.OFF, restored.swipePagingMode)
+        val defaults = repo.restoreDefaults()
+        assertTrue(defaults.eInkReadingGuide)
+        assertEquals(SwipePagingMode.OFF, defaults.swipePagingMode)
     }
 
     @Test

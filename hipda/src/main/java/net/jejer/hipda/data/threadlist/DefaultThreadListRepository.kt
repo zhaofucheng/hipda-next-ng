@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +31,7 @@ import net.jejer.hipda.data.auth.ForumHttpClient
 import net.jejer.hipda.data.auth.isGuestAuthRequiredMessage
 import net.jejer.hipda.data.local.BrowseHistoryDao
 import net.jejer.hipda.data.message.NotifyRepository
+import net.jejer.hipda.data.message.UnreadRevision
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
@@ -54,20 +57,46 @@ class DefaultThreadListRepository @Inject constructor(
 
     // 切服、切号时整组更换缓存及互斥锁。旧请求即使迟到，也只能访问已脱离的旧实例。
     private class ListCache(val server: String, val uid: String?) {
-        private val entries = object : LinkedHashMap<ThreadListQuery, QueryCacheEntry>(MAX_LIST_CACHE_ENTRIES, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ThreadListQuery, QueryCacheEntry>?): Boolean =
-                size > MAX_LIST_CACHE_ENTRIES
+        private val entries = LinkedHashMap<ThreadListQuery, QueryCacheEntry>(MAX_LIST_CACHE_ENTRIES, 0.75f, true)
+
+        // 观察者与进行中的请求共用同一条目。清理时不能拆开它们的状态流和互斥锁。
+        private suspend fun <T> withEntry(query: ThreadListQuery, block: suspend (QueryCacheEntry) -> T): T {
+            val entry = synchronized(this) {
+                entries.getOrPut(query) { QueryCacheEntry(server) }.also {
+                    it.users++
+                    trim(MAX_LIST_CACHE_ENTRIES)
+                }
+            }
+            return try {
+                block(entry)
+            } finally {
+                synchronized(this) {
+                    entry.users--
+                    trim(MAX_LIST_CACHE_ENTRIES)
+                }
+            }
         }
+
+        fun observe(query: ThreadListQuery): Flow<RawThreadListCache> = flow {
+            withEntry(query) { emitAll(it.state) }
+        }
+
+        suspend fun <T> withLockedEntry(query: ThreadListQuery, block: suspend (QueryCacheEntry) -> T): T =
+            withEntry(query) { entry -> entry.mutex.withLock { block(entry) } }
+
         @Synchronized
-        fun entryFor(query: ThreadListQuery): QueryCacheEntry =
-            entries.getOrPut(query) { QueryCacheEntry(server) }
-        @Synchronized
-        fun clear() = entries.clear()
+        fun trim(limit: Int) {
+            if (entries.size <= limit) return
+            val iterator = entries.values.iterator()
+            while (entries.size > limit && iterator.hasNext()) {
+                if (iterator.next().users == 0) iterator.remove()
+            }
+        }
     }
 
     @Synchronized
     fun trimMemory() {
-        activeCache?.clear()
+        activeCache?.trim(0)
     }
 
     private val liveSettings = settingsRepository.settings as? StateFlow<AppSettings>
@@ -163,15 +192,14 @@ class DefaultThreadListRepository @Inject constructor(
         ) ?: return invalidInputError(query, 1, minVisibleItems, maxAutoBackfillPages)
 
         val cache = currentCache()
-        val entry = cache.entryFor(validated.canonicalQuery)
-        return entry.mutex.withLock {
+        return cache.withLockedEntry(validated.canonicalQuery) { entry ->
             cache.ensureCurrent()
             val current = entry.state.value
             if (append && current.fetchedPage > 0 && !current.hasMore) {
                 val settings = settingsRepository.settings.first()
                 val resolvedSort = validated.canonicalQuery.sortByPostTime
                     ?: settings.isSortByPostTime(validated.canonicalQuery.fid)
-                return@withLock ThreadListBatchResult(
+                return@withLockedEntry ThreadListBatchResult(
                     query = validated.canonicalQuery,
                     resolvedSortByPostTime = resolvedSort,
                     rawThreads = emptyList(),
@@ -235,7 +263,7 @@ class DefaultThreadListRepository @Inject constructor(
 
                     is ThreadListError -> {
                         entry.state.update {
-                            it.copy(isLoading = false, isLoadingMore = false, error = result)
+                            it.copy(isLoading = false, isLoadingMore = false, error = result, refreshError = startPage == 1)
                         }
                     }
                 }
@@ -256,7 +284,7 @@ class DefaultThreadListRepository @Inject constructor(
     override fun observeThreadList(query: ThreadListQuery): Flow<ThreadListLoadState> {
         val canonical = canonicalizeQuery(query)
         return combine(
-            caches.flatMapLatest { cache -> cache.entryFor(canonical).state },
+            caches.flatMapLatest { cache -> cache.observe(canonical) },
             showStickyFlow,
             hideBlockedFlow,
             blacklistRepository.blockedUsernames,
@@ -280,12 +308,16 @@ class DefaultThreadListRepository @Inject constructor(
                 isLoading = cached.isLoading,
                 isLoadingMore = cached.isLoadingMore,
                 error = cached.error,
+                refreshError = cached.error != null && cached.refreshError,
                 stopReason = cached.stopReason,
             )
         }.distinctUntilChanged()
     }
 
     override fun observeFiltered(rawThreads: Flow<List<ThreadSummary>>): Flow<List<ThreadListItem>> =
+        observeFilteredBatches(rawThreads).map { it.items }.distinctUntilChanged()
+
+    override fun observeFilteredBatches(rawThreads: Flow<List<ThreadSummary>>): Flow<FilteredThreadBatch> =
         combine(
             rawThreads,
             showStickyFlow,
@@ -293,13 +325,14 @@ class DefaultThreadListRepository @Inject constructor(
             blacklistRepository.blockedUsernames,
             readRepliesFlow,
         ) { threads, showSticky, hideBlocked, blocked, visited ->
-            filterAndMapThreads(
+            val items = filterAndMapThreads(
                 rawThreads = threads,
                 showStickyThreads = showSticky,
                 blockedUsernames = blocked,
                 readReplies = visited,
                 hideBlocked = hideBlocked,
             )
+            FilteredThreadBatch(threads, items)
         }.distinctUntilChanged()
 
     private suspend fun loadPageInternal(
@@ -330,18 +363,20 @@ class DefaultThreadListRepository @Inject constructor(
         var lastPage = startPage
         var pagesFetchedInBatch = 0
         var lastMeta: DiscuzPageMeta? = null
+        var verifiedForumId: Int? = null
         var stopReason = ThreadListBackfillStopReason.TARGET_REACHED
         var partialError: ThreadListError? = null
 
         while (pagesFetchedInBatch < maxAutoBackfillPages) {
             val relativePath = buildThreadListPath(
-                hotDay = query.hotDay,
+                hotPeriod = query.hotPeriod,
                 fid = query.fid,
                 page = currentPage,
                 typeId = normalizedTypeId,
                 sortByPostTime = resolvedSortByPostTime,
             )
             cache.ensureCurrent()
+            val unreadRevision = notifyRepository.unreadRevision()
             val response = try {
                 forumHttpClient.getHtml(
                     relativePath = relativePath,
@@ -361,15 +396,22 @@ class DefaultThreadListRepository @Inject constructor(
             }
 
             val (parsed, matchesQuery) = response.parseDocument { doc, meta ->
-                val matches = !query.hotDay || (
+                val matches = query.hotPeriod == null || (
                     doc.select("a.order_active").any { it.text().trim() == "热门" || it.attr("href").contains("orderby=heats") } &&
-                        doc.select("li.current").any { it.text().trim() == "一天" }
+                        doc.select("li.current").any { it.text().trim() == query.hotPeriod.siteLabel }
                     )
-                ThreadListParser.parse(doc, avatarBaseUrl, meta) to matches
+                val page = ThreadListParser.parse(doc, avatarBaseUrl, meta)
+                if (pagesFetchedInBatch == 0 && meta.session.isLoggedIn && meta.errorMessage == null &&
+                    response.url.substringBefore('?').endsWith("forumdisplay.php") &&
+                    (page.hasThreadRows || doc.getElementById("threadlist") != null)
+                ) {
+                    verifiedForumId = DiscuzUrlHelper.extractQueryParam(response.url, "fid")?.toIntOrNull()
+                }
+                page to matches
             }
             cache.ensureCurrent()
             val pageError = classifyPageError(response, parsed)
-                ?: if (!matchesQuery) ThreadListError.SiteError("论坛未返回近一天热帖，请重试") else null
+                ?: if (!matchesQuery) ThreadListError.SiteError("论坛未返回所选时段的热帖，请重试") else null
             if (pageError != null) {
                 if (pagesFetchedInBatch > 0 && collectedVisibleItems.isNotEmpty()) {
                     partialError = pageError
@@ -379,7 +421,7 @@ class DefaultThreadListRepository @Inject constructor(
                 readStates.cancel()
                 return@coroutineScope pageError
             }
-            syncUnreadFromPageMeta(cache.uid, parsed.meta)
+            syncUnreadFromPageMeta(cache.uid, parsed.meta, unreadRevision)
 
             pagesFetchedInBatch++
             fetchedPage = currentPage
@@ -442,13 +484,14 @@ class DefaultThreadListRepository @Inject constructor(
             meta = lastMeta ?: EMPTY_PAGE_META,
             stopReason = stopReason,
             partialError = partialError,
+            verifiedForumId = verifiedForumId,
         )
     }
 
-    private fun syncUnreadFromPageMeta(accountUidAtStart: String?, meta: DiscuzPageMeta) {
+    private fun syncUnreadFromPageMeta(accountUidAtStart: String?, meta: DiscuzPageMeta, revision: UnreadRevision?) {
         if (accountUidAtStart != null && authRepository.currentAccount.value?.uid == accountUidAtStart &&
             meta.session.isLoggedIn && (meta.session.uid == null || meta.session.uid == accountUidAtStart)
-        ) notifyRepository.updateFromPageMeta(meta.promptCounts)
+        ) notifyRepository.updateFromPageMeta(meta.promptCounts, revision, meta.hasCompleteNotifyCounts)
     }
 
     private fun classifyPageError(
@@ -484,6 +527,7 @@ class DefaultThreadListRepository @Inject constructor(
     )
 
     private class QueryCacheEntry(server: String) {
+        var users = 0
         val mutex = Mutex()
         val state = MutableStateFlow(RawThreadListCache(forumServer = server))
     }
@@ -499,6 +543,7 @@ class DefaultThreadListRepository @Inject constructor(
         val isLoading: Boolean = false,
         val isLoadingMore: Boolean = false,
         val error: ThreadListError? = null,
+        val refreshError: Boolean = false,
         val stopReason: ThreadListBackfillStopReason? = null,
     )
 
@@ -598,12 +643,12 @@ class DefaultThreadListRepository @Inject constructor(
             page: Int,
             typeId: String?,
             sortByPostTime: Boolean,
-            hotDay: Boolean,
+            hotPeriod: HotPeriod?,
         ): String = buildString {
             append(THREAD_LIST_PATH_PREFIX)
             append(fid)
-            if (hotDay) append("&orderby=heats&filter=86400")
-            if (!hotDay || page > 1) append("&page=").append(page)
+            if (hotPeriod != null) append("&orderby=heats&filter=").append(hotPeriod.hours * 3600)
+            if (hotPeriod == null || page > 1) append("&page=").append(page)
             if (!typeId.isNullOrBlank()) {
                 append("&filter=type&typeid=")
                 append(typeId.trim())

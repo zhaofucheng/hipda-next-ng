@@ -1,6 +1,9 @@
 package net.jejer.hipda.data.threadlist
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 
@@ -62,6 +65,11 @@ interface ThreadListRepository {
      * zero network requests.
      */
     fun observeFiltered(rawThreads: Flow<List<ThreadSummary>>): Flow<List<ThreadListItem>>
+
+    /** 保留原始批次，避免过滤结果相同或晚到时使用下一页的分页信息。 */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeFilteredBatches(rawThreads: Flow<List<ThreadSummary>>): Flow<FilteredThreadBatch> =
+        rawThreads.flatMapLatest { raw -> observeFiltered(flowOf(raw)).map { FilteredThreadBatch(raw, it) } }
 
     companion object {
         const val DEFAULT_MIN_VISIBLE_ITEMS: Int = 10

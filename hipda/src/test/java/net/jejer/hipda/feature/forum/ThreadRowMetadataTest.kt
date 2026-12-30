@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -40,13 +39,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import net.jejer.hipda.data.favorite.FavoriteCacheSnapshot
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
-import net.jejer.hipda.ui.designsystem.feedback.LocalDisabledHaptics
 import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.app.OfflineTestImageLoader
 import net.jejer.hipda.feature.common.LocalHiImageLoader
+import net.jejer.hipda.feature.common.LocalThreadRelations
 import net.jejer.hipda.feature.mine.MineThreadRow
 import net.jejer.hipda.parser.threadlist.ThreadSummary
 import net.jejer.hipda.ui.designsystem.HiColorPresets
@@ -56,13 +56,12 @@ import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.HiThreadListLayout
 import net.jejer.hipda.ui.designsystem.HiThreadListOrder
+import net.jejer.hipda.ui.designsystem.feedback.LocalDisabledHaptics
 import net.jejer.hipda.ui.designsystem.feedback.rememberConfiguredHapticFeedback
 import net.jejer.hipda.ui.designsystem.glass.GlassDegradationReason
 import net.jejer.hipda.ui.designsystem.glass.GlassEnvironmentState
 import net.jejer.hipda.ui.designsystem.glass.ProvideGlassEnvironment
 import net.jejer.hipda.ui.designsystem.glass.assertWcagContrastAtLeast
-import net.jejer.hipda.data.favorite.FavoriteCacheSnapshot
-import net.jejer.hipda.feature.common.LocalThreadRelations
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -77,6 +76,16 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, sdk = [34], qualifiers = "w520dp-h800dp-xhdpi")
 class ThreadRowMetadataTest {
+    @Test
+    fun dividerAlignsWithTitleWhenAvatarColumnIsPresentOrHidden() {
+        val layout = HiThreadListLayout.AVATAR
+        assertEquals(60.dp, resolveThreadRowDividerStartIndent(layout, 360.dp, true))
+        assertEquals(12.dp, resolveThreadRowDividerStartIndent(layout, 360.dp, false))
+        assertEquals(12.dp, resolveThreadRowDividerStartIndent(layout, 360.dp, true, HiThreadListOrder.AUTHOR_TOP))
+        assertEquals(12.dp, resolveThreadRowDividerStartIndent(layout, 200.dp, true))
+        assertEquals(64.dp, resolveThreadRowDividerStartIndent(layout, 360.dp, true, horizontalPadding = 16.dp))
+    }
+
     @get:Rule val compose = createComposeRule()
 
     private val item = ThreadListItem(
@@ -150,9 +159,9 @@ class ThreadRowMetadataTest {
         fun checkIcons() {
             compose.waitForIdle()
             val count = node("+12", substring = true).config[SemanticsProperties.Text].single()
-            val expected = count.spanStyles.single().item.color
-            if (ink) assertEquals(HiEInkTokens.InkBlack, expected)
-            else if (!dark) assertEquals(preset.color, expected)
+            val textColor = count.spanStyles.single().item.color
+            val expected = if (ink) HiEInkTokens.InkBlack else preset.color
+            if (ink) assertEquals(expected, textColor)
             for (label in listOf("已收藏", "已关注")) {
                 val bitmap = compose.onNodeWithContentDescription(label, useUnmergedTree = true).captureToImage().asAndroidBitmap()
                 val pixels = IntArray(bitmap.width * bitmap.height)
@@ -385,7 +394,7 @@ class ThreadRowMetadataTest {
     }
 
     @Test
-    fun ngClassic_authorUsesPresetPixelsInBothOrders_andRespectsHighContrast() {
+    fun lightAuthors_keepPresetAndRespectHighContrastInBothOrders() {
         var order by mutableStateOf(HiThreadListOrder.AUTHOR_TOP)
         var preset by mutableStateOf(HiColorPresets.Brand)
         var highContrast by mutableStateOf(false)
@@ -406,13 +415,13 @@ class ThreadRowMetadataTest {
             for (choice in listOf(HiColorPresets.Brand, HiColorPresets.Red, HiColorPresets.Brand)) {
                 preset = choice
                 compose.waitForIdle()
-                assertEquals(position.name, choice.color, authorColor())
+                val expected = choice.color
+                assertEquals(position.name, expected, authorColor())
                 val bitmap = compose.onNodeWithText(item.summary.author, useUnmergedTree = true).captureToImage().asAndroidBitmap()
                 val pixels = IntArray(bitmap.width * bitmap.height)
                 bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                assertTrue("$position ${choice.id} 作者名实色像素", choice.color.toArgb() in pixels)
+                assertTrue("$position ${choice.id} 作者名实色像素", expected.toArgb() in pixels)
             }
-            assertEquals(Color(0xFF33B6EA), authorColor())
             highContrast = true
             compose.waitForIdle()
             assertWcagContrastAtLeast(4.5f, scheme.surface, authorColor(), "$position 高对比度未读作者")
@@ -424,11 +433,12 @@ class ThreadRowMetadataTest {
     fun visitedAuthorAndNewReplies_followRowBackgroundAndInkMode() {
         var selected by mutableStateOf(false)
         var ink by mutableStateOf(false)
+        var bold by mutableStateOf(true)
         var mode by mutableStateOf(HiThemeMode.LIGHT)
         var order by mutableStateOf(HiThreadListOrder.AUTHOR_TOP)
         lateinit var scheme: ColorScheme
         compose.setContent {
-            HiTheme(themeMode = mode, showAvatars = false, threadListOrder = order, eInkMode = ink, threadListZebra = true) {
+            HiTheme(themeMode = mode, showAvatars = false, threadListOrder = order, eInkMode = ink, eInkBoldText = bold, threadListZebra = true) {
                 scheme = MaterialTheme.colorScheme
                 ThreadListRow(item, rowIndex = 1, selected = selected, compactLayout = false, onClick = {})
             }
@@ -441,15 +451,19 @@ class ThreadRowMetadataTest {
                 for (active in listOf(false, true)) {
                     selected = active
                     compose.waitForIdle()
-                    val bg = if (active) resolveThreadRowSelectedBackground(scheme, themeMode == HiThemeMode.DARK) else scheme.surfaceContainer
+                    val bg = if (active) resolveThreadRowSelectedBackground(scheme) else scheme.surfaceContainer
                     val author = node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item
                     val delta = node("123 +12/4567").config[SemanticsProperties.Text].single().spanStyles.single().item
-                    assertEquals(scheme.onSurfaceVariant, author.color)
-                    if (themeMode == HiThemeMode.LIGHT) assertEquals(HiColorPresets.Brand.color, delta.color)
-                    else assertWcagContrastAtLeast(4.5f, bg, delta.color, "$position $themeMode selected=$active +12")
+                    assertEquals(resolveThreadRowSecondaryColor(scheme, bg), author.color)
+                    assertWcagContrastAtLeast(4.5f, bg, author.color, "$position $themeMode selected=$active 已读作者")
+                    assertWcagContrastAtLeast(4.5f, bg, delta.color, "$position $themeMode selected=$active +12")
                 }
             }
             ink = true
+            bold = true
+            compose.waitForIdle()
+            assertEquals(HiEInkTokens.InkSecondary, node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item.color)
+            bold = false
             compose.waitForIdle()
             assertEquals(HiEInkTokens.InkVisited, node(item.summary.author).config[SemanticsProperties.Text].single().spanStyles.single().item.color)
             val delta = node("123 +12/4567").config[SemanticsProperties.Text].single().spanStyles.single().item

@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.settings.AppSettings
-import net.jejer.hipda.data.settings.LineSpacing
+import net.jejer.hipda.data.settings.ReadingDividerStyle
 import net.jejer.hipda.data.settings.ThreadLongPressAction
 import net.jejer.hipda.data.threaddetail.ThreadPrefetchOutcome
 import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
@@ -62,7 +62,7 @@ interface MessagesPaneRenderer {
         onOpenThread: (ThreadNavArgs) -> Unit,
         onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit,
         onOpenAllMessages: () -> Unit,
-        onAllNotificationsMarkedRead: () -> Unit = {},
+        visible: Boolean = true,
     ) {}
 
 }
@@ -296,22 +296,21 @@ val LocalThreadPrefetchConfig = compositionLocalOf { ThreadPrefetchConfig() }
 /** 帖内与列表页实时调节字号、行距与阅读字体控制器（由 `NextAppRoot` 下发，直接持久化至设置并实时生效）。 */
 @Immutable
 data class ReadingTypographyController(
-    val fontStep: Int = AppSettings.DEFAULT_FONT_STEP,
     val titleFontSizeSp: Int = AppSettings.DEFAULT_TITLE_FONT_SIZE_SP,
     val bodyFontSizeSp: Int = AppSettings.DEFAULT_BODY_FONT_SIZE_SP,
     val linkTitleBodyFontSize: Boolean = true,
-    val lineSpacing: LineSpacing = LineSpacing.STANDARD,
     val lineHeightMultiplier: Float = AppSettings.DEFAULT_LINE_HEIGHT_MULTIPLIER,
     val readingFontId: String = AppSettings.READING_FONT_SYSTEM_DEFAULT,
-    val onSelectFontStep: (Int) -> Unit = {},
     val onSetTitleFontSizeSp: (Int) -> Unit = {},
     val onSetBodyFontSizeSp: (Int) -> Unit = {},
+    val onSetLinkedFontSizeSp: (Int) -> Unit = {},
     val onSetLinkTitleBodyFontSize: (Boolean) -> Unit = {},
-    val onSelectLineSpacing: (LineSpacing) -> Unit = {},
     val onSetLineHeightMultiplier: (Float) -> Unit = {},
     val onSelectReadingFont: (String) -> Unit = {},
+    val readingDividerStyle: ReadingDividerStyle = ReadingDividerStyle.STANDARD,
+    val onSetReadingDividerStyle: (ReadingDividerStyle) -> Unit = {},
     val floatingStyle: ReaderButtons = ReaderButtons(),
-    val onSetFloatingControls: (Int, Int) -> Unit = { _, _ -> },
+    val onSetFloatingControls: (Int, Int, Int) -> Unit = { _, _, _ -> },
     val floatingRefreshEnabled: Boolean? = null,
     val floatingPagingEnabled: Boolean? = null,
     val onToggleFloatingRefresh: ((Boolean) -> Unit)? = null,

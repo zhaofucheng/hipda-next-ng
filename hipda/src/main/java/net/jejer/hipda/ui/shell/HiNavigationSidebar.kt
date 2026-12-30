@@ -1,5 +1,11 @@
 package net.jejer.hipda.ui.shell
 
+import net.jejer.hipda.feature.common.accentBacking
+import net.jejer.hipda.ui.designsystem.hiAccent
+import net.jejer.hipda.ui.designsystem.contrastingContent
+import androidx.compose.foundation.indication
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarStyle
+import net.jejer.hipda.feature.common.identityAccentOn
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -21,6 +27,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -85,11 +92,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -122,6 +131,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -155,7 +165,7 @@ import net.jejer.hipda.ui.designsystem.motion.hiExpandVertically
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
 import net.jejer.hipda.ui.designsystem.motion.hiShrinkVertically
-import net.jejer.hipda.ui.designsystem.topbar.hiTopBarScrolledDivider
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarDivider
 
 private val SidebarFixedBarHeight: Dp = 48.dp
 private val SidebarBottomFixedBarHeight: Dp = 48.dp
@@ -301,8 +311,47 @@ data class HiSidebarState(
 ) {
     /** 合并短消息与提醒未读总数（供窄屏/铰链底部胶囊“消息”角标同步展示）。 */
     val totalUnreadCount: Int
-        get() = unreadSmsCount.coerceAtLeast(0) + unreadNotifyCount.coerceAtLeast(0)
+        get() = (unreadSmsCount.coerceAtLeast(0).toLong() + unreadNotifyCount.coerceAtLeast(0))
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
+
+private enum class SidebarTopItem(val key: String, val label: Int? = null) {
+    Quick("quick_toggles"),
+    Common("common_header"),
+    New("today_new", R.string.shell_sidebar_new_short),
+    Hot("hot_day", R.string.shell_sidebar_hot_day),
+    History("history", R.string.shell_sidebar_history_short),
+    Messages("messages", R.string.shell_nav_messages),
+    Mine("mine_group", R.string.shell_sidebar_mine),
+    Divider("forums_divider"),
+    Forums("forums_header"),
+}
+
+private fun ShellSidebarEntry.commonItem(): SidebarTopItem? = when (this) {
+    ShellSidebarEntry.TodayNew -> SidebarTopItem.New
+    ShellSidebarEntry.HotDay -> SidebarTopItem.Hot
+    ShellSidebarEntry.History -> SidebarTopItem.History
+    ShellSidebarEntry.Sms, ShellSidebarEntry.Notify -> SidebarTopItem.Messages
+    ShellSidebarEntry.FavoritesAndAttention, ShellSidebarEntry.MyThreads, ShellSidebarEntry.MyReplies -> SidebarTopItem.Mine
+    else -> null
+}
+
+/** 宽窄栏渲染和锚点还原共用相同的行序。 */
+private fun sidebarTopItems(wide: Boolean, commonExpanded: Boolean, hasQuick: Boolean) =
+    SidebarTopItem.entries.filter { row ->
+        when (row) {
+            SidebarTopItem.Quick -> wide && hasQuick
+            SidebarTopItem.Common, SidebarTopItem.Forums -> wide
+            SidebarTopItem.Divider -> true
+            else -> !wide || commonExpanded
+        }
+    }
+
+@Composable
+private fun rememberSidebarForums(state: HiSidebarState) =
+    remember(state.followedForumIds, state.forumNames) {
+        ForumMetadataRegistry.resolveAll(state.followedForumIds, state.forumNames)
+    }
 
 /**
  * ≥ 600dp 常驻左侧栏（取代旧版 80dp 毛玻璃导航轨）。
@@ -323,32 +372,57 @@ fun HiNavigationSidebar(
     onManageForumsClick: () -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    commonGroupExpanded: MutableState<Boolean> = rememberSaveable { mutableStateOf(true) },
 ) {
     val cs = MaterialTheme.colorScheme
     val sidebarPaneTitle = stringResource(R.string.shell_pane_sidebar_title)
     // 展开态与收起态各自持有独立 LazyListState，防止 AnimatedContent 过渡帧双 LazyColumn 共用同一 state；
     // R-C4d S2：仅在 expanded 实际翻转时同步滚动位，跳过首次挂载避免重置已恢复或外部传入的偏移。
-    val initialExpanded = remember { expanded }
+    val initialExpanded = rememberSaveable { expanded }
     val alternateListState = rememberLazyListState()
     val expandedListState = if (initialExpanded) listState else alternateListState
     val collapsedListState = if (initialExpanded) alternateListState else listState
-    var previousExpanded by remember { mutableStateOf(expanded) }
+    var previousExpanded by rememberSaveable { mutableStateOf(expanded) }
     val hasQuickToggles = LocalSidebarQuickToggles.current != null
+    val forums = rememberSidebarForums(state)
     LaunchedEffect(expanded) {
         if (expanded == previousExpanded) return@LaunchedEffect
         previousExpanded = expanded
         val from = if (expanded) collapsedListState else expandedListState
         val to = if (expanded) expandedListState else collapsedListState
-        val firstKey = from.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
-        // 展开态独有快捷区和版块标题，直接复用行号会让当前版块偏移一至两行。
-        if (!from.canScrollBackward || firstKey == "quick_toggles") {
-            to.scrollToItem(0)
-        } else {
-            val extraRows = (if (hasQuickToggles) 1 else 0) +
-                (if (firstKey?.startsWith("forum_") == true) 1 else 0)
-            val index = from.firstVisibleItemIndex + if (expanded) extraRows else -extraRows
-            to.scrollToItem(index.coerceAtLeast(0), from.firstVisibleItemScrollOffset)
+        fun keys(wide: Boolean) = buildList {
+            sidebarTopItems(wide, commonGroupExpanded.value, hasQuickToggles).forEach { add(it.key) }
+            forums.forEach { add("forum_${it.fid}") }
+            if (!wide) add("collapsed_manage_forums") else if (forums.isEmpty()) add("forums_empty")
         }
+        val firstIndex = from.firstVisibleItemIndex
+        val firstKey = from.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }?.key as? String
+            ?: keys(!expanded).getOrNull(firstIndex)
+            ?: SidebarTopItem.Quick.key
+        val target = keys(expanded)
+        // 版块区标题仅在宽栏存在。标题或分隔线露在顶部时，以紧随其后的版块保留原位置。
+        if (firstKey == SidebarTopItem.Forums.key || firstKey == SidebarTopItem.Divider.key) {
+            val forum = from.layoutInfo.visibleItemsInfo.firstOrNull { (it.key as? String)?.startsWith("forum_") == true }
+            if (forum != null) {
+                val index = target.indexOf(forum.key as String)
+                if (index >= 0) {
+                    to.scrollToItem(index, -forum.offset)
+                    return@LaunchedEffect
+                }
+            }
+        }
+        val anchor = when {
+            expanded && firstIndex == 0 && from.firstVisibleItemScrollOffset == 0 ->
+                if (mineGroupExpanded && commonGroupExpanded.value) SidebarTopItem.Common.key else target.first()
+            firstKey in target -> firstKey
+            firstKey == SidebarTopItem.Common.key -> (state.selectedEntry.commonItem() ?: SidebarTopItem.New).key
+            firstKey == SidebarTopItem.Forums.key || firstKey == "forums_empty" -> SidebarTopItem.Divider.key
+            firstKey == "collapsed_manage_forums" -> SidebarTopItem.Forums.key
+            expanded && !commonGroupExpanded.value -> SidebarTopItem.Common.key
+            else -> target.first()
+        }
+        val keepOffset = anchor == firstKey && (expanded || firstKey != SidebarTopItem.Mine.key)
+        to.scrollToItem(target.indexOf(anchor).coerceAtLeast(0), if (keepOffset) from.firstVisibleItemScrollOffset else 0)
     }
     HiCappedFontScale {
         Row(
@@ -375,7 +449,9 @@ fun HiNavigationSidebar(
             ) { isExpanded ->
                 SidebarColumnBody(
                     state = state,
+                    forums = forums,
                     expanded = isExpanded,
+                    commonGroupExpanded = commonGroupExpanded,
                     mineGroupExpanded = mineGroupExpanded,
                     listState = if (isExpanded) expandedListState else collapsedListState,
                     onToggleSidebar = onToggleSidebar,
@@ -409,6 +485,7 @@ internal fun HiNavigationSidebarModalOverlay(
     modifier: Modifier = Modifier,
     controller: SidebarModalDragController = rememberSidebarModalDragController(initialOpen = visible),
     glassState: HiGlassState? = null,
+    commonGroupExpanded: MutableState<Boolean> = rememberSaveable { mutableStateOf(true) },
 ) {
     // 仅在抽屉打开时挂载并以 visible 为 key 重新注册，确保每次展开均位于 OnBackPressedDispatcher LIFO 栈顶（浮层 > 宿主返回）
     if (visible) {
@@ -514,7 +591,9 @@ internal fun HiNavigationSidebarModalOverlay(
                 ) {
                     SidebarColumnBody(
                         state = state,
+                        forums = rememberSidebarForums(state),
                         expanded = true,
+                        commonGroupExpanded = commonGroupExpanded,
                         mineGroupExpanded = mineGroupExpanded,
                         listState = rememberLazyListState(),
                         onToggleSidebar = onDismiss,
@@ -571,7 +650,9 @@ internal fun HiNavigationSidebarModalOverlay(
 @Composable
 private fun SidebarColumnBody(
     state: HiSidebarState,
+    forums: List<ForumMetadata>,
     expanded: Boolean,
+    commonGroupExpanded: MutableState<Boolean>,
     mineGroupExpanded: Boolean,
     listState: LazyListState,
     onToggleSidebar: () -> Unit,
@@ -587,18 +668,11 @@ private fun SidebarColumnBody(
     val isScrolled by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
     }
-    val targetBarBg = when {
-        translucentChrome && isScrolled -> cs.surfaceContainer.copy(alpha = 0.45f)
-        translucentChrome -> Color.Transparent
-        isScrolled -> cs.surfaceContainer
-        else -> cs.surfaceContainerLow
-    }
-    val topBarBg = if (HiTheme.isReducedMotion) targetBarBg else {
-        animateColorAsState(targetBarBg, HiMotion.effectsDefault(), label = "SidebarTopBarBg").value
-    }
-    val forums = remember(state.followedForumIds, state.forumNames) {
-        ForumMetadataRegistry.resolveAll(state.followedForumIds, state.forumNames)
-    }
+    val bar = hiTopBarStyle()
+    val topBarBg = if (translucentChrome) {
+        val target = if (isScrolled) bar.background.copy(alpha = 0.45f) else Color.Transparent
+        if (HiTheme.isReducedMotion) target else animateColorAsState(target, HiMotion.effectsDefault(), label = "SidebarTopBarBg").value
+    } else bar.background
     val forumHaptics = rememberHiHaptics(HapticAction.SWITCH_FORUM)
     fun selectForum(target: ShellSidebarEntry) {
         if (target != state.selectedEntry) forumHaptics.tap()
@@ -607,13 +681,13 @@ private fun SidebarColumnBody(
     val collapsedDisplays = remember(forums) { resolveCollapsedForumDisplays(forums) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // 顶部固定区（48dp，与中/右栏顶栏水平对齐；静止无底线，滚动后渐变 surfaceContainer + 0.5dp 底线）
+        // 顶部固定区与中、右栏顶栏对齐，模态抽屉保留透底。
         Box(
             modifier = Modifier
                 .testTag(HiShellTestTags.SidebarTopBar)
                 .fillMaxWidth()
                 .background(topBarBg)
-                .hiTopBarScrolledDivider(isScrolled)
+                .then(if (!translucentChrome || isScrolled) Modifier.hiTopBarDivider(bar) else Modifier)
                 .windowInsetsPadding(WindowInsets.hiTopSafeBar),
         ) {
             if (expanded) {
@@ -636,8 +710,11 @@ private fun SidebarColumnBody(
             SidebarThemeQuickRow()
         }
 
-        // 中间可滚动区：可选快捷开关区 + 上方 5 行功能入口 + 9dp 分隔线 + 关注版块列表
         val quickToggles = if (expanded) LocalSidebarQuickToggles.current else null
+        val commonExpanded = !expanded || commonGroupExpanded.value
+        val topItems = remember(expanded, commonExpanded, quickToggles != null) {
+            sidebarTopItems(expanded, commonExpanded, quickToggles != null)
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -645,93 +722,98 @@ private fun SidebarColumnBody(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            if (quickToggles != null) {
-                item(key = "quick_toggles") {
-                    SidebarQuickTogglesSection(quickToggles)
-                    val themeState = HiTheme.state
-                    Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
-                        HorizontalDivider(
+            items(topItems, key = { it.key }) { row ->
+                when (row) {
+                    SidebarTopItem.Quick -> quickToggles?.let { SidebarQuickTogglesSection(it) }
+                    SidebarTopItem.Common -> {
+                        val activeLabel = state.selectedEntry.commonItem()?.label
+                        SidebarSectionHeader(
+                            label = stringResource(R.string.shell_sidebar_common_title),
+                            expanded = commonExpanded,
+                            onToggle = { commonGroupExpanded.value = !commonGroupExpanded.value },
+                            current = if (!commonExpanded && activeLabel != null) stringResource(activeLabel) else null,
+                            unread = if (commonExpanded) 0 else state.totalUnreadCount,
                             modifier = Modifier.padding(horizontal = 12.dp),
-                            thickness = hiListDividerThickness(themeState),
-                            color = hiListDividerColor(cs, themeState),
                         )
                     }
-                }
-            }
-            item(key = "today_new") {
-                SidebarNavigationRow(
-                    label = stringResource(R.string.shell_sidebar_today_new),
-                    selectedIcon = Icons.Rounded.Home,
-                    unselectedIcon = Icons.Outlined.Home,
-                    selected = state.selectedEntry == ShellSidebarEntry.TodayNew,
-                    expanded = expanded,
-                    unreadCount = 0,
-                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew),
-                    onClick = { selectForum(ShellSidebarEntry.TodayNew) },
-                )
-            }
-            item(key = "hot_day") {
-                val selected = state.selectedEntry == ShellSidebarEntry.HotDay
-                SidebarNavigationRow(
-                    label = stringResource(R.string.shell_sidebar_hot_day),
-                    description = stringResource(R.string.shell_sidebar_hot_day_description),
-                    selectedIcon = SidebarHotDayVectorIcon,
-                    unselectedIcon = SidebarHotDayVectorIcon,
-                    selected = selected,
-                    expanded = expanded,
-                    unreadCount = 0,
-                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.HotDay),
-                    onClick = { selectForum(ShellSidebarEntry.HotDay) },
-                    iconColor = sidebarHotDayTint(selected),
-                )
-            }
-            item(key = "history") {
-                SidebarNavigationRow(
-                    label = stringResource(R.string.shell_sidebar_history),
-                    selectedIcon = SidebarHistoryVectorIcon,
-                    unselectedIcon = SidebarHistoryVectorIcon,
-                    selected = state.selectedEntry == ShellSidebarEntry.History,
-                    expanded = expanded,
-                    unreadCount = 0,
-                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.History),
-                    onClick = { onSelectEntry(ShellSidebarEntry.History) },
-                )
-            }
-            item(key = "messages") {
-                SidebarNavigationRow(
-                    label = stringResource(R.string.shell_nav_messages),
-                    selectedIcon = Icons.Rounded.Notifications,
-                    unselectedIcon = Icons.Outlined.Notifications,
-                    selected = state.selectedEntry == ShellSidebarEntry.Notify || state.selectedEntry == ShellSidebarEntry.Sms,
-                    expanded = expanded,
-                    unreadCount = state.unreadNotifyCount + state.unreadSmsCount,
-                    tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify),
-                    onClick = { onSelectEntry(resolveDefaultMessageEntry(state.unreadNotifyCount, state.unreadSmsCount)) },
-                )
-            }
-            item(key = "mine_group") {
-                SidebarMineGroupItem(
-                    selectedEntry = state.selectedEntry,
-                    expanded = expanded,
-                    mineGroupExpanded = mineGroupExpanded,
-                    onToggleMineGroup = onToggleMineGroup,
-                    onCollapsedMineClick = onCollapsedMineClick,
-                    onSelectEntry = onSelectEntry,
-                )
-            }
-            item(key = "forums_divider") {
-                val themeState = HiTheme.state
-                Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = if (expanded) 12.dp else 10.dp),
-                        thickness = hiListDividerThickness(themeState),
-                        color = hiListDividerColor(cs, themeState),
-                    )
+                    SidebarTopItem.New -> {
+                        SidebarNavigationRow(
+                            label = stringResource(R.string.shell_sidebar_new_short),
+                            description = stringResource(R.string.shell_sidebar_new_description),
+                            selectedIcon = Icons.Rounded.Home,
+                            unselectedIcon = Icons.Outlined.Home,
+                            selected = state.selectedEntry == ShellSidebarEntry.TodayNew,
+                            expanded = expanded,
+                            unreadCount = 0,
+                            tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew),
+                            onClick = { selectForum(ShellSidebarEntry.TodayNew) },
+                        )
+                    }
+                    SidebarTopItem.Hot -> {
+                        val selected = state.selectedEntry == ShellSidebarEntry.HotDay
+                        SidebarNavigationRow(
+                            label = stringResource(R.string.shell_sidebar_hot_day),
+                            description = stringResource(R.string.shell_sidebar_hot_day_description),
+                            selectedIcon = SidebarHotDayVectorIcon,
+                            unselectedIcon = SidebarHotDayVectorIcon,
+                            selected = selected,
+                            expanded = expanded,
+                            unreadCount = 0,
+                            tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.HotDay),
+                            onClick = { selectForum(ShellSidebarEntry.HotDay) },
+                            iconColor = sidebarHotDayTint(selected),
+                        )
+                    }
+                    SidebarTopItem.History -> {
+                        SidebarNavigationRow(
+                            label = stringResource(R.string.shell_sidebar_history_short),
+                            description = stringResource(R.string.shell_sidebar_history),
+                            selectedIcon = SidebarHistoryVectorIcon,
+                            unselectedIcon = SidebarHistoryVectorIcon,
+                            selected = state.selectedEntry == ShellSidebarEntry.History,
+                            expanded = expanded,
+                            unreadCount = 0,
+                            tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.History),
+                            onClick = { onSelectEntry(ShellSidebarEntry.History) },
+                        )
+                    }
+                    SidebarTopItem.Messages -> {
+                        SidebarNavigationRow(
+                            label = stringResource(R.string.shell_nav_messages),
+                            selectedIcon = Icons.Rounded.Notifications,
+                            unselectedIcon = Icons.Outlined.Notifications,
+                            selected = state.selectedEntry == ShellSidebarEntry.Notify || state.selectedEntry == ShellSidebarEntry.Sms,
+                            expanded = expanded,
+                            unreadCount = state.totalUnreadCount,
+                            tag = HiShellTestTags.sidebarEntry(ShellSidebarEntry.Notify),
+                            onClick = { onSelectEntry(resolveDefaultMessageEntry(state.unreadNotifyCount, state.unreadSmsCount)) },
+                        )
+                    }
+                    SidebarTopItem.Mine -> {
+                        SidebarMineGroupItem(
+                            selectedEntry = state.selectedEntry,
+                            expanded = expanded,
+                            mineGroupExpanded = mineGroupExpanded,
+                            onToggleMineGroup = onToggleMineGroup,
+                            onCollapsedMineClick = onCollapsedMineClick,
+                            onSelectEntry = onSelectEntry,
+                        )
+                    }
+                    SidebarTopItem.Divider -> {
+                        val themeState = HiTheme.state
+                        Box(Modifier.fillMaxWidth().height(SidebarDividerSectionHeight), Alignment.Center) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = if (expanded) 12.dp else 10.dp),
+                                thickness = hiListDividerThickness(themeState),
+                                color = hiListDividerColor(cs, themeState),
+                            )
+                        }
+                    }
+                    SidebarTopItem.Forums -> SidebarForumsHeader(onManageForumsClick)
                 }
             }
 
             if (expanded) {
-                item(key = "forums_header") { SidebarForumsHeader(onManageForumsClick) }
                 if (forums.isEmpty()) {
                     item(key = "forums_empty") { SidebarEmptyForumsGuide(onManageForumsClick) }
                 } else {
@@ -980,7 +1062,7 @@ private fun SidebarThemeQuickRow() {
                             .weight(1.4f)
                             .height(36.dp)
                             .hiPressScale(threePaneInteraction)
-                            .clip(HiShapeTokens.Full)
+                            .clip(HiShapeTokens.Small)
                             .background(
                                 when {
                                     eInkMode -> HiEInkTokens.PaperWhite
@@ -993,7 +1075,7 @@ private fun SidebarThemeQuickRow() {
                                     Modifier.border(
                                         width = if (threePaneActive) 1.25.dp else 0.75.dp,
                                         color = if (threePaneActive) HiEInkTokens.InkBlack else HiEInkTokens.SubtleDivider,
-                                        shape = HiShapeTokens.Full,
+                                        shape = HiShapeTokens.Small,
                                     )
                                 } else Modifier,
                             )
@@ -1058,7 +1140,7 @@ private fun SidebarOrientationChip(
         modifier = modifier
             .height(36.dp)
             .hiPressScale(orientInteraction)
-            .clip(HiShapeTokens.Full)
+            .clip(HiShapeTokens.Small)
             .background(
                 when {
                     eInkMode -> HiEInkTokens.PaperWhite
@@ -1071,7 +1153,7 @@ private fun SidebarOrientationChip(
                     Modifier.border(
                         width = if (activeLock) 1.25.dp else 0.75.dp,
                         color = if (activeLock) HiEInkTokens.InkBlack else HiEInkTokens.SubtleDivider,
-                        shape = HiShapeTokens.Full,
+                        shape = HiShapeTokens.Small,
                     )
                 } else Modifier,
             )
@@ -1106,51 +1188,102 @@ private fun SidebarOrientationChip(
 }
 
 @Composable
+private fun sidebarGroupStatus(expanded: Boolean) =
+    stringResource(if (expanded) R.string.shell_sidebar_group_expanded else R.string.shell_sidebar_group_collapsed)
+
+@Composable
+private fun SidebarGroupChevron(expanded: Boolean, tint: Color, size: Dp) {
+    val target = if (expanded) 180f else 0f
+    val rotation = if (HiTheme.state.eInkMode || HiTheme.isReducedMotion) target else {
+        animateFloatAsState(target, HiMotion.spatialFast(), label = "SidebarSectionChevron").value
+    }
+    Icon(
+        Icons.Rounded.KeyboardArrowDown,
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(size).graphicsLayer { rotationZ = rotation },
+    )
+}
+
+@Composable
+private fun SidebarSectionHeader(
+    label: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    current: String? = null,
+    unread: Int = 0,
+) {
+    val cs = MaterialTheme.colorScheme
+    val ink = HiTheme.state.eInkMode
+    val status = sidebarGroupStatus(expanded)
+    val unreadDescription = if (unread > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unread) else null
+    val active = current != null
+    val color = when {
+        ink -> HiEInkTokens.InkBlack
+        active -> cs.onSecondaryContainer
+        else -> cs.onSurfaceVariant
+    }
+    val shape = HiShapeTokens.Small
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = 30.dp)
+            .clip(shape)
+            .then(when {
+                active && ink -> Modifier.border(1.25.dp, HiEInkTokens.InkBlack, shape)
+                active -> Modifier.background(cs.secondaryContainer)
+                else -> Modifier
+            })
+            .semantics(mergeDescendants = true) {
+                stateDescription = status
+                if (active) selected = true
+                if (unreadDescription != null) contentDescription = unreadDescription
+            }
+            .clickable(role = Role.Button, onClick = onToggle)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val style = MaterialTheme.typography.labelMedium
+        Text(label, style = style, color = color, maxLines = 1)
+        if (current != null) {
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val textWidth = with(LocalDensity.current) { (style.fontSize.value * current.length).sp.toDp() }
+                if (maxWidth >= textWidth + 12.dp) {
+                    Text(current, Modifier.padding(start = 8.dp), style = style, color = color, maxLines = 1)
+                }
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        if (unread > 0) {
+            SidebarUnreadBadge(unread, compact = false, modifier = Modifier.padding(end = 4.dp).clearAndSetSemantics {})
+        }
+        SidebarGroupChevron(expanded, color, 16.dp)
+    }
+}
+
+@Composable
 private fun SidebarQuickTogglesSection(state: SidebarQuickTogglesState) {
     val expanded = state.expanded
     val cs = MaterialTheme.colorScheme
     val reducedMotion = HiTheme.isReducedMotion
-    val targetRotation = if (expanded) 180f else 0f
-    val chevronRotation = if (reducedMotion) targetRotation else {
-        animateFloatAsState(targetRotation, HiMotion.spatialFast(), label = "SidebarQuickTogglesChevron").value
-    }
-    val hapticShortLabel = stringResource(
+    val hapticChipText = stringResource(
         when (state.hapticFeedbackLevel) {
             HapticFeedbackLevel.OFF -> R.string.shell_sidebar_haptics_off
             HapticFeedbackLevel.LIGHT -> R.string.shell_sidebar_haptics_light
             HapticFeedbackLevel.STANDARD -> R.string.shell_sidebar_haptics_standard
         },
     )
-    val hapticChipText = stringResource(R.string.shell_sidebar_toggle_haptics_fmt, hapticShortLabel)
     var showSwitchToTabsDialog by remember(state.forumSwitchStyle) { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .clip(HiShapeTokens.Small)
-                .clickable(role = Role.Button) { state.onExpandedChange(!expanded) }
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.shell_sidebar_quick_toggles_title),
-                style = MaterialTheme.typography.labelMedium,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = chevronRotation },
-            )
-        }
+        SidebarSectionHeader(
+            label = stringResource(R.string.shell_sidebar_quick_toggles_title),
+            expanded = expanded,
+            onToggle = { state.onExpandedChange(!expanded) },
+        )
         AnimatedVisibility(
             visible = expanded,
             enter = if (reducedMotion) EnterTransition.None else hiExpandVertically(HiMotion.spatialFast(), expandFrom = Alignment.Top) +
@@ -1352,15 +1485,10 @@ private fun SidebarQuickToggleChip(
     }
 }
 
-/** Selected NG icons use the preset itself. Labels keep the legible foreground on the tinted row. */
 @Composable
 internal fun sidebarIconTint(selected: Boolean): Color {
     val colors = MaterialTheme.colorScheme
-    return when {
-        !selected -> colors.onSurfaceVariant
-        HiTheme.state.isNgClassic -> colors.primary
-        else -> colors.onSecondaryContainer
-    }
+    return if (selected) colors.identityAccentOn(colors.secondaryContainer, icon = true) else colors.onSurfaceVariant
 }
 
 @Composable
@@ -1388,7 +1516,7 @@ private fun SidebarNavigationRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val accessibleDesc = if (unreadCount > 0) stringResource(R.string.shell_sidebar_unread_cd, label, unreadCount) else description
-    val textColor = if (selected) cs.onSecondaryContainer else cs.onSurface
+    val textColor = if (selected) cs.identityAccentOn(cs.secondaryContainer) else cs.onSurface
 
     if (expanded) {
         SidebarExpandedPillRow(
@@ -1399,7 +1527,7 @@ private fun SidebarNavigationRow(
             semanticsExtra = { if (accessibleDesc != label) contentDescription = accessibleDesc },
             onClick = onClick,
         ) {
-            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(SidebarNavigationIconSize))
+            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(SidebarNavigationIconSize).accentBacking(selected, cs.secondaryContainer))
             Text(
                 text = label,
                 style = if (indented) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium,
@@ -1415,7 +1543,7 @@ private fun SidebarNavigationRow(
         }
     } else {
         SidebarCollapsedSlot(tag = tag, tooltip = accessibleDesc, selected = selected, isTab = true, onClick = onClick) {
-            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(SidebarNavigationIconSize))
+            Icon(if (selected) selectedIcon else unselectedIcon, null, tint = iconColor, modifier = Modifier.size(SidebarNavigationIconSize).accentBacking(selected, cs.secondaryContainer))
             if (unreadCount > 0) {
                 SidebarUnreadBadge(
                     count = unreadCount,
@@ -1438,9 +1566,7 @@ private fun SidebarMineGroupItem(
 ) {
     val cs = MaterialTheme.colorScheme
     val mineLabel = stringResource(R.string.shell_sidebar_mine)
-    val childSelected = selectedEntry == ShellSidebarEntry.FavoritesAndAttention ||
-        selectedEntry == ShellSidebarEntry.MyThreads ||
-        selectedEntry == ShellSidebarEntry.MyReplies
+    val childSelected = selectedEntry.commonItem() == SidebarTopItem.Mine
 
     if (!expanded) {
         SidebarCollapsedSlot(
@@ -1454,7 +1580,7 @@ private fun SidebarMineGroupItem(
                 imageVector = if (childSelected) Icons.Rounded.Person else Icons.Outlined.Person,
                 contentDescription = null,
                 tint = sidebarIconTint(childSelected),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(22.dp).accentBacking(childSelected, cs.secondaryContainer),
             )
         }
         return
@@ -1462,13 +1588,7 @@ private fun SidebarMineGroupItem(
 
     val headerSelected = childSelected && !mineGroupExpanded
     val reducedMotion = HiTheme.isReducedMotion
-    val targetRotation = if (mineGroupExpanded) 180f else 0f
-    val chevronRotation = if (reducedMotion) targetRotation else {
-        animateFloatAsState(targetRotation, HiMotion.spatialFast(), label = "SidebarMineChevron").value
-    }
-    val toggleStateDesc = stringResource(
-        if (mineGroupExpanded) R.string.shell_sidebar_collapse else R.string.shell_sidebar_expand,
-    )
+    val toggleStateDesc = sidebarGroupStatus(mineGroupExpanded)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SidebarExpandedPillRow(
@@ -1482,23 +1602,18 @@ private fun SidebarMineGroupItem(
                 imageVector = if (headerSelected) Icons.Rounded.Person else Icons.Outlined.Person,
                 contentDescription = null,
                 tint = sidebarIconTint(headerSelected),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(22.dp).accentBacking(headerSelected, cs.secondaryContainer),
             )
             Text(
                 text = mineLabel,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (headerSelected) cs.onSecondaryContainer else cs.onSurface,
+                color = if (headerSelected) cs.identityAccentOn(cs.secondaryContainer) else cs.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = sidebarIconTint(headerSelected),
-                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
-            )
+            SidebarGroupChevron(mineGroupExpanded, sidebarIconTint(headerSelected), 18.dp)
         }
 
         AnimatedVisibility(
@@ -1610,14 +1725,14 @@ private fun SidebarExpandedForumRow(
     ) {
         val icon = forum.icon
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(22.dp).accentBacking(selected, cs.secondaryContainer))
         } else {
             SidebarForumBadge(forum.badgeMonogram, selected, 22.dp)
         }
         Text(
             text = forum.fullName,
             style = MaterialTheme.typography.titleMedium,
-            color = if (selected) cs.onSecondaryContainer else cs.onSurface,
+            color = if (selected) cs.identityAccentOn(cs.secondaryContainer) else cs.onSurface,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -1646,7 +1761,7 @@ private fun SidebarCollapsedForumItem(
                 imageVector = display.icon,
                 contentDescription = null,
                 tint = contentTint,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(22.dp).accentBacking(selected, MaterialTheme.colorScheme.secondaryContainer),
             )
 
             is CollapsedForumDisplay.MonogramBadge -> SidebarForumBadge(display.badgeText, selected, 28.dp)
@@ -1659,7 +1774,7 @@ private fun SidebarForumBadge(text: String, selected: Boolean, size: Dp) {
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier.size(size).clip(HiShapeTokens.Small)
-            .background(if (selected) cs.primary else cs.surfaceContainerHigh),
+            .background(if (selected) cs.hiAccent() else cs.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1667,7 +1782,7 @@ private fun SidebarForumBadge(text: String, selected: Boolean, size: Dp) {
             fontSize = 11.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+            color = if (selected) cs.hiAccent().contrastingContent() else cs.onSurfaceVariant,
             maxLines = 1,
             softWrap = false,
             modifier = Modifier.clearAndSetSemantics {},
@@ -1752,14 +1867,14 @@ private fun SidebarCollapsedSlot(
         Modifier.selectable(
             selected = selected,
             interactionSource = interaction,
-            indication = LocalIndication.current,
+            indication = null,
             role = Role.Tab,
             onClick = onClick,
         )
     } else {
         Modifier.clickable(
             interactionSource = interaction,
-            indication = LocalIndication.current,
+            indication = null,
             role = Role.Button,
             onClick = onClick,
         )
@@ -1787,6 +1902,7 @@ private fun SidebarCollapsedSlot(
                     modifier = Modifier
                         .size(SidebarPillSize)
                         .clip(HiShapeTokens.Medium)
+                        .indication(interaction, LocalIndication.current)
                         .background(if (selected && !eInkMode) cs.secondaryContainer else Color.Transparent)
                         .then(
                             if (selected && eInkMode) Modifier.border(1.25.dp, HiEInkTokens.InkBlack, HiShapeTokens.Medium)

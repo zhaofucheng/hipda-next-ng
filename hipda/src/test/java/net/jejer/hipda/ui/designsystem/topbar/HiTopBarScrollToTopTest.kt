@@ -28,7 +28,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.forum.ForumTopBar
 import net.jejer.hipda.feature.forum.ForumTopBarScrollState
@@ -36,13 +35,11 @@ import net.jejer.hipda.feature.forum.rememberForumTopBarScrollState
 import net.jejer.hipda.feature.mine.PagedTabState
 import net.jejer.hipda.feature.search.SearchScreenContent
 import net.jejer.hipda.feature.search.SearchUiState
-import net.jejer.hipda.feature.threaddetail.ThreadDetailTopBar
 import net.jejer.hipda.parser.search.SearchItem
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
-import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -237,7 +234,7 @@ class HiTopBarScrollToTopTest {
         }
 
     @Test
-    fun forumDetailAndSearchTopBars_exposeScrollToTopSemanticsOnlyWhenScrolledOrCollapsed() =
+    fun forumAndSearchTopBars_exposeScrollToTopSemanticsOnlyWhenScrolledOrCollapsed() =
         withAnimatorDurationScale(0f) {
             val hasScrollToTopLabel = SemanticsMatcher("hasScrollToTopOnClickLabel") { node ->
                 node.config.getOrNull(SemanticsActions.OnClick)?.label == "回到顶部"
@@ -246,7 +243,6 @@ class HiTopBarScrollToTopTest {
             var forumScrolled by mutableStateOf(false)
             var forumTopBarScrollState: ForumTopBarScrollState? = null
             var forumScrollClicks = 0
-            val detailScrolledState = mutableStateOf(false)
             var searchListState: LazyListState? = null
 
             setContent {
@@ -273,17 +269,6 @@ class HiTopBarScrollToTopTest {
                                     forumScrollClicks++
                                     topBarState.expand()
                                 },
-                            )
-                        }
-                        1 -> {
-                            val glassState = rememberHiGlassState()
-                            ThreadDetailTopBar(
-                                title = "帖子顶栏测试",
-                                chromeSpec = DetailChromeSpec(showBack = true),
-                                isScrolledState = detailScrolledState,
-                                glassState = glassState,
-                                onBack = {},
-                                onScrollToTop = {},
                             )
                         }
                         else -> {
@@ -336,19 +321,8 @@ class HiTopBarScrollToTopTest {
             assertFalse("展开后 collapseOffsetPx 应归零", barState.collapseOffsetPx > 0f)
             assertEquals("展开回零后应再次隐藏回到顶部", 0, onAllNodes(hasScrollToTopLabel).fetchSemanticsNodes().size)
 
-            val longPressTop = SemanticsMatcher("长按帖子标题回顶") {
-                it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "回到顶部"
-            }
-            // 2. 帖子详情顶栏：顶部无语义，滚动后出现
+            // 2. 搜索页顶栏：顶部无语义，滚动后出现
             mode = 1
-            waitForIdle()
-            assertEquals("帖子详情顶栏未滚动时不得暴露回到顶部", 0, onAllNodes(longPressTop).fetchSemanticsNodes().size)
-            detailScrolledState.value = true
-            waitForIdle()
-            assertEquals("帖子详情顶栏滚动后应暴露回到顶部", 1, onAllNodes(longPressTop).fetchSemanticsNodes().size)
-
-            // 3. 搜索页顶栏：顶部无语义，滚动后出现
-            mode = 2
             waitForIdle()
             assertEquals("搜索页列表在顶部时不得暴露回到顶部", 0, onAllNodes(hasScrollToTopLabel).fetchSemanticsNodes().size)
             val sState = requireNotNull(searchListState)

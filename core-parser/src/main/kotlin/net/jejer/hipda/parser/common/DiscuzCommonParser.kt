@@ -11,24 +11,31 @@ import org.jsoup.nodes.Element
 object DiscuzCommonParser {
     private val postTimestamp = Regex("""\d{4}-\d{1,2}-\d{1,2}\s+(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?""")
 
+    fun absoluteTime(value: String?): String? = value?.takeIf(postTimestamp::matches)
+
     /** 部分模板只显示日期或相对时间，完整时间放在对应时间栏的 title 中。 */
     internal fun listTime(em: Element): String {
         val visible = em.text()
-        if (postTimestamp.matches(visible)) return visible
+        absoluteTime(visible)?.let { return it }
         val title = em.attr("title").ifBlank {
             if (em.childrenSize() == 0) "" else em.selectFirst("[title]")?.attr("title").orEmpty()
         }
-        return title.trim().takeIf(postTimestamp::matches) ?: visible
+        return absoluteTime(title.trim()) ?: visible
     }
 
     fun parsePageMeta(html: String): DiscuzPageMeta = parsePageMeta(Jsoup.parse(html))
 
-    fun parsePageMeta(doc: Document): DiscuzPageMeta = DiscuzPageMeta(
-        session = parseSession(doc),
-        formhash = parseFormhash(doc) ?: parseLogoutFormhash(doc),
-        errorMessage = parseErrorMessage(doc),
-        promptCounts = parsePromptCounts(doc),
-    )
+    fun parsePageMeta(doc: Document): DiscuzPageMeta {
+        val prompts = Prompts(doc)
+        return DiscuzPageMeta(
+            session = parseSession(doc),
+            formhash = parseFormhash(doc) ?: parseLogoutFormhash(doc),
+            errorMessage = parseErrorMessage(doc),
+            promptCounts = prompts.counts,
+            hasCompleteNotifyCounts = prompts.complete,
+            hasPmCount = prompts.pm != null,
+        )
+    }
 
     fun parseSession(doc: Document): DiscuzSessionInfo {
         val umenu = doc.firstMatch("div#umenu") ?: doc.firstMatch("#umenu")
@@ -90,17 +97,20 @@ object DiscuzCommonParser {
     /**
      * 解析 `div.promptcontent` 内 5 项提醒计数。
      */
-    fun parsePromptCounts(doc: Document): PromptCounts = PromptCounts(
-        pm = extractPromptCount(doc, "prompt_pm"),
-        announcePm = extractPromptCount(doc, "prompt_announcepm"),
-        systemPm = extractPromptCount(doc, "prompt_systempm"),
-        friend = extractPromptCount(doc, "prompt_friend"),
-        thread = extractPromptCount(doc, "prompt_threads"),
-    )
+    fun parsePromptCounts(doc: Document): PromptCounts = Prompts(doc).counts
 
-    private fun extractPromptCount(doc: Document, anchorId: String): Int {
-        val anchor = doc.firstMatch("div.promptcontent a#$anchorId") ?: return 0
-        val countStr = DiscuzUrlHelper.middleString(anchor.text(), "(", ")")
-        return DiscuzUrlHelper.parseIntOrZero(countStr).coerceAtLeast(0)
+    private class Prompts(doc: Document) {
+        private val root = doc.firstMatch("div.promptcontent")
+        val pm = count("prompt_pm")
+        private val system = count("prompt_systempm")
+        private val friend = count("prompt_friend")
+        private val thread = count("prompt_threads")
+        val complete = system != null && friend != null && thread != null
+        val counts = PromptCounts(pm ?: 0, count("prompt_announcepm") ?: 0, system ?: 0, friend ?: 0, thread ?: 0)
+
+        private fun count(id: String): Int? {
+            val text = root?.firstMatch("a#$id")?.text() ?: return null
+            return text.substringAfter('(', "").substringBefore(')', "").trim().toIntOrNull()?.takeIf { it >= 0 }
+        }
     }
 }

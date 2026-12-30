@@ -1,9 +1,6 @@
 package net.jejer.hipda.ui.designsystem.topbar
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
-import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,10 +45,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
+import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
+import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 
 /**
@@ -120,36 +118,34 @@ fun rememberHiScrollToTopAction(
     }
 }
 
-/**
- * 顶栏底部 0.5dp 分隔线修饰符：静止态透明（alpha = 0），内容滚动后按 [HiMotion.effectsDefault] 淡入。
- */
+/** 按容器本身确定边界，不在滚动期间切换色阶。 */
+internal data class HiTopBarStyle(val background: Color, val divider: Color, val thickness: Dp)
+
 @Composable
-fun Modifier.hiTopBarScrolledDivider(
-    isScrolled: Boolean,
-    color: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-    thickness: Dp = 0.5.dp,
-): Modifier {
-    val alphaState = animateFloatAsState(
-        targetValue = if (isScrolled) 1f else 0f,
-        animationSpec = HiMotion.effectsDefault(),
-        label = "HiTopBarScrolledDividerAlpha",
-    )
-    return drawWithContent {
-        drawContent()
-        val currentAlpha = alphaState.value.coerceIn(0f, 1f)
-        if (currentAlpha > 0.001f) {
-            val strokePx = thickness.toPx()
-            drawRect(
-                color = color.copy(alpha = color.alpha * currentAlpha),
-                topLeft = Offset(0f, size.height - strokePx),
-                size = Size(size.width, strokePx),
-            )
-        }
+internal fun hiTopBarStyle(): HiTopBarStyle {
+    val cs = MaterialTheme.colorScheme
+    val theme = HiTheme.state
+    return remember(cs, theme.eInkMode, theme.isNgClassic) {
+        HiTopBarStyle(
+            background = cs.surfaceContainer,
+            divider = when {
+                theme.eInkMode -> HiEInkTokens.SubtleDivider
+                theme.isNgClassic -> HiNgClassicTokens.TopBarDivider
+                else -> cs.outlineVariant.copy(alpha = 0.5f)
+            },
+            thickness = if (theme.eInkMode || theme.isNgClassic) 1.dp else 0.5.dp,
+        )
     }
 }
 
+internal fun Modifier.hiTopBarDivider(style: HiTopBarStyle): Modifier = drawWithContent {
+    drawContent()
+    val h = style.thickness.toPx()
+    drawRect(style.divider, Offset(0f, size.height - h), Size(size.width, h))
+}
+
 /**
- * 设计系统统一纯色顶栏（零毛玻璃，`surface → surfaceContainer` 随滚动渐变，静止无底线、滚动后 0.5dp 底线淡入）：
+ * 设计系统统一纯色顶栏。
  * - 点按标题与空白区域触发 [onScrollToTop]，返回箭头、右侧动作按钮与底部插槽各自独立消费事件不误触发滚顶。
  */
 @Composable
@@ -168,34 +164,14 @@ fun HiSolidTopBar(
     includeTopInset: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
-    val themeState = HiTheme.state
-    val isNgClassic = themeState.isNgClassic
-    val eInkMode = themeState.eInkMode
-    val barColor by animateColorAsState(
-        targetValue = when {
-            eInkMode -> HiEInkTokens.PaperWhite
-            isNgClassic -> HiNgClassicTokens.TopBarBackground
-            isScrolled -> cs.surfaceContainer
-            else -> cs.surface
-        },
-        animationSpec = HiMotion.effectsDefault(),
-        label = "HiSolidTopBarColor",
-    )
+    val bar = hiTopBarStyle()
     val hasBack = showBack && onBack != null
 
     Column(
         modifier
             .fillMaxWidth()
-            .background(barColor)
-            .hiTopBarScrolledDivider(
-                isScrolled = eInkMode || isNgClassic || isScrolled,
-                color = when {
-                    eInkMode -> HiEInkTokens.SubtleDivider
-                    isNgClassic -> HiNgClassicTokens.TopBarDivider
-                    else -> cs.outlineVariant.copy(alpha = 0.5f)
-                },
-                thickness = if (eInkMode || isNgClassic) 1.dp else 0.5.dp,
-            ),
+            .background(bar.background)
+            .hiTopBarDivider(bar),
     ) {
         if (includeTopInset) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
         HiCappedFontScale {

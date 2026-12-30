@@ -28,7 +28,6 @@ object ThreadDetailParser {
 
     const val NOTICE_CONTENT_NOT_FOUND = "[[!!找不到帖子内容，可能是该帖被管理员或版主屏蔽!!]]"
     const val NOTICE_EMPTY_CONTENT = "[[无内容]]"
-    const val NOTICE_UNPARSED_IMG_PREFIX = "[[ERROR:UNPARSED IMG:"
 
     const val SMALL_IMAGE_WIN_KEY = "win"
     const val SMALL_IMAGE_WIN_PATH = "attachments/day_140621/1406211752793e731a4fec8f7b.png"
@@ -49,6 +48,7 @@ object ThreadDetailParser {
 
     private val SAFE_CSS_ID_REGEX = Regex("""^[A-Za-z0-9_-]+$""")
     private val QUOTED_ARG_REGEX = Regex("""'([^']+)'""")
+    private val REGISTRATION_DATE = Regex("""([12]\d{3})-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])""")
 
     /** 清理引用块 `font[size=2]` 移除回跳 `<a>` 后可能残余的历史破损 BBCode/回跳图标尾缀。 */
     private val QUOTE_META_TRAILING_BBCODE_REGEX = Regex(
@@ -106,13 +106,14 @@ object ThreadDetailParser {
     ): ThreadDetailPage {
         val (page, lastPage) = parsePagination(doc)
         val resolvedTid = resolveTid(doc, tid)
-        val (fid, title) = parseNavAndTitle(doc)
+        val (fid, title, forumName) = parseNavAndTitle(doc)
 
         val postListElements = doc.select("div#wrap div#postlist")
         if (postListElements.size != 1) {
             return ThreadDetailPage(
                 tid = resolvedTid,
                 fid = fid,
+                forumName = forumName,
                 title = title,
                 page = page,
                 lastPage = lastPage,
@@ -126,6 +127,7 @@ object ThreadDetailParser {
         val postListEl = postListElements.single()
         val postChildren = postListEl.children()
         var postsPerPageEstimate: Int? = null
+        var authorStats: ThreadAuthorStats? = null
         val floors = ArrayList<PostFloor>(postChildren.size)
 
         for (index in postChildren.indices) {
@@ -165,6 +167,9 @@ object ThreadDetailParser {
                 ?: continue
             val author = DiscuzTextDecoder.decodeDoubleEscapedEntities(authorAnchor.text())
             val avatarUrl = DiscuzUrlHelper.avatarUrlForUid(uid, avatarBaseUrl)
+            if (page == 1 && floorNumber == 1) {
+                authorStats = parseAuthorStats(authorAnchor, uid)
+            }
 
             val signature = postEl.firstMatch("td.postbottom > div.signatures")
                 ?.text()
@@ -200,6 +205,7 @@ object ThreadDetailParser {
         return ThreadDetailPage(
             tid = resolvedTid,
             fid = fid,
+            forumName = forumName,
             title = title,
             page = page,
             lastPage = lastPage,
@@ -207,7 +213,43 @@ object ThreadDetailParser {
             postsPerPageEstimate = postsPerPageEstimate,
             meta = meta,
             hasPostList = true,
+            authorStats = authorStats,
         )
+    }
+
+    /** 注册时间和帖子数只认作者栏直属资料。在线状态只认同 UID 资料卡中的明确标记。 */
+    private fun parseAuthorStats(anchor: Element, uid: String): ThreadAuthorStats? {
+        if (!DiscuzUrlHelper.isValidId(uid)) return null
+        val author = anchor.closest("td.postauthor") ?: return null
+        val profile = author.children().singleOrNull {
+            it.tagName() == "dl" && it.hasClass("profile")
+        } ?: return null
+        var verified = false
+        var year: Int? = null
+        var count: Int? = null
+        for (label in profile.children()) {
+            if (label.tagName() != "dt") continue
+            val value = label.nextElementSibling()?.takeIf { it.tagName() == "dd" }?.text()?.trim() ?: continue
+            when (label.text().trim()) {
+                "UID" -> {
+                    if (value != uid.trim()) return null
+                    verified = true
+                }
+                "注册时间" -> year = REGISTRATION_DATE.matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()
+                "帖子" -> count = value.replace(",", "").toIntOrNull()?.takeIf { it >= 0 }
+            }
+        }
+        if (!verified) return null
+        val popupLink = author.firstMatch(".userinfopanel .popuserinfo > p > a[href]")
+        val online = if (popupLink != null && DiscuzUrlHelper.extractQueryParam(popupLink.attr("href"), "uid") == uid) {
+            val label = popupLink.nextElementSibling()?.takeIf { it.tagName() == "em" }
+            when (label?.text()?.trim()) {
+                "当前在线" -> true
+                "当前离线" -> false
+                else -> null
+            }
+        } else null
+        return if (year != null || count != null || online != null) ThreadAuthorStats(year, count, online) else null
     }
 
     /**
@@ -448,19 +490,20 @@ object ThreadDetailParser {
         return null
     }
 
-    private fun parseNavAndTitle(doc: Document): Pair<Int, String> {
+    private fun parseNavAndTitle(doc: Document): Triple<Int, String, String?> {
+        var forumName: String? = null
         var fid = 0
         var title = ""
         val navEl = doc.firstMatch("div#nav")
         if (navEl != null) {
-            for (link in navEl.select("a")) {
+            // 面包屑按父版、子版排列。只认版块链接，避免主题、发帖等链接的 fid 覆盖归属。
+            for (link in navEl.select("a[href]")) {
                 val href = link.attr("href")
-                if (href.indexOf("fid=") > 0) {
-                    val rawFid = DiscuzUrlHelper.extractQueryParam(href, "fid")
-                        ?: DiscuzUrlHelper.middleString(href, "fid=", "&")
-                    fid = DiscuzUrlHelper.parseIntOrZero(rawFid)
-                    break
-                }
+                if (href.substringBefore('?').substringAfterLast('/') != "forumdisplay.php") continue
+                val id = DiscuzUrlHelper.extractQueryParam(href, "fid")?.toIntOrNull() ?: continue
+                if (id <= 0) continue
+                fid = id
+                forumName = DiscuzTextDecoder.decodeDoubleEscapedEntities(link.text()).trim().ifEmpty { null }
             }
             val clonedNav = navEl.clone()
             clonedNav.select("a").remove()
@@ -476,7 +519,7 @@ object ThreadDetailParser {
                 title = DiscuzTextDecoder.decodeDoubleEscapedEntities(clonedTitle.text().trim())
             }
         }
-        return fid to title
+        return Triple(fid, title, forumName)
     }
 
     private fun computePostsPerPageEstimate(

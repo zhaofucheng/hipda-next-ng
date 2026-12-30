@@ -12,73 +12,90 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.threaddetail.HighlightedFloor
+import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 
 private const val FLOOR_HIGHLIGHT_PEAK_ALPHA = 0.45f
 
-/**
- * 跳楼落位后的目标楼层高亮修饰符：
- * - 常规态：`HiMotion.effectsDefault()` 淡入 → 停留 `HiMotion.highlightHold`（1000ms）→ `HiMotion.effectsSlow()` 淡出；
- * - 减少动态效果下：0ms 静态高亮，停留 `HiMotion.highlightHold`（1000ms）后 0ms 直接消失；
- * - 闭合 F1/S2：合入首帧同步暴露高亮语义与静态底色；若停留期内滑出视口离开组合则立即回收高亮令牌，避免滚回重播。
- */
+/** 追更分界由列表确认滚动后撤下，普通楼层高亮仍按时结束。 */
 @Composable
-fun Modifier.floorHighlight(
-    highlightToken: Long?,
-    onHighlightFinished: (Long) -> Unit = {},
+internal fun Modifier.floorHighlight(
+    highlight: HighlightedFloor?,
+    reserveReplyBoundary: Boolean,
+    onHighlightFinished: (Long) -> Unit,
 ): Modifier {
-    val reducedMotion = HiTheme.isReducedMotion
+    if (highlight == null && !reserveReplyBoundary) return this
+    val boundary = highlight?.isNewReplyBoundary == true
+    val height = if (boundary || reserveReplyBoundary) with(LocalDensity.current) { 18.sp.toDp() } else 0.dp
+    val card = if (height > 0.dp) padding(top = height) else this
+    val highlightToken = highlight?.tokenId ?: return card
     val eInkMode = HiTheme.state.eInkMode
-    val highlightColor = if (eInkMode) {
-        HiEInkTokens.InkBlack.copy(alpha = 0.12f)
-    } else {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = FLOOR_HIGHLIGHT_PEAK_ALPHA)
+    val cs = MaterialTheme.colorScheme
+    val description = stringResource(
+        if (boundary) R.string.thread_detail_new_reply_boundary else R.string.thread_detail_floor_highlighted,
+    )
+    val target = (if (boundary) this else card).semantics { stateDescription = description }
+    if (boundary) {
+        val measurer = rememberTextMeasurer()
+        val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+        val label = measurer.measure(description, style = style, maxLines = 1)
+        val color = if (eInkMode) HiEInkTokens.InkBlack else remember(cs.primary, cs.background) {
+            TextColorContrastAdjuster.adjustForBackground(cs.primary, cs.background)
+        }
+        return target.drawBehind {
+            val y = height.toPx() / 2f
+            val inner = label.size.width / 2f + 8.dp.toPx()
+            val outer = minOf(center.x, inner + 28.dp.toPx())
+            val line = color.copy(alpha = if (eInkMode) 1f else 0.52f)
+            if (outer > inner) {
+                drawLine(line, Offset(center.x - outer, y), Offset(center.x - inner, y), 1.dp.toPx())
+                drawLine(line, Offset(center.x + inner, y), Offset(center.x + outer, y), 1.dp.toPx())
+            }
+            drawText(label, color = color, topLeft = Offset(center.x - label.size.width / 2f, y - label.size.height / 2f))
+        }.padding(top = height)
     }
+    val reducedMotion = HiTheme.isReducedMotion || eInkMode
     val latestOnFinished by rememberUpdatedState(onHighlightFinished)
-    val alphaAnim = remember { Animatable(0f) }
-    var completedToken by remember { mutableStateOf<Long?>(null) }
+    val alphaAnim = remember(highlightToken, reducedMotion) { Animatable(if (reducedMotion) 1f else 0f) }
+    var finished by remember(highlightToken) { mutableStateOf(false) }
 
-    LaunchedEffect(highlightToken) {
-        if (highlightToken == null) {
-            alphaAnim.snapTo(0f)
-            return@LaunchedEffect
-        }
-        if (reducedMotion) {
-            alphaAnim.snapTo(1f)
-            delay(HiMotion.highlightHold)
-            alphaAnim.snapTo(0f)
-        } else {
+    LaunchedEffect(highlightToken, reducedMotion) {
+        if (!reducedMotion) {
             alphaAnim.animateTo(targetValue = 1f, animationSpec = HiMotion.effectsDefault())
-            delay(HiMotion.highlightHold)
-            alphaAnim.animateTo(targetValue = 0f, animationSpec = HiMotion.effectsSlow())
         }
-        completedToken = highlightToken
+        delay(HiMotion.highlightHold)
+        if (!reducedMotion) alphaAnim.animateTo(targetValue = 0f, animationSpec = HiMotion.effectsSlow())
+        finished = true
         latestOnFinished(highlightToken)
     }
 
     DisposableEffect(highlightToken) {
         onDispose {
-            if (highlightToken != null && completedToken != highlightToken) {
-                latestOnFinished(highlightToken)
-            }
+            if (!finished) latestOnFinished(highlightToken)
         }
     }
 
-    val activeHighlight = highlightToken != null && completedToken != highlightToken
-    val stateDesc = if (activeHighlight) stringResource(R.string.thread_detail_floor_highlighted) else null
-    return this
-        .then(if (stateDesc != null) Modifier.semantics { stateDescription = stateDesc } else Modifier)
-        .drawBehind {
-            val currentAlpha = if (reducedMotion && activeHighlight) 1f else alphaAnim.value
-            if (currentAlpha > 0.001f) {
-                drawRect(color = highlightColor.copy(alpha = highlightColor.alpha * currentAlpha))
-            }
-        }
+    if (finished) return card
+    if (eInkMode) return target.drawBehind {
+        val x = 3.dp.toPx()
+        drawLine(HiEInkTokens.InkBlack, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+    }
+    val fill = cs.primaryContainer.copy(alpha = FLOOR_HIGHLIGHT_PEAK_ALPHA)
+    return target.drawBehind { drawRect(color = fill.copy(alpha = fill.alpha * alphaAnim.value)) }
 }

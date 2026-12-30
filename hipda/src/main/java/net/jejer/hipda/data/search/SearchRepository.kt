@@ -3,11 +3,9 @@ package net.jejer.hipda.data.search
 import kotlinx.coroutines.flow.Flow
 import net.jejer.hipda.data.network.access.AccessPriority
 
-/**
- * Repository for forum search (title & full-text), today's new posts ("今日新帖"),
- * personal threads/replies ("我的帖子" / "我的回复"), in-site link resolution, and
- * undoable recent search history (`E10` / `E11` / three-pane sidebar `今日新帖`).
- */
+internal val NewPostHours = listOf(1, 4, 8, 24)
+
+/** Forum search, time-filtered new posts, personal posts and replies, link resolution and history. */
 interface SearchRepository {
 
     /** Reactive list of recent search queries ordered newest-first. */
@@ -34,12 +32,13 @@ interface SearchRepository {
     ): SearchResult
 
     /**
-     * Loads "今日新帖" (`search.php?srchfrom=86400&searchsubmit=yes`, or paginated via [searchId]).
+     * Loads new posts for [hours]. Subsequent pages reuse the server-issued [searchId].
      */
     suspend fun getNewPosts(
         page: Int = 1,
         searchId: String? = null,
         priority: AccessPriority = AccessPriority.UserBlocking,
+        hours: Int = 24,
     ): SearchResult
 
     /** Loads "我的帖子" (`my.php?item=threads&page={page}`, requires authentication). */

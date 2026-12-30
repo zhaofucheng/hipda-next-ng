@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.motion.HiAnimatedContent
 import net.jejer.hipda.ui.designsystem.motion.hiFadeIn
 import net.jejer.hipda.ui.designsystem.motion.hiFadeOut
@@ -99,7 +100,9 @@ fun <T> HiContentState(
     error: @Composable (HiLoadState.Error) -> Unit,
     content: @Composable (T) -> Unit,
 ) {
-    val showSkeleton by rememberLoadingIndicatorVisible(state is HiLoadState.Loading, passive)
+    val loadingVisible by rememberLoadingIndicatorVisible(state is HiLoadState.Loading, passive)
+    val ink = HiTheme.state.eInkMode
+    val showSkeleton = loadingVisible && (!ink || state is HiLoadState.Loading)
     val cache = remember { ContentSlotCache<T>() }
     when (state) {
         is HiLoadState.Content -> {
@@ -132,7 +135,9 @@ fun <T> HiContentState(
     ) { slot ->
         when (slot) {
             ContentVisualSlot.PENDING -> Spacer(Modifier)
-            ContentVisualSlot.SKELETON -> skeleton()
+            ContentVisualSlot.SKELETON -> if (ink) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) { HiEInkLoadingLabel() }
+            } else skeleton()
             ContentVisualSlot.EMPTY, ContentVisualSlot.ERROR -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                 if (slot == ContentVisualSlot.EMPTY) {
                     empty()

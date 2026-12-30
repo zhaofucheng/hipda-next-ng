@@ -16,15 +16,21 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import net.jejer.hipda.data.auth.AuthRequiredReason
+import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.FakeSettingsRepository
+import net.jejer.hipda.data.threaddetail.CachedPage1Snapshot
 import net.jejer.hipda.data.threaddetail.ThreadDetailError
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.common.UiErrorAction
 import net.jejer.hipda.feature.compose.FakeComposeThreadDetailRepository
+import net.jejer.hipda.feature.compose.FakeQuickReplyAuthRepository
 import net.jejer.hipda.feature.compose.createIdleComposeGateway
+import net.jejer.hipda.parser.threaddetail.PostFloor
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -121,6 +127,40 @@ class ThreadReadingActionsTest {
     }
 
     @Test
+    fun latest_fromMiddleReusesFirstBeforeResolvingTail_andPreviewsItOffline() = readingTest(3) { vm, repo ->
+        vm.loadPage(2)
+        runCurrent()
+        val first = repo.source.loadPage("111", 1) as ThreadDetailLoadResult.Success
+        repo.cachedFirst = CachedPage1Snapshot(first, isStaleForRevalidate = false)
+        vm.switchOrder(ReadingOrder.Latest)
+        runCurrent()
+        assertEquals(listOf(1, 2), repo.pages)
+        assertEquals(1, repo.lastPageRequests)
+        assertTrue(vm.uiState.value.latestFirst)
+        assertEquals("101", vm.uiState.value.floors.first().postId)
+        assertEquals("101", vm.loadReplyPreview("101", null)?.postId)
+        assertTrue(repo.lookups.isEmpty())
+    }
+
+    @Test
+    fun latest_missingFirstKeepsWindowOnFailure_thenRetriesWithoutDuplicateOp() = readingTest(3) { vm, repo ->
+        vm.loadPage(2)
+        runCurrent()
+        val before = vm.uiState.value
+        repo.failFirst = true
+        vm.switchOrder(ReadingOrder.Latest)
+        runCurrent()
+        assertEquals(ReadingOrder.Latest, vm.uiState.value.failedOrder)
+        assertFalse(vm.uiState.value.latestFirst)
+        assertEquals(before.floors, vm.uiState.value.floors)
+        repo.failFirst = false
+        vm.switchOrder(ReadingOrder.Latest)
+        runCurrent()
+        assertTrue(vm.uiState.value.latestFirst)
+        assertEquals(listOf(1) + (30 downTo 21), vm.uiState.value.floors.map { it.floor.floor })
+    }
+
+    @Test
     fun failedOrderChange_keepsWindowAndRetry_doesNotReloadSelectedOrder() = readingTest { vm, repo ->
         val before = vm.uiState.value.floors
         repo.fail = true
@@ -145,16 +185,213 @@ class ThreadReadingActionsTest {
         runCurrent()
         val state = vm.uiState.value
         assertEquals("204", state.landingPid)
-        vm.consumePendingScroll(checkNotNull(state.pendingScroll).id)
+        val token = checkNotNull(state.pendingScroll).id
+        assertNull(state.highlightedFloor)
+        vm.consumePendingScroll(token)
         vm.confirmVisible("111", state.resetEpoch, setOf("201"))
         assertTrue(repo.confirmations.isEmpty())
+        runCurrent()
+        assertNull(vm.uiState.value.highlightedFloor)
         vm.confirmVisible("111", state.resetEpoch, setOf("204"))
+        runCurrent()
+        assertNull(vm.uiState.value.landingPid)
+        assertEquals(HighlightedFloor("204", token, isNewReplyBoundary = true), vm.uiState.value.highlightedFloor)
         vm.bindArgs(args)
         vm.loadNextPage()
         runCurrent()
         assertEquals(listOf(27), repo.confirmations)
         assertEquals(0, vm.uiState.value.replyDelta)
         assertEquals(3, vm.uiState.value.lastLoadedPage)
+    }
+
+    @Test
+    fun delta_recentLanding_marksVisibleBoundaryWithoutNoticeAndIgnoresPreviousExpiry() = readingTest { vm, _ ->
+        val args = ThreadNavArgs("222", navSeq = 2, replyCountAtOpen = 19, previousReplies = 12, openNewReplies = true)
+        vm.bindArgs(args)
+        runCurrent()
+        val first = vm.uiState.value
+        val oldToken = checkNotNull(first.pendingScroll).id
+        vm.consumePendingScroll(oldToken)
+        vm.confirmVisible("222", first.resetEpoch, setOf("204"), landingTopVisible = false)
+        runCurrent()
+        assertEquals(HighlightedFloor("204", oldToken), vm.uiState.value.highlightedFloor)
+
+        // 末页已有更多回复，仍在本次可读范围内。使用相同的最近回复分界，不弹底部通知。
+        vm.bindArgs(args.copy(navSeq = 3, replyCountAtOpen = 18))
+        runCurrent()
+        val recent = vm.uiState.value
+        assertNull(recent.notice)
+        val token = checkNotNull(recent.pendingScroll).id
+        vm.consumePendingScroll(token)
+        vm.confirmVisible("222", recent.resetEpoch, setOf("204"))
+        vm.onHighlightFinished(oldToken)
+        runCurrent()
+        assertEquals(HighlightedFloor("204", token, isNewReplyBoundary = true), vm.uiState.value.highlightedFloor)
+        vm.onHighlightFinished(token)
+        runCurrent()
+        assertNull(vm.uiState.value.highlightedFloor)
+    }
+
+    @Test
+    fun delta_skipsHiddenNewRepliesEvenAcrossPageBoundary() = readingTest { vm, repo ->
+        repo.blocked = setOf(19)
+        vm.bindArgs(ThreadNavArgs("222", navSeq = 2, replyCountAtOpen = 19, previousReplies = 17, openNewReplies = true))
+        runCurrent()
+        assertEquals("210", vm.uiState.value.landingPid)
+        val state = vm.uiState.value
+        vm.consumePendingScroll(checkNotNull(state.pendingScroll).id)
+        vm.confirmVisible("222", state.resetEpoch, setOf("210"))
+        runCurrent()
+        assertTrue(vm.uiState.value.highlightedFloor?.isNewReplyBoundary == true)
+        repo.blocked = setOf(10)
+        vm.bindArgs(ThreadNavArgs("333", navSeq = 3, replyCountAtOpen = 19, previousReplies = 8, openNewReplies = true))
+        runCurrent()
+        assertEquals("201", vm.uiState.value.landingPid)
+        assertEquals(listOf(1, 1), repo.pages)
+        assertEquals(2, repo.lastPageRequests)
+    }
+
+    @Test
+    fun delta_neverAcknowledgesOldFloorAfterBlockingOrDeletion() = readingTest { vm, repo ->
+        repo.blocked = setOf(19, 20)
+        vm.bindArgs(ThreadNavArgs("222", navSeq = 2, replyCountAtOpen = 19, previousReplies = 17, openNewReplies = true))
+        runCurrent()
+        assertNull(vm.uiState.value.landingPid)
+        assertEquals(2, vm.uiState.value.replyDelta)
+        repo.blocked = emptySet()
+        vm.bindArgs(ThreadNavArgs("333", navSeq = 3, replyCountAtOpen = 20, previousReplies = 18, openNewReplies = true))
+        runCurrent()
+        val state = vm.uiState.value
+        vm.confirmVisible("333", state.resetEpoch, setOf("201"))
+        assertNull(state.landingPid)
+        assertEquals(2, vm.uiState.value.replyDelta)
+        assertTrue(repo.confirmations.isEmpty())
+    }
+
+    @Test
+    fun delta_retryPreservesChallengeAndNetworkError() = readingTest { vm, repo ->
+        repo.failure = ThreadDetailError.ChallengeRequired()
+        vm.bindArgs(ThreadNavArgs("222", navSeq = 2, replyCountAtOpen = 19, previousReplies = 12, openNewReplies = true))
+        runCurrent()
+        assertEquals(UiErrorAction.Reverify, vm.uiState.value.error?.action)
+        assertNotNull(vm.uiState.value.challengeFailure)
+        repo.failure = ThreadDetailError.NetworkError("offline")
+        vm.retry()
+        runCurrent()
+        assertEquals(UiErrorAction.Retry, vm.uiState.value.error?.action)
+        assertEquals(7, vm.uiState.value.replyDelta)
+        repo.failure = null
+        vm.retry()
+        runCurrent()
+        assertEquals("204", vm.uiState.value.landingPid)
+        assertTrue(repo.confirmations.isEmpty())
+    }
+
+    @Test
+    fun guestRestoredWhileOpeningNewReplies_preservesLandingAndSharesSuccessfulLoad() {
+        val auth = FakeQuickReplyAuthRepository(null)
+        readingTest(auth = auth) { vm, repo ->
+            val gate = CompletableDeferred<Unit>()
+            repo.gate = gate
+            vm.bindArgs(ThreadNavArgs("222", navSeq = 2, replyCountAtOpen = 19, previousReplies = 12, openNewReplies = true))
+            runCurrent()
+            auth.setSignedIn()
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals("204", vm.uiState.value.landingPid)
+            assertEquals(7, vm.uiState.value.replyDelta)
+            assertEquals(1, repo.lastPageRequests)
+            assertEquals(listOf(1), repo.pages)
+        }
+    }
+
+    @Test
+    fun guestRestoredDuringPidLookup_retriesOnlyTheFailedTargetOnce() {
+        val auth = FakeQuickReplyAuthRepository(null)
+        readingTest(3, auth) { vm, repo ->
+            val gate = CompletableDeferred<Unit>()
+            repo.gate = gate
+            repo.failure = ThreadDetailError.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
+            vm.bindArgs(ThreadNavArgs("222", navSeq = 2, targetPid = "307"))
+            runCurrent()
+            auth.setSignedIn()
+            runCurrent()
+            assertEquals(listOf("307"), repo.lookups)
+            repo.failure = null
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("307", "307"), repo.lookups)
+            assertEquals("307", vm.uiState.value.pendingScroll?.highlightPostId)
+            assertEquals(listOf(1), repo.pages)
+            assertFalse(vm.uiState.value.isLoading)
+        }
+    }
+
+    @Test
+    fun delta_guestLoginRetriesTheOriginalTarget() {
+        val auth = FakeQuickReplyAuthRepository(null)
+        readingTest(auth = auth) { vm, repo ->
+            repo.failure = ThreadDetailError.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
+            vm.bindArgs(ThreadNavArgs("222", navSeq = 2, replyCountAtOpen = 19, previousReplies = 12, openNewReplies = true))
+            runCurrent()
+            assertEquals(UiErrorAction.Login, vm.uiState.value.error?.action)
+            repo.failure = null
+            auth.setSignedIn()
+            runCurrent()
+            assertEquals("204", vm.uiState.value.landingPid)
+            assertEquals(7, vm.uiState.value.replyDelta)
+        }
+    }
+
+    @Test
+    fun retryPostId_afterNetworkFailureAndLogin_keepsHighlightAndClearsOnSuccess() {
+        val auth = FakeQuickReplyAuthRepository(null)
+        readingTest(3, auth) { vm, repo ->
+            repo.failure = ThreadDetailError.NetworkError("offline")
+            vm.bindArgs(ThreadNavArgs("222", navSeq = 2, targetPid = "307"))
+            runCurrent()
+            repo.failure = ThreadDetailError.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
+            vm.retry()
+            runCurrent()
+            repo.failure = null
+            auth.setSignedIn()
+            runCurrent()
+            assertEquals(listOf("307", "307", "307"), repo.lookups)
+            assertEquals(listOf(1), repo.pages)
+            assertEquals("307", vm.uiState.value.pendingScroll?.highlightPostId)
+            assertEquals(0, vm.uiState.value.pendingScroll?.scrollOffset)
+            vm.retry()
+            runCurrent()
+            assertEquals(listOf(1, 3), repo.pages)
+        }
+    }
+
+    @Test
+    fun previewAuthorOnly_returnsToSavedUnfilteredFloor() = readingTest(3) { vm, repo ->
+        repo.saved = ReadingPositionEntity("222", 2, "207", 43, updatedAt = 1L)
+        vm.bindArgs(ThreadNavArgs("222", navSeq = 2, authorOnly = true))
+        runCurrent()
+        assertTrue(vm.uiState.value.filter is ThreadDetailFilterUi.AuthorOnly)
+        vm.clearFilter()
+        runCurrent()
+        assertEquals(listOf(1, 1, 2), repo.pages)
+        assertEquals("207", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(43, vm.uiState.value.pendingScroll?.scrollOffset)
+    }
+
+    @Test
+    fun retryRestoresSavedPageAndOffset() = readingTest(3) { vm, repo ->
+        repo.saved = ReadingPositionEntity("222", 2, "207", 43, updatedAt = 1L)
+        repo.fail = true
+        vm.bindArgs(ThreadNavArgs("222", navSeq = 2))
+        runCurrent()
+        repo.fail = false
+        vm.retry()
+        runCurrent()
+        assertEquals(listOf(1, 2, 2), repo.pages)
+        assertEquals("207", vm.uiState.value.pendingScroll?.postId)
+        assertEquals(43, vm.uiState.value.pendingScroll?.scrollOffset)
     }
 
     @Test
@@ -293,6 +530,40 @@ class ThreadReadingActionsTest {
         assertEquals(0, repo.lastPageRequests)
         assertEquals(listOf(1, 2, 5, 3), repo.pages)
         reader.cancel()
+    }
+
+    @Test
+    fun prefetch_jumpToTailAndReadBackJoinsPreviousPage() = readingTest(3) { vm, repo ->
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        vm.prefetchReadingPages()
+        runCurrent()
+        vm.jumpToLastPage()
+        runCurrent()
+        assertEquals(3, vm.uiState.value.page)
+        vm.loadPreviousPage()
+        runCurrent()
+        assertTrue(vm.uiState.value.isPrepending)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(1, 2, 3), repo.pages)
+        assertEquals(2, vm.uiState.value.firstLoadedPage)
+        assertFalse(vm.uiState.value.latestFirst)
+    }
+
+    @Test
+    fun prefetch_jumpToTailAndReadBackReusesCompletedPageOnlyForSameFilter() = readingTest(3) { vm, repo ->
+        vm.prefetchReadingPages()
+        runCurrent()
+        vm.jumpToLastPage()
+        runCurrent()
+        vm.loadPreviousPage()
+        runCurrent()
+        assertEquals(listOf(1, 2, 3), repo.pages)
+        vm.switchOrder(ReadingOrder.Author)
+        runCurrent()
+        assertTrue(vm.uiState.value.filter is ThreadDetailFilterUi.AuthorOnly)
+        assertEquals(1, vm.uiState.value.floors.size)
     }
 
     @Test
@@ -472,6 +743,72 @@ class ThreadReadingActionsTest {
     }
 
     @Test
+    fun readingEnd_reverseSkipsIntermediatePages_andLatestRemainsASeparateTarget() = readingTest(4) { vm, repo ->
+        vm.switchOrder(ReadingOrder.Latest)
+        runCurrent()
+        vm.jumpToReadingEnd()
+        runCurrent()
+        val bottom = vm.uiState.value
+        assertTrue(bottom.latestFirst)
+        assertEquals(1, bottom.page)
+        assertTrue(bottom.pendingScroll!!.alignToEnd)
+        assertEquals("102", bottom.floors.last().postId)
+        assertEquals(listOf(1, 1), repo.pages)
+
+        vm.jumpToLastPage()
+        runCurrent()
+        val latest = vm.uiState.value
+        assertTrue(latest.latestFirst)
+        assertEquals(4, latest.pendingScroll?.startOfPage)
+        assertFalse(latest.pendingScroll!!.alignToEnd)
+        assertEquals("410", latest.floors[1].postId)
+        assertEquals(listOf(1, 1, 4), repo.pages)
+        assertTrue(repo.lookups.isEmpty())
+    }
+
+    @Test
+    fun readingEnd_reverseJoinsPendingAppend_andReusesBothPages() = readingTest { vm, repo ->
+        vm.switchOrder(ReadingOrder.Latest)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        repo.gate = gate
+        vm.loadNextPage()
+        runCurrent()
+        repeat(2) { vm.jumpToReadingEnd() }
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(vm.uiState.value.pendingScroll!!.alignToEnd)
+        assertEquals(20, vm.uiState.value.floors.size)
+        vm.jumpToPage(2)
+        runCurrent()
+        assertEquals("210", vm.uiState.value.pendingScroll?.postId)
+        vm.jumpToReadingEnd()
+        runCurrent()
+        assertTrue(vm.uiState.value.pendingScroll!!.alignToEnd)
+        assertEquals(listOf(1, 1), repo.pages)
+        assertEquals(1, repo.lastPageRequests)
+    }
+
+    @Test
+    fun readingEnd_authorOnlyStaysFilteredInBothDirections() = readingTest(3) { vm, repo ->
+        repo.simulateMissingOp = true
+        vm.switchOrder(ReadingOrder.Author)
+        runCurrent()
+        vm.jumpToReadingEnd()
+        runCurrent()
+        val end = vm.uiState.value
+        assertTrue(end.filter is ThreadDetailFilterUi.AuthorOnly)
+        assertEquals(2, end.page)
+        assertTrue(end.pendingScroll!!.alignToEnd)
+        vm.jumpToFirstFloor()
+        runCurrent()
+        assertEquals(1, vm.uiState.value.page)
+        assertEquals(end.filter, vm.uiState.value.filter)
+        assertEquals(listOf("1001", "1001"), repo.authorIds)
+        assertEquals(0, repo.lastPageRequests)
+    }
+
+    @Test
     fun latestReply_joinsLastPageBeingAppended_andLandsAtEnd() = readingTest { vm, repo ->
         val gate = CompletableDeferred<Unit>()
         repo.gate = gate
@@ -525,6 +862,10 @@ class ThreadReadingActionsTest {
         clock += 31.seconds
         assertNull(cache.take(4, requireLast = true))
         assertEquals(2, cache.take(2)?.pageNumber)
+        cache.prepare(3, null) { repo.source.loadPage("111", it) }
+        runCurrent()
+        clock += 31.seconds
+        assertEquals(3, cache.take(3)?.pageNumber)
         cache.prepare(3, 3) { repo.source.loadPage("111", it) }
         runCurrent()
         assertNull(cache.take(3, requireLast = true))
@@ -634,10 +975,50 @@ class ThreadReadingActionsTest {
         assertEquals(listOf("201", "201"), repo.lookups)
     }
 
-    private fun readingTest(totalPages: Int = 2, body: suspend TestScope.(ThreadDetailViewModel, RecordingRepository) -> Unit) = runTest {
+    @Test
+    fun refreshInLatest_retriesTheRefreshAndKeepsOrder() = readingTest(3) { vm, repo ->
+        vm.switchOrder(ReadingOrder.Latest)
+        runCurrent()
+        val before = vm.uiState.value.floors
+        repo.fail = true
+        vm.refreshCurrentPage()
+        runCurrent()
+        assertEquals(before, vm.uiState.value.floors)
+        assertNull(vm.uiState.value.failedOrder)
+        assertTrue(vm.uiState.value.notice?.retryRefresh == true)
+        repo.fail = false
+        vm.refreshCurrentPage()
+        runCurrent()
+        assertEquals(3, repo.lastPageRequests)
+        assertTrue(vm.uiState.value.latestFirst)
+        assertNull(vm.uiState.value.notice)
+        assertEquals(0, vm.uiState.value.refreshFeedback?.newRepliesCount)
+    }
+
+    @Test
+    fun latestWithIndependentFirst_carriesAuthorIdIntoFilterAndPaging() = readingTest(3) { vm, repo ->
+        repo.simulateMissingOp = true
+        vm.bindArgs(ThreadNavArgs("222", navSeq = 42, openLastPage = true))
+        runCurrent()
+        assertNull(vm.uiState.value.threadAuthorId)
+        vm.switchOrder(ReadingOrder.Latest)
+        runCurrent()
+        vm.switchOrder(ReadingOrder.Author)
+        runCurrent()
+        vm.uiState.value.pendingScroll?.let { vm.consumePendingScroll(it.id) }
+        vm.loadNextPage()
+        runCurrent()
+        assertEquals(listOf("1001", "1001"), repo.authorIds)
+    }
+
+    private fun readingTest(
+        totalPages: Int = 2,
+        auth: FakeQuickReplyAuthRepository? = null,
+        body: suspend TestScope.(ThreadDetailViewModel, RecordingRepository) -> Unit,
+    ) = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val repo = RecordingRepository(FakeComposeThreadDetailRepository(totalPages = totalPages))
-        val vm = ThreadDetailViewModel(repo, createIdleComposeGateway(), authRepository = null, settingsRepository = repo.settings)
+        val vm = ThreadDetailViewModel(repo, createIdleComposeGateway(), authRepository = auth, settingsRepository = repo.settings)
         try {
             backgroundScope.launch { vm.uiState.collect {} }
             vm.bindArgs(ThreadNavArgs("111"))
@@ -654,6 +1035,8 @@ class ThreadReadingActionsTest {
     ) : ThreadDetailRepository by source {
         val settings = FakeSettingsRepository()
         val pages = mutableListOf<Int>()
+        var simulateMissingOp = false
+        val authorIds = mutableListOf<String?>()
         val confirmations = mutableListOf<Int?>()
         override fun scheduleRecordBrowseHistory(
             result: ThreadDetailLoadResult.Success, forumName: String?, replyCountAtOpen: Int?,
@@ -667,17 +1050,30 @@ class ThreadReadingActionsTest {
         var recordHistory = false
         var bypassCache = false
         var fail = false
+        var failFirst = false
         var nextPageExists = false
         var lastPageRequests = 0
         var cancelledPage: Int? = null
+        var saved: ReadingPositionEntity? = null
+        var blocked = emptySet<Int>()
+        var failure: ThreadDetailError? = null
+        var cachedFirst: CachedPage1Snapshot? = null
+
+        override suspend fun getReadingPosition(tid: String) = saved?.takeIf { it.tid == tid }
+        override fun peekCachedPage1(tid: String, expectedFingerprint: String?) = cachedFirst?.takeIf { it.result.tid == tid }
+        override fun filterBlockedFloors(floors: List<PostFloor>, blockedUsernames: Set<String>?) =
+            floors.filterNot { it.floor in blocked }
 
         override suspend fun loadLastPage(
             tid: String, recordHistory: Boolean, forumName: String?, priority: AccessPriority,
         ): ThreadDetailLoadResult {
             lastPageRequests++
+            cachedFirst = null
+            failure?.let { return it }
             gate?.also { gate = null }?.await()
             if (fail) return ThreadDetailError.NetworkError("offline")
-            return source.loadLastPage(tid, recordHistory, forumName, priority)
+            val result = source.loadLastPage(tid, recordHistory, forumName, priority)
+            return if (simulateMissingOp && result is ThreadDetailLoadResult.Success) result.copy(threadAuthorId = null) else result
         }
 
         override suspend fun loadPage(
@@ -694,8 +1090,12 @@ class ThreadReadingActionsTest {
                 cancelledPage = page
                 throw cancelled
             }
-            if (fail) return ThreadDetailError.NetworkError("offline")
+            if (fail || (failFirst && page == 1)) return ThreadDetailError.NetworkError("offline")
             val result = source.loadPage(tid, page, filter, recordHistory, forumName, priority) as ThreadDetailLoadResult.Success
+            if (simulateMissingOp && filter is ThreadDetailFilter.AuthorOnly) {
+                authorIds += filter.authorId
+                return result.copy(filter = ThreadDetailFilter.AuthorOnly("1001"), page = result.page.copy(lastPage = 2))
+            }
             return if (nextPageExists) result.copy(page = result.page.copy(lastPage = 3)) else result
         }
 
@@ -711,6 +1111,9 @@ class ThreadReadingActionsTest {
             pid: String, tid: String?, recordHistory: Boolean, forumName: String?, priority: AccessPriority,
         ): ThreadDetailLoadResult {
             lookups += pid
+            val startedFailure = failure
+            gate?.also { gate = null }?.await()
+            startedFailure?.let { return it }
             assertFalse(recordHistory)
             this.priority = priority
             return source.loadByPostId(pid, tid, recordHistory, forumName, priority)

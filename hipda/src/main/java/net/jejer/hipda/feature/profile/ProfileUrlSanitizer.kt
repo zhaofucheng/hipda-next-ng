@@ -66,27 +66,41 @@ object ProfileUrlSanitizer {
 data class ProfileDetailSection(val title: String?, val lines: List<String>)
 
 @Immutable
-data class ParsedProfileDetails(val headerStats: List<String>, val sections: List<ProfileDetailSection>)
+data class ParsedProfileDetails(
+    val headerStats: List<String>,
+    val sections: List<ProfileDetailSection>,
+)
 
 private val PROFILE_SECTION_BREAK = Regex("\n{2,}")
+private val PROFILE_STAT = Regex("""^(帖子数?|积分)\s*[:：]\s*([+-]?[\d,]+)\s*(?:篇)?\s*(?:[(（].*[)）])?$""")
+private val PROFILE_FIELD_ORDER = listOf("用户组", "注册日期", "帖子", "积分", "精华", "上次访问", "最后发表", "在线时间")
 
 fun parseProfileDetails(detail: String): ParsedProfileDetails {
-    if (detail.isBlank()) return ParsedProfileDetails(emptyList(), emptyList())
     val sections = mutableListOf<ProfileDetailSection>()
     var pendingTitle: String? = null
     for (block in detail.split(PROFILE_SECTION_BREAK).map(String::trim).filter(String::isNotEmpty)) {
         val lines = block.lines().map(String::trim).filter(String::isNotEmpty)
         if (lines.size == 1 && ':' !in lines[0] && '：' !in lines[0]) {
-            if (pendingTitle != null) sections += ProfileDetailSection(pendingTitle, emptyList())
             pendingTitle = lines[0]
         } else {
             sections += ProfileDetailSection(pendingTitle, lines)
             pendingTitle = null
         }
     }
-    if (pendingTitle != null) sections += ProfileDetailSection(pendingTitle, emptyList())
-    val nonEmpty = sections.filter { it.lines.isNotEmpty() }
-    val allLines = nonEmpty.flatMap { it.lines }
-    val stats = listOf("用户组", "积分", "帖子", "注册日期").mapNotNull { p -> allLines.firstOrNull { it.startsWith(p) } }.take(3).ifEmpty { allLines.take(2) }
-    return ParsedProfileDetails(stats, nonEmpty)
+    val stats = mutableMapOf<String, String>()
+    val visible = sections.mapNotNull { section ->
+        val lines = section.lines.filter { line ->
+            val stat = PROFILE_STAT.matchEntire(line)
+            if (stat != null) {
+                val (key, value) = stat.destructured
+                stats[key.removeSuffix("数")] = value
+            }
+            stat == null && !line.endsWith(':') && !line.endsWith('：')
+        }.sortedBy { line ->
+            PROFILE_FIELD_ORDER.indexOfFirst { line.startsWith(it) }.takeIf { it >= 0 } ?: Int.MAX_VALUE
+        }
+        if (lines.isEmpty()) null else section.copy(lines = lines)
+    }
+    val header = listOf("帖子", "积分").mapNotNull { key -> stats[key]?.let { "$key $it" } }
+    return ParsedProfileDetails(header, visible)
 }

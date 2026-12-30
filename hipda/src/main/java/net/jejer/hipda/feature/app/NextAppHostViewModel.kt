@@ -3,6 +3,7 @@ package net.jejer.hipda.feature.app
 import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.favorite.FavoriteMutationResult
 import net.jejer.hipda.data.favorite.FavoriteRepository
+import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.data.user.UserRemarkStore
 import android.content.Intent
 import android.os.SystemClock
@@ -34,11 +35,11 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.BuildConfig
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ReadingDividerStyle
 import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.LightBackground
-import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PaneSplit
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.SettingsRepository
@@ -71,6 +72,7 @@ const val FORUM_RESELECT_DOUBLE_TAP_WINDOW_MS: Long = 400L
 sealed interface DeepLinkFeedbackEvent {
     data class UnsupportedUrl(val url: String) : DeepLinkFeedbackEvent
     data object PostResolveFailed : DeepLinkFeedbackEvent
+    data object LastPageFallback : DeepLinkFeedbackEvent
 }
 
 /** 按 `tid` 隔离托管的 [ViewModelStoreOwner]，显式实现 [HasDefaultViewModelProviderFactory] 支持 `hiltViewModel()`。 */
@@ -95,6 +97,7 @@ class NextAppHostViewModel internal constructor(
     private val postUpdateRecommendDelayMs: Long = 5 * 60_000L,
     private val featureTipStore: FeatureTipStore? = null,
     private val favoriteRepository: FavoriteRepository? = null,
+    internal val blockedUsernames: StateFlow<Set<String>>? = null,
 ) : ViewModel() {
 
     @Inject
@@ -107,6 +110,7 @@ class NextAppHostViewModel internal constructor(
         remarks: UserRemarkStore,
         featureTipStore: FeatureTipStore,
         favoriteRepository: FavoriteRepository,
+        blacklistRepository: BlacklistRepository,
     ) : this(
         settingsRepository = settingsRepository,
         threadDetailRepository = threadDetailRepository,
@@ -117,6 +121,7 @@ class NextAppHostViewModel internal constructor(
         remarks = remarks,
         featureTipStore = featureTipStore,
         favoriteRepository = favoriteRepository,
+        blockedUsernames = blacklistRepository.blockedUsernames,
     )
 
     constructor(
@@ -134,6 +139,8 @@ class NextAppHostViewModel internal constructor(
     private var hasMutatedState = false
     private var releaseNotesPromptDismissed = false
     private var deepLinkResolveJob: Job? = null
+    private data class LastPageRequest(val tid: String, val inDetail: Boolean, val clearOverlay: Boolean)
+    private var resolvingLastPage: LastPageRequest? = null
     private var deepLinkResolveGen: Long = 0L
     private var threadNavSeq: Long = 0L
     private var nextUserProfileNavId: Long = 0L
@@ -200,28 +207,26 @@ class NextAppHostViewModel internal constructor(
     private val _seenFeatureTips = MutableStateFlow<Set<FeatureTip>?>(null)
     val seenFeatureTips: StateFlow<Set<FeatureTip>?> = _seenFeatureTips.asStateFlow()
 
-    val attentionTids: StateFlow<Set<String>> = favoriteRepository?.attentionTids ?: EmptyAttentionTidsFlow
     internal val threadRelations = favoriteRepository?.activeSnapshot
     internal suspend fun warmThreadRelations(uid: String) {
         favoriteRepository?.warmEmptyLists(uid)
     }
-    private val pendingAttentionTids = mutableSetOf<String>()
+    private val pendingRelations = mutableSetOf<Pair<String, FavoriteKind>>()
 
-    /** 在速览等入口直接切换帖子关注状态，复用 [FavoriteRepository] 避免重复实现。 */
-    suspend fun toggleThreadAttention(tid: String): Pair<Boolean, FavoriteMutationResult>? {
+    // 同一帖子可分别操作关注与收藏，各自防重复点击。
+    suspend fun toggleThreadRelation(tid: String, kind: FavoriteKind): Pair<Boolean, FavoriteMutationResult>? {
         val repo = favoriteRepository ?: return null
         val cleanTid = tid.trim()
-        if (cleanTid.isEmpty() || !pendingAttentionTids.add(cleanTid)) return null
+        val key = cleanTid to kind
+        if (cleanTid.isEmpty() || !pendingRelations.add(key)) return null
         return try {
-            val targetAdded = !repo.isAttention(cleanTid)
-            val result = if (targetAdded) {
-                repo.add(FavoriteKind.ATTENTION, cleanTid)
-            } else {
-                repo.remove(FavoriteKind.ATTENTION, cleanTid)
+            val added = when (kind) {
+                FavoriteKind.FAVORITE -> !repo.isFavorite(cleanTid)
+                FavoriteKind.ATTENTION -> !repo.isAttention(cleanTid)
             }
-            targetAdded to result
+            added to if (added) repo.add(kind, cleanTid) else repo.remove(kind, cleanTid)
         } finally {
-            pendingAttentionTids.remove(cleanTid)
+            pendingRelations.remove(key)
         }
     }
 
@@ -455,7 +460,8 @@ class NextAppHostViewModel internal constructor(
 
     fun syncAccountUid(uid: String?) {
         if (lastAccountUid !== Unit && lastAccountUid != uid) {
-            cancelDeepLinkResolve()
+            // 冷启动从访客恢复账号时保留已消费的帖子链接。退出或切号仍取消旧账号的跳转。
+            if (lastAccountUid != null) cancelDeepLinkResolve() else _failedPage.value = null
             lastForumReselectMs = null
         }
         lastAccountUid = uid
@@ -522,7 +528,7 @@ class NextAppHostViewModel internal constructor(
                 lastVisitedMineEntry = if (isMineEntry) entry else cur.lastVisitedMineEntry,
                 activeMineSubPage = if (isMineEntry) entry else null,
                 hingeShowingMineMenu = false,
-            ).clearDetailIf(changed)
+            ).clearDetailIf(changed || layoutMode == ShellPaneLayoutMode.SidebarSinglePane)
         }
         if (entry == ShellSidebarEntry.Search) requestSearchFocus()
     }
@@ -661,20 +667,14 @@ class NextAppHostViewModel internal constructor(
     private fun openThreadLastPage(args: ThreadNavArgs, clearOverlay: Boolean, inDetail: Boolean) {
         val fallback = args.copy(targetPid = null, openLastPage = false)
         val repo = threadDetailRepository
-        if (repo == null) {
-            cancelDeepLinkResolve()
-            commitThread(fallback, inDetail)
-            if (clearOverlay) clearOverlayIfOpen()
-            return
-        }
         resolveThreadTargetAsync(fallbackArgs = fallback, inDetail = inDetail, clearOverlay = clearOverlay) {
-            val res = repo.resolveLastPost(args.tid)
+            val res = repo?.resolveLastPost(args.tid)
             (res as? ThreadDetailLoadResult.Success)?.let { ok ->
                 fallback.copy(
                     title = ok.title.ifBlank { args.title },
                     fid = if (ok.fid > 0) ok.fid else args.fid,
                     forumName = ok.forumName ?: args.forumName,
-                    targetPid = ok.page.floors.lastOrNull()?.postId,
+                    targetPid = ok.page.floors.lastOrNull()?.postId?.takeIf { it.isNotBlank() } ?: return@resolveThreadTargetAsync null,
                 )
             }
         }
@@ -685,7 +685,9 @@ class NextAppHostViewModel internal constructor(
         cancelDeepLinkResolve()
         hasMutatedState = true
         updateReleasingStaleThreads { cur ->
-            cur.copy(selectedThread = null, selectedSmsConversation = args, detailDrilldownStack = emptyList(), hingeShowingMineMenu = false)
+            val previous = cur.selectedSmsConversation
+            val next = if (previous != null && previous.uid == args.uid) args.copy(reselect = previous.reselect + 1) else args
+            cur.copy(selectedThread = null, selectedSmsConversation = next, detailDrilldownStack = emptyList(), hingeShowingMineMenu = false)
         }
     }
 
@@ -833,7 +835,10 @@ class NextAppHostViewModel internal constructor(
         resolver: suspend () -> ThreadNavArgs?,
     ) {
         if (postId != null && postId == _resolvingPostId.value) return
+        val lastPage = fallbackArgs?.let { LastPageRequest(it.tid, inDetail, clearOverlay) }
+        if (lastPage != null && lastPage == resolvingLastPage && deepLinkResolveJob?.isActive == true) return
         cancelDeepLinkResolve()
+        resolvingLastPage = lastPage
         hasMutatedState = true
         val gen = deepLinkResolveGen
         _resolvingPostId.value = postId
@@ -856,6 +861,7 @@ class NextAppHostViewModel internal constructor(
                 fallbackArgs != null -> {
                     commitThread(fallbackArgs, inDetail)
                     if (clearOverlay) clearOverlayIfOpen()
+                    _deepLinkFeedback.tryEmit(DeepLinkFeedbackEvent.LastPageFallback)
                 }
                 pageTarget != null -> _failedPage.value = FailedPage(pageTarget, inDetail)
                 else -> _deepLinkFeedback.tryEmit(DeepLinkFeedbackEvent.PostResolveFailed)
@@ -868,6 +874,7 @@ class NextAppHostViewModel internal constructor(
         _failedPage.value = null
         deepLinkResolveJob?.cancel()
         deepLinkResolveJob = null
+        resolvingLastPage = null
         _resolvingPostId.value = null
     }
 
@@ -1068,13 +1075,8 @@ class NextAppHostViewModel internal constructor(
     val previewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>>
         get() = threadDetailRepository?.previewDigests ?: EmptyPreviewDigestsFlow
 
-    fun persistFloatingControls(scale: Int, transparency: Int) {
-        viewModelScope.launch { settingsRepository?.setFloatingControls(scale, transparency) }
-    }
-
-    fun persistFontStep(step: Int) {
-        val repo = settingsRepository ?: return
-        viewModelScope.launch { repo.setFontStep(step) }
+    fun persistFloatingControls(scale: Int, transparency: Int, toolbarGapDp: Int) {
+        viewModelScope.launch { settingsRepository?.setFloatingControls(scale, transparency, toolbarGapDp) }
     }
 
     fun persistTitleFontSizeSp(sizeSp: Int) {
@@ -1087,14 +1089,18 @@ class NextAppHostViewModel internal constructor(
         viewModelScope.launch { repo.setBodyFontSizeSp(sizeSp) }
     }
 
+    fun persistLinkedFontSizeSp(sizeSp: Int) {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch { repo.setLinkedFontSizeSp(sizeSp) }
+    }
+
     fun persistLinkTitleBodyFontSize(linked: Boolean) {
         val repo = settingsRepository ?: return
         viewModelScope.launch { repo.setLinkTitleBodyFontSize(linked) }
     }
 
-    fun persistLineSpacing(spacing: LineSpacing) {
-        val repo = settingsRepository ?: return
-        viewModelScope.launch { repo.setLineSpacing(spacing) }
+    fun persistReadingDividerStyle(style: ReadingDividerStyle) {
+        viewModelScope.launch { settingsRepository?.setReadingDividerStyle(style) }
     }
 
     fun persistLineHeightMultiplier(multiplier: Float) {
@@ -1224,7 +1230,6 @@ class NextAppHostViewModel internal constructor(
 }
 
 private val EmptyPrefetchedTidsFlow: StateFlow<Set<String>> = MutableStateFlow(emptySet())
-private val EmptyAttentionTidsFlow: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 private val EmptyPreviewDigestsFlow: StateFlow<Map<String, ThreadPreviewDigest>> = MutableStateFlow(emptyMap())
 
 private fun NextAppState.clearDetailIf(condition: Boolean): NextAppState =

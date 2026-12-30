@@ -233,7 +233,9 @@ class SmsRepositoryTest {
         assertEquals(3, server.requestCount)
         assertEquals(null, notify.unreadPillBatch.value)
         server.enqueue(page(rows.replace("one", "two")))
-        assertTrue(notify.pollUnreadCounts() is NotificationPollResult.Success)
+        val changed = (notify.pollUnreadCounts() as NotificationPollResult.Success).snapshot
+        assertTrue(notify.consumeNotificationAlertIfChanged(changed))
+        assertFalse(notify.consumeNotificationAlertIfChanged(changed))
         assertTrue(checkNotNull(notify.unreadPillBatch.value).id > batch.id)
         notify.markSmsConversationRead("22")
         assertEquals(1, notify.smsUnreadCount.value)
@@ -246,6 +248,31 @@ class SmsRepositoryTest {
         server.enqueue(page("<div>unexpected template</div>"))
         stack.smsRepo.getConversationDetail("21")
         assertEquals(1, notify.smsUnreadCount.value)
+    }
+
+    @Test
+    fun sheetPartialPage_keepsKnownPeersUntilFullPollOrRead() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateSmsUnreadState(setOf("21", "22"))
+        val first = """<li><p class="cite"><cite><a href="space.php?uid=21">Ann</a></cite></p><div class="summary">A</div></li>"""
+        val second = first.replace("21", "22")
+        fun page(rows: String) = gbkHtmlResponse(MessageTestFixtures.loggedInHtml("10000", "HiUser", """<ul class="pm_list">$rows</ul>"""))
+        server.enqueue(page(first + second.replace("summary", "missing")))
+        val partial = stack.smsRepo.getConversations(true, AccessPriority.UserExplicit) as MessageResult.Success
+        assertEquals(listOf("21"), partial.data.items.map { it.uid })
+        assertEquals(2, repo.smsUnreadCount.value)
+        assertFalse(repo.canBackfillSmsPreview("10000", "22"))
+        server.enqueue(page(first + first))
+        assertTrue(stack.smsRepo.getConversations(true, AccessPriority.UserExplicit) is MessageResult.Success)
+        assertEquals(2, repo.smsUnreadCount.value)
+        server.enqueue(page(first + second))
+        val retried = stack.smsRepo.getConversations(true, AccessPriority.UserExplicit) as MessageResult.Success
+        assertEquals(2, retried.data.items.size)
+        server.enqueue(page(first))
+        assertTrue(repo.pollUnreadCounts() is NotificationPollResult.Success)
+        assertEquals(1, repo.smsUnreadCount.value)
     }
 
     @Test
@@ -325,7 +352,7 @@ class SmsRepositoryTest {
     }
 
     @Test
-    fun getConversations_unreadOnlyAndWithUnreadMarkers_syncsSmsUnreadWithoutTouchingNotifyUnread() = runBlocking {
+    fun getConversations_partialUnreadPreviewKeepsKnownUnreadUntilConversationOpens() = runBlocking {
         val stack = createStack()
         val privatePmHtml = """
             <html><head><meta http-equiv="Content-Type" content="text/html; charset=gbk"></head><body>
@@ -374,8 +401,12 @@ class SmsRepositoryTest {
 
         val newOnlyResult = stack.smsRepo.getConversations(unreadOnly = true)
         assertTrue(newOnlyResult is MessageResult.Success)
-        assertEquals(1, stack.notifyRepo.smsUnreadCount.value)
+        assertEquals(1, (newOnlyResult as MessageResult.Success).data.items.size)
+        assertEquals("快览少一行不能替用户读掉 Carol 的私信", 2, stack.notifyRepo.smsUnreadCount.value)
         assertEquals("/forum/pm.php?filter=newpm", server.takeRequest().target)
+        stack.notifyRepo.markSmsConversationRead("20003", hadUnreadMessages = true)
+        assertEquals(1, stack.notifyRepo.smsUnreadCount.value)
+        assertEquals(3, stack.notifyRepo.notifyUnreadCount.value)
     }
 
     @Test

@@ -196,7 +196,7 @@ class ThreadListZebraTest {
     }
 
     @Test
-    fun forumPane_selectedOddAndEvenRow_prioritizesRoundedHighlightOverZebra_with16dpAlignmentAndZeroHeightJump() {
+    fun forumPane_selectedOddAndEvenRow_fullWidthSelectionKeepsPaddingAndHeight() {
         listOf(
             "light" to HiThemeMode.LIGHT,
             "dark" to HiThemeMode.DARK,
@@ -212,7 +212,7 @@ class ThreadListZebraTest {
                         val cs = MaterialTheme.colorScheme
                         bgArgb = cs.background.toArgb()
                         scArgb = cs.surfaceContainer.toArgb()
-                        selectedCompositeArgb = resolveThreadRowSelectedBackground(cs, mode == HiThemeMode.DARK).toArgb()
+                        selectedCompositeArgb = resolveThreadRowSelectedBackground(cs).toArgb()
                         CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
                             Box(Modifier.fillMaxSize().background(cs.background)) {
                                 ForumPane(
@@ -245,13 +245,13 @@ class ThreadListZebraTest {
                 val row2TitleAfterOdd = onNodeWithText("测试帖子标题 1003", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
                 val leftEdgeX = (2 * d).roundToInt()
                 val rightEdgeX = bmpOdd.width - (2 * d).roundToInt()
-                val pillInnerX = (14 * d).roundToInt()
+                val pillInnerX = ((ThreadRowPadding.value - 2f) * d).roundToInt()
 
                 assertColorClose("$label 选中奇行左外缘(2dp)必须满宽呈选中底色", selectedCompositeArgb, bmpOdd.getPixel(leftEdgeX, oddRowBounds.center.y.roundToInt()), tolerance = 3)
                 assertColorClose("$label 选中奇行右外缘必须满宽呈选中底色", selectedCompositeArgb, bmpOdd.getPixel(rightEdgeX, oddRowBounds.center.y.roundToInt()), tolerance = 3)
                 assertColorClose("$label 选中奇行顶角方角仍为选中底色", selectedCompositeArgb, bmpOdd.getPixel((9 * d).roundToInt(), oddRowBounds.top.roundToInt()), tolerance = 3)
                 assertColorClose("$label 选中奇行内区必须为 resolveThreadRowSelectedBackground", selectedCompositeArgb, bmpOdd.getPixel(pillInnerX, oddRowBounds.center.y.roundToInt()), tolerance = 3)
-                assertEquals("$label 选中奇行标题左缘必须保持 16dp", 16f, oddTitleBounds.left / d, 0.5f)
+                assertEquals("$label 选中奇行标题左缘保持列表缩进", ThreadRowPadding.value, oddTitleBounds.left / d, 0.5f)
                 assertEquals("$label 选中奇行总高与未选中差必须 <= 0.5dp", expectedRow1Step / d, (row2TitleAfterOdd.top - oddTitleBounds.top) / d, 0.5f)
 
                 // 2) 选中偶行（index = 0, tid = 1001）
@@ -267,7 +267,7 @@ class ThreadListZebraTest {
                 assertColorClose("$label 选中偶行右外缘应为选中底色", selectedCompositeArgb, bmpEven.getPixel(rightEdgeX, evenRowBounds.center.y.roundToInt()), tolerance = 3)
                 assertColorClose("$label 选中偶行内区应为 resolveThreadRowSelectedBackground", selectedCompositeArgb, bmpEven.getPixel(pillInnerX, evenRowBounds.center.y.roundToInt()), tolerance = 3)
                 assertColorClose("$label 取消选中后奇行恢复 surfaceContainer", scArgb, bmpEven.getPixel(leftEdgeX, row1BoundsAfterEven.center.y.roundToInt()))
-                assertEquals("$label 选中偶行标题左缘必须保持 16dp", 16f, evenTitleBounds.left / d, 0.5f)
+                assertEquals("$label 选中偶行标题左缘保持列表缩进", ThreadRowPadding.value, evenTitleBounds.left / d, 0.5f)
                 assertEquals("$label 选中偶行总高与未选中差必须 <= 0.5dp", expectedRow0Step / d, (row1TitleAfterEven.top - evenTitleBounds.top) / d, 0.5f)
             }
         }
@@ -346,7 +346,6 @@ class ThreadListZebraTest {
             }
             val expectedFlushSelectedArgb = resolveThreadRowSelectedBackground(
                 hiColorSchemeFromSeed(HiColorPresets.Brand.color, darkTheme = true, pureBlack = true),
-                isDark = true,
             ).toArgb()
             assertColorClose("OLED 选中行左外缘应满宽呈选中底色", expectedFlushSelectedArgb, bmp.getPixel(leftX, row1.center.y.roundToInt()), tolerance = 3)
             assertColorClose("OLED 选中行内区应呈满宽选中底色", expectedFlushSelectedArgb, bmp.getPixel((14 * d).roundToInt(), row1.center.y.roundToInt()), tolerance = 3)

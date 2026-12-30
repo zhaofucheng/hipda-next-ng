@@ -38,6 +38,7 @@ interface SettingsRepository {
     suspend fun setThemeSeed(themeSeed: String)
     suspend fun setNavBarTinted(enabled: Boolean) {}
     suspend fun setEInkModeEnabled(enabled: Boolean) {}
+    suspend fun setEInkBoldText(enabled: Boolean) {}
     suspend fun setScreenOrientation(mode: ScreenOrientationMode) {}
     suspend fun setShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean = false) {}
     suspend fun setLandscapeCompactThreePane(enabled: Boolean) {}
@@ -51,17 +52,21 @@ interface SettingsRepository {
     suspend fun setFontStep(step: Int)
     suspend fun setTitleFontSizeSp(sizeSp: Int) {}
     suspend fun setBodyFontSizeSp(sizeSp: Int) {}
+    suspend fun setLinkedFontSizeSp(sizeSp: Int) {}
     suspend fun setLinkTitleBodyFontSize(linked: Boolean) {}
     suspend fun setLineSpacing(lineSpacing: LineSpacing)
     suspend fun setLineHeightMultiplier(multiplier: Float) {}
+    suspend fun setReadingDividerStyle(style: ReadingDividerStyle) {}
     suspend fun resetTypographyDefaults() {}
     suspend fun setReadingFontId(fontId: String) {}
     suspend fun setForumListPreviewExpanded(expanded: Boolean) {}
     suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) {}
-    suspend fun setFloatingControls(scale: Int, transparency: Int) {}
+    suspend fun setFloatingControls(scale: Int, transparency: Int, toolbarGapDp: Int) {}
     suspend fun setFloatingPagingEnabled(enabled: Boolean) {}
     suspend fun setSwipePagingMode(mode: SwipePagingMode) {}
     suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) {}
+    suspend fun setReverseVolumePaging(enabled: Boolean) {}
+    suspend fun setEInkReadingGuide(enabled: Boolean) {}
     suspend fun setThreadTopBarPinnedActions(actions: List<ThreadTopBarAction>) {}
     suspend fun setThreadLongPressAction(action: ThreadLongPressAction) {}
     suspend fun setHapticFeedbackLevel(level: HapticFeedbackLevel) {}
@@ -71,6 +76,7 @@ interface SettingsRepository {
 
     // 论坛与发帖
     suspend fun setFollowedForums(forumIds: List<Int>)
+    suspend fun setForumOrder(forumIds: List<Int>, uid: String, positions: Map<Int, Int>) = setFollowedForums(forumIds)
     suspend fun setForumSwitchStyle(style: ForumSwitchStyle)
     suspend fun setRefreshOnForumSwitch(enabled: Boolean)
     suspend fun setFloatingRefreshEnabled(enabled: Boolean) {}

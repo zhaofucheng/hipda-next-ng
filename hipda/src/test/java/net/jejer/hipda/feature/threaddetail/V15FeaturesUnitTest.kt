@@ -22,6 +22,7 @@ import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.DataStoreSettingsRepository
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
+import net.jejer.hipda.data.settings.ReadingDividerStyle
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
@@ -417,7 +418,8 @@ class V15FeaturesUnitTest {
             warmRepo.setLandscapeCompactThreePane(false)
             warmRepo.setScreenOrientation(ScreenOrientationMode.LANDSCAPE)
             warmRepo.setFloatingPagingEnabled(true)
-            warmRepo.setFloatingControls(85, 65)
+            warmRepo.setFloatingControls(85, 65, 34)
+            warmRepo.setReadingDividerStyle(ReadingDividerStyle.STRONG)
             warmRepo.setVolumeKeyPagingEnabled(true)
             warmRepo.setThreadLongPressAction(ThreadLongPressAction.LAST_PAGE)
             warmRepo.setHapticFeedbackLevel(HapticFeedbackLevel.LIGHT)
@@ -435,6 +437,8 @@ class V15FeaturesUnitTest {
             assertTrue(saved.floatingPagingEnabled)
             assertEquals(85, saved.floatingControlScalePercent)
             assertEquals(65, saved.floatingControlTransparencyPercent)
+            assertEquals(34, saved.threadToolbarGapDp)
+            assertEquals(ReadingDividerStyle.STRONG, saved.readingDividerStyle)
             assertTrue(saved.volumeKeyPagingEnabled)
             assertEquals(ThreadLongPressAction.LAST_PAGE, saved.threadLongPressAction)
             assertEquals(HapticFeedbackLevel.LIGHT, saved.hapticFeedbackLevel)
@@ -453,6 +457,8 @@ class V15FeaturesUnitTest {
             assertEquals(saved.floatingPagingEnabled, coldStartImmediate.floatingPagingEnabled)
             assertEquals(85, coldStartImmediate.floatingControlScalePercent)
             assertEquals(65, coldStartImmediate.floatingControlTransparencyPercent)
+            assertEquals(34, coldStartImmediate.threadToolbarGapDp)
+            assertEquals(ReadingDividerStyle.STRONG, coldStartImmediate.readingDividerStyle)
             assertEquals(saved.volumeKeyPagingEnabled, coldStartImmediate.volumeKeyPagingEnabled)
             assertEquals(saved.threadLongPressAction, coldStartImmediate.threadLongPressAction)
             assertEquals(saved.hapticFeedbackLevel, coldStartImmediate.hapticFeedbackLevel)

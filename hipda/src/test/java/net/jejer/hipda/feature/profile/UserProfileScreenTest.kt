@@ -107,6 +107,8 @@ class UserProfileScreenTest {
         assertNull("危险头像 scheme 必须被拦截", vm.uiState.value.avatarUrl)
 
         onAllNodesWithText("HiUser").onFirst().assertIsDisplayed()
+        onNodeWithText("在线").assertIsDisplayed()
+        onNodeWithText("信用评价").assertDoesNotExist()
         onNodeWithText("用户组: 初级会员").assertIsDisplayed()
 
         // 发短消息回调
@@ -159,6 +161,35 @@ class UserProfileScreenTest {
         assertEquals(listOf(1, 1), repo.requestedThreadPages)
         assertFalse(vm.uiState.value.isRefreshingProfile)
         assertFalse(vm.uiState.value.isRefreshingThreads)
+    }
+
+    @Test
+    fun threadsByName_failedLookupCanRetryWithoutDuplicateRequests() = withAnimatorDurationScale(0f) {
+        var lookupCount = 0
+        var threadCalls = 0
+        val repo = object : UserRepository {
+            override suspend fun getUserProfile(uid: String, priority: AccessPriority): UserProfileResult = error("unexpected UID lookup")
+
+            override suspend fun getUserProfileByUsername(username: String, priority: AccessPriority): UserProfileResult =
+                if (++lookupCount == 1) UserError.NetworkError("offline")
+                else UserProfileResult.Success(UserProfile("10000", username, false, null, null, "", emptyMeta))
+
+            override suspend fun getUserThreads(uid: String, page: Int, searchId: String?, priority: AccessPriority): UserThreadsResult {
+                threadCalls++
+                val item = SearchItem("123", null, "只有一个主题", null, "HiUser", uid, null, "昨天", "Discovery")
+                return UserThreadsResult.Success(uid, page, SearchPage("id", 1, listOf(item, item.copy(pid = "3")), emptyMeta))
+            }
+        }
+        val vm = UserProfileViewModel("", "HiUser", repo, FakeProfileBlacklistRepo(), UserProfileTab.Threads)
+        setContent { HiTheme { UserProfileScreen(vm, true, {}, {}, {}, {}, PaddingValues(0.dp)) } }
+        waitForIdle()
+        assertEquals(1, lookupCount)
+        assertTrue(vm.uiState.value.threadsLoadState is HiLoadState.Error)
+        onNodeWithText("重试").performClick()
+        waitForIdle()
+        assertEquals(2, lookupCount)
+        assertEquals(1, threadCalls)
+        onNodeWithText("只有一个主题").assertIsDisplayed()
     }
 
     @Test

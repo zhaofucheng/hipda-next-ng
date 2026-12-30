@@ -1,6 +1,7 @@
 package net.jejer.hipda.feature.app
 
-import android.content.Context
+import net.jejer.hipda.feature.common.identityAccentOn
+import net.jejer.hipda.feature.common.authorMetadata
 import android.content.res.Resources
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -10,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -25,16 +27,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,7 +47,8 @@ import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.threaddetail.ReadLaterRefreshResult
 import net.jejer.hipda.data.threaddetail.ReadLaterThreadSnapshot
 import net.jejer.hipda.feature.common.*
-import net.jejer.hipda.feature.settings.HiExpandableSection
+import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarContentGap
+import net.jejer.hipda.feature.threaddetail.chrome.toolbarExtent
 import net.jejer.hipda.feature.settings.SwitchSettingRow
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.contrastingContent
@@ -52,6 +56,8 @@ import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.hiFullscreenOverlaySafePadding
+import net.jejer.hipda.ui.designsystem.feedback.horizontalDismiss
+import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 
 internal val LocalReadLater = staticCompositionLocalOf<ReadLaterActions?> { null }
@@ -69,15 +75,25 @@ internal class ReadLaterActions(
     private val scope: CoroutineScope,
     private val snackbar: PaneSnackbarController,
     private val resources: Resources,
+    private val tips: FeatureTipController? = null,
 ) {
-    fun save(entry: ReadLaterEntry): Boolean {
+    fun save(entry: ReadLaterEntry, failureTarget: PaneSnackbarTarget = PaneSnackbarTarget.ContentArea): Boolean {
         val saved = ReadLaterStore.addWithUndo(entry)
         if (saved == null) {
-            scope.launch { snackbar.show(resources.getString(R.string.later_full)) }
+            scope.launch { snackbar.show(resources.getString(R.string.later_full), failureTarget) }
             return false
         }
         val undoAction = saved.undo
-        val messageRes = if (undoAction == null) R.string.later_updated else R.string.later_saved
+        // 带撤销的提示不会被普通消息覆盖，在第六条保存时就给出容量反馈。
+        val messageRes = when {
+            undoAction == null -> R.string.later_updated
+            ReadLaterStore.entries.value.size >= ReadLaterStore.MAX_ITEMS -> R.string.later_saved_full
+            tips?.shouldShow(FeatureTip.READ_LATER_SWIPE) == true -> {
+                tips.markSeen(FeatureTip.READ_LATER_SWIPE)
+                R.string.later_saved_swipe
+            }
+            else -> R.string.later_saved
+        }
         scope.launch {
             snackbar.show(
                 resources.getString(messageRes),
@@ -92,11 +108,17 @@ internal class ReadLaterActions(
         if (ReadLaterStore.contains(entry.tid)) remove(entry.tid) else save(entry)
     }
 
-    fun remove(tid: String? = null, target: PaneSnackbarController = snackbar, ownerScope: CoroutineScope = scope) {
+    fun remove(
+        tid: String? = null,
+        target: PaneSnackbarController = snackbar,
+        ownerScope: CoroutineScope = scope,
+        region: PaneSnackbarTarget = PaneSnackbarTarget.ContentArea,
+    ) {
         val undo = ReadLaterStore.remove(tid)
         ownerScope.launch {
             target.show(
                 resources.getString(if (tid == null) R.string.later_cleared else R.string.later_removed),
+                target = region,
                 actionLabel = resources.getString(R.string.settings_action_undo),
                 onAction = undo,
             )
@@ -132,29 +154,14 @@ internal fun ReadLaterDock(
     val scale = buttons.scale
     val pillSize = 42.dp * scale
 
-    fun saveDock(nextX: Float, nextRatio: Float) {
-        ReadLaterStore.saveDockPosition(context, nextX, nextRatio)
-    }
-
     if (!open) {
-        val config = FloatingRefreshConfig(
-            xRatio = effectiveXRatio,
-            yRatio = ratio,
-        ) { nextX, y ->
-            val adjustedY = if (refreshVisible && abs(nextX - refresh.xRatio) < 0.14f && abs(y - refresh.yRatio) < 0.14f) {
-                val below = refresh.yRatio + 0.20f
-                val above = refresh.yRatio - 0.20f
-                when {
-                    below <= 0.95f -> below
-                    above >= 0.08f -> above
-                    else -> y.coerceIn(0.08f, 0.95f)
-                }
-            } else {
-                y.coerceIn(0.08f, 0.95f)
-            }
-            saveDock(nextX, adjustedY)
+        val config = FloatingRefreshConfig(xRatio = effectiveXRatio, yRatio = ratio) { nextX, y ->
+            ReadLaterStore.saveDockPosition(context, nextX, y.coerceIn(0.08f, 0.95f))
         }
-        EdgeDock(config, pillSize, pillSize, directDrag = true) { position, drag, dragging ->
+        val toolbarInset = if (activeThreadTid != null) {
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + buttons.toolbarExtent + ThreadBottomToolbarContentGap
+        } else 0.dp
+        EdgeDock(config, pillSize, pillSize, bottomInset = toolbarInset, avoidPaging = true) { position, drag, dragging, _ ->
             ReadLaterFloatingPill(
                 count = entries.size,
                 buttons = buttons,
@@ -237,6 +244,8 @@ internal fun ReadLaterDock(
     )
 }
 
+private enum class ReadLaterMode { Reading, Settings, Manage }
+
 @Composable
 internal fun ReadLaterFloatingCard(
     entries: List<ReadLaterEntry>,
@@ -259,10 +268,12 @@ internal fun ReadLaterFloatingCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
+    val reducedMotion = HiTheme.isReducedMotion
     val sheetSnackbar = remember { SnackbarHostState() }
     val sheetFeedback = remember(sheetSnackbar) { MultiPaneSnackbarController(sheetSnackbar) }
     val sheetScope = rememberCoroutineScope()
-    var showSettings by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    var mode by remember { mutableStateOf(ReadLaterMode.Reading) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -274,13 +285,13 @@ internal fun ReadLaterFloatingCard(
                 .background(if (eInkMode) Color.Transparent else Color.Black.copy(alpha = 0.24f))
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
                 .hiFullscreenOverlaySafePadding()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val maxCardHeight = minOf(560.dp, maxHeight * 0.82f)
+            val maxCardHeight = minOf(624.dp, maxHeight)
             Surface(
                 shape = HiShapeTokens.Large,
-                color = if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow,
+                color = cs.surfaceContainerHigh,
                 border = if (eInkMode) {
                     BorderStroke(1.25.dp, HiEInkTokens.WireframeBorder)
                 } else {
@@ -288,173 +299,127 @@ internal fun ReadLaterFloatingCard(
                 },
                 shadowElevation = if (eInkMode) 0.dp else 10.dp,
                 modifier = Modifier
-                    .widthIn(max = 460.dp)
+                    .widthIn(max = 488.dp)
                     .fillMaxWidth()
                     .heightIn(max = maxCardHeight)
                     .clickable(remember { MutableInteractionSource() }, indication = null) {},
             ) {
                 HiCappedFontScale {
                     Column(Modifier.fillMaxWidth()) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    "${stringResource(R.string.later_title)} · ${entries.size}/${ReadLaterStore.MAX_ITEMS}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (refreshing) {
-                                    HiLoadingSpinner(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                }
+                        val managing = mode == ReadLaterMode.Manage
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.later_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface,
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "${entries.size}/${ReadLaterStore.MAX_ITEMS}",
+                                modifier = Modifier.padding(start = 6.dp, end = 4.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            if (refreshing && !eInkMode) HiLoadingSpinner(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        }
+                        if (managing) {
+                            TextButton(onClick = onClearAll, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                Text(stringResource(R.string.later_clear), color = cs.error)
                             }
-                            IconButton(onClick = { showSettings = !showSettings }) {
+                        } else {
+                            IconButton(onClick = {
+                                mode = if (mode == ReadLaterMode.Settings) ReadLaterMode.Reading else ReadLaterMode.Settings
+                                if (mode == ReadLaterMode.Settings) listState.requestScrollToItem(0)
+                            }) {
                                 Icon(
                                     Icons.Rounded.Settings,
                                     contentDescription = stringResource(R.string.later_settings_cd),
-                                    tint = if (showSettings && !eInkMode) cs.primary else cs.onSurfaceVariant,
-                                )
-                            }
-                            TextButton(onClick = onClearAll, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text(stringResource(R.string.later_clear))
-                            }
-                            IconButton(onClick = onDismiss) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.settings_action_close),
-                                    tint = cs.onSurfaceVariant,
+                                    tint = if (mode == ReadLaterMode.Settings) cs.primary else cs.onSurfaceVariant,
                                 )
                             }
                         }
-                        HiExpandableSection(showSettings) {
-                            Column(Modifier.fillMaxWidth()) {
-                                SwitchSettingRow(
-                                    title = stringResource(R.string.later_auto_remove_title),
-                                    summary = stringResource(R.string.later_auto_remove_summary),
-                                    checked = autoRemoveOnOpen,
-                                    onCheckedChange = onToggleAutoRemove,
-                                )
-                                ReadLaterColorSelectorRow(
-                                    selectedColorId = iconColorId,
-                                    eInkMode = eInkMode,
-                                    onSelect = onSelectIconColor,
-                                )
-                                HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.55f))
-                            }
+                        TextButton(
+                            onClick = { mode = if (managing) ReadLaterMode.Reading else ReadLaterMode.Manage },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        ) {
+                            Text(
+                                stringResource(if (managing) R.string.later_done else R.string.later_manage),
+                                color = cs.contentAccentOn(cs.surfaceContainerHigh),
+                            )
                         }
-                        Text(
-                            stringResource(if (autoRemoveOnOpen) R.string.later_sheet_hint_auto_remove else R.string.later_sheet_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.55f))
-                        Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                            LazyColumn(
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, stringResource(R.string.settings_action_close), tint = cs.onSurfaceVariant)
+                        }
+                    }
+                    if (eInkMode) HorizontalDivider(color = HiEInkTokens.WireframeBorder)
+                    Box(
+                        Modifier.fillMaxWidth().weight(1f, fill = false)
+                            .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                            .clip(HiShapeTokens.Medium)
+                            .background(cs.surface),
+                    ) {
+                        LazyColumn(
                                 Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(top = 4.dp, bottom = 60.dp),
+                                state = listState,
+                                contentPadding = PaddingValues(bottom = if (sheetSnackbar.currentSnackbarData == null) 0.dp else 60.dp),
                             ) {
-                                itemsIndexed(entries, key = { _, it -> it.tid }) { index, item ->
-                                    val isCurrent = activeThreadTid != null && activeThreadTid == item.tid
-                                    val snapshot = snapshots[item.tid]
-                                    val delta = computeReadLaterNewReplies(snapshot?.totalReplies, readReplies[item.tid])
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(
-                                            Modifier
-                                                .weight(1f)
-                                                .clip(HiShapeTokens.Small)
-                                                .clickable { onOpenThread(item) }
-                                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                net.jejer.hipda.feature.common.ThreadTitle(
-                                                    tid = item.tid,
-                                                    title = remember(item.title) { androidx.compose.ui.text.AnnotatedString(item.title) },
-                                                    style = LocalTextStyle.current,
-                                                    modifier = Modifier.weight(1f, fill = false),
-                                                    maxLines = 2,
-                                                    color = if (isCurrent && !eInkMode) cs.primary else cs.onSurface,
-                                                    rowBackground = cs.surfaceContainerLow,
-                                                )
-                                                if (delta > 0) {
-                                                    val newRepliesDesc = stringResource(R.string.later_new_replies, delta)
-                                                    Text(
-                                                        text = "+$delta",
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontWeight = if (eInkMode) FontWeight.Bold else FontWeight.SemiBold,
-                                                            fontFeatureSettings = "tnum",
-                                                        ),
-                                                        color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
-                                                        maxLines = 1,
-                                                        modifier = Modifier.semantics { contentDescription = newRepliesDesc }
-                                                            .clickable(onClickLabel = stringResource(R.string.reading_new_count, delta)) {
-                                                                onNewReplies(item)
-                                                            },
-                                                    )
-                                                }
-                                                if (isCurrent) {
-                                                    Text(
-                                                        stringResource(R.string.later_reading),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (eInkMode) HiEInkTokens.InkBlack else cs.onPrimaryContainer,
-                                                        maxLines = 1,
-                                                        modifier = Modifier
-                                                            .clip(HiShapeTokens.Full)
-                                                            .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.primaryContainer)
-                                                            .then(
-                                                                if (eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Full)
-                                                                else Modifier,
-                                                            )
-                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                    )
-                                                }
-                                            }
-                                            val savedPage = pages[item.tid]
-                                            val progress = if (!positionsLoaded) null else when {
-                                                savedPage != null && (snapshot?.lastPage ?: 0) > 1 ->
-                                                    stringResource(R.string.later_page_of, savedPage, snapshot!!.lastPage)
-                                                savedPage != null -> stringResource(R.string.later_page, savedPage)
-                                                else -> stringResource(R.string.later_unread)
-                                            }
-                                            val matchedRemark = item.author?.trim()?.lowercase()?.let { key ->
-                                                LocalRemarks.current?.items?.values?.firstOrNull { it.username.trim().lowercase() == key }?.remark
-                                            }
-                                            val displayAuthor = if (matchedRemark != null && !item.author.isNullOrBlank()) "${item.author}（$matchedRemark）" else item.author
-                                            val meta = listOfNotNull(displayAuthor, item.forumName, progress).joinToString(" · ")
-                                            if (meta.isNotBlank()) {
-                                                Text(meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                            }
-                                        }
-                                        if (entries.size > 1) {
-                                            IconButton(
-                                                onClick = { onMoveItemUp(item.tid) },
-                                                enabled = index > 0,
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.KeyboardArrowUp,
-                                                    contentDescription = stringResource(R.string.later_move_up),
-                                                    tint = if (index > 0) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.3f),
-                                                )
-                                            }
-                                        }
-                                        IconButton({ onRemoveItem(item.tid, sheetFeedback, sheetScope) }) {
-                                            Icon(Icons.Rounded.Close, stringResource(R.string.later_remove))
+                                if (mode == ReadLaterMode.Settings) {
+                                    item(key = "settings") {
+                                        Column(Modifier.fillMaxWidth()) {
+                                            SwitchSettingRow(
+                                                title = stringResource(R.string.later_auto_remove_title),
+                                                summary = stringResource(R.string.later_auto_remove_summary),
+                                                checked = autoRemoveOnOpen,
+                                                onCheckedChange = onToggleAutoRemove,
+                                            )
+                                            ReadLaterColorSelectorRow(
+                                                selectedColorId = iconColorId,
+                                                eInkMode = eInkMode,
+                                                onSelect = onSelectIconColor,
+                                            )
+                                            HorizontalDivider(thickness = 0.5.dp, color = cs.outlineVariant.copy(alpha = 0.55f))
                                         }
                                     }
+                                }
+                                itemsIndexed(entries, key = { _, it -> it.tid }) { index, item ->
+                                    val snapshot = snapshots[item.tid]
+                                    val current = activeThreadTid == item.tid
+                                    val savedPage = pages[item.tid]
+                                    val progress = when {
+                                        !positionsLoaded || (current && savedPage == null) -> null
+                                        savedPage == null -> stringResource(R.string.later_unread)
+                                        snapshot != null && snapshot.lastPage > 1 ->
+                                            stringResource(R.string.later_page_of, savedPage, snapshot.lastPage)
+                                        else -> stringResource(R.string.later_page, savedPage)
+                                    }
+                                    if (index > 0) {
+                                        HorizontalDivider(
+                                            Modifier.padding(horizontal = 12.dp),
+                                            thickness = 0.5.dp,
+                                            color = if (eInkMode) HiEInkTokens.ReadingDivider else cs.outlineVariant.copy(alpha = 0.55f),
+                                        )
+                                    }
+                                    ReadLaterRow(
+                                        modifier = if (reducedMotion) Modifier else Modifier.animateItem(
+                                            fadeInSpec = null, placementSpec = HiMotion.spatialFast(), fadeOutSpec = null,
+                                        ),
+                                        managing = managing,
+                                        item = item,
+                                        current = current,
+                                        progress = progress,
+                                        delta = computeReadLaterNewReplies(snapshot?.totalReplies, readReplies[item.tid]),
+                                        onOpen = { onOpenThread(item) },
+                                        onChase = { onNewReplies(item) },
+                                        onMoveUp = if (managing && index > 0) ({ onMoveItemUp(item.tid) }) else null,
+                                        onRemove = { onRemoveItem(item.tid, sheetFeedback, sheetScope) },
+                                    )
                                 }
                             }
                             net.jejer.hipda.ui.designsystem.feedback.HiSnackbarHost(
@@ -465,6 +430,92 @@ internal fun ReadLaterFloatingCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadLaterRow(
+    modifier: Modifier,
+    managing: Boolean,
+    item: ReadLaterEntry,
+    current: Boolean,
+    progress: String?,
+    delta: Int,
+    onOpen: () -> Unit,
+    onChase: () -> Unit,
+    onMoveUp: (() -> Unit)?,
+    onRemove: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val ink = HiTheme.state.eInkMode
+    val accent = cs.contentAccentOn(cs.surface)
+    val remarks = LocalRemarks.current?.items
+    val author = remember(remarks, item.author) {
+        item.author?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+            val remark = remarks?.values?.firstOrNull { it.username.trim().equals(name, ignoreCase = true) }?.remark
+            if (remark.isNullOrBlank()) name else "$name（$remark）"
+        }
+    }
+    val reading = if (current) stringResource(R.string.later_reading) else null
+    val authorColor = cs.identityAccentOn(cs.surface)
+    val meta = remember(reading, author, authorColor, item.forumName, progress) {
+        authorMetadata(author, authorColor, listOfNotNull(reading, progress).joinToString(" · "), item.forumName)
+    }
+    val removeLabel = stringResource(R.string.later_remove)
+    val swipe = if (managing) Modifier else Modifier.horizontalDismiss(item.tid, onRemove, stringResource(R.string.later_swipe_remove))
+    Row(modifier.fillMaxWidth().then(swipe).background(cs.surface), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.weight(1f).semantics { dismiss(removeLabel) { onRemove(); true } }.clickable(onClick = onOpen).heightIn(min = 56.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (current) Box(Modifier.size(3.dp, 28.dp).background(accent, HiShapeTokens.Full))
+            Column(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ThreadTitle(
+                    tid = item.tid,
+                    title = remember(item.title) { AnnotatedString(item.title) },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface,
+                    rowBackground = cs.surface,
+                    maxLines = 2,
+                )
+                if (meta.isNotBlank()) {
+                    Text(
+                        meta, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (managing) {
+            if (onMoveUp != null) {
+                IconButton(onClick = onMoveUp) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, stringResource(R.string.later_move_up), tint = cs.onSurfaceVariant)
+                }
+            }
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Rounded.Close, removeLabel, tint = cs.onSurfaceVariant)
+            }
+        } else if (delta > 0) {
+            val newReplies = stringResource(R.string.later_new_replies, delta)
+            Box(
+                Modifier.clip(HiShapeTokens.Small).semantics { contentDescription = newReplies }
+                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.reading_new_count, delta), onClick = onChase)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "+$delta", color = accent, maxLines = 1,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (ink) FontWeight.Bold else FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
             }
         }
     }
@@ -556,7 +607,7 @@ private fun ReadLaterColorSelectorRow(
                     val swatch = resolveReadLaterAccentColor(option, cs, themeState, cs.surfaceContainerLow)
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.RadioButton) { onSelect(option.id) }
                             .semantics {

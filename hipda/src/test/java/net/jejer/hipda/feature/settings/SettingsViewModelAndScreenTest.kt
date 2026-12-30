@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.settings
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
 import net.jejer.hipda.feature.common.ReadingTypographyController
 import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
 import android.Manifest
@@ -75,6 +77,7 @@ class SettingsViewModelAndScreenTest {
     @Test
     fun appearanceSettings_persistAndThemeSwitchPreservesCompositionScrollAndFocus() = withAnimatorDurationScale(0f) {
         val repo = InMemorySettingsRepository()
+        var group by mutableStateOf(SettingsGroup.Appearance)
         val vm = SettingsViewModel(repo, RecordingNotificationScheduler(), FakeCacheManager(), SettingsErrorLogStore { "" })
         var disposeCount = 0
         var rememberedToken: Any? = null
@@ -90,12 +93,14 @@ class SettingsViewModelAndScreenTest {
                 cfg.fontSizeStep,
                 cfg.lineHeightPreset,
                 lightBackground = cfg.lightBackground,
+                eInkMode = cfg.eInkMode,
+                eInkBoldText = cfg.eInkBoldText,
             ) {
                 val token = remember { Any() }
                 rememberedToken = token
                 DisposableEffect(Unit) { onDispose { disposeCount++ } }
                 SettingsDetailPane(
-                    group = SettingsGroup.Appearance,
+                    group = group,
                     viewModel = vm,
                     onOpenSystemNotificationSettings = { true },
                     showBack = true,
@@ -131,6 +136,9 @@ class SettingsViewModelAndScreenTest {
 
         onNodeWithText("跟随壁纸").performScrollTo().performClick()
         waitForIdle()
+        assertEquals(AppSettings.THEME_SEED_WALLPAPER, repo.state.value.themeSeed)
+        onNodeWithContentDescription(HiColorPresets.Brand.label).performScrollTo().performClick()
+        waitForIdle()
         assertEquals(HiColorPresets.Brand.id, repo.state.value.themeSeed)
 
         onNodeWithText("发帖时间").performScrollTo().performClick()
@@ -152,8 +160,113 @@ class SettingsViewModelAndScreenTest {
         onNodeWithText("浅色").performScrollTo().performClick()
         waitForIdle()
         assertEquals(ThemeMode.LIGHT, repo.state.value.themeMode)
+        onNodeWithText("墨水屏文字加粗").assertDoesNotExist()
+        onNodeWithText("墨水屏模式").assertDoesNotExist()
+        group = SettingsGroup.EInk
+        waitForIdle()
+        onNodeWithText("墨水屏文字加粗").assertIsOn()
+        onNodeWithText("单指翻屏").performScrollTo().assertIsDisplayed()
+        onNodeWithText("双指滑动").performScrollTo().assertIsDisplayed()
+        onNodeWithText("先开启上方任一翻屏方式", substring = true).performScrollTo().assertIsDisplayed()
+        onNodeWithText("显示接读线").performScrollTo().assertIsOn().performClick()
+        waitForIdle()
+        assertFalse(repo.state.value.eInkReadingGuide)
+        assertEquals(SwipePagingMode.OFF, repo.state.value.swipePagingMode)
+        onNodeWithText("音量键翻页").performScrollTo().assertIsOff().performClick()
+        onNodeWithText("反转翻页方向").performScrollTo().assertIsOff().performClick()
+        waitForIdle()
+        assertTrue(repo.state.value.reverseVolumePaging)
+        onNodeWithText("音量键翻页").performScrollTo().performClick()
+        onNodeWithText("仅墨水屏").performScrollTo().performClick()
+        onNodeWithText("墨水屏模式").performScrollTo().performClick()
+        onNodeWithText("帖子列表和正文按屏翻动", substring = true).performScrollTo().assertIsDisplayed()
+        onNodeWithText("显示接读线").performScrollTo().assertIsOff().performClick()
+        onNodeWithText("箭头上方是刚读过的内容", substring = true).performScrollTo().assertIsDisplayed()
+        waitForIdle()
+        onNodeWithText("未读帖子标题").performScrollTo().assertIsDisplayed()
+        onNodeWithText("墨水屏文字加粗").performScrollTo().assertIsOn().performClick()
+        waitForIdle()
+        assertFalse(repo.state.value.eInkBoldText)
+        onNodeWithText("墨水屏模式").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("未读帖子标题").assertDoesNotExist()
+        onNodeWithText("墨水屏文字加粗").assertIsOff()
+        assertFalse(repo.state.value.eInkModeEnabled)
+        group = SettingsGroup.ReadingAndInteraction
+        waitForIdle()
+        onNodeWithText("仅墨水屏").performScrollTo().assertIsSelected()
+        onNodeWithText("双指滑动").performScrollTo().assertIsDisplayed()
+        onNodeWithText("显示接读线").assertDoesNotExist()
+        assertEquals(SwipePagingMode.EINK_ONLY, repo.state.value.swipePagingMode)
         assertSame(initialToken, rememberedToken)
         assertEquals(0, disposeCount)
+    }
+
+    @Test
+    fun pagingGuide_keepsOneInlineHintAcrossModesWithoutPopup() = withAnimatorDurationScale(0f) {
+        val repo = InMemorySettingsRepository()
+        val vm = SettingsViewModel(repo, RecordingNotificationScheduler(), FakeCacheManager(), SettingsErrorLogStore { "" })
+        val host = SnackbarHostState()
+        val controller = SingleHostPaneSnackbarController(host)
+        var group by mutableStateOf(SettingsGroup.ReadingAndInteraction)
+        setContent {
+            HiTheme {
+                CompositionLocalProvider(LocalPaneSnackbarController provides controller) {
+                    SettingsDetailPane(
+                        group, vm, { true }, true, {}, { false }, { _, _ -> }, PaddingValues(0.dp),
+                    )
+                }
+            }
+        }
+        fun checkHint() {
+            waitForIdle()
+            onNodeWithText("非墨水屏模式下可能不够流畅", substring = true).performScrollTo().assertIsDisplayed()
+            assertNull(host.currentSnackbarData)
+        }
+        checkHint()
+        onNodeWithText("始终开启").performScrollTo().performClick()
+        checkHint()
+        assertEquals(SwipePagingMode.ALWAYS, repo.state.value.swipePagingMode)
+        group = SettingsGroup.EInk
+        checkHint()
+        onNodeWithText("仅墨水屏").performScrollTo().performClick()
+        checkHint()
+        assertEquals(SwipePagingMode.EINK_ONLY, repo.state.value.swipePagingMode)
+        onNodeWithText("关闭").performScrollTo().performClick()
+        checkHint()
+        assertEquals(SwipePagingMode.OFF, repo.state.value.swipePagingMode)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun pagingGuide_largeTextKeepsDirectionsAndSwitchesReachable() = withAnimatorDurationScale(0f) {
+        val repo = InMemorySettingsRepository(AppSettings(eInkModeEnabled = true))
+        val vm = SettingsViewModel(repo, RecordingNotificationScheduler(), FakeCacheManager(), SettingsErrorLogStore { "" })
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.4f)) {
+                HiTheme(eInkMode = true) {
+                    SettingsDetailPane(
+                        group = SettingsGroup.EInk,
+                        viewModel = vm,
+                        onOpenSystemNotificationSettings = { true },
+                        showBack = true,
+                        onBack = {},
+                        blacklistContent = { _, _ -> },
+                        contentPadding = PaddingValues(0.dp),
+                        externalLinkOpener = { false },
+                    )
+                }
+            }
+        }
+        onNodeWithText("始终开启").performScrollTo().performClick()
+        waitForIdle()
+        val one = onNodeWithText("上滑看下一屏", substring = true).performScrollTo().assertIsDisplayed()
+        val two = onNodeWithText("两指同时按下", substring = true).performScrollTo().assertIsDisplayed()
+        assertTrue(one.fetchSemanticsNode().boundsInRoot.bottom <= two.fetchSemanticsNode().boundsInRoot.top)
+        onNodeWithText("显示接读线").performScrollTo().assertIsOn().performClick()
+        waitForIdle()
+        assertEquals(SwipePagingMode.ALWAYS, repo.state.value.swipePagingMode)
+        assertFalse(repo.state.value.eInkReadingGuide)
     }
 
     @Test
@@ -345,9 +458,9 @@ class SettingsViewModelAndScreenTest {
         onNodeWithContentDescription("移除 Geek Talks").performClick()
         waitForIdle()
         assertEquals(listOf(6, 2), repo.state.value.followedForums)
-        onNodeWithContentDescription("添加 E-INK").performScrollTo().performClick()
+        onNodeWithContentDescription("添加 PalmOS").performScrollTo().performClick()
         waitForIdle()
-        assertEquals(listOf(6, 2, 59), repo.state.value.followedForums)
+        assertEquals(listOf(6, 2, 12), repo.state.value.followedForums)
         onNodeWithContentDescription("返回").performClick()
         waitForIdle()
 
@@ -539,21 +652,22 @@ class SettingsViewModelAndScreenTest {
 
     @Test
     fun floatingControlsTab_adjustsOnlyButtonsAndCanReset() = withAnimatorDurationScale(0f) {
-        val changes = mutableListOf<Pair<Int, Int>>()
+        val changes = mutableListOf<Triple<Int, Int, Int>>()
         setContent {
             HiTheme {
                 ReadingTypographySheet(
-                    ReadingTypographyController(onSetFloatingControls = { size, alpha -> changes += size to alpha }),
+                    ReadingTypographyController(onSetFloatingControls = { size, alpha, gap -> changes += Triple(size, alpha, gap) }),
                     onDismiss = {},
                 )
             }
         }
         onNodeWithText("字号排版").assertIsDisplayed()
         onNodeWithText("悬浮按钮").performClick()
+        onNodeWithContentDescription("增大翻页与回复的底部间距").performScrollTo().performClick()
         onNodeWithContentDescription("增大按钮大小").performScrollTo().performClick()
         onNodeWithContentDescription("减小背景透明度").performScrollTo().performClick()
-        onNodeWithText("恢复默认").performScrollTo().performClick()
-        runOnIdle { assertEquals(listOf(105 to 50, 105 to 45, 100 to 50), changes) }
+        onNodeWithText("恢复样式").performScrollTo().performClick()
+        runOnIdle { assertEquals(listOf(Triple(100, 50, 12), Triple(105, 50, 12), Triple(105, 45, 12), Triple(100, 50, 10)), changes) }
     }
 
     @Test
@@ -625,7 +739,7 @@ class SettingsViewModelAndScreenTest {
             incNode.performScrollTo().assertIsNotEnabled()
 
             // 切换为独立标题/正文字号后，分别调节互不影响
-            onNodeWithText("标题正文同步").performScrollTo().performClick()
+            onNodeWithText("同步标题").performScrollTo().performClick()
             waitForIdle()
             assertEquals(false, repo.state.value.linkTitleBodyFontSize)
             vm.setTitleFontSizeSp(22)
@@ -641,12 +755,12 @@ class SettingsViewModelAndScreenTest {
             assertEquals(1.10f, repo.state.value.lineHeightMultiplier, 0.001f)
             onNodeWithText("1.10×").performScrollTo().assertIsDisplayed()
 
-            onNodeWithText("紧 1.2").performScrollTo().performClick()
+            onNodeWithText("紧凑").performScrollTo().performClick()
             waitForIdle()
             assertEquals(1.20f, repo.state.value.lineHeightMultiplier, 0.001f)
 
-            // 点击恢复默认
-            onNodeWithText("恢复默认").performScrollTo().performClick()
+            // 点击恢复排版
+            onNodeWithText("恢复排版").performScrollTo().performClick()
             waitForIdle()
             assertEquals(true, repo.state.value.linkTitleBodyFontSize)
             assertEquals(16, repo.state.value.titleFontSizeSp)
@@ -728,8 +842,9 @@ class SettingsViewModelAndScreenTest {
         }
         waitForIdle()
         assertGlassSurfaceCountAtMost(0)
-        val labels = listOf("外观", "页面布局", "字号与排版", "阅读与交互", "论坛与发帖", "通知与免打扰", "网络与 DNS（DoH）", "图片与存储", "关于")
+        val labels = listOf("外观", "页面布局", "字号与排版", "墨水屏", "阅读与交互", "论坛与发帖", "用户与过滤", "通知与免打扰", "网络与 DNS（DoH）", "图片与存储", "关于")
         labels.forEach { label ->
+            onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label))
             onNodeWithText(label).assertIsDisplayed().performClick()
         }
         assertEquals(SettingsGroup.entries, clicked)

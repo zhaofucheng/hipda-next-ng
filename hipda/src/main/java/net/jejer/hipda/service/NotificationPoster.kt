@@ -51,6 +51,8 @@ interface NotificationPoster {
         postUnread(snapshot)
         return true
     }
+    /** Never recreate a notification the user has dismissed or already opened. */
+    fun updateExistingUnread(snapshot: UnreadSnapshot) {}
     fun cancel()
 }
 
@@ -63,13 +65,20 @@ class AndroidNotificationPoster @Inject constructor(
         tryPostUnread(snapshot)
     }
 
-    override fun tryPostUnread(snapshot: UnreadSnapshot): Boolean {
+    override fun tryPostUnread(snapshot: UnreadSnapshot): Boolean = publish(snapshot, silent = false)
+
+    override fun updateExistingUnread(snapshot: UnreadSnapshot) {
+        publish(snapshot, silent = true)
+    }
+
+    private fun publish(snapshot: UnreadSnapshot, silent: Boolean): Boolean {
         if (snapshot.smsUnreadCount <= 0 && snapshot.notifyUnreadCount <= 0) {
             cancel()
             return false
         }
         if (!canPostNotifications(context)) return false
         val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (silent && notificationManager.activeNotifications.none { it.id == NOTIFICATION_ID && it.tag == null }) return false
         val channelId = if (snapshot.smsUnreadCount <= 0 && snapshot.notifyUnreadCount > 0) {
             CHANNEL_ID_REPLY
         } else {
@@ -119,7 +128,10 @@ class AndroidNotificationPoster @Inject constructor(
             .setColor(accentColor)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .apply {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                if (silent) {
+                    setOnlyAlertOnce(true)
+                    setSilent(true)
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                     setDefaults(NotificationCompat.DEFAULT_ALL)
                 }
             }

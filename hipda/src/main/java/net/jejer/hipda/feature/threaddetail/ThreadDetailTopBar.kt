@@ -1,19 +1,13 @@
 package net.jejer.hipda.feature.threaddetail
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.platform.LocalContext
-import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -26,6 +20,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -42,8 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
@@ -63,20 +56,24 @@ import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.ThreadTopBarAction
 import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.HiTopBarIcons
+import net.jejer.hipda.feature.common.accentBacking
+import net.jejer.hipda.feature.common.identityAccentOn
 import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
 import net.jejer.hipda.feature.common.rememberThreadDetailTitleColor
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
-import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
+import net.jejer.hipda.ui.designsystem.hiAccent
+import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarDivider
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarStyle
 
 /** 帖子详情透明顶栏固定高度（不含状态栏内边距），与 `FORUM_TOP_BAR_TITLE_ROW_HEIGHT` 严格对齐 48dp。 */
 internal val ThreadDetailTopBarHeight: Dp = 48.dp
@@ -95,6 +92,7 @@ internal data class ThreadDetailTopBarMenu(
     val onSearchThread: (() -> Unit)? = null,
     val onExportThread: (() -> Unit)? = null,
     val isRefreshing: Boolean = false,
+    val refreshEnabled: Boolean = !isRefreshing,
     val onRefresh: () -> Unit,
     val onToggleAttention: () -> Unit,
     val onCopyLink: () -> Unit,
@@ -109,6 +107,7 @@ private data class ResolvedTopBarAction(
     val icon: ImageVector,
     val label: String,
     val active: Boolean = false,
+    val pinOnly: Boolean = false,
     val enabled: Boolean = true,
     val rotationZState: State<Float>? = null,
     val onClick: () -> Unit,
@@ -146,7 +145,7 @@ private fun resolveTopBarActions(
         icon = Icons.Rounded.Refresh,
         label = stringResource(R.string.common_action_refresh),
         active = menu.isRefreshing,
-        enabled = !menu.isRefreshing,
+        enabled = menu.refreshEnabled,
         rotationZState = refreshSpinAngleState,
         onClick = menu.onRefresh,
     )
@@ -158,18 +157,17 @@ private fun resolveTopBarActions(
             onClick = onSearch,
         )
     }
-    if (menu.showAuthorOnlyAction) {
-        result[ThreadTopBarAction.AUTHOR_ONLY] = ResolvedTopBarAction(
-            action = ThreadTopBarAction.AUTHOR_ONLY,
-            icon = if (menu.isAuthorOnly) TopBarVectorIcons.AuthorOnlyFilled else TopBarVectorIcons.AuthorOnly,
-            label = stringResource(if (menu.isAuthorOnly) R.string.thread_detail_action_view_all else R.string.thread_detail_action_author_only),
-            active = menu.isAuthorOnly,
-            onClick = menu.onToggleAuthorOnly,
-        )
-    }
+    result[ThreadTopBarAction.AUTHOR_ONLY] = ResolvedTopBarAction(
+        action = ThreadTopBarAction.AUTHOR_ONLY,
+        icon = if (menu.isAuthorOnly) TopBarVectorIcons.AuthorOnlyFilled else TopBarVectorIcons.AuthorOnly,
+        label = stringResource(if (menu.isAuthorOnly) R.string.thread_detail_action_view_all else R.string.thread_detail_action_author_only),
+        active = menu.isAuthorOnly,
+        pinOnly = !menu.showAuthorOnlyAction,
+        onClick = menu.onToggleAuthorOnly,
+    )
     result[ThreadTopBarAction.FAVORITE] = ResolvedTopBarAction(
         action = ThreadTopBarAction.FAVORITE,
-        icon = if (menu.isFavorited) Icons.Rounded.Star else TopBarVectorIcons.FavoriteOutline,
+        icon = if (menu.isFavorited) Icons.Rounded.Star else HiTopBarIcons.FavoriteOutline,
         label = stringResource(if (menu.isFavorited) R.string.thread_detail_toolbar_unfavorite else R.string.thread_detail_toolbar_favorite),
         active = menu.isFavorited,
         onClick = menu.onToggleFavorite,
@@ -224,7 +222,7 @@ internal fun ThreadDetailTopBar(
     glassState: HiGlassState,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onScrollToTop: (() -> Unit)? = null,
+    titleActions: Modifier = Modifier,
     titleVisible: () -> Boolean = { true },
     onOpenTypography: (() -> Unit)? = null,
     moreMenu: ThreadDetailTopBarMenu? = null,
@@ -234,9 +232,8 @@ internal fun ThreadDetailTopBar(
     onMoreMenuExpandedChange: ((Boolean) -> Unit)? = null,
     titleColor: String? = null,
 ) {
-    val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
-    val isNgClassic = themeState.isNgClassic
+    val bar = hiTopBarStyle()
     val latestCollapseOffsetPx by rememberUpdatedState(collapseOffsetPxProvider)
     val density = LocalDensity.current
     val maxCollapsePx = with(density) { ThreadDetailTopBarHeight.toPx() }.coerceAtLeast(1f)
@@ -250,13 +247,13 @@ internal fun ThreadDetailTopBar(
     val titleAlphaState = fixedAlpha ?: animateFloatAsState(
         if (showTitle) 1f else 0f, HiMotion.effectsDefault(), label = "DetailTopBarTitle",
     )
-    val surfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
-    val dividerColor = if (isNgClassic) HiNgClassicTokens.TopBarDivider else cs.outlineVariant
+    val surfaceColor = bar.background
     val showTypographyButton = chromeSpec.showTypographyAction && onOpenTypography != null
     val refreshSpinAngleState = moreMenu?.let { rememberRefreshSpinAngleState(it.isRefreshing) }
     val resolvedMap = resolveTopBarActions(moreMenu, showTypographyButton, onOpenTypography, refreshSpinAngleState)
     val visiblePinned = remember(pinnedActions, resolvedMap) {
-        pinnedActions.distinct().take(ThreadTopBarAction.MAX_PINNED_COUNT).mapNotNull { resolvedMap[it] }
+        pinnedActions.distinct().take(ThreadTopBarAction.MAX_PINNED_COUNT)
+            .mapNotNull { action -> resolvedMap[action]?.takeUnless { it.pinOnly } }
     }
     val visiblePinnedSet = remember(visiblePinned) { visiblePinned.mapTo(LinkedHashSet()) { it.action } }
     val hasTrailingActions = chromeSpec.fullScreenState != null || visiblePinned.isNotEmpty() || moreMenu != null
@@ -282,47 +279,37 @@ internal fun ThreadDetailTopBar(
         shape = RectangleShape,
         floating = false,
         style = HiGlassStyle.TopBar,
+        surfaceColor = surfaceColor,
         contentAlignment = Alignment.TopStart,
     ) {
         HiCappedFontScale {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .hiTopBarDivider(bar)
                     .drawBehind {
                         val reveal = glassRevealState.value.coerceIn(0f, 1f)
                         if (reveal < 0.999f) drawRect(surfaceColor.copy(alpha = 1f - reveal))
-                        val dividerAlpha = if (isNgClassic) 1f else dividerColor.alpha * reveal
-                        if (dividerAlpha > 0.001f) (if (isNgClassic) 1.dp else 0.5.dp).toPx().let { h ->
-                            drawRect(dividerColor.copy(alpha = dividerAlpha), Offset(0f, size.height - h), Size(size.width, h))
-                        }
                     }
                     .windowInsetsPadding(WindowInsets.hiTopSafeBar),
             ) {
                 val tightButtons = maxWidth < 360.dp && visiblePinned.size >= ThreadTopBarAction.MAX_PINNED_COUNT
                 val actionButtonWidth = if (tightButtons) 42.dp else 48.dp
-                var overflow by remember(title) { mutableStateOf(false) }
-                var fullTitle by remember(title) { mutableStateOf(false) }
-                val canRead = (showTitle || themeState.eInkMode) && overflow
-                val canScroll = onScrollToTop != null && isScrolledState.value
-                val context = LocalContext.current
-                val copy = stringResource(R.string.later_copy_title)
-                if (fullTitle) AlertDialog(
-                    onDismissRequest = { fullTitle = false }, text = { Text(title) },
-                    confirmButton = {
-                        TextButton({ copyPlainTextToClipboard(context, copy, title); fullTitle = false }) { Text(copy) }
-                    },
-                )
+                val contentAlpha = remember(maxCollapsePx) {
+                    { (1f - latestCollapseOffsetPx() / maxCollapsePx * 1.4f).coerceIn(0f, 1f) }
+                }
                 val isCollapsed by remember(maxCollapsePx) {
-                    derivedStateOf { latestCollapseOffsetPx() >= maxCollapsePx - 0.5f }
+                    derivedStateOf { contentAlpha() == 0f }
+                }
+                val titleDrawn by remember(titleAlphaState) {
+                    derivedStateOf { titleAlphaState.value > 0f }
                 }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(ThreadDetailTopBarHeight)
                         .clipToBounds()
-                        .graphicsLayer {
-                            alpha = (1f - (collapseOffsetPxProvider() / maxCollapsePx).coerceIn(0f, 1f) * 1.4f).coerceIn(0f, 1f)
-                        }
+                        .graphicsLayer { alpha = contentAlpha() }
                         .then(if (isCollapsed) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
                         .padding(
                             start = if (chromeSpec.showBack) 4.dp else 16.dp,
@@ -337,26 +324,20 @@ internal fun ThreadDetailTopBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .combinedClickable(
-                                enabled = !isCollapsed && (canRead || canScroll),
-                                onClickLabel = if (canRead) stringResource(R.string.later_full_title) else null,
-                                onClick = { if (canRead) fullTitle = true },
-                                onLongClickLabel = if (canScroll) stringResource(R.string.later_scroll_top) else null,
-                                onLongClick = if (canScroll) onScrollToTop else null,
-                            )
+                            .then(if (showTitle) Modifier else Modifier.clearAndSetSemantics { hideFromAccessibility() })
+                            .then(if (!isCollapsed && titleDrawn && (showTitle || themeState.eInkMode)) titleActions else Modifier)
                             .padding(start = if (chromeSpec.showBack) 4.dp else 0.dp, end = if (hasTrailingActions) 4.dp else 0.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         Text(
                             title,
                             style = MaterialTheme.typography.titleMedium,
-                            onTextLayout = { overflow = it.hasVisualOverflow },
                             color = rememberThreadDetailTitleColor(titleColor, surfaceColor),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .graphicsLayer { alpha = titleAlphaState.value.coerceIn(0f, 1f) }
-                                .then(if (showTitle) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}),
+                                .semantics { heading() },
                         )
                     }
                     chromeSpec.fullScreenState?.let { fs ->
@@ -393,7 +374,8 @@ internal fun ThreadDetailTopBar(
                             )
                             ThreadTopBarMoreDropdownMenu(
                                 expanded = moreMenuExpanded,
-                                actions = resolvedMap.values.toList(),
+                                // 无回复或只看指定用户时，已固定的筛选项仍可移出顶栏。
+                                actions = resolvedMap.values.filter { !it.pinOnly || it.action in pinnedActions },
                                 readingActions = moreMenu.readingActions,
                                 pinnedActions = pinnedActions,
                                 onTogglePinAction = onTogglePinAction,
@@ -436,9 +418,9 @@ private fun TopBarActionButton(
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = if (active) cs.primary else cs.onSurface,
+            tint = if (active) cs.identityAccentOn(cs.surfaceContainer, icon = true) else cs.onSurface,
             modifier = Modifier
-                .size(22.dp)
+                .size(22.dp).accentBacking(active, cs.surfaceContainer)
                 .then(if (iconRotationZState != null) Modifier.graphicsLayer { rotationZ = iconRotationZState.value } else Modifier),
         )
         if (showStatusDot) {
@@ -448,7 +430,7 @@ private fun TopBarActionButton(
                     .padding(top = 11.dp, end = 10.dp)
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(cs.primary),
+                    .background(cs.hiAccent()),
             )
         }
     }
@@ -519,7 +501,7 @@ private fun ThreadTopBarMoreDropdownMenu(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(HiShapeTokens.Small)
-                        .clickable(enabled = item.enabled, role = Role.Button) {
+                        .clickable(enabled = item.enabled && !item.pinOnly, role = Role.Button) {
                             onDismiss()
                             item.onClick()
                         }
@@ -531,19 +513,19 @@ private fun ThreadTopBarMoreDropdownMenu(
                         imageVector = item.icon,
                         contentDescription = null,
                         tint = when {
-                            item.active -> if (eInkMode) HiEInkTokens.InkBlack else cs.primary
+                            item.active -> cs.identityAccentOn(cs.surfaceContainerHigh, icon = true)
                             eInkMode -> HiEInkTokens.InkBlack
                             else -> cs.onSurfaceVariant
                         },
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(20.dp).accentBacking(item.active, cs.surfaceContainerHigh)
                             .then(if (item.rotationZState != null) Modifier.graphicsLayer { rotationZ = item.rotationZState.value } else Modifier),
                     )
                     Text(
-                        text = item.label,
+                        text = if (item.pinOnly) stringResource(R.string.thread_detail_pin_unavailable, item.label) else item.label,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (item.active && !eInkMode) cs.primary else cs.onSurface,
-                        maxLines = 1,
+                        color = if (item.active) cs.identityAccentOn(cs.surfaceContainerHigh) else cs.onSurface,
+                        maxLines = if (item.pinOnly) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -556,7 +538,7 @@ private fun ThreadTopBarMoreDropdownMenu(
                     val pinBorder = if (isPinned && eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null
                     val pinTint = when {
                         isPinned && eInkMode -> HiEInkTokens.InkBlack
-                        isPinned -> cs.primary
+                        isPinned -> cs.identityAccentOn(cs.primaryContainer, icon = true)
                         else -> cs.onSurfaceVariant.copy(alpha = 0.72f)
                     }
                     Surface(
@@ -645,13 +627,6 @@ private object TopBarVectorIcons {
             curveTo(16.1f, 13.8f, 19.5f, 15.7f, 19.5f, 19.8f); close()
         }
     }.build()
-
-    val FavoriteOutline: ImageVector = stroked("FavoriteOutline") {
-        moveTo(12f, 3.8f); lineTo(14.6f, 9.1f); lineTo(20.4f, 9.9f)
-        lineTo(16.2f, 14f); lineTo(17.2f, 19.8f); lineTo(12f, 17f)
-        lineTo(6.8f, 19.8f); lineTo(7.8f, 14f); lineTo(3.6f, 9.9f)
-        lineTo(9.4f, 9.1f); close()
-    }
 
     val Export: ImageVector = stroked("Export") {
         moveTo(12f, 4f); verticalLineTo(14.5f)

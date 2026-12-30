@@ -18,20 +18,31 @@ data class HiThemeConfig(
     val lightBackground: HiLightBackground = HiLightBackground.NG_CLASSIC,
     val navBarTinted: Boolean = false,
     val eInkMode: Boolean = false,
+    val eInkBoldText: Boolean = true,
     val showAvatars: Boolean = true,
     val threadListLayout: HiThreadListLayout,
     val threadListOrder: HiThreadListOrder = HiThreadListOrder.AUTHOR_TOP,
     val threadListZebra: Boolean,
 )
 
+internal fun DarkBackground.toHiBackground(): HiDarkBackground = when (this) {
+    DarkBackground.GRAY -> HiDarkBackground.GRAY
+    DarkBackground.DARK -> HiDarkBackground.DARK
+    DarkBackground.PURE_BLACK -> HiDarkBackground.PURE_BLACK
+}
+
+internal fun LightBackground.toHiBackground(): HiLightBackground = when (this) {
+    LightBackground.NG_CLASSIC -> HiLightBackground.NG_CLASSIC
+    LightBackground.STANDARD -> HiLightBackground.STANDARD
+    LightBackground.PURE_WHITE -> HiLightBackground.PURE_WHITE
+    LightBackground.WARM_PAPER -> HiLightBackground.WARM_PAPER
+    LightBackground.PALE_GREEN -> HiLightBackground.PALE_GREEN
+}
+
 /** 无损适配层：将 [AppSettings] 映射到设计系统 `HiTheme` 参数。 */
 object HiThemeSettingsAdapter {
     fun toThemeConfig(settings: AppSettings): HiThemeConfig {
-        val darkBg = when (settings.darkBackground) {
-            DarkBackground.GRAY -> HiDarkBackground.GRAY
-            DarkBackground.DARK -> HiDarkBackground.DARK
-            DarkBackground.PURE_BLACK -> HiDarkBackground.PURE_BLACK
-        }
+        val darkBg = settings.darkBackground.toHiBackground()
         return HiThemeConfig(
             themeMode = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> HiThemeMode.SYSTEM
@@ -50,15 +61,10 @@ object HiThemeSettingsAdapter {
             titleFontSizeSp = settings.titleFontSizeSp,
             bodyFontSizeSp = settings.bodyFontSizeSp,
             lineHeightMultiplier = settings.lineHeightMultiplier,
-            lightBackground = when (settings.lightBackground) {
-                LightBackground.NG_CLASSIC -> HiLightBackground.NG_CLASSIC
-                LightBackground.STANDARD -> HiLightBackground.STANDARD
-                LightBackground.PURE_WHITE -> HiLightBackground.PURE_WHITE
-                LightBackground.WARM_PAPER -> HiLightBackground.WARM_PAPER
-                LightBackground.PALE_GREEN -> HiLightBackground.PALE_GREEN
-            },
+            lightBackground = settings.lightBackground.toHiBackground(),
             navBarTinted = settings.navBarTinted,
             eInkMode = settings.eInkModeEnabled,
+            eInkBoldText = settings.eInkBoldText,
             showAvatars = settings.showAvatars,
             threadListLayout = when (settings.threadListLayout) {
                 ThreadListLayout.STANDARD -> HiThreadListLayout.STANDARD

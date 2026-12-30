@@ -71,12 +71,16 @@ data class ThreadNavArgs(
     val previousReplies: Int? = null,
     val openNewReplies: Boolean = false,
     val estimatedReplyCount: Boolean = false,
+    /** Only for this navigation. Never restored from saved state. */
+    val onNoticeDisplayed: (suspend () -> Unit)? = null,
 )
 
 @Immutable
 data class SmsConversationArgs(
     val uid: String,
     val username: String,
+    /** Allows an explicit reselect of the visible peer in split view to check for new mail. */
+    val reselect: Long = 0L,
 )
 
 /** 设置顶层分组，名称用于恢复导航状态。 */
@@ -84,6 +88,7 @@ enum class SettingsGroup {
     Appearance,
     PageLayout,
     Typography,
+    EInk,
     ReadingAndInteraction,
     ForumAndPost,
     UsersAndFilter,

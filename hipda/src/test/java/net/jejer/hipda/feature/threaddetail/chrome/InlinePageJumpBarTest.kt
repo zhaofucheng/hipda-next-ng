@@ -61,6 +61,7 @@ import net.jejer.hipda.data.threaddetail.ThreadDetailLoadResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailRepository
 import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.threaddetail.ReadingOrder
 import net.jejer.hipda.feature.threaddetail.ThreadDetailPane
 import net.jejer.hipda.feature.threaddetail.ThreadDetailViewModel
 import net.jejer.hipda.parser.common.DiscuzPageMeta
@@ -273,6 +274,23 @@ class InlinePageJumpBarTest {
     }
 
     @Test
+    fun oldestEndOfReverseReading_canStillJumpToLatest() {
+        var jumped = false
+        composeRule.setContent {
+            HiTheme {
+                ThreadBottomToolbar(
+                    page = 1, lastPage = 7, glassState = rememberHiGlassState(),
+                    suppressBottomGlass = false, isJumpBarExpanded = true, onExpandedChange = {},
+                    onReplyClick = {}, onJumpToPage = {}, isAtBottom = true, latestFirst = true,
+                    onJumpToLatestReply = { jumped = true },
+                )
+            }
+        }
+        composeRule.onNodeWithText("最新回复").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertTrue(jumped) }
+    }
+
+    @Test
     fun singlePageThread_floorAndToolbarJumpsStayLocalAndFirstBackGoesToHost() {
         val repo = JumpTestRepository(totalPages = 1)
         val vm = ThreadDetailViewModel(repo, createIdleGateway())
@@ -318,6 +336,58 @@ class InlinePageJumpBarTest {
         composeRule.waitForIdle()
         assertEquals("单页内跳楼后第一次返回应交给宿主", 1, hostBackCount)
         assertFalse(listState.canScrollForward)
+        assertEquals(listOf(1), repo.requestedPages.toList())
+    }
+
+    private fun openReverseThread(repo: JumpTestRepository): Pair<ThreadDetailViewModel, LazyListState> {
+        val vm = ThreadDetailViewModel(repo, createIdleGateway())
+        lateinit var listState: LazyListState
+        composeRule.setContent {
+            HiTheme(eInkMode = true) {
+                listState = rememberLazyListState()
+                ThreadDetailPane(
+                    args = ThreadNavArgs(tid = "8110", title = "倒序阅读"),
+                    chromeSpec = DetailChromeSpec(showBack = true),
+                    onBack = {}, onOpenLogin = {}, listState = listState, viewModel = vm,
+                )
+            }
+        }
+        composeRule.runOnIdle { vm.switchOrder(ReadingOrder.Latest) }
+        composeRule.waitForIdle()
+        return vm to listState
+    }
+
+    @Test
+    fun reverseMultiPage_latestFromReadingEndLandsOnReplyBelowOriginalPost() {
+        val (vm, listState) = openReverseThread(JumpTestRepository(totalPages = 4))
+        composeRule.onNodeWithContentDescription("下一页，更早的回复")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.waitForIdle()
+        assertFalse(listState.canScrollForward)
+        composeRule.onNodeWithContentDescription("阅读底部").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("第 1 / 4 页，点按展开跳页").performClick()
+        composeRule.onNodeWithText("最新回复").performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.latestFirst)
+        val first = listState.layoutInfo.visibleItemsInfo.first { it.offset + it.size > 0 }
+        assertEquals("floor:jp4_12", first.key)
+        composeRule.onNodeWithContentDescription("第 4 / 4 页，点按展开跳页").assertIsDisplayed()
+    }
+
+    @Test
+    fun reverseSinglePage_longLastReplyReachesBottomAndReturnsWithoutReload() {
+        val repo = JumpTestRepository(totalPages = 1, longSecondFloor = true)
+        val (vm, listState) = openReverseThread(repo)
+        val bottom = composeRule.onNodeWithContentDescription("阅读底部")
+        bottom.assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertFalse(listState.canScrollForward)
+        assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "floor:jp1_2" && it.offset < 0 })
+        bottom.assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("顶楼").performClick()
+        composeRule.waitForIdle()
+        assertFalse(listState.canScrollBackward)
+        assertTrue(vm.uiState.value.latestFirst)
         assertEquals(listOf(1), repo.requestedPages.toList())
     }
 
@@ -524,7 +594,7 @@ class InlinePageJumpBarTest {
         }
     }
 
-    private class JumpTestRepository(private val totalPages: Int) : ThreadDetailRepository {
+    private class JumpTestRepository(private val totalPages: Int, private val longSecondFloor: Boolean = false) : ThreadDetailRepository {
         val requestedPages = CopyOnWriteArrayList<Int>()
         override suspend fun loadPage(
             tid: String, page: Int, filter: ThreadDetailFilter, recordHistory: Boolean,
@@ -536,7 +606,10 @@ class InlinePageJumpBarTest {
                 PostFloor(
                     "jp${resolved}_$idx", (resolved - 1) * 12 + idx, resolved, "1001", "作者$idx",
                     null, "2026-11-26 10:00", false, null, null, null,
-                    listOf(ContentBlock.Text(listOf(InlineSpan.Plain("第 $resolved 页第 $idx 楼正文内容，用于验证 IME 弹出时底层不滚动。")))),
+                    listOf(ContentBlock.Text(listOf(InlineSpan.Plain(
+                        if (longSecondFloor && idx == 2) "跨越整屏的长回复。\n".repeat(80)
+                        else "第 $resolved 页第 $idx 楼正文内容，用于验证 IME 弹出时底层不滚动。"
+                    )))),
                 )
             }
             return ThreadDetailLoadResult.Success(

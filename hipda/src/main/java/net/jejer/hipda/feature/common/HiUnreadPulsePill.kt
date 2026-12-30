@@ -6,6 +6,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.IconButton
 import net.jejer.hipda.ui.designsystem.feedback.horizontalDismiss
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,6 +71,7 @@ fun HiUnreadPulsePill(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     batchId: Long? = null,
+    onTouch: (Boolean) -> Unit = {},
 ) {
     val totalUnread = smsUnreadCount.coerceAtLeast(0).toLong() + notifyUnreadCount.coerceAtLeast(0)
     val shouldShow = visible && totalUnread > 0
@@ -125,13 +130,26 @@ fun HiUnreadPulsePill(
         HiCappedFontScale {
             Row(
                 modifier = Modifier
-                    .heightIn(min = 42.dp)
+                    .pointerInput(batchId) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        onTouch(true)
+                        try {
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Final)
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            onTouch(false)
+                        }
+                    }
+                }
+                .horizontalDismiss(batchId, onDismiss)
+                .heightIn(min = 42.dp)
                     .hiPressScale(interaction)
                     .clip(HiShapeTokens.Full)
                     .background(surfaceBg, HiShapeTokens.Full)
                     .border(if (eInkMode) 1.dp else 0.75.dp, borderColor, HiShapeTokens.Full)
-                    .horizontalDismiss(batchId, onDismiss)
-                    .clickable(
+                        .clickable(
                         interactionSource = interaction,
                         indication = hiListItemPressIndication(),
                         role = Role.Button,

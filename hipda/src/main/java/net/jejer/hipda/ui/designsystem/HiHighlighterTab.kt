@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.floor
 import net.jejer.hipda.data.settings.HapticAction
+import net.jejer.hipda.feature.common.identityAccentOn
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassTokens
@@ -82,8 +83,12 @@ fun HiHighlighterTab(
         val tabText: @Composable (Modifier) -> Unit = { textModifier ->
             Text(
                 text = text,
-                style = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
-                color = if (selected) cs.onSurface else cs.onSurfaceVariant,
+                style = TextStyle(
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                ),
+                color = if (selected) cs.identityAccentOn(cs.surfaceContainer) else cs.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,

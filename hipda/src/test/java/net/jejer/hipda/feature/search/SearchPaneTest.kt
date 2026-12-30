@@ -14,14 +14,18 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRepository
+import net.jejer.hipda.data.auth.AuthRequiredReason
 import net.jejer.hipda.data.auth.AuthState
 import net.jejer.hipda.data.auth.LoginResult
 import net.jejer.hipda.data.auth.SilentReloginResult
@@ -32,6 +36,7 @@ import net.jejer.hipda.data.network.access.SiteAccessGateway
 import net.jejer.hipda.data.network.access.SolveResult
 import net.jejer.hipda.data.search.*
 import net.jejer.hipda.data.settings.*
+import net.jejer.hipda.data.user.BlacklistRepository
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.LocalResolvingSearchPostId
 import net.jejer.hipda.feature.common.SingleHostPaneSnackbarController
@@ -825,7 +830,91 @@ class SearchPaneTest {
         }
     }
 
-    private class SearchTestHarness(initialHistory: List<String>) {
+    @Test
+    fun switchingAccountsOrSigningOut_clearsInputResultsAndIgnoresLatePages() {
+        val harness = SearchTestHarness(emptyList())
+        val vm = harness.viewModel
+        val items = (1..24).map { SearchItem("$it", null, "旧帖子 $it", null, "甲", "1", null, null, null) }
+        harness.nextSearchResult = SearchResult.Success(1, false, SearchPage("123", 2, items, emptyMeta()))
+        composeRule.setContent { SearchTestHost(vm) }
+        composeRule.runOnIdle {
+            vm.onQueryChange("旧词")
+            vm.onAuthorChange("甲")
+            vm.submitSearch()
+        }
+        val gate = CompletableDeferred<Unit>()
+        composeRule.runOnIdle {
+            assertEquals("123", vm.uiState.value.searchId)
+            harness.gate = gate
+            vm.loadMore()
+        }
+        composeRule.runOnIdle {
+            assertTrue(vm.uiState.value.results.isLoadingMore)
+            harness.currentAccount.value = harness.account.copy(uid = "84")
+        }
+        composeRule.runOnIdle {
+            gate.complete(Unit)
+            vm.loadMore()
+        }
+        composeRule.runOnIdle {
+            val state = vm.uiState.value
+            assertTrue(!state.hasSubmitted && state.results.items.isEmpty())
+            assertTrue(state.query.isEmpty() && state.author.isEmpty())
+            assertTrue(state.searchId == null && state.submittedQuery == null && state.totalCount == null)
+            assertEquals(listOf(1, 2), harness.requestedPages)
+            vm.onQueryChange("账号二")
+            harness.currentAccount.value = null
+        }
+        composeRule.runOnIdle {
+            assertTrue(vm.uiState.value.query.isEmpty())
+            assertEquals(2L, vm.uiState.value.sessionGeneration)
+        }
+    }
+
+    @Test
+    fun sameAccountLoginRecovery_retriesSubmittedQuery() {
+        val harness = SearchTestHarness(emptyList())
+        val vm = harness.viewModel
+        harness.nextSearchResult = SearchError.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
+        composeRule.setContent { SearchTestHost(vm) }
+        composeRule.runOnIdle { harness.authState.value = AuthState.Reauthenticating(harness.account) }
+        composeRule.runOnIdle {
+            vm.onQueryChange("续登")
+            vm.submitSearch()
+        }
+        composeRule.runOnIdle {
+            harness.nextSearchResult = SearchResult.Success(1, false, SearchPage("12", 1, emptyList(), emptyMeta()))
+            harness.authState.value = AuthState.SignedIn(harness.account)
+        }
+        composeRule.runOnIdle {
+            assertEquals(listOf(1, 1), harness.requestedPages)
+            assertEquals("续登", vm.uiState.value.submittedQuery)
+            assertEquals("12", vm.uiState.value.searchId)
+        }
+    }
+
+    @Test
+    fun emptyFirstPageWithMore_retriesNextPageAndStopsAtLastPage() {
+        val harness = SearchTestHarness(emptyList(), hiddenAuthors = setOf("甲"))
+        val vm = harness.viewModel
+        val hidden = SearchItem("8", null, "帖子", null, "甲", "1", null, null, null)
+        harness.nextSearchResult = SearchResult.Success(1, false, SearchPage("123", 2, listOf(hidden), emptyMeta()))
+        harness.pagedResults[2] = SearchError.NetworkError("offline")
+        composeRule.setContent { SearchTestHost(vm) }
+        composeRule.runOnIdle {
+            vm.onQueryChange("屏幕")
+            vm.submitSearch()
+        }
+        composeRule.onNodeWithText("加载更多").performClick()
+        composeRule.onNodeWithText("重试").assertIsDisplayed()
+        harness.pagedResults[2] = SearchResult.Success(2, false, SearchPage("123", 2, emptyList(), emptyMeta()))
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.onNodeWithText("加载更多").assertDoesNotExist()
+        assertEquals(listOf(1, 2, 2), harness.requestedPages)
+    }
+
+    private class SearchTestHarness(initialHistory: List<String>, hiddenAuthors: Set<String> = emptySet()) {
+        var gate: CompletableDeferred<Unit>? = null
         val historyFlow = MutableStateFlow(initialHistory)
         var nextSearchResult: SearchResult = SearchResult.Success(1, false, SearchPage("sid-1", 1, emptyList(), emptyMeta()))
         val pagedResults = HashMap<Int, SearchResult>()
@@ -844,9 +933,10 @@ class SearchPaneTest {
                 lastFullText = fullText
                 lastSearchId = searchId
                 if (recordHistory && query.isNotBlank()) recordSearchHistory(query)
+                gate?.let { withContext(NonCancellable) { it.await() } }
                 return pagedResults[page] ?: nextSearchResult
             }
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) = nextSearchResult
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int) = nextSearchResult
             override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
             override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()
             override suspend fun recordSearchHistory(query: String): List<String> {
@@ -871,13 +961,17 @@ class SearchPaneTest {
             override suspend fun resolveForumLink(rawInput: String): ResolvedForumLink? = ForumLinkResolver.resolve(rawInput)
         }
 
-        private val settingsRepo = net.jejer.hipda.data.settings.FakeSettingsRepository()
+        private val settingsRepo = FakeSettingsRepository(
+            if (hiddenAuthors.isEmpty()) AppSettings() else AppSettings(blacklistDisplayMode = BlacklistDisplayMode.HIDE),
+        )
 
-        private val account = SavedAccount("42", "HiPDA", "0".repeat(32), lastLoginAt = 1L)
+        val account = SavedAccount("42", "HiPDA", "0".repeat(32), lastLoginAt = 1L)
+        val currentAccount = MutableStateFlow<SavedAccount?>(account)
+        val authState = MutableStateFlow<AuthState>(AuthState.SignedIn(account))
         private val authRepo = object : AuthRepository {
-            override val currentAccount: StateFlow<SavedAccount?> = MutableStateFlow(account).asStateFlow()
+            override val currentAccount = this@SearchTestHarness.currentAccount.asStateFlow()
             override val savedAccounts: StateFlow<List<SavedAccount>> = MutableStateFlow(listOf(account)).asStateFlow()
-            override val authState: StateFlow<AuthState> = MutableStateFlow<AuthState>(AuthState.SignedIn(account)).asStateFlow()
+            override val authState = this@SearchTestHarness.authState.asStateFlow()
             override val sessionEpoch: Long = 1L
             override suspend fun login(username: String, passwordOrMd5: String, securityQuestionId: Int, securityAnswer: String) = LoginResult.Failure("offline")
             override suspend fun switchAccount(uid: String) = LoginResult.Failure("offline")
@@ -891,6 +985,14 @@ class SearchPaneTest {
             settingsRepository = settingsRepo,
             authRepository = authRepo,
             siteAccessGateway = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled }),
+            blacklistRepository = object : BlacklistRepository {
+                override val blockedUsernames = MutableStateFlow(hiddenAuthors)
+                override val lastSyncedAtMs = MutableStateFlow<Long?>(null)
+                override fun isBlocked(username: String) = username in hiddenAuthors
+                override suspend fun syncBlacklist(priority: AccessPriority) = error("unused")
+                override suspend fun addToBlacklist(username: String, formhash: String?, priority: AccessPriority) = error("unused")
+                override suspend fun removeFromBlacklist(username: String, formhash: String?, priority: AccessPriority) = error("unused")
+            },
         )
     }
 

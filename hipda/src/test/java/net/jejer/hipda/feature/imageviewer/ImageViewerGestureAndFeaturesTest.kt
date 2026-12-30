@@ -523,11 +523,12 @@ class ImageViewerGestureAndFeaturesTest {
         }
         composeRule.waitForIdle()
 
-        // 缩略图先垫底就绪，随后放行高清图淡入覆盖
-        assertTrue("缩略图应先加载垫底", thumbGate.isCompleted)
+        // 缩略图先查磁盘，高清图可并行启动。确保高清图就绪前已有占位，且各请求仅一次。
+        composeRule.waitUntil(timeoutMillis = 4_000L) { thumbGate.isCompleted && hdUrl in loader.requestedUrls }
+        composeRule.waitForIdle()
         hdGate.complete(Unit)
         composeRule.waitForIdle()
-        assertEquals(listOf(thumbUrl, hdUrl), loader.requestedUrls)
+        assertEquals(listOf(thumbUrl, hdUrl).sorted(), loader.requestedUrls.sorted())
 
         // 1. 点击“查看原图” -> 发出确定进度 45% -> 显示确定进度与取消描述
         composeRule.onNodeWithText("查看原图").performClick()

@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.interact
 
+import androidx.compose.ui.graphics.Color
 import net.jejer.hipda.feature.common.LocalRemarks
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -11,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,7 +42,6 @@ import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.*
 
 private const val MENU_SCRIM_ALPHA = 0.36f
-private val MenuSheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
 /** 从楼层结构化内容块提取纯文本（零 HTML 标签），供复制与预览使用。 */
 fun extractFloorPlainText(floor: PostFloor): String = buildList {
@@ -86,7 +85,7 @@ fun FloorContextMenuOverlay(
     currentUserUid: String?,
     onQuoteReply: (PostFloor) -> Unit,
     onReply: (PostFloor) -> Unit,
-    onFilterByUser: (PostFloor) -> Unit,
+    onFilterByUser: ((PostFloor) -> Unit)?,
     onCopy: (PostFloor) -> Unit,
     onOpenLogin: () -> Unit,
     onDismiss: () -> Unit,
@@ -114,7 +113,7 @@ fun FloorContextMenuOverlay(
             exit = hiFadeOut(HiMotion.exit(HiMotion.effectsSlow())),
         ) {
             Box(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = MENU_SCRIM_ALPHA))
+                Modifier.fillMaxSize().background(if (HiTheme.state.eInkMode) Color.Transparent else MaterialTheme.colorScheme.scrim.copy(alpha = MENU_SCRIM_ALPHA))
                     .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
             )
         }
@@ -137,7 +136,7 @@ fun FloorContextMenuOverlay(
 
             Surface(
                 modifier = Modifier.fillMaxWidth().semantics { paneTitle = title; isTraversalGroup = true },
-                shape = MenuSheetShape,
+                shape = HiShapeTokens.Sheet,
                 color = cs.surfaceContainerHigh,
                 border = if (themeState.eInkMode) BorderStroke(1.dp, HiEInkTokens.WireframeBorder) else null,
                 shadowElevation = if (themeState.eInkMode) 0.dp else 6.dp,
@@ -187,7 +186,9 @@ fun FloorContextMenuOverlay(
                             val label = if (activeFloor.uid in remarks.items) R.string.remark_change else R.string.remark_set
                             FloorMenuActionRow(stringResource(label)) { onDismiss(); remarks.edit(activeFloor.uid, activeFloor.author) }
                         }
-                        FloorMenuActionRow(stringResource(R.string.thread_detail_menu_user_only)) { onDismiss(); onFilterByUser(activeFloor) }
+                        if (onFilterByUser != null) {
+                            FloorMenuActionRow(stringResource(R.string.thread_detail_menu_user_only)) { onDismiss(); onFilterByUser(activeFloor) }
+                        }
                         if (activeFloor.isWarned && onViewWarning != null) {
                             FloorMenuActionRow(stringResource(R.string.thread_detail_menu_view_warning)) {
                                 onDismiss()

@@ -124,7 +124,7 @@ class NotifyReadStateStoreTest {
         val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
         store.syncLoadedFeed("10001", listOf("a", "b"))
         store.updateLastNotifiedFingerprint("10001", "already-posted")
-        val partial = store.syncLoadedFeedWithNewFlags("10001", listOf("a" to false))
+        val partial = store.syncLoadedFeedWithNewFlags("10001", listOf("a" to false)).state
         assertEquals(listOf("a", "b"), partial.unreadKeys)
         assertEquals("already-posted", partial.lastNotifiedFingerprint)
         assertEquals(listOf("b"), store.markRead("10001", "a").unreadKeys)
@@ -155,7 +155,7 @@ class NotifyReadStateStoreTest {
         val saved = store.markAllRead("10001", confirmed, 2, 123L)
         assertEquals(listOf("c"), saved.unreadKeys)
         assertEquals(setOf("a", "b"), saved.readKeys.toSet())
-        val again = store.syncLoadedFeedWithNewFlags("10001", listOf("a" to true, "c" to true))
+        val again = store.syncLoadedFeedWithNewFlags("10001", listOf("a" to true, "c" to true)).state
         assertEquals(listOf("c"), again.unreadKeys)
     }
 
@@ -261,6 +261,79 @@ class NotifyReadStateStoreTest {
     }
 
     @Test
+    fun aggregate_legacyKeysRequireEvidenceAndKeepUnrelatedUnread() = runTest {
+        val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
+        store.syncLoadedFeed("10001", listOf("a", "b", "c", "older"))
+        store.markRead("10001", "b")
+        store.markRead("10001", "c")
+        val upgraded = store.syncLoadedFeedWithNewFlags(
+            "10001", listOf("a" to true, "b" to true, "c" to false),
+            expectedServerNewCount = 1, excludeKnownUnread = true,
+            versions = mapOf("a" to "v1", "b" to "v1", "c" to "v1"), confirmedNewFlags = true,
+        )
+        assertEquals(2, upgraded.resolved)
+        assertEquals(listOf("a", "b", "older"), upgraded.state.unreadKeys)
+        assertEquals(listOf("c"), upgraded.state.readKeys)
+        store.markRead("10001", "b")
+        val replay = store.syncLoadedFeedWithNewFlags(
+            "10001", listOf("b" to true), versions = mapOf("b" to "v1"), confirmedNewFlags = true,
+        )
+        assertEquals(listOf("a", "older"), replay.state.unreadKeys)
+        assertTrue("b" in replay.state.readKeys)
+    }
+
+    @Test
+    fun aggregate_partialRetryCannotCountTheSameUpdateTwice() = runTest {
+        val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
+        store.syncLoadedFeedWithNewFlags("10001", listOf("a" to true), versions = mapOf("a" to "v1"))
+        suspend fun refresh(remaining: Int, version: String, vararg more: Pair<String, Boolean>) =
+            store.syncLoadedFeedWithNewFlags(
+                "10001", listOf("a" to true) + more, expectedServerNewCount = remaining,
+                excludeKnownUnread = true, allowFallback = false, versions = mapOf("a" to version),
+            )
+        assertEquals(1, refresh(2, "v2").resolved)
+        assertEquals(0, refresh(1, "v2").resolved)
+        val stale = refresh(1, "v1")
+        assertEquals(setOf("a"), stale.stale)
+        assertEquals("v2", stale.state.threadEvents["a"]?.version)
+        val complete = refresh(1, "v2", "b" to true)
+        assertEquals(1, complete.resolved)
+        assertEquals(listOf("a", "b"), complete.state.unreadKeys)
+    }
+
+    @Test
+    fun mixedMarkers_neverFillWithReadRowsOrOlderHistory() = runTest {
+        val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
+        store.markRead("10001", "opened")
+        val partial = store.syncLoadedFeedWithNewFlags(
+            "10001", listOf("opened" to false, "b" to true, "history" to false), expectedServerNewCount = 2,
+        ).state
+        assertEquals(listOf("b"), partial.unreadKeys)
+        assertFalse("history" in partial.readKeys)
+        val retry = store.syncLoadedFeedWithNewFlags(
+            "10001", listOf("a" to false, "b" to false, "history" to false),
+            expectedServerNewCount = 2, allowFallback = false,
+        ).state
+        assertEquals(listOf("a", "b"), retry.unreadKeys)
+        assertTrue("opened" in retry.readKeys)
+        assertTrue("history" in retry.readKeys)
+    }
+
+    @Test
+    fun mixedMarkers_reserveAllConfirmedRowsAndIgnoreStaleReadFlags() = runTest {
+        val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
+        store.markRead("10001", "opened")
+        val stale = store.syncLoadedFeedWithNewFlags(
+            "10001", listOf("unknown" to false, "opened" to true), expectedServerNewCount = 1,
+        ).state
+        assertTrue(stale.unreadKeys.isEmpty())
+        val complete = store.syncLoadedFeedWithNewFlags(
+            "10001", listOf("unknown" to false, "a" to true, "b" to true), expectedServerNewCount = 2,
+        ).state
+        assertEquals(listOf("a", "b"), complete.unreadKeys)
+    }
+
+    @Test
     fun syncLoadedFeedWithNewFlags_usesExpectedServerNewCountFallbackWhenNoExplicitNewFlags() = runTest {
         val store = NotifyReadStateStore(createDataStore(newStoreFile(), backgroundScope))
         store.markRead("10001", "old_read")
@@ -274,7 +347,7 @@ class NotifyReadStateStoreTest {
                 "historical_3" to false,
             ),
             expectedServerNewCount = 2,
-        )
+        ).state
 
         assertEquals(listOf("fresh_1", "fresh_2"), synced.unreadKeys)
         assertTrue("historical_3" in synced.readKeys)

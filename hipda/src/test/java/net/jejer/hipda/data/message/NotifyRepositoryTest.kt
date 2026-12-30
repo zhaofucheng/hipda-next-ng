@@ -31,8 +31,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.auth.AuthRepository
 import net.jejer.hipda.data.auth.AuthRequiredReason
@@ -249,6 +251,78 @@ class NotifyRepositoryTest {
         assertEquals(firstFeed.entries.map { it.key }, secondFeed.entries.map { it.key })
         assertTrue(secondFeed.entries.all { !it.isRead })
         assertEquals(5, stack.notifyRepo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun quickNotice_headerResetDuringLoadKeepsUnflaggedReminderUnread() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateFromPageMeta(PromptCounts(pm = 0, systemPm = 0, friend = 0, thread = 1))
+        val batch = checkNotNull(repo.unreadPillBatch.value)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                repo.updateFromPageMeta(PromptCounts(pm = 0, systemPm = 0, friend = 0, thread = 0))
+                return gbkHtmlResponse(syntheticNotifyFeedHtml(includeNewMarkers = false))
+            }
+        }
+        val feed = (repo.getUnreadNotifications(AccessPriority.UserBlocking) as MessageResult.Success).data
+        assertFalse(feed.entries.first().isRead)
+        assertTrue(feed.entries.drop(1).all { it.isRead })
+        assertEquals(batch, repo.unreadPillBatch.value)
+        repo.onUnreadBatchOpened(batch.id)
+        assertNull(repo.unreadPillBatch.value)
+        assertEquals(1, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun zeroThenNewHeader_promptsAgainWithoutConsumingUnseenReminder() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val feed = syntheticNotifyFeedHtml(includeNewMarkers = false)
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        server.enqueue(gbkHtmlResponse(feed))
+        assertTrue(repo.getUnreadNotifications(AccessPriority.UserBlocking) is MessageResult.Success)
+        val first = checkNotNull(repo.unreadPillBatch.value)
+        repo.onUnreadBatchOpened(first.id)
+        repo.updateFromPageMeta(PromptCounts())
+        assertNull(repo.unreadPillBatch.value)
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        val second = checkNotNull(repo.unreadPillBatch.value)
+        assertTrue(second.id > first.id)
+        assertEquals(2, repo.notifyUnreadCount.value)
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        assertEquals(second, repo.unreadPillBatch.value)
+        server.enqueue(gbkHtmlResponse(feed.replace("9001", "9901")))
+        assertFalse(repo.markNotificationsRead(repo.unreadBatchForMarking()))
+        val saved = stack.readStateStore.getState("10000")
+        assertEquals(2, saved.unreadKeys.size)
+        assertEquals(0, saved.suppressedServerNotifyCount)
+        assertEquals(2, repo.notifyUnreadCount.value)
+        assertEquals(second, repo.unreadPillBatch.value)
+    }
+
+    @Test
+    fun failedNoticeThenZeroHeader_preservesFallbackUntilRetryOrNextPoll() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(false).replace("class=\"feed\"", "class=\"unexpected\"")))
+        assertTrue(repo.getNotifications() is MessageResult.Error)
+        repo.updateFromPageMeta(PromptCounts())
+        assertEquals(1, repo.notifyUnreadCount.value)
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(false)))
+        assertTrue(repo.getNotifications() is MessageResult.Success)
+        assertEquals(1, repo.notifications.value.count { !it.isRead })
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        assertEquals(2, repo.notifyUnreadCount.value)
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(false).replace("class=\"feed\"", "class=\"unexpected\"")))
+        assertTrue(repo.getNotifications() is MessageResult.Error)
+        virtualClockMs.addAndGet(60_001)
+        repo.updateFromPageMeta(PromptCounts())
+        assertEquals(1, repo.notifyUnreadCount.value)
     }
 
     @Test
@@ -1011,6 +1085,295 @@ class NotifyRepositoryTest {
         assertTrue(provideStore.isAnnotationPresent(Singleton::class.java))
         assertTrue(provideStore.isAnnotationPresent(NotifyReadStateDataStore::class.java))
         assertEquals(DataStore::class.java, provideStore.returnType)
+    }
+
+
+    private fun aggregateFeed(count: Int, marked: Int, changed: Boolean): String {
+        val html = syntheticNotifyFeedHtml(false)
+        val lines = (1..count).joinToString("") { i ->
+            val icon = if (i <= marked) """<img src="images/default/notice_newpm.gif">""" else ""
+            val actor = if (changed && i <= 2) """<a href="space.php?uid=22222">新回复者</a>""" else ""
+            """<li><div class="f_thread">$icon$actor<a href="space.php?uid=33333">原回复者</a> 回复了您关注的主题 <a href="redirect.php?pid=${9000 + i}&amp;ptid=${8000 + i}">主题$i</a></div></li>"""
+        }
+        return (html.substringBefore("<li>") + lines + "</ul></body></html>").replace("帖子消息 (0)", "帖子消息 ($marked)")
+    }
+
+    @Test
+    fun aggregate_existingRowsResolveHeaderWithoutASecondPillOrAlert() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        suspend fun post() = repo.consumeNotificationAlertIfChanged(UnreadSnapshot(0, repo.notifyUnreadCount.value))
+        server.enqueue(gbkHtmlResponse(aggregateFeed(50, 12, false)))
+        val orig = (repo.getNotifications() as MessageResult.Success).data.entries
+        assertTrue(post())
+        repo.onUnreadBatchOpened(checkNotNull(repo.unreadPillBatch.value).id)
+        repo.updateFromPageMeta(PromptCounts())
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        val batch = checkNotNull(repo.unreadPillBatch.value)
+        assertEquals(13, repo.notifyUnreadCount.value)
+        assertTrue(post())
+        val stale = repo.unreadRevision()
+        server.enqueue(gbkHtmlResponse(aggregateFeed(50, 2, true)))
+        val next = (repo.getNotifications() as MessageResult.Success).data.entries
+        assertEquals(2, orig.zip(next).count { (a, b) -> a.key == b.key && a.eventVersion != b.eventVersion })
+        assertEquals(12, next.count { !it.isRead })
+        assertEquals(12, repo.notifyUnreadCount.value)
+        assertEquals(batch.id, repo.unreadPillBatch.value?.id)
+        assertEquals(12, repo.unreadPillBatch.value?.notifyUnreadCount)
+        var silent = 0
+        assertFalse(repo.postNotificationIfChanged(UnreadSnapshot(0, 12), { silent++ }) { error("合并时重复通知") })
+        assertEquals(1, silent)
+        repo.onUnreadBatchOpened(batch.id)
+        repo.updateFromPageMeta(PromptCounts(thread = 1), stale, true)
+        server.enqueue(gbkHtmlResponse(aggregateFeed(50, 0, true)))
+        assertTrue(repo.getNotifications() is MessageResult.Success)
+        assertEquals(12, repo.notifyUnreadCount.value)
+        assertNull(repo.unreadPillBatch.value)
+        assertFalse(post())
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun aggregate_archivedAndReadRowsReopenOnlyForFreshReplies() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        suspend fun row(body: String): NotifyEntry {
+            server.enqueue(gbkHtmlResponse(body))
+            return (repo.getNotifications() as MessageResult.Success).data.entries.first()
+        }
+        val history = row(aggregateFeed(5, 0, false))
+        assertTrue(history.isRead)
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        val new = aggregateFeed(5, 1, true)
+        val fresh = row(new)
+        assertEquals(history.key, fresh.key)
+        assertFalse(fresh.isRead)
+        assertEquals(1, repo.notifyUnreadCount.value)
+        repo.markNotificationRead(fresh, repo.unreadGeneration.value)
+        assertTrue(row(new).isRead)
+        assertEquals(0, repo.notifyUnreadCount.value)
+        val newer = row(new.replace("新回复者", "另一位回复者"))
+        assertFalse(newer.isRead)
+        assertEquals(1, repo.notifyUnreadCount.value)
+        assertEquals(listOf(newer.key), stack.readStateStore.getState("10000").unreadKeys)
+        assertFalse(newer.key in stack.readStateStore.getState("10000").readKeys)
+    }
+
+    @Test
+    fun aggregate_readReceiptSurvivesRestartAndRejectsAReplayedPage() = runBlocking {
+        val file = File(tempFolder.newFolder(), "notify_read_state.preferences_pb")
+        val firstScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val firstPage = aggregateFeed(2, 1, false).replace("</div></li>", "<em>5 分钟前</em></div></li>")
+        try {
+            val repo = createStack(storeFile = file, repoScope = firstScope).notifyRepo
+            server.enqueue(gbkHtmlResponse(firstPage))
+            val first = (repo.getNotifications() as MessageResult.Success).data.entries.first()
+            repo.markNotificationRead(first, repo.unreadGeneration.value)
+            assertEquals(0, repo.notifyUnreadCount.value)
+        } finally {
+            firstScope.cancel()
+            firstScope.coroutineContext[Job]?.join()
+        }
+        val repo = createStack(storeFile = file).notifyRepo
+        suspend fun load(html: String): NotifyEntry {
+            server.enqueue(gbkHtmlResponse(html))
+            return (repo.getNotifications() as MessageResult.Success).data.entries.first()
+        }
+        val replay = firstPage.replace("5 分钟前", "15 分钟前").replace("主题1", "修改标题")
+        assertTrue(load(replay).isRead)
+        assertNull(repo.unreadPillBatch.value)
+        val fresh = load(firstPage.replace("原回复者", "新回复者"))
+        assertFalse(fresh.isRead)
+        assertEquals(fresh, load(firstPage))
+        repo.markNotificationRead(fresh, repo.unreadGeneration.value)
+        assertTrue(load(firstPage).isRead)
+        assertEquals(0, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun aggregate_oldReceiptsCannotConsumeANewerReplyOnTheSameRow() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        server.enqueue(gbkHtmlResponse(aggregateFeed(10, 3, false)))
+        val old = (repo.getNotifications() as MessageResult.Success).data.entries.first()
+        val batch = repo.unreadBatchForMarking()
+        server.enqueue(gbkHtmlResponse(aggregateFeed(10, 2, true)))
+        val updated = (repo.getNotifications() as MessageResult.Success).data.entries.first()
+        repo.markNotificationRead(old, batch.generation)
+        assertEquals(3, repo.notifyUnreadCount.value)
+        assertFalse(repo.markNotificationsRead(batch))
+        assertEquals(2, repo.notifyUnreadCount.value)
+        assertFalse(repo.notifications.value.first().isRead)
+        assertTrue(repo.notifications.value[2].isRead)
+        repo.markNotificationRead(updated, batch.generation)
+        assertEquals(1, repo.notifyUnreadCount.value)
+        assertEquals(1, stack.readStateStore.getState("10000").unreadKeys.size)
+    }
+
+    @Test
+    fun partialFeed_leadingNoticeWithoutIconIsNotGreyWhenNextRowHasMarker() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val feed = syntheticNotifyFeedHtml(false).replace("Bob</a>", """Bob</a><img src="notice_newpm.gif">""")
+        repo.updateFromPageMeta(PromptCounts(thread = 2))
+        server.enqueue(gbkHtmlResponse(feed))
+        val entries = (repo.getUnreadNotifications(AccessPriority.UserBlocking) as MessageResult.Success).data.entries
+        assertEquals(listOf("9001", "9002"), entries.filterNot { it.isRead }.map { it.item.pid })
+        assertEquals(2, repo.notifyUnreadCount.value)
+        repo.markNotificationRead(entries.first().key)
+        repo.updateFromPageMeta(PromptCounts())
+        assertEquals(listOf(entries[1].key), repo.notifications.value.filterNot { it.isRead }.map { it.key })
+        assertEquals(1, repo.notifyUnreadCount.value)
+        repo.markNotificationRead(entries[1].key)
+        assertEquals(0, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun partialFeed_explicitReadOnlyConsumesDisplayedRowsWithoutFetchingOrSuppressingTheRest() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val icon = """<img src="notice_newpm.gif">"""
+        val first = syntheticNotifyFeedHtml(false).replace("Alice</a>", "Alice</a>$icon")
+        repo.updateFromPageMeta(PromptCounts(thread = 2, pm = 1))
+        server.enqueue(gbkHtmlResponse(first))
+        server.enqueue(gbkHtmlResponse(first.replace("Bob</a>", "Bob</a>$icon")))
+        assertTrue(repo.getNotifications() is MessageResult.Success)
+        val batch = repo.unreadBatchForMarking()
+        assertEquals(2, batch.expected)
+        assertEquals(1, batch.keys.size)
+        assertTrue(repo.markNotificationsRead(batch.copy(partial = true)))
+        assertEquals(1, server.requestCount)
+        assertEquals(1, repo.notifyUnreadCount.value)
+        assertEquals(1, repo.smsUnreadCount.value)
+        assertTrue(repo.notifications.value.all { it.isRead })
+        val saved = stack.readStateStore.getState("10000")
+        assertEquals(0, saved.suppressedServerNotifyCount)
+        assertEquals(0L, saved.markAllReadAtMs)
+        assertTrue(repo.getNotifications(AccessPriority.UserExplicit) is MessageResult.Success)
+        assertEquals(listOf("9002"), repo.notifications.value.filterNot { it.isRead }.map { it.item.pid })
+        assertEquals(1, repo.notifyUnreadCount.value)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun partialFeed_secondViewFetchesMissingRowAndThenReusesCompleteSnapshot() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val feed = syntheticNotifyFeedHtml(false)
+        val icon = """<img src="notice_newpm.gif">"""
+        val first = feed.replace("Alice</a>", "Alice</a>$icon")
+        repo.updateFromPageMeta(PromptCounts(thread = 2))
+        server.enqueue(gbkHtmlResponse(first))
+        server.enqueue(gbkHtmlResponse(first.replace("Bob</a>", "Bob</a>$icon")))
+        suspend fun load() = (repo.getUnreadNotifications(AccessPriority.UserBlocking) as MessageResult.Success)
+            .data.entries.filterNot { it.isRead }.map { it.item.pid }
+        assertEquals(listOf("9001"), load())
+        assertEquals(listOf("9001", "9002"), load())
+        assertEquals(listOf("9001", "9002"), load())
+        assertEquals(2, server.requestCount)
+        assertEquals(2, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun partialFeed_knownUnreadWithMarkerDoesNotHideANewerUnmarkedReply() = runBlocking {
+        val stack = createStack()
+        val repo = stack.notifyRepo
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val feed = syntheticNotifyFeedHtml(false).replace("Alice</a>", """Alice</a><img src="notice_newpm.gif">""")
+        server.enqueue(gbkHtmlResponse(feed))
+        val known = (repo.getNotifications() as MessageResult.Success).data.entries.first()
+        repo.updateFromPageMeta(PromptCounts())
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        assertEquals(2, repo.notifyUnreadCount.value)
+        val reply = """<li><div class="f_thread"><a href="redirect.php?pid=9010&amp;ptid=8001">新回复</a></div></li>"""
+        server.enqueue(gbkHtmlResponse(feed.replaceFirst("<li>", "$reply<li>")))
+        val rows = (repo.getNotifications() as MessageResult.Success).data.entries
+        assertEquals(listOf("9010", "9001"), rows.filterNot { it.isRead }.map { it.item.pid })
+        assertEquals(known.key, rows[1].key)
+        assertEquals(2, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun partialFeed_preservesUnresolvedCountAfterReadingAAndAcceptsLaterMarkerForB() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        val feed = syntheticNotifyFeedHtml(includeNewMarkers = false)
+        val icon = """<img src="/alt/notice_newpm.gif">"""
+        val a = feed.replace("Alice</a>", "Alice</a>$icon")
+        repo.updateFromPageMeta(PromptCounts(thread = 2))
+        server.enqueue(gbkHtmlResponse(a))
+        val first = (repo.getNotifications() as MessageResult.Success).data.entries
+        assertEquals(2, repo.notifyUnreadCount.value)
+        val firstKey = first.single { !it.isRead }.key
+        val secondKey = first[1].key
+        assertFalse(secondKey in stack.readStateStore.getState("10000").readKeys)
+        val stale = repo.unreadRevision()
+        repo.markNotificationRead(firstKey)
+        repo.updateFromPageMeta(PromptCounts(thread = 2), stale, true)
+        repo.updateFromPageMeta(PromptCounts())
+        assertEquals(1, repo.notifyUnreadCount.value)
+        server.enqueue(gbkHtmlResponse(a.replace("Bob</a>", "Bob</a>$icon")))
+        val second = (repo.getNotifications() as MessageResult.Success).data.entries
+        assertEquals(secondKey, second.single { !it.isRead }.key)
+        assertEquals(1, repo.notifyUnreadCount.value)
+        repo.markNotificationRead(secondKey)
+        assertEquals(0, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun partialHeaderAndStaleSmsCountersCannotUndoLaterActions() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateFromPageMeta(PromptCounts(thread = 3))
+        repo.updateSmsUnreadState(setOf("22"))
+        val stale = repo.unreadRevision()
+        repo.markSmsConversationRead("22")
+        repo.updateFromPageMeta(PromptCounts(pm = 1, thread = 1), stale, false)
+        assertEquals(0, repo.smsUnreadCount.value)
+        assertEquals(3, repo.notifyUnreadCount.value)
+    }
+
+    @Test
+    fun systemAlert_allNoticesReadDoesNotRepostRemainingSms() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateSmsUnreadState(setOf("22"))
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(true)))
+        assertTrue(repo.getNotifications() is MessageResult.Success)
+        assertTrue(repo.consumeNotificationAlertIfChanged(UnreadSnapshot(1, 5)))
+        repo.markAllNotificationsRead()
+        assertEquals(0, repo.notifyUnreadCount.value)
+        var updates = 0
+        assertFalse(repo.postNotificationIfChanged(UnreadSnapshot(1, 0), { updates++ }) { error("重复提醒") })
+        assertEquals(1, updates)
+        assertFalse(repo.consumeNotificationAlertIfChanged(UnreadSnapshot(1, 0)))
+    }
+
+    @Test
+    fun systemAlert_resolvingKeysAndReadingSubsetDoNotRepost() = runBlocking {
+        val stack = createStack()
+        withTimeout(3.seconds) { stack.authRepo.currentAccount.first { it?.uid == "10000" } }
+        val repo = stack.notifyRepo
+        repo.updateFromPageMeta(PromptCounts(thread = 5))
+        suspend fun post() = repo.consumeNotificationAlertIfChanged(UnreadSnapshot(
+            smsUnreadCount = 0, notifyUnreadCount = repo.notifyUnreadCount.value, latestUnreadSms = null,
+        ))
+        assertTrue(post())
+        server.enqueue(gbkHtmlResponse(syntheticNotifyFeedHtml(true)))
+        assertTrue(repo.getNotifications() is MessageResult.Success)
+        assertFalse(post())
+        repo.markNotificationRead(repo.notifications.value.first().key)
+        assertFalse(post())
+        repo.updateFromPageMeta(PromptCounts())
+        repo.updateFromPageMeta(PromptCounts(thread = 1))
+        assertTrue(post())
+        assertFalse(post())
     }
 
     @Test

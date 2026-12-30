@@ -69,6 +69,7 @@ enum class ExternalSharePlatform(
     HONGGUO("红果短剧", "果", Color(0xFFFF3B30), listOf("com.phoenix.read", "com.kylin.read")),
     DOUYIN("抖音", "抖", Color(0xFF161823), listOf("com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite")),
     JD("京东", "京", Color(0xFFE1251B), listOf("com.jingdong.app.mall")),
+    SMZDM("什么值得买", "值", Color(0xFFE62828), listOf("com.smzdm.client.android")),
     PINDUODUO("拼多多", "拼", Color(0xFFE02E24), listOf("com.xunmeng.pinduoduo")),
     WEIBO("微博", "微", Color(0xFFE6162D), listOf("com.sina.weibo")),
     ZHIHU("知乎", "知", Color(0xFF0066FF), listOf("com.zhihu.android")),
@@ -92,10 +93,13 @@ data class ParsedExternalShare(
  */
 object ExternalShareParser {
 
-    private val PLATFORM_TAG_REGEX = Regex("""【\s*(?:闲鱼|淘宝|天猫|小红书|抖音|红果(?:免费)?短剧|京东|拼多多|微博|知乎)\s*】""")
+    private val PLATFORM_TAG_REGEX = Regex("""【\s*(?:闲鱼|淘宝|天猫|小红书|抖音|红果(?:免费)?短剧|京东|什么值得买|拼多多|微博|知乎)\s*】""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
     private val JD_ITEM_PATH = Regex("""/[0-9]+\.html/?""")
     private val JD_MOBILE_PATH = Regex("""/(?:product/)?[0-9]+\.html/?""")
+    private val SMZDM_DEAL_HOSTS = setOf("www.smzdm.com", "m.smzdm.com", "smzdm.com")
+    private val SMZDM_DEAL_PATH = Regex("""/p/[1-9][0-9]{0,17}/?""")
+    private val SMZDM_CONTENT_PATH = Regex("""/p/[a-zA-Z0-9]{5,18}/?""")
     private val SHORT_CODE_PATH = Regex("""/[a-zA-Z0-9_-]+/?""")
     private val PDD_HOSTS = setOf(
         "yangkeduo.com", "www.yangkeduo.com", "mobile.yangkeduo.com",
@@ -171,6 +175,10 @@ object ExternalShareParser {
                     val itemId = httpUrl.queryParameter("id")?.takeIf { it.all(Char::isDigit) && it.length in 6..18 }
                     itemId?.let { "taobao://item.taobao.com/item.htm?id=$it" }
                 }
+                // 好价才有 youhui 路由。社区、百科、众测即使是数字 ID 也须保留各自的原链接。
+                ExternalSharePlatform.SMZDM -> if (httpUrl.host in SMZDM_DEAL_HOSTS) {
+                    "smzdm://youhui/${httpUrl.pathSegments[1]}"
+                } else null
                 else -> null
             }
             val token = SHARE_CODE_REGEX.find(surrounding)?.value?.trim()
@@ -220,11 +228,14 @@ object ExternalShareParser {
 
     private fun classifyUrlPlatform(url: HttpUrl, contextText: String): ExternalSharePlatform? {
         val path = url.encodedPath
-        if (path.all { it == '/' }) return null
+        if (path.all { it == '/' } || url.port != HttpUrl.defaultPort(url.scheme)) return null
         return when (url.host) {
             "item.jd.com" -> ExternalSharePlatform.JD.takeIf { JD_ITEM_PATH.matches(path) }
             "item.m.jd.com" -> ExternalSharePlatform.JD.takeIf { JD_MOBILE_PATH.matches(path) }
             "3.cn", "u.jd.com" -> ExternalSharePlatform.JD.takeIf { SHORT_CODE_PATH.matches(path) }
+            in SMZDM_DEAL_HOSTS, "test.smzdm.com" -> ExternalSharePlatform.SMZDM.takeIf { SMZDM_DEAL_PATH.matches(path) }
+            "post.smzdm.com", "post.m.smzdm.com" -> ExternalSharePlatform.SMZDM.takeIf { SMZDM_CONTENT_PATH.matches(path.removePrefix("/talk")) }
+            "wiki.smzdm.com", "wiki.m.smzdm.com" -> ExternalSharePlatform.SMZDM.takeIf { SMZDM_CONTENT_PATH.matches(path) }
             "p.pinduoduo.com" -> ExternalSharePlatform.PINDUODUO.takeIf { SHORT_CODE_PATH.matches(path) }
             in PDD_HOSTS -> ExternalSharePlatform.PINDUODUO.takeIf {
                 PDD_GOODS_PATH.matches(path) && (
@@ -334,6 +345,7 @@ object ExternalShareParser {
                 ExternalSharePlatform.HONGGUO -> "查看红果短剧分享"
                 ExternalSharePlatform.DOUYIN -> "查看抖音分享视频"
                 ExternalSharePlatform.JD -> "查看京东商品"
+                ExternalSharePlatform.SMZDM -> "查看什么值得买分享"
                 ExternalSharePlatform.PINDUODUO -> "查看拼多多商品"
                 ExternalSharePlatform.WEIBO -> "查看微博"
                 ExternalSharePlatform.ZHIHU -> "查看知乎分享"
@@ -362,30 +374,23 @@ internal fun launchExternalShare(
         if (copyPlainTextToClipboard(context, label, share.shareText)) ExternalShareLaunchOutcome.COPIED_ONLY
         else ExternalShareLaunchOutcome.COPY_FAILED
 
-    // 1. 显式 DeepLink 直达（如淘宝 item ID -> taobao://item.taobao.com/item.htm?id=...）
-    share.appDeepLink?.let { deep ->
-        val intent = Intent(Intent.ACTION_VIEW, deep.toUri()).apply {
+    // 只交给目标应用，避免其他应用注册同名 scheme 后截获。
+    fun openInPackage(pkg: String, target: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, target.toUri()).apply {
+            setPackage(pkg)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
-            return ExternalShareLaunchOutcome.OPENED_DIRECT
-        }
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
     }
 
-    // 2. 红果短剧：仅在已安装目标包时写入剪贴板供口令兜底，优先定向 ACTION_VIEW，失败直接拉起 App
+    // 红果短剧仅在已安装目标包时写入剪贴板供口令兜底。
     val url = share.targetUrl
     if (share.platform == ExternalSharePlatform.HONGGUO) {
         for (pkg in share.platform.targetPackages) {
             val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull() ?: continue
             val copied = copyPlainTextToClipboard(context, label, share.shareText)
-            if (url != null) {
-                val viewIntent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
-                    setPackage(pkg)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                if (runCatching { context.startActivity(viewIntent); true }.getOrDefault(false)) {
-                    return if (copied) ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP else ExternalShareLaunchOutcome.OPENED_DIRECT
-                }
+            if (url != null && openInPackage(pkg, url)) {
+                return if (copied) ExternalShareLaunchOutcome.COPIED_AND_OPENED_APP else ExternalShareLaunchOutcome.OPENED_DIRECT
             }
             if (!copied) break
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -400,24 +405,18 @@ internal fun launchExternalShare(
         return copyCode()
     }
 
-    // 3. 链接优先定向打开。京东、拼多多、微博和知乎无需复制口令，失败直接回退网页。
-    if (url != null && share.platform != ExternalSharePlatform.XIANYU && share.platform != ExternalSharePlatform.TAOBAO) {
-        for (pkg in share.platform.targetPackages) {
-            val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
-                setPackage(pkg)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
-                return ExternalShareLaunchOutcome.OPENED_DIRECT
-            }
-        }
-        if (share.platform != ExternalSharePlatform.XIAOHONGSHU && share.platform != ExternalSharePlatform.DOUYIN) {
-            onFallbackOpenUrl(url)
-            return ExternalShareLaunchOutcome.FALLBACK_WEB
-        }
+    // 有经校验的直达地址时优先使用，原网页始终保留作回退。
+    val tokenPlatform = share.platform == ExternalSharePlatform.XIANYU || share.platform == ExternalSharePlatform.TAOBAO
+    val target = share.appDeepLink ?: url?.takeUnless { tokenPlatform }
+    if (target != null && share.platform.targetPackages.any { openInPackage(it, target) }) {
+        return ExternalShareLaunchOutcome.OPENED_DIRECT
+    }
+    if (url != null && !tokenPlatform && share.platform != ExternalSharePlatform.XIAOHONGSHU && share.platform != ExternalSharePlatform.DOUYIN) {
+        onFallbackOpenUrl(url)
+        return ExternalShareLaunchOutcome.FALLBACK_WEB
     }
 
-    // 4. 闲鱼 / 淘宝（或定向 VIEW 失败的小红书 / 抖音）：仅在已安装对应 App 时复制并拉起识别口令。
+    // 闲鱼 / 淘宝（或定向 VIEW 失败的小红书 / 抖音）：仅在已安装对应 App 时复制并拉起识别口令。
     for (pkg in share.platform.targetPackages) {
         val launchIntent = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
         if (launchIntent != null) {
@@ -429,7 +428,7 @@ internal fun launchExternalShare(
         }
     }
 
-    // 5. 未安装目标 App：有链接则回退应用内/浏览器打开，纯口令则复制提示
+    // 未安装目标 App：有链接则回退应用内/浏览器打开，纯口令则复制提示
     if (url != null) {
         onFallbackOpenUrl(url)
         return ExternalShareLaunchOutcome.FALLBACK_WEB

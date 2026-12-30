@@ -21,7 +21,7 @@ internal class ReadingPagePrefetch(
 
     private val pages = mutableMapOf<Int, Entry>()
 
-    fun prepare(next: Int, last: Int, load: suspend (Int) -> ThreadDetailLoadResult) {
+    fun prepare(next: Int, last: Int?, load: suspend (Int) -> ThreadDetailLoadResult) {
         pages.keys.toList().forEach { page ->
             if (page != next && page != last) pages.remove(page)?.result?.cancel()
         }
@@ -32,7 +32,7 @@ internal class ReadingPagePrefetch(
             pages[page] = Entry(scope.async { load(page) }, expires)
         }
         start(next)
-        if (last != next) start(last)
+        if (last != null && last != next) start(last)
     }
 
     /** 查找和导出可以共享已预读结果，无需消费读者稍后要用的缓存。 */

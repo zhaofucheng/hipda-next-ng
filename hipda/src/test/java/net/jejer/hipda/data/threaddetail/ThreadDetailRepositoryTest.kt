@@ -2223,6 +2223,29 @@ class ThreadDetailRepositoryTest {
     }
 
     @Test
+    fun cachedPageWithoutFingerprint_cannotConfirmNewListSnapshot() = runBlocking {
+        val repo = createRepository()
+        val tid = "9005"
+        server.enqueue(prefetchResponse(tid))
+        val first = repo.loadPage(tid, 1, recordHistory = false) as ThreadDetailLoadResult.Success
+        assertEquals(first.page, repo.peekCachedPage1(tid)?.result?.page)
+        nowMs.addAndGet(1_000L)
+        assertNull(repo.peekCachedPage1(tid, "预取接手|1|12:01"))
+        server.enqueue(gbkHtmlResponse(syntheticThreadPageHtml(
+            tidInDom = tid, fid = 2, forumName = "Discovery", title = "预取接手", page = 1, lastPage = 1,
+            floors = listOf(
+                SyntheticFloor(pid = "91001", floor = 1, uid = "1001", author = "OP", text = "正文"),
+                SyntheticFloor(pid = "91002", floor = 2, uid = "1002", author = "A", text = "新增回复"),
+            ),
+        )))
+        val fresh = repo.loadPageFresh(tid, recordHistory = false, expectedFingerprint = "预取接手|1|12:01")
+            as ThreadDetailLoadResult.Success
+        assertEquals("91002", fresh.page.floors.last().postId)
+        assertEquals(fresh.page, repo.peekCachedPage1(tid, "预取接手|1|12:01")?.result?.page)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun prefetchPage_foregroundClaimDoesNotRenewOrRearmSharedPage() = runBlocking {
         val repo = createRepository()
         val tid = "9004"

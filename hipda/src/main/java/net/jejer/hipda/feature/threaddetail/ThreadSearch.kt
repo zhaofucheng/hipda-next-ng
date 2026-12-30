@@ -109,7 +109,7 @@ internal fun ThreadSearchOverlay(search: ThreadSearch, vm: ThreadDetailViewModel
     if (!search.open) {
         if (selected < 0 || obscured) return
         val eInkMode = HiTheme.state.eInkMode
-        Box(Modifier.fillMaxSize().padding(bottom = bottom + 76.dp), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().padding(bottom = bottom), contentAlignment = Alignment.BottomCenter) {
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = if (eInkMode) HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,

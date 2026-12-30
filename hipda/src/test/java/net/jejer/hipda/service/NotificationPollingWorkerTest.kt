@@ -483,6 +483,15 @@ class NotificationPollingWorkerTest {
             secondNoti.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
         )
 
+        assertTrue(secondNoti.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        val target = shadowOf(secondNoti.contentIntent).savedIntent
+        assertEquals(0, target.getIntExtra(AppIntentConstants.EXTRA_SMS_COUNT, -1))
+        assertEquals(3, target.getIntExtra(AppIntentConstants.EXTRA_THREAD_COUNT, -1))
+        notificationManager.cancel(AndroidNotificationPoster.NOTIFICATION_ID)
+        server.enqueue(gbkHtmlResponse(notifyOnlyPollHtml(threadCount = 2)))
+        assertEquals(ListenableWorker.Result.success(), buildWorker(stack = stack).doWork())
+        assertNull(shadowNm.getNotification(AndroidNotificationPoster.NOTIFICATION_ID))
+
         // 3. Multiple SMS only (2 SMS, 0 notifications)
         server.enqueue(gbkHtmlResponse(multiSmsAndNotifyPollHtml(threadCount = 0, systemPmCount = 0)))
         val thirdResult = buildWorker(stack = stack).doWork()
