@@ -16,10 +16,10 @@
 
 [查看四张长图](guides/README.md)，或从下面选一个想了解的操作。
 
-- [逛版块](guides/README.md#逛版块)　闪电和 `+3` 表示什么？怎样先看首楼，又不丢掉未读标记？
-- [读帖子](guides/README.md#读帖子)　怎样只看楼主、引用某一楼，或直接跳到最新回复？
-- [侧边栏](guides/README.md#侧边栏)　在哪里换配色、切深色、锁定方向和开启墨水屏模式？
-- [阅读设置](guides/README.md#阅读设置)　怎样分别调整标题和正文、导入字体，或给论坛连接测速？
+- [逛版块](guides/README.md#逛版块)　星和爱心分别表示什么？点标题和点 `+3` 有什么区别？怎样收起未读提示？
+- [读帖子](guides/README.md#读帖子)　怎样从最新回复往前读、只看楼主或引用某一楼？
+- [侧边栏](guides/README.md#侧边栏)　在哪里看当天热帖、切换深浅色或恢复默认设置？
+- [阅读设置](guides/README.md#阅读设置)　怎样分别调整标题和正文、导入字体，或调节悬浮按钮？
 
 ## 界面预览
 
@@ -32,14 +32,14 @@
     <td align="center" width="33%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="screenshots/phone-forum-dark.png">
-        <img src="screenshots/phone-forum-light.png" alt="论坛帖子列表">
+        <img src="screenshots/phone-forum-light.png" alt="帖子列表中的收藏、关注和新增回复标记">
       </picture>
       <br><sub>浏览版块</sub>
     </td>
     <td align="center" width="33%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="screenshots/phone-thread-dark.png">
-        <img src="screenshots/phone-thread-light.png" alt="包含图片和引用的帖子正文">
+        <img src="screenshots/phone-thread-light.png" alt="首楼图片下方的默认、最新和楼主切换栏">
       </picture>
       <br><sub>看图与读帖</sub>
     </td>
