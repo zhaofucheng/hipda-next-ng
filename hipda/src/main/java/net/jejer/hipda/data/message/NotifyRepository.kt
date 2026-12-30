@@ -28,6 +28,9 @@ interface NotifyRepository {
     /** Unread private message count (strictly separate from [notifyUnreadCount]). */
     val smsUnreadCount: StateFlow<Int>
 
+    /** Latest confirmed unread peers, independent of whether a pill is still visible. */
+    val unreadSmsPeers: StateFlow<UnreadSmsPeers>? get() = null
+
     /** If a poll has reported new mail without identifying its peer, defer all speculative reads. */
     fun canBackfillSmsPreview(accountUid: String, peerUid: String): Boolean = smsUnreadCount.value == 0
 
@@ -48,6 +51,13 @@ interface NotifyRepository {
     /** Persists a single notification [key] as read and updates [notifications] and [notifyUnreadCount]. */
     suspend fun markNotificationRead(key: String)
 
+    suspend fun markNotificationRead(entry: NotifyEntry, generation: Long?) {
+        if (generation != unreadGeneration?.value || entry.isRead) return
+        if (notifications.value.any { !it.isRead && it.key == entry.key && it.eventVersion == entry.eventVersion }) {
+            markNotificationRead(entry.key)
+        }
+    }
+
     suspend fun markAllNotificationsRead()
 
     /** Capture on the tap, before scheduling anything that can suspend. */
@@ -55,10 +65,11 @@ interface NotifyRepository {
         generation = unreadGeneration?.value,
         keys = notifications.value.filterNot { it.isRead }.mapTo(mutableSetOf()) { it.key },
         expected = notifyUnreadCount.value,
+        versions = notifications.value.unreadVersions(),
     )
 
     suspend fun markNotificationsRead(batch: NotificationReadBatch): Boolean {
-        if (batch.generation != unreadGeneration?.value) return false
+        if (batch.generation != unreadGeneration?.value || batch.partial) return false
         markAllNotificationsRead()
         return notifyUnreadCount.value == 0
     }
@@ -75,6 +86,12 @@ interface NotifyRepository {
      * local unread notifications.
      */
     fun updateFromPageMeta(promptCounts: PromptCounts)
+
+    /** Capture before dispatch so a late page cannot roll back a later read or poll. */
+    fun unreadRevision(): UnreadRevision? = null
+    fun updateFromPageMeta(promptCounts: PromptCounts, revision: UnreadRevision?, complete: Boolean) {
+        if (complete || promptCounts.notifyTotal > 0 || promptCounts.pm > 0) updateFromPageMeta(promptCounts)
+    }
 
     /** A privatepm page can omit both the red icon and peers outside its first page. */
     fun mergeSmsList(page: SmsListPage): SmsListPage {
@@ -103,11 +120,19 @@ interface NotifyRepository {
         postNotificationIfChanged(snapshot) { true }
 
     /** The watermark belongs to the batch that actually reached NotificationManager. */
-    suspend fun postNotificationIfChanged(snapshot: UnreadSnapshot, submit: () -> Boolean): Boolean = submit()
+    suspend fun postNotificationIfChanged(
+        snapshot: UnreadSnapshot,
+        updateExisting: () -> Unit = {},
+        submit: () -> Boolean,
+    ): Boolean = submit()
 
     /** 未读归零时清除已通知指纹，确保后续新消息/新提醒到来时立即触发通知。 */
     suspend fun clearNotificationAlertWatermark() {}
 }
+
+data class UnreadRevision(val generation: Long, val notices: Long, val sms: Long)
+
+data class UnreadSmsPeers(val ownerUid: String?, val summaries: Map<String, String>, val count: Int)
 
 data class NotificationReadBatch(
     val generation: Long?,
@@ -115,4 +140,12 @@ data class NotificationReadBatch(
     val expected: Int,
     val ownerUid: String? = null,
     val serverCount: Int = 0,
+    val needsReconciliation: Boolean = false,
+    val versions: Map<String, String> = emptyMap(),
+    /** The user selected only the displayed rows. Never fetch or acknowledge other keys. */
+    val partial: Boolean = false,
 )
+
+internal fun List<NotifyEntry>.unreadVersions(): Map<String, String> = buildMap {
+    for (entry in this@unreadVersions) if (!entry.isRead && entry.eventVersion != null) put(entry.key, entry.eventVersion)
+}

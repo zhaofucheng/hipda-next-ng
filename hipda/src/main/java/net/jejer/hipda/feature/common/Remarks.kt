@@ -32,6 +32,7 @@ import net.jejer.hipda.parser.common.DiscuzUrlHelper
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 
 internal val LocalRemarks = staticCompositionLocalOf<Remarks?> { null }
 
@@ -119,6 +120,21 @@ internal fun rememberRemarks(store: UserRemarkStore, snackbar: PaneSnackbarContr
     }
     val records = flow.collectAsStateWithLifecycle(initialValue = emptyMap())
     return remember(store, scope, resources) { Remarks(store, scope, snackbar, records, resources) }
+}
+
+@Composable
+internal fun ProfileBadge(label: String, online: Boolean = false) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = HiShapeTokens.Full, border = hiTonalButtonBorder(HiTheme.state.eInkMode),
+        color = if (online) cs.primaryContainer else cs.surfaceContainerHigh,
+    ) {
+        Text(
+            label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+            color = if (online) cs.onPrimaryContainer else cs.onSurface,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
 }
 
 @Composable

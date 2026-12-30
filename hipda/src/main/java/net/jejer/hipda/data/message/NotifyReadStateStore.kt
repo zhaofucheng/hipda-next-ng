@@ -35,6 +35,21 @@ data class AccountNotifyReadState(
     val markAllReadAtMs: Long = 0L,
     /** Fingerprint of the last unread snapshot that already triggered a system notification alert. */
     val lastNotifiedFingerprint: String = "",
+    // 仅保存聚合提醒的版本摘要，不保存回复人、标题或正文。
+    val threadEvents: Map<String, ThreadNoticeEvent> = emptyMap(),
+)
+
+@Serializable
+data class ThreadNoticeEvent(
+    val version: String,
+    val previous: String? = null,
+    val archived: Boolean = false,
+)
+
+internal data class NoticeMerge(
+    val state: AccountNotifyReadState,
+    val resolved: Int,
+    val stale: Set<String>,
 )
 
 /**
@@ -74,70 +89,111 @@ class NotifyReadStateStore @Inject constructor(
     }
 
     suspend fun syncLoadedFeed(ownerUid: String, feedKeys: List<String>): AccountNotifyReadState =
-        syncLoadedFeedWithNewFlags(ownerUid, feedKeys.map { it to true })
+        syncLoadedFeedWithNewFlags(ownerUid, feedKeys.map { it to true }).state
 
-    /**
-     * 同步已加载的 `notice.php` 列表，结合 Discuz 返回的 `isNew`（`notice_newpm.gif`）与本地已读/未读记录：
-     * - 已在 `readKeys` 中的条目保持已读；
-     * - 已在 `unreadKeys` 中的条目保持未读（防止二次刷新去除 `notice_newpm.gif` 后误消未读）；
-     * - 首次见到的新条目仅在 `isNew == true` 时记为未读，`isNew == false` 的历史旧条目直接归档为已读。
-     */
-    suspend fun syncLoadedFeedWithNewFlags(
+    /** 同一稳定行可能汇总多次回复。版本只用于确认这轮更新，不能作为新增行重复计数。 */
+    internal suspend fun syncLoadedFeedWithNewFlags(
         ownerUid: String,
         feedItems: List<Pair<String, Boolean>>,
         expectedServerNewCount: Int = 0,
-    ): AccountNotifyReadState {
+        excludeKnownUnread: Boolean = false,
+        allowFallback: Boolean = true,
+        versions: Map<String, String> = emptyMap(),
+        confirmedNewFlags: Boolean = false,
+    ): NoticeMerge {
         val trimmedUid = ownerUid.trim()
-        if (trimmedUid.isEmpty()) return AccountNotifyReadState()
-        var result = AccountNotifyReadState()
+        if (trimmedUid.isEmpty()) return NoticeMerge(AccountNotifyReadState(), 0, emptySet())
+        lateinit var result: NoticeMerge
         dataStore.edit { prefs ->
             val current = decodeState(prefs, trimmedUid)
-            val existingReadSet = current.readKeys.toSet()
+            val existingReadSet = current.readKeys.toMutableSet()
             val existingUnreadSet = current.unreadKeys.toSet()
-            val anyExplicitNew = feedItems.any { (rawKey, isNew) ->
+            val events = current.threadEvents.toMutableMap()
+            val refreshed = mutableSetOf<String>()
+            val stale = mutableSetOf<String>()
+            for ((key, marked) in feedItems) {
+                val version = versions[key] ?: continue
+                val old = events[key]
+                if (old?.previous == version) {
+                    stale.add(key)
+                    continue
+                }
+                // 旧版没有版本。已读行须由当前页的新标和计数共同确认；未读行还可核对刚从零上升的提示。
+                val changed = when {
+                    old != null -> old.archived || old.version != version
+                    key in existingUnreadSet -> confirmedNewFlags || excludeKnownUnread
+                    else -> confirmedNewFlags
+                }
+                if (marked && changed) {
+                    refreshed.add(key)
+                    existingReadSet.remove(key)
+                }
+            }
+            fun countsTowardHeader(key: String) =
+                !excludeKnownUnread || key !in existingUnreadSet || key in refreshed
+
+            // 列表由新到旧。先给有标记和已确认的未读留出名额，再从最新的缺标行补差。
+            // 有新标时不越过最后一个可信新标去猜历史记录。缺页重试丢失新标时只看已知未读之前。
+            val lastMarked = feedItems.indexOfLast { (key, marked) ->
+                marked && key.isNotBlank() && key.trim() !in existingReadSet && key !in stale
+            }
+            val limit = when {
+                lastMarked >= 0 -> lastMarked
+                allowFallback && feedItems.none { it.second } -> feedItems.size
+                else -> feedItems.indexOfFirst { (key, _) -> key.trim() in existingUnreadSet }
+            }
+            val confirmed = feedItems.count { (rawKey, marked) ->
                 val key = rawKey.trim()
-                key.isNotEmpty() && isNew
+                if (key in existingUnreadSet) countsTowardHeader(key)
+                else marked && key.isNotEmpty() && key !in existingReadSet
             }
-            var fallbackNewBudget = if (!anyExplicitNew && expectedServerNewCount > 0) {
-                expectedServerNewCount
-            } else {
-                0
-            }
+            var fallbackNewBudget = expectedServerNewCount - confirmed
             val newlyArchivedRead = ArrayList<String>()
             val unread = LinkedHashSet<String>()
-            for ((rawKey, isNew) in feedItems) {
+            for ((index, item) in feedItems.withIndex()) {
+                val (rawKey, isNew) = item
                 val key = rawKey.trim()
                 if (key.isEmpty()) continue
                 when {
                     key in existingReadSet -> Unit
                     key in existingUnreadSet || isNew -> {
-                        if (unread.size < MAX_UNREAD_KEYS && unread.add(key) && fallbackNewBudget > 0) fallbackNewBudget--
-                    }
-                    fallbackNewBudget > 0 -> {
                         if (unread.size < MAX_UNREAD_KEYS) unread.add(key)
-                        fallbackNewBudget--
+                    }
+                    index < limit && fallbackNewBudget > 0 -> {
+                        if (unread.size < MAX_UNREAD_KEYS && unread.add(key)) fallbackNewBudget--
                     }
                     else -> newlyArchivedRead.add(key)
                 }
             }
-            val updatedRead = if (newlyArchivedRead.isEmpty()) {
-                current.readKeys
+            val resolved = unread.count(::countsTowardHeader)
+            val updatedRead = if (newlyArchivedRead.isEmpty() || resolved < expectedServerNewCount) {
+                existingReadSet.toList()
             } else {
-                deduplicateTail(current.readKeys + newlyArchivedRead, MAX_READ_KEYS)
+                deduplicateTail(existingReadSet + newlyArchivedRead, MAX_READ_KEYS)
             }
             // A partial feed is not a read receipt for older entries outside this page.
             for (key in current.unreadKeys) {
                 if (unread.size >= MAX_UNREAD_KEYS) break
                 if (key !in existingReadSet) unread.add(key)
             }
-            val updatedUnread = unread.toList()
-            result = current.copy(
+            val retained = updatedRead.toMutableSet().apply { addAll(unread) }
+            events.keys.retainAll(retained)
+            for ((key, version) in versions) {
+                if (key !in retained || key in stale) continue
+                val old = events[key]
+                when {
+                    old == null -> events[key] = ThreadNoticeEvent(version, archived = key !in existingReadSet && key !in unread)
+                    key in refreshed -> events[key] = ThreadNoticeEvent(version, old.version.takeUnless { it == version })
+                }
+            }
+            val next = current.copy(
                 readKeys = updatedRead,
-                unreadKeys = updatedUnread,
+                unreadKeys = unread.toList(),
                 suppressedServerNotifyCount = 0,
-                lastNotifiedFingerprint = if (updatedUnread.isEmpty()) "" else current.lastNotifiedFingerprint,
+                threadEvents = events,
             )
-            prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
+            result = NoticeMerge(next, resolved, stale)
+            if (next != current) prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(next)
         }
         return result
     }
@@ -148,19 +204,7 @@ class NotifyReadStateStore @Inject constructor(
         if (trimmedUid.isEmpty()) return AccountNotifyReadState()
         if (trimmedKey.isEmpty()) return getState(trimmedUid)
 
-        var result = AccountNotifyReadState()
-        dataStore.edit { prefs ->
-            val current = decodeState(prefs, trimmedUid)
-            val updatedRead = deduplicateTail(current.readKeys + trimmedKey, MAX_READ_KEYS)
-            val updatedUnread = current.unreadKeys.filterNot { it == trimmedKey }
-            result = current.copy(
-                readKeys = updatedRead,
-                unreadKeys = updatedUnread,
-                lastNotifiedFingerprint = if (updatedUnread.isEmpty()) "" else current.lastNotifiedFingerprint,
-            )
-            prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
-        }
-        return result
+        return markRead(trimmedUid, setOf(trimmedKey))
     }
 
     suspend fun markAllRead(
@@ -168,6 +212,13 @@ class NotifyReadStateStore @Inject constructor(
         knownKeys: Collection<String>,
         suppressedServerCount: Int,
         timestampMs: Long,
+    ): AccountNotifyReadState = markRead(ownerUid, knownKeys.toSet(), suppressedServerCount, timestampMs)
+
+    suspend fun markRead(
+        ownerUid: String,
+        confirmed: Set<String>,
+        suppressedServerCount: Int? = null,
+        timestampMs: Long? = null,
     ): AccountNotifyReadState {
         val trimmedUid = ownerUid.trim()
         if (trimmedUid.isEmpty()) return AccountNotifyReadState()
@@ -175,14 +226,12 @@ class NotifyReadStateStore @Inject constructor(
         var result = AccountNotifyReadState()
         dataStore.edit { prefs ->
             val current = decodeState(prefs, trimmedUid)
-            val confirmed = knownKeys.toSet()
             val remaining = current.unreadKeys.filterNot { it in confirmed }
             result = current.copy(
                 readKeys = deduplicateTail(current.readKeys + confirmed, MAX_READ_KEYS),
                 unreadKeys = remaining,
-                suppressedServerNotifyCount = suppressedServerCount.coerceAtLeast(0),
-                markAllReadAtMs = timestampMs.coerceAtLeast(0L),
-                lastNotifiedFingerprint = if (remaining.isEmpty()) "" else current.lastNotifiedFingerprint,
+                suppressedServerNotifyCount = suppressedServerCount?.coerceAtLeast(0) ?: current.suppressedServerNotifyCount,
+                markAllReadAtMs = timestampMs?.coerceAtLeast(0L) ?: current.markAllReadAtMs,
             )
             prefs[stringPreferencesKey(preferenceKeyName(trimmedUid))] = json.encodeToString(result)
         }
@@ -247,6 +296,7 @@ class NotifyReadStateStore @Inject constructor(
             suppressedServerNotifyCount = state.suppressedServerNotifyCount.coerceAtLeast(0),
             markAllReadAtMs = state.markAllReadAtMs.coerceAtLeast(0L),
             lastNotifiedFingerprint = state.lastNotifiedFingerprint.trim(),
+            threadEvents = state.threadEvents,
         )
     }
 

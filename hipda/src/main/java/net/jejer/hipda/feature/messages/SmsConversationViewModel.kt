@@ -113,12 +113,15 @@ class SmsConversationViewModel internal constructor(
         }
     }
 
-    fun bindConversation(args: SmsConversationArgs) {
+    private var lastLoadFailed = false
+
+    fun bindConversation(args: SmsConversationArgs, hasUnread: Boolean = false) {
         val targetUid = args.uid.trim()
         val targetName = args.username.trim()
         val cur = _uiState.value
-        if (cur.peerUid == targetUid && (targetUid.isNotEmpty() || cur.peerUsername == targetName) && cur.hasLoadedOnce) {
+        if (cur.peerUid == targetUid && (targetUid.isNotEmpty() || cur.peerUsername == targetName) && (cur.hasLoadedOnce || loadJob?.isActive == true)) {
             if (targetName.isNotEmpty() && cur.peerUsername != targetName) _uiState.update { it.copy(peerUsername = targetName) }
+            if ((hasUnread || lastLoadFailed) && loadJob?.isActive != true) refresh()
             return
         }
         resetGeneration()
@@ -273,6 +276,7 @@ class SmsConversationViewModel internal constructor(
         loadJob = viewModelScope.launch {
             val res = smsRepository.getConversationDetail(peerUid, priority)
             if (conversationGeneration != gen) return@launch
+            lastLoadFailed = res !is MessageResult.Success
             if (res is MessageResult.Success) {
                 val previous = _uiState.value.messages
                 val serverBubbles = withContext(parserDispatcher) {

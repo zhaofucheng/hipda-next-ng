@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.forum
 
+import net.jejer.hipda.ui.designsystem.HiDarkBackground
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
@@ -30,21 +31,18 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
-import java.time.LocalDate
-import kotlin.math.abs
-import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
-import net.jejer.hipda.feature.common.ThreadPrefetchConfig
-import net.jejer.hipda.feature.common.ThreadNavArgs
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -83,6 +81,9 @@ import net.jejer.hipda.data.threadlist.ThreadListQuery
 import net.jejer.hipda.data.threadlist.ThreadListRepository
 import net.jejer.hipda.feature.common.ForumChromeSpec
 import net.jejer.hipda.feature.common.ForumListSource
+import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
+import net.jejer.hipda.feature.common.ThreadNavArgs
+import net.jejer.hipda.feature.common.ThreadPrefetchConfig
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.DiscuzSessionInfo
 import net.jejer.hipda.parser.common.PromptCounts
@@ -125,10 +126,7 @@ class ForumListBehaviorTest {
     val composeRule = createComposeRule()
 
     /**
-     * 验收 4（V-C1）& U25 验收 1（含 U21 四档护眼背景联动）：全 20 套主题预设 ×
-     * （浅色标准 / 纯白 / 暖纸 / 淡绿 + 深色 + OLED 纯黑 = 120 套配色）× 3 种行底色
-     *（偶行 background、奇行 surfaceContainer、选中底 resolveThreadRowBackground(scheme, true)）下，
-     * 全部行内前景角色（未读标题、已读灰标题、置顶内联图钉、元信息与摘要、计数气泡与历史删除图标）对比度均 >= 4.5:1，
+     * 20 个手选色 × 8 种风格，验证实际行底上的未读标题、已读标题和辅助文字。
      * 且深色与纯黑下 background 与 surfaceContainer 上的已读标题对比度显著低于未读以保证清晰视觉区分。
      */
     @Test
@@ -137,37 +135,29 @@ class ForumListBehaviorTest {
         assertEquals(5, HiLightBackground.entries.size)
         var checkedSchemes = 0
         HiColorPresets.ALL.forEach { preset ->
-            val sixModes = HiLightBackground.entries.map { lightBg ->
+            val modes = HiLightBackground.entries.map { lightBg ->
                 Triple(
                     "light/${lightBg.name}",
                     hiColorSchemeFromSeed(preset.color, darkTheme = false, pureBlack = false, lightBackground = lightBg),
                     false,
                 )
-            } + listOf(
-                Triple("dark", hiColorSchemeFromSeed(preset.color, darkTheme = true, pureBlack = false), true),
-                Triple("pureBlack", hiColorSchemeFromSeed(preset.color, darkTheme = true, pureBlack = true), true),
-            )
-            sixModes.forEach { (mode, scheme, darkTheme) ->
+            } + HiDarkBackground.entries.map { darkBg ->
+                Triple("dark/${darkBg.name}", hiColorSchemeFromSeed(preset.color, darkTheme = true, darkBackground = darkBg), true)
+            }
+            modes.forEach { (mode, scheme, darkTheme) ->
                 checkedSchemes += 1
                 val unreadColor = resolveThreadTitleColor(scheme, isVisited = false, darkTheme = darkTheme)
-                val foregroundRoles = listOf(
-                    "unreadTitle(onSurface)" to unreadColor,
-                    "stickyPinIcon(onSurfaceVariant)" to scheme.onSurfaceVariant,
-                    "metaAndSnippet(onSurfaceVariant)" to scheme.onSurfaceVariant,
-                    "replyBubbleAndDeleteIcon(onSurfaceVariant)" to scheme.onSurfaceVariant,
-                )
-
                 listOf(
                     "evenBackground" to resolveThreadRowZebraBackground(scheme, index = 0, pureBlack = false),
                     "oddSurfaceContainer" to resolveThreadRowZebraBackground(scheme, index = 1, pureBlack = false),
-                    "selected" to resolveThreadRowBackground(scheme, selected = true),
-                ).forEach { (bgName, rawBg) ->
-                    val bg = if (rawBg.alpha < 1f) rawBg.compositeOver(scheme.background) else rawBg
+                    "selected" to resolveThreadRowSelectedBackground(scheme),
+                ).forEach { (bgName, bg) ->
                     val readColor = resolveThreadTitleColor(scheme, isVisited = true, darkTheme = darkTheme, rowBackground = bg)
-                    assertWcagContrastAtLeast(4.5f, bg, readColor, "${preset.id}/$mode/$bgName readTitle")
-                    foregroundRoles.forEach { (fgName, fgColor) ->
-                        assertWcagContrastAtLeast(4.5f, bg, fgColor, "${preset.id}/$mode/$bgName $fgName")
-                    }
+                    val secondary = resolveThreadRowSecondaryColor(scheme, bg)
+                    val label = "${preset.id}/$mode/$bgName"
+                    assertWcagContrastAtLeast(4.5f, bg, unreadColor, "$label unreadTitle")
+                    assertWcagContrastAtLeast(4.5f, bg, readColor, "$label readTitle")
+                    assertWcagContrastAtLeast(4.5f, bg, secondary, "$label metaAndSnippet")
                 }
 
                 // 在偶行 background 与奇行 surfaceContainer 上均验证已读相对未读的视觉弱化区分度（校准 V-C1）
@@ -188,7 +178,7 @@ class ForumListBehaviorTest {
                 }
             }
         }
-        assertEquals("必须覆盖 20 预设 × (5 浅色档 + 深色 + 纯黑) = 140 套配色", 140, checkedSchemes)
+        assertEquals("必须覆盖 20 预设 × (5 浅色档 + 3 深色档)", 160, checkedSchemes)
     }
 
     /** 验收 4：荧光笔峰值 alpha 严守 HiGlassTokens 上限、严禁 #FFB003、叠在 TopBar 玻璃上对 onSurface 对比度 >= 4.5:1。 */
@@ -277,19 +267,19 @@ class ForumListBehaviorTest {
         val compactMetaTime = composeRule.onNodeWithText("5分钟前", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val compactPanePx = with(composeRule.density) { 274.dp.toPx() }
         val compactTitleLeftDp = with(composeRule.density) { compactTitleBounds.left.toDp() }
-        assertEquals("274dp 窄中栏下标题起点应为 16dp，实际 left=$compactTitleLeftDp", 16f, compactTitleLeftDp.value, 0.5f)
+        assertEquals("274dp 窄中栏下标题起点应为 12dp，实际 left=$compactTitleLeftDp", 12f, compactTitleLeftDp.value, 0.5f)
         assertTrue("274dp 窄中栏下时间标签不得溢出右边界", compactMetaTime.right <= compactPanePx + 1f)
         composeRule.onNodeWithText("42", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("42/1280", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("图", useUnmergedTree = true).assertDoesNotExist()
 
-        // 切到 380dp 标准宽：同样不留 40dp 独立头像列，标题起点保持 16dp，且恢复 reply/view 显示
+        // 切到 380dp 标准宽：同样不留 40dp 独立头像列，标题起点保持 12dp，且恢复 reply/view 显示
         paneWidthDp = 380.dp
         composeRule.waitForIdle()
         val wideTitleLeftDp = with(composeRule.density) {
             composeRule.onNodeWithText(sample.summary.title, substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left.toDp()
         }
-        assertEquals("380dp 标准宽下标题起点应统一为 16dp（无 40dp 独立头像列），实际 left=$wideTitleLeftDp", 16f, wideTitleLeftDp.value, 0.5f)
+        assertEquals("380dp 标准宽下标题起点应统一为 12dp（无 40dp 独立头像列），实际 left=$wideTitleLeftDp", 12f, wideTitleLeftDp.value, 0.5f)
         composeRule.onNodeWithText("42/1280", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -761,6 +751,29 @@ class ForumListBehaviorTest {
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun hotDay_stickyResultDoesNotOffsetOrdinaryRowsForPrefetch() {
+        val harness = UiHarness(initialItemCount = 3, stickyCount = 1, totalBatches = 1)
+        var targets = emptySet<String>()
+        val config = ThreadPrefetchConfig(enabled = true, previewExpanded = true, onSyncPrefetchTargets = { targets = it })
+        composeRule.setContent {
+            HiTheme(showAvatars = false) {
+                CompositionLocalProvider(LocalThreadPrefetchConfig provides config) {
+                    ForumPane(
+                        source = ForumListSource.HotDay,
+                        chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = false),
+                        selectedTid = null, onSelectSource = {}, onOpenThread = {}, onOpenLogin = {},
+                        viewModel = harness.viewModel,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("置顶帖 · 1").assertDoesNotExist()
+        composeRule.onNodeWithText("论坛列表测试帖 3").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(setOf("1002", "1003"), targets) }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
     fun singlePaneTransition_blocksPrefetchAndAutoPagination_thenResumesOnceAndProtectsOpenThread() {
         val harness = UiHarness(initialItemCount = 1)
         var allowed by mutableStateOf(false)
@@ -911,7 +924,7 @@ class ForumListBehaviorTest {
         assertEquals(true, harness.lastRefreshQuery?.sortByPostTime)
 
         // 切至「今日新帖」：不展示无意义的版块排序入口
-        composeRule.onNodeWithText("今日新帖").performClick()
+        composeRule.onNodeWithText("新帖").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("更多").assertDoesNotExist()
     }
@@ -1231,7 +1244,7 @@ class ForumListBehaviorTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun balancedForumTabRow_adaptsLayoutAndEnforces48dpTouchTargets() {
-        var followed by mutableStateOf(listOf(2, 6, 7))
+        var followed by mutableStateOf(listOf(2))
         var selected by mutableStateOf<ForumListSource>(ForumListSource.Forum(2))
 
         composeRule.setContent {
@@ -1250,7 +1263,7 @@ class ForumListBehaviorTest {
         val tabNodes = composeRule.onAllNodes(
             SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab),
         ).fetchSemanticsNodes()
-        assertEquals(4, tabNodes.size)
+        assertEquals(3, tabNodes.size)
         tabNodes.forEach { node ->
             assertTrue("每个版块标签触控高必须 >= 48dp，实际 ${node.size.height}px", node.size.height >= min48Px - 1f)
         }
@@ -1258,9 +1271,17 @@ class ForumListBehaviorTest {
         assertTrue("管理版块按钮触控高必须 >= 48dp", manageBtn.size.height >= min48Px - 1f)
         assertTrue("管理版块按钮触控宽必须 >= 48dp", manageBtn.size.width >= min48Px - 1f)
         composeRule.onNodeWithText("Discovery").assertIsSelected()
+        composeRule.onNodeWithText("热帖").performClick().assertIsSelected()
+        assertEquals(ForumListSource.HotDay, selected)
+        followed = emptyList()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Discovery").assertDoesNotExist()
+        composeRule.onNodeWithText("热帖").assertIsSelected().assertIsDisplayed()
+        composeRule.onNodeWithText("新帖").performClick().assertIsSelected()
+        assertEquals(ForumListSource.TodayNew, selected)
 
         // 扩展到 9 个版块触发横向滑动并自动滚入选中项
-        followed = listOf(2, 6, 7, 59, 12, 57, 63, 5, 25)
+        followed = listOf(2, 6, 7, 62, 12, 9, 63, 22, 25)
         selected = ForumListSource.Forum(25)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("吃喝玩乐").assertIsSelected().assertIsDisplayed()
@@ -1385,6 +1406,28 @@ class ForumListBehaviorTest {
         composeRule.onNodeWithText("没有更多了").assertIsDisplayed()
         composeRule.onNodeWithText("加载更多").assertDoesNotExist()
         assertEquals(1, harness.loadMoreCalls.get())
+    }
+
+    @Test
+    fun emptyPageWithMore_keepsManualPaginationAndRetryOnTheSamePage() {
+        val harness = UiHarness(initialItemCount = 0, stopReason = ThreadListBackfillStopReason.SAFETY_LIMIT_REACHED)
+        composeRule.setContent {
+            HiTheme(HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+                ForumPane(
+                    source = ForumListSource.Forum(2),
+                    chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = true),
+                    selectedTid = null, onSelectSource = {}, onOpenThread = {}, onOpenLogin = {},
+                    viewModel = harness.viewModel,
+                )
+            }
+        }
+        harness.failNextLoadMore = true
+        composeRule.onNodeWithText("加载更多").performClick()
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.onNodeWithText("第二页续载帖子 2").assertIsDisplayed()
+        assertEquals(1, harness.refreshQueries.size)
+        assertEquals(2, harness.loadMoreCalls.get())
+        composeRule.onNodeWithText("加载更多").assertDoesNotExist()
     }
 
     @Test
@@ -1656,7 +1699,7 @@ class ForumListBehaviorTest {
             override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
             override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
                 getNewPosts(page, searchId, priority)
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int) =
                 SearchResult.Success(page, false, SearchPage("sid-1", 1, todayItems, emptyMeta()))
             override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
             override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()

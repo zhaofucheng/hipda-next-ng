@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.common
 
+import net.jejer.hipda.ui.designsystem.hiSheetBorder
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -79,6 +81,7 @@ import net.jejer.hipda.ui.designsystem.FontDownloadState
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.state.displayDownloadProgress
 import net.jejer.hipda.ui.designsystem.OnlineFontItem
 import net.jejer.hipda.ui.designsystem.OnlineFontManager
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
@@ -172,7 +175,9 @@ fun OnlineFontLibrarySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = HiShapeTokens.Large,
+        modifier = Modifier.hiSheetBorder(),
+        shape = HiShapeTokens.Sheet,
+        scrimColor = if (HiTheme.state.eInkMode) Color.Transparent else BottomSheetDefaults.ScrimColor,
         containerColor = cs.surfaceContainerHigh,
     ) {
         HiCappedFontScale {
@@ -414,12 +419,13 @@ private fun OnlineFontLibraryRow(
             }
             when (downloadState) {
                 is FontDownloadState.Downloading -> {
+                    val progress = displayDownloadProgress(downloadState.progress)
                     LinearProgressIndicator(
-                        progress = { downloadState.progress },
+                        progress = { progress },
                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(HiShapeTokens.Full),
                     )
                     Text(
-                        text = stringResource(R.string.online_font_progress, (downloadState.progress * 100).roundToInt()),
+                        text = stringResource(R.string.online_font_progress, (progress * 100).roundToInt()),
                         style = MaterialTheme.typography.labelSmall,
                         color = accent,
                     )

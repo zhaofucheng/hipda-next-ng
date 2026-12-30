@@ -2,6 +2,7 @@ package net.jejer.hipda.feature.settings
 
 import net.jejer.hipda.feature.common.ReaderButtonPanel
 import net.jejer.hipda.feature.threaddetail.chrome.ReadingTypographySheet
+import net.jejer.hipda.feature.threaddetail.drawReadingGuide
 import net.jejer.hipda.feature.common.ReaderButtons
 import android.Manifest
 import android.content.Intent
@@ -27,8 +28,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -60,6 +62,8 @@ import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.settings.*
 import net.jejer.hipda.data.update.UpdateFailure
 import net.jejer.hipda.data.update.UpdateState
+import net.jejer.hipda.data.update.busy
+import net.jejer.hipda.data.update.preparingPackage
 import net.jejer.hipda.feature.common.*
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.feature.update.GITHUB_RELEASES_LATEST_URL
@@ -86,7 +90,7 @@ private val LocalSettingsInBottomSheet = staticCompositionLocalOf { false }
 private enum class SettingsSubPage { ManageForums, Blacklist, Remarks, Friends, Following }
 private enum class SettingsDialogKind { TailText, TailUrl, ForumServer, CacheLimit, QuietBegin, QuietEnd, Support, ErrorLogs }
 
-/** 纯色设置顶栏（委托设计系统统一 [HiSolidTopBar]，零毛玻璃，静止无底线、滚动后 0.5dp 底线淡入）。 */
+/** 设置页共用 [HiSolidTopBar] 的背景、底线与回顶行为。 */
 @Composable
 internal fun SettingsSolidTopBar(
     title: String,
@@ -185,13 +189,17 @@ fun SettingsGroupsPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Icon(settingsGroupIcon(group), null, tint = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                    Icon(
+                        settingsGroupIcon(group), null,
+                        tint = if (selected) cs.identityAccentOn(cs.secondaryContainer, icon = true) else cs.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp).accentBacking(selected, cs.secondaryContainer),
+                    )
                     Text(
                         settingsGroupTitle(group),
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = if (selected && eInkMode) FontWeight.SemiBold else MaterialTheme.typography.titleMedium.fontWeight,
+                            fontWeight = if (selected) FontWeight.SemiBold else MaterialTheme.typography.titleMedium.fontWeight,
                         ),
-                        color = if (selected) cs.onSecondaryContainer else cs.onSurface,
+                        color = if (selected) cs.identityAccentOn(cs.secondaryContainer) else cs.onSurface,
                         modifier = Modifier.weight(1f),
                     )
                     if (!highlightSelected) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -304,7 +312,7 @@ fun SettingsDetailPane(
     var subPage by rememberSaveable(group) { mutableStateOf<SettingsSubPage?>(null) }
     BackHandler(enabled = subPage != null) { subPage = null }
     when (subPage) {
-        SettingsSubPage.ManageForums -> { ManageForumsScreen(uiState.settings.followedForums, viewModel::addFollowedForum, viewModel::removeFollowedForum, viewModel::moveFollowedForum, { subPage = null }, contentPadding, modifier); return }
+        SettingsSubPage.ManageForums -> { ManageForumsScreen(uiState.settings.followedForums, viewModel::addFollowedForum, viewModel::removeFollowedForum, viewModel::moveFollowedForum, { subPage = null }, contentPadding, modifier, uiState.forumAccess); return }
         SettingsSubPage.Remarks -> {
             RemarksScreen(
                 back = { subPage = null },
@@ -444,6 +452,9 @@ fun SettingsDetailPane(
                         settings = uiState.settings,
                         vm = viewModel,
                     )
+                    SettingsGroup.EInk -> item("eink") {
+                        EInkSettings(uiState.settings, viewModel)
+                    }
                     SettingsGroup.ReadingAndInteraction -> readingAndInteractionItems(
                         settings = uiState.settings,
                         vm = viewModel,
@@ -544,11 +555,6 @@ private fun LazyListScope.appearanceItems(
     vm: SettingsViewModel,
 ) {
     item("appearance_content") {
-        val isEffectivePureBlack = settings.darkBackground == DarkBackground.PURE_BLACK && when (settings.themeMode) {
-            ThemeMode.DARK -> true
-            ThemeMode.LIGHT -> false
-            ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        }
         Column(Modifier.fillMaxWidth()) {
             val eInkMode = HiTheme.state.eInkMode
             SettingsSectionHeader(stringResource(R.string.settings_section_theme_colors), showTopDivider = false)
@@ -567,29 +573,17 @@ private fun LazyListScope.appearanceItems(
                     )
                 }
             } else {
-                SegmentedSettingBlock(
-                    stringResource(R.string.settings_theme_title),
-                    listOf(ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system), ThemeMode.LIGHT to stringResource(R.string.settings_theme_light), ThemeMode.DARK to stringResource(R.string.settings_theme_dark)),
-                    settings.themeMode, vm::setThemeMode,
-                )
+                ThemeModeSelectorBlock(settings.themeMode, vm::setThemeMode)
                 SegmentedSettingBlock(
                     stringResource(R.string.settings_dark_background_title),
-                    listOf(
-                        DarkBackground.GRAY to stringResource(R.string.settings_dark_background_gray),
-                        DarkBackground.DARK to stringResource(R.string.settings_dark_background_dark),
-                        DarkBackground.PURE_BLACK to stringResource(R.string.settings_dark_background_pure_black),
-                    ),
+                    darkBackgroundOptions.map { (bg, label) -> bg to stringResource(label) },
                     settings.darkBackground, vm::setDarkBackground,
                 )
                 SegmentedSettingBlock(
                     stringResource(R.string.settings_light_background_title),
-                    listOf(
-                        LightBackground.NG_CLASSIC to stringResource(R.string.settings_light_background_classic_short),
-                        LightBackground.STANDARD to stringResource(R.string.settings_light_background_standard),
-                        LightBackground.PURE_WHITE to stringResource(R.string.settings_light_background_pure_white),
-                        LightBackground.WARM_PAPER to stringResource(R.string.settings_light_background_warm_paper),
-                        LightBackground.PALE_GREEN to stringResource(R.string.settings_light_background_pale_green),
-                    ),
+                    lightBackgroundOptions.map { (bg, label) ->
+                        bg to stringResource(if (bg == LightBackground.NG_CLASSIC) R.string.settings_light_background_classic_short else label)
+                    },
                     settings.lightBackground, vm::setLightBackground,
                 )
                 ThemeSeedSelectorBlock(settings.themeSeed, isDynamicColorSupported, vm::setThemeSeed)
@@ -600,12 +594,6 @@ private fun LazyListScope.appearanceItems(
                     vm::setNavBarTinted,
                 )
             }
-            SwitchSettingRow(
-                stringResource(R.string.settings_eink_mode_title),
-                stringResource(R.string.settings_eink_mode_summary),
-                settings.eInkModeEnabled,
-                vm::setEInkModeEnabled,
-            )
             AppIconSelectorBlock()
 
             SettingsSectionHeader(stringResource(R.string.settings_section_list_interaction), showTopDivider = true)
@@ -640,7 +628,7 @@ private fun LazyListScope.appearanceItems(
                 settings.threadListLayout, vm::setThreadListLayout,
                 summary = stringResource(R.string.settings_thread_list_layout_summary),
             )
-            if (!isEffectivePureBlack && !settings.eInkModeEnabled) {
+            if (!HiTheme.state.pureBlack && !eInkMode) {
                 SwitchSettingRow(
                     stringResource(R.string.settings_thread_list_zebra_title),
                     stringResource(R.string.settings_thread_list_zebra_summary),
@@ -658,6 +646,107 @@ private fun LazyListScope.appearanceItems(
     }
 }
 
+@Composable
+private fun EInkSettings(settings: AppSettings, vm: SettingsViewModel) {
+    Column(Modifier.fillMaxWidth()) {
+        SwitchSettingRow(
+            stringResource(R.string.settings_eink_mode_title),
+            stringResource(R.string.settings_eink_mode_summary),
+            settings.eInkModeEnabled,
+            vm::setEInkModeEnabled,
+        )
+        SwitchSettingRow(
+            stringResource(R.string.settings_eink_bold_title),
+            stringResource(R.string.settings_eink_bold_summary),
+            settings.eInkBoldText,
+            vm::setEInkBoldText,
+        )
+        SettingsSectionHeader(stringResource(R.string.settings_eink_paging), showTopDivider = true)
+        PagingSettings(settings, vm)
+        val hasPaging = settings.swipePagingMode != SwipePagingMode.OFF ||
+            settings.volumeKeyPagingEnabled || settings.floatingPagingEnabled
+        SwitchSettingRow(
+            stringResource(R.string.settings_eink_guide_title),
+            stringResource(if (hasPaging) R.string.settings_eink_guide_summary else R.string.settings_eink_guide_inactive),
+            settings.eInkReadingGuide,
+            vm::setEInkReadingGuide,
+            leading = {
+                val ink = MaterialTheme.colorScheme.onSurface
+                Canvas(Modifier.size(40.dp)) {
+                    val inset = 9.dp.toPx()
+                    for (row in 0..4) {
+                        val y = (5 + row * 7).dp.toPx()
+                        drawLine(ink, Offset(inset, y), Offset(size.width - inset, y), 1.6.dp.toPx())
+                    }
+                    drawReadingGuide(15.5.dp.toPx(), ink, scale = 0.68f)
+                }
+            },
+        )
+        PostImageQualitySetting(settings.postImageQuality, vm, fromInkSettings = true)
+        if (settings.eInkModeEnabled) {
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { LiveTypographyPreviewCanvas() }
+        }
+    }
+}
+
+@Composable
+private fun PagingSettings(settings: AppSettings, vm: SettingsViewModel) {
+    SegmentedSettingBlock(
+        title = stringResource(R.string.settings_swipe_paging_title),
+        options = listOf(
+            SwipePagingMode.OFF to stringResource(R.string.settings_swipe_paging_off),
+            SwipePagingMode.EINK_ONLY to stringResource(R.string.settings_swipe_paging_eink),
+            SwipePagingMode.ALWAYS to stringResource(R.string.settings_swipe_paging_always),
+        ),
+        selected = settings.swipePagingMode,
+        onSelect = { if (it != settings.swipePagingMode) vm.setSwipePagingMode(it) },
+        summary = stringResource(R.string.settings_swipe_paging_summary),
+    )
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PagingGesture(R.drawable.ic_paging_one, R.string.settings_swipe_single, R.string.settings_swipe_single_hint)
+        PagingGesture(R.drawable.ic_paging_two, R.string.settings_swipe_pair, R.string.settings_swipe_pair_hint)
+    }
+    SwitchSettingRow(
+        stringResource(R.string.settings_volume_key_paging_title),
+        stringResource(
+            if (settings.reverseVolumePaging) R.string.settings_volume_reverse_summary
+            else R.string.settings_volume_key_paging_summary,
+        ),
+        settings.volumeKeyPagingEnabled,
+        vm::setVolumeKeyPagingEnabled,
+    )
+    if (settings.volumeKeyPagingEnabled) {
+        SwitchSettingRow(
+            stringResource(R.string.settings_volume_reverse),
+            null,
+            settings.reverseVolumePaging,
+            vm::setReverseVolumePaging,
+        )
+    }
+    SwitchSettingRow(
+        stringResource(R.string.settings_floating_paging_title),
+        stringResource(R.string.settings_floating_paging_summary),
+        settings.floatingPagingEnabled,
+        vm::setFloatingPagingEnabled,
+    )
+}
+
+@Composable
+private fun PagingGesture(icon: Int, title: Int, hint: Int) {
+    Row(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val cs = MaterialTheme.colorScheme
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(40.dp), tint = cs.onSurface)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+            Text(stringResource(hint), style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
+        }
+    }
+}
+
 private fun LazyListScope.readingAndInteractionItems(
     settings: AppSettings,
     vm: SettingsViewModel,
@@ -671,38 +760,24 @@ private fun LazyListScope.readingAndInteractionItems(
                 settings.floatingRefreshEnabled,
                 vm::setFloatingRefreshEnabled,
             )
-            SwitchSettingRow(
-                stringResource(R.string.settings_floating_paging_title),
-                stringResource(R.string.settings_floating_paging_summary),
-                settings.floatingPagingEnabled,
-                vm::setFloatingPagingEnabled,
-            )
+            PagingSettings(settings, vm)
             var showButtons by remember { mutableStateOf(false) }
             ClickableSettingRow(
-                stringResource(R.string.settings_floating_buttons_style_title), stringResource(R.string.reader_button_summary, settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+                stringResource(R.string.settings_floating_buttons_style_title),
+                if (HiTheme.state.eInkMode) {
+                    stringResource(R.string.reader_button_summary_ink, settings.floatingControlScalePercent, settings.threadToolbarGapDp)
+                } else {
+                    stringResource(
+                        R.string.reader_button_summary, settings.floatingControlScalePercent,
+                        settings.floatingControlTransparencyPercent, settings.threadToolbarGapDp,
+                    )
+                },
                 showChevron = true, onClick = { showButtons = true },
             )
             if (showButtons) {
                 val controller = LocalReadingTypographyController.current ?: rememberSettingsTypographyController(settings, vm)
                 ReadingTypographySheet(controller, onDismiss = { showButtons = false }, startWithButtons = true)
             }
-            SwitchSettingRow(
-                stringResource(R.string.settings_volume_key_paging_title),
-                stringResource(R.string.settings_volume_key_paging_summary),
-                settings.volumeKeyPagingEnabled,
-                vm::setVolumeKeyPagingEnabled,
-            )
-            SegmentedSettingBlock(
-                title = stringResource(R.string.settings_swipe_paging_title),
-                options = listOf(
-                    SwipePagingMode.OFF to stringResource(R.string.settings_swipe_paging_off),
-                    SwipePagingMode.EINK_ONLY to stringResource(R.string.settings_swipe_paging_eink),
-                    SwipePagingMode.ALWAYS to stringResource(R.string.settings_swipe_paging_always),
-                ),
-                selected = settings.swipePagingMode,
-                onSelect = vm::setSwipePagingMode,
-                summary = stringResource(R.string.settings_swipe_paging_summary),
-            )
             val context = LocalContext.current
             val autoRemoveReadLater by ReadLaterStore.autoRemoveOnOpen.collectAsStateWithLifecycle()
             SwitchSettingRow(
@@ -1011,6 +1086,37 @@ private fun NotificationPermissionDeniedBanner(onOpenSettings: () -> Unit) {
     }
 }
 
+@Composable
+private fun PostImageQualitySetting(quality: PostImageQuality, vm: SettingsViewModel, fromInkSettings: Boolean = false) {
+    val summary = stringResource(
+        when (quality) {
+            PostImageQuality.HIGH_PROGRESSIVE -> R.string.settings_post_image_high_summary
+            PostImageQuality.WIFI_ONLY_HIGH -> R.string.settings_post_image_legacy_summary
+            PostImageQuality.THUMB_ONLY -> R.string.settings_post_image_thumb_summary
+            PostImageQuality.CLICK_TO_LOAD -> R.string.settings_post_image_click_summary
+        },
+    )
+    SegmentedSettingBlock(
+        stringResource(if (fromInkSettings) R.string.settings_eink_images else R.string.settings_post_image_quality_title),
+        listOfNotNull(
+            PostImageQuality.HIGH_PROGRESSIVE to stringResource(R.string.settings_post_image_quality_high),
+            PostImageQuality.THUMB_ONLY to stringResource(R.string.settings_post_image_quality_thumb),
+            PostImageQuality.CLICK_TO_LOAD to stringResource(R.string.settings_post_image_quality_click),
+            // 仅在升级后仍沿用旧策略时显示，避免误选「自动高清」。
+            if (quality == PostImageQuality.WIFI_ONLY_HIGH) {
+                quality to stringResource(R.string.settings_post_image_quality_legacy)
+            } else null,
+        ),
+        quality,
+        vm::setPostImageQuality,
+        summary = when {
+            fromInkSettings -> stringResource(R.string.settings_eink_images_hint)
+            quality == PostImageQuality.CLICK_TO_LOAD -> summary
+            else -> stringResource(R.string.settings_data_saver_summary, summary)
+        },
+    )
+}
+
 private fun LazyListScope.imageAndStorageItems(
     uiState: SettingsUiState,
     vm: SettingsViewModel,
@@ -1022,30 +1128,7 @@ private fun LazyListScope.imageAndStorageItems(
         SettingsSectionHeader(stringResource(R.string.settings_section_loading_saver), showTopDivider = false)
     }
     item("post_image_quality") {
-        val quality = uiState.settings.postImageQuality
-        val summary = stringResource(
-            when (quality) {
-                PostImageQuality.HIGH_PROGRESSIVE -> R.string.settings_post_image_high_summary
-                PostImageQuality.WIFI_ONLY_HIGH -> R.string.settings_post_image_legacy_summary
-                PostImageQuality.THUMB_ONLY -> R.string.settings_post_image_thumb_summary
-                PostImageQuality.CLICK_TO_LOAD -> R.string.settings_post_image_click_summary
-            },
-        )
-        SegmentedSettingBlock(
-            stringResource(R.string.settings_post_image_quality_title),
-            listOfNotNull(
-                PostImageQuality.HIGH_PROGRESSIVE to stringResource(R.string.settings_post_image_quality_high),
-                PostImageQuality.THUMB_ONLY to stringResource(R.string.settings_post_image_quality_thumb),
-                PostImageQuality.CLICK_TO_LOAD to stringResource(R.string.settings_post_image_quality_click),
-                // 仅在升级后仍沿用旧策略时显示，避免误选「自动高清」。
-                if (quality == PostImageQuality.WIFI_ONLY_HIGH) {
-                    quality to stringResource(R.string.settings_post_image_quality_legacy)
-                } else null,
-            ),
-            quality,
-            vm::setPostImageQuality,
-            summary = if (quality == PostImageQuality.CLICK_TO_LOAD) summary else stringResource(R.string.settings_data_saver_summary, summary),
-        )
+        PostImageQualitySetting(uiState.settings.postImageQuality, vm)
     }
     item("thread_prefetch") {
         val clickToLoad = uiState.settings.postImageQuality == PostImageQuality.CLICK_TO_LOAD
@@ -1076,8 +1159,10 @@ internal fun NetworkSettingsSheet(onDismiss: () -> Unit, content: @Composable ()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
-        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.hiSheetBorder(),
+        shape = HiShapeTokens.Sheet,
         scrimColor = if (HiTheme.state.eInkMode) Color.Transparent else BottomSheetDefaults.ScrimColor,
+        containerColor = MaterialTheme.colorScheme.surface,
         sheetMaxWidth = 600.dp,
     ) {
         CompositionLocalProvider(LocalSettingsInBottomSheet provides true) {
@@ -1133,20 +1218,16 @@ private fun LazyListScope.aboutItems(
 ) {
     item("version") { ClickableSettingRow(stringResource(R.string.settings_version_title), appVersionName, enabled = false, onClick = {}) }
     item("check_update") {
-        val checking = updateState is UpdateState.Checking
-        val availableVersion = when (updateState) {
-            is UpdateState.Available -> updateState.manifest.versionName
-            is UpdateState.Downloading -> updateState.manifest.versionName
-            is UpdateState.NeedsInstallPermission -> updateState.manifest.versionName
-            is UpdateState.ConfirmInstall -> updateState.manifest.versionName
-            is UpdateState.Installing -> updateState.manifest.versionName
-            else -> null
-        }
         val summary = when {
-            checking -> stringResource(R.string.update_settings_checking)
+            updateState.preparingPackage -> stringResource(R.string.update_preparing)
+            updateState is UpdateState.Checking -> stringResource(R.string.update_settings_checking)
+            updateState is UpdateState.Downloading -> stringResource(R.string.update_dialog_downloading_title)
+            updateState is UpdateState.NeedsInstallPermission -> stringResource(R.string.update_waiting_permission)
+            updateState is UpdateState.ConfirmInstall -> stringResource(R.string.update_waiting_confirmation)
+            updateState is UpdateState.Installing -> stringResource(R.string.update_installing)
             updateState is UpdateState.Incompatible -> stringResource(R.string.update_settings_incompatible)
             updateState is UpdateState.UpToDate -> stringResource(R.string.update_settings_up_to_date)
-            availableVersion != null -> stringResource(R.string.update_settings_available, availableVersion)
+            updateState is UpdateState.Available -> stringResource(R.string.update_settings_available, updateState.manifest.versionName)
             updateState is UpdateState.Failed && updateState.failure == UpdateFailure.Check ->
                 stringResource(R.string.update_settings_check_failed)
             else -> null
@@ -1154,8 +1235,8 @@ private fun LazyListScope.aboutItems(
         ClickableSettingRow(
             title = stringResource(R.string.update_settings_check_title),
             summary = summary,
-            enabled = !checking,
-            trailing = if (checking) ({ HiLoadingSpinner(Modifier.size(20.dp), strokeWidth = 2.dp) }) else null,
+            enabled = !updateState.busy,
+            trailing = if (updateState is UpdateState.Checking) ({ HiLoadingSpinner(Modifier.size(20.dp), strokeWidth = 2.dp) }) else null,
             onClick = onCheckForUpdates,
         )
     }
@@ -1273,24 +1354,75 @@ internal fun SettingSummary(text: String, maxLines: Int = Int.MAX_VALUE) {
 }
 
 @Composable
-private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported: Boolean, onSelectSeed: (String) -> Unit) {
+internal fun ThemeModeSelectorBlock(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    SegmentedSettingBlock(
+        stringResource(R.string.settings_theme_title),
+        listOf(
+            ThemeMode.SYSTEM to stringResource(R.string.settings_theme_system),
+            ThemeMode.LIGHT to stringResource(R.string.settings_theme_light),
+            ThemeMode.DARK to stringResource(R.string.settings_theme_dark),
+        ),
+        selected,
+        { if (it != selected) onSelect(it) },
+    )
+}
+
+internal val darkBackgroundOptions = listOf(
+    DarkBackground.GRAY to R.string.settings_dark_background_gray,
+    DarkBackground.DARK to R.string.settings_dark_background_dark,
+    DarkBackground.PURE_BLACK to R.string.settings_dark_background_pure_black,
+)
+
+internal val lightBackgroundOptions = listOf(
+    LightBackground.NG_CLASSIC to R.string.settings_light_background_ng_classic,
+    LightBackground.STANDARD to R.string.settings_light_background_standard,
+    LightBackground.PURE_WHITE to R.string.settings_light_background_pure_white,
+    LightBackground.WARM_PAPER to R.string.settings_light_background_warm_paper,
+    LightBackground.PALE_GREEN to R.string.settings_light_background_pale_green,
+)
+
+@Composable
+internal fun ThemeSeedSelectorBlock(
+    selectedSeed: String,
+    isDynamicColorSupported: Boolean,
+    onSelectSeed: (String) -> Unit,
+    compact: Boolean = false,
+) {
     val cs = MaterialTheme.colorScheme
     val haptics = rememberHiHaptics()
     val effectiveSelectedId = HiThemeSettingsAdapter.selectedPresetId(selectedSeed, isDynamicColorSupported)
     val isWallpaperActive = effectiveSelectedId == null
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.settings_theme_color_title), style = MaterialTheme.typography.titleMedium, color = cs.onSurface, modifier = Modifier.padding(horizontal = 16.dp))
-        if (isDynamicColorSupported) {
-            SwitchSettingRow(
-                stringResource(R.string.settings_theme_color_wallpaper),
-                summary = null,
-                checked = isWallpaperActive,
-                onCheckedChange = { checked -> onSelectSeed(if (checked) AppSettings.THEME_SEED_WALLPAPER else HiColorPresets.Brand.id) },
-            )
+    Column(
+        Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.settings_theme_color_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+            if (isDynamicColorSupported) {
+                Row(
+                    Modifier.heightIn(min = 48.dp).clip(HiShapeTokens.Full)
+                        .selectable(isWallpaperActive, role = Role.RadioButton) {
+                            if (!isWallpaperActive) {
+                                haptics.tap()
+                                onSelectSeed(AppSettings.THEME_SEED_WALLPAPER)
+                            }
+                        }.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    RadioButton(isWallpaperActive, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = cs.onSurface))
+                    Text(stringResource(R.string.settings_theme_color_wallpaper), style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+                }
+            }
         }
+        val swatchPanel = if (HiTheme.state.darkTheme) cs.surfaceContainerHighest else cs.surfaceContainerLow
         FlowRow(
-            Modifier.padding(horizontal = 16.dp).alpha(if (isWallpaperActive) 0.55f else 1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth()
+                .background(swatchPanel, HiShapeTokens.Medium)
+                .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.65f), HiShapeTokens.Medium)
+                .padding(4.dp),
+            maxItemsInEachRow = if (compact) 5 else Int.MAX_VALUE,
+            horizontalArrangement = if (compact) Arrangement.SpaceAround else Arrangement.spacedBy(6.dp),
         ) {
             HiColorPresets.ALL.forEach { preset ->
                 val isSelected = effectiveSelectedId == preset.id
@@ -1298,25 +1430,26 @@ private fun ThemeSeedSelectorBlock(selectedSeed: String, isDynamicColorSupported
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier.size(48.dp).clip(HiShapeTokens.Full)
-                        .clickable(interaction, hiListItemPressIndication()) {
-                            if (!isSelected) haptics.tap()
-                            onSelectSeed(preset.id)
+                        .selectable(isSelected, interaction, hiListItemPressIndication(), role = Role.RadioButton) {
+                            if (!isSelected) {
+                                haptics.tap()
+                                onSelectSeed(preset.id)
+                            }
                         }
                         .hiPressScale(interaction)
-                        .semantics { contentDescription = preset.label; selected = isSelected; role = Role.RadioButton },
+                        .semantics { contentDescription = preset.label },
                     contentAlignment = Alignment.Center,
                 ) {
+                    Box(
+                        Modifier.size(28.dp).background(swatchColor, HiShapeTokens.Full)
+                            .border(0.75.dp, cs.onSurface.copy(alpha = 0.24f), HiShapeTokens.Full),
+                    )
                     if (isSelected) {
-                        Box(
-                            modifier = Modifier.size(32.dp).border(2.dp, swatchColor, HiShapeTokens.Full),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(modifier = Modifier.size(24.dp).clip(HiShapeTokens.Full).background(swatchColor))
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier.size(28.dp).clip(HiShapeTokens.Full).background(swatchColor)
-                                .border(0.5.dp, cs.outlineVariant.copy(alpha = 0.5f), HiShapeTokens.Full),
+                        Box(Modifier.size(36.dp).border(2.dp, swatchColor, HiShapeTokens.Full))
+                        Icon(
+                            Icons.Rounded.Check, null, tint = cs.surface,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
+                                .size(14.dp).background(cs.onSurface, HiShapeTokens.Full).padding(1.dp),
                         )
                     }
                 }
@@ -1471,39 +1604,37 @@ private fun rememberSettingsTypographyController(
     settings: AppSettings,
     vm: SettingsViewModel,
 ): ReadingTypographyController = remember(
-    settings.fontStep,
     settings.titleFontSizeSp,
     settings.bodyFontSizeSp,
     settings.floatingControlScalePercent,
-    settings.floatingControlTransparencyPercent,
+    settings.floatingControlTransparencyPercent, settings.threadToolbarGapDp,
     settings.floatingRefreshEnabled,
     settings.floatingPagingEnabled,
     settings.linkTitleBodyFontSize,
-    settings.lineSpacing,
     settings.lineHeightMultiplier,
+    settings.readingDividerStyle,
     settings.readingFontId,
     vm,
 ) {
     ReadingTypographyController(
-        fontStep = settings.fontStep,
         titleFontSizeSp = settings.titleFontSizeSp,
         bodyFontSizeSp = settings.bodyFontSizeSp,
         linkTitleBodyFontSize = settings.linkTitleBodyFontSize,
-        lineSpacing = settings.lineSpacing,
         lineHeightMultiplier = settings.lineHeightMultiplier,
+        readingDividerStyle = settings.readingDividerStyle,
         readingFontId = settings.readingFontId,
-        floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+        floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent, settings.threadToolbarGapDp),
         onSetFloatingControls = vm::setFloatingControls,
         floatingRefreshEnabled = settings.floatingRefreshEnabled,
         floatingPagingEnabled = settings.floatingPagingEnabled,
         onToggleFloatingRefresh = vm::setFloatingRefreshEnabled,
         onToggleFloatingPaging = vm::setFloatingPagingEnabled,
-        onSelectFontStep = vm::setFontStep,
         onSetTitleFontSizeSp = vm::setTitleFontSizeSp,
         onSetBodyFontSizeSp = vm::setBodyFontSizeSp,
+        onSetLinkedFontSizeSp = vm::setLinkedFontSizeSp,
         onSetLinkTitleBodyFontSize = vm::setLinkTitleBodyFontSize,
-        onSelectLineSpacing = vm::setLineSpacing,
         onSetLineHeightMultiplier = vm::setLineHeightMultiplier,
+        onSetReadingDividerStyle = vm::setReadingDividerStyle,
         onSelectReadingFont = vm::setReadingFontId,
         onResetDefaults = vm::resetTypographyDefaults,
     )
@@ -1526,10 +1657,11 @@ private fun LazyListScope.typographyItems(
 @Composable
 internal fun SwitchSettingRow(
     title: String, summary: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit, vibrate: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val haptics = rememberHiHaptics()
-    ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, trailing = {
-        Switch(checked = checked, onCheckedChange = null)
+    ClickableSettingRow(title, summary, role = Role.Switch, toggleChecked = checked, leading = leading, trailing = {
+        HiSwitch(checked = checked, onCheckedChange = null)
     }) {
         if (vibrate) haptics.tap()
         onCheckedChange(!checked)
@@ -1585,12 +1717,13 @@ fun ManageForumsScreen(
     onBack: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    access: ForumAccess? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
     val scrolled by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
     val followed = remember(followedForumIds) { ForumMetadataRegistry.resolveAll(followedForumIds) }
-    val available = remember(followedForumIds) { followedForumIds.toSet().let { set -> ForumMetadataRegistry.BuiltInForums.filterNot { it.fid in set } } }
+    val available = remember(followedForumIds) { followedForumIds.toSet().let { set -> ForumMetadataRegistry.AllForums.filterNot { it.fid in set } } }
 
     Column(modifier.fillMaxSize().background(cs.surface)) {
         SettingsSolidTopBar(stringResource(R.string.settings_manage_forums_title), scrolled, showBack = true, onBack = onBack)
@@ -1610,7 +1743,18 @@ fun ManageForumsScreen(
                 }
                 items(available, key = { "a_${it.fid}" }) { forum ->
                     ForumRow(forum, Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
-                        IconButton({ onAddForum(forum.fid) }, Modifier.defaultMinSize(48.dp, 48.dp)) { Icon(Icons.Rounded.Add, "${stringResource(R.string.settings_manage_forums_add)} ${forum.fullName}", tint = cs.primary) }
+                        val checking = access != null && access.message == null
+                        IconButton({ onAddForum(forum.fid) }, Modifier.defaultMinSize(48.dp, 48.dp), enabled = !checking || !forum.restricted) {
+                            if (checking && access.fid == forum.fid) {
+                                HiLoadingSpinner(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Add, "${stringResource(R.string.settings_manage_forums_add)} ${forum.fullName}", tint = cs.primary)
+                            }
+                        }
+                    }
+                    if (forum.fid == access?.fid && access.message != null) {
+                        Text(stringResource(access.message), Modifier.padding(start = 60.dp, end = 16.dp, bottom = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
                 }
             }
@@ -1626,7 +1770,16 @@ private fun ForumRow(forum: ForumMetadata, modifier: Modifier = Modifier, action
             if (forum.icon != null) Icon(forum.icon, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
             else Text(forum.badgeMonogram, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
         }
-        Text(forum.fullName, style = MaterialTheme.typography.bodyLarge, color = cs.onSurface, modifier = Modifier.weight(1f))
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(forum.fullName, Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
+            if (forum.restricted) {
+                val description = stringResource(R.string.forum_access_description)
+                Text(stringResource(R.string.forum_access_badge),
+                    Modifier.border(1.dp, cs.outline, HiShapeTokens.Small).padding(horizontal = 6.dp, vertical = 1.dp)
+                        .clearAndSetSemantics { contentDescription = description },
+                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            }
+        }
         Row(content = actions)
     }
 }
@@ -1732,6 +1885,7 @@ internal fun settingsGroupTitle(group: SettingsGroup): String = stringResource(
         SettingsGroup.Appearance -> R.string.settings_group_appearance
         SettingsGroup.PageLayout -> R.string.settings_group_page_layout
         SettingsGroup.Typography -> R.string.settings_group_typography
+        SettingsGroup.EInk -> R.string.settings_group_eink
         SettingsGroup.ReadingAndInteraction -> R.string.settings_group_reading_interaction
         SettingsGroup.ForumAndPost -> R.string.settings_group_forum_post
         SettingsGroup.UsersAndFilter -> R.string.settings_group_users_filter
@@ -1746,6 +1900,7 @@ private fun settingsGroupIcon(group: SettingsGroup): ImageVector = when (group) 
     SettingsGroup.Appearance -> Icons.Rounded.Settings
     SettingsGroup.PageLayout -> PageLayoutGroupIcon
     SettingsGroup.Typography -> HiTopBarIcons.TypographyAa
+    SettingsGroup.EInk -> ForumVectorIcons.Book
     SettingsGroup.ReadingAndInteraction -> Icons.Rounded.Edit
     SettingsGroup.ForumAndPost -> Icons.AutoMirrored.Rounded.List
     SettingsGroup.UsersAndFilter -> Icons.Rounded.Person

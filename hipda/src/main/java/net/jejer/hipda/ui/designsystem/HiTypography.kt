@@ -80,6 +80,7 @@ fun hiTypographyTokens(
     titleFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
     bodyFontSizeSp: Int = fontSizeStep.baseSp.toInt(),
     lineHeightMultiplier: Float = lineHeightPreset.multiplier,
+    boldInk: Boolean = false,
 ): HiTypographyTokens {
     val safeTitleSp = titleFontSizeSp.coerceIn(13, 28)
     val safeBodySp = bodyFontSizeSp.coerceIn(12, 28)
@@ -87,18 +88,20 @@ fun hiTypographyTokens(
     val delta = safeBodySp - HiFontSizeStep.DEFAULT.baseSp
     val chromeDelta = delta.coerceIn(-2f, 2f)
     val cappedBase = HiFontSizeStep.DEFAULT.baseSp + chromeDelta
+    val bodyWeight = if (boldInk) FontWeight.SemiBold else FontWeight.Normal
+    val labelWeight = if (boldInk) FontWeight.SemiBold else FontWeight.Medium
     val threadTitleStyle = TextStyle(
         fontFamily = fontFamily,
         fontSynthesis = FontSynthesis.All,
-        fontWeight = FontWeight.Medium,
+        fontWeight = if (boldInk) FontWeight.Bold else FontWeight.Medium,
         fontSize = safeTitleSp.sp,
         lineHeight = (safeTitleSp * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER).sp,
     )
-    val threadTitleReadStyle = threadTitleStyle.copy(fontWeight = FontWeight.Normal)
+    val threadTitleReadStyle = threadTitleStyle.copy(fontWeight = bodyWeight)
     val postBodyStyle = TextStyle(
         fontFamily = fontFamily,
         fontSynthesis = FontSynthesis.All,
-        fontWeight = FontWeight.Normal,
+        fontWeight = bodyWeight,
         fontSize = safeBodySp.sp,
         lineHeight = (safeBodySp * safeLineHeight).sp,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -125,63 +128,63 @@ fun hiTypographyTokens(
         titleLarge = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Medium,
+            fontWeight = labelWeight,
             fontSize = (18f + chromeDelta).sp,
             lineHeight = ((18f + chromeDelta) * 1.35f).sp,
         ),
         titleMedium = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Medium,
+            fontWeight = labelWeight,
             fontSize = cappedBase.sp,
             lineHeight = (cappedBase * HI_LIST_TITLE_LINE_HEIGHT_MULTIPLIER).sp,
         ),
         titleSmall = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Medium,
+            fontWeight = labelWeight,
             fontSize = (14f + chromeDelta).sp,
             lineHeight = ((14f + chromeDelta) * 1.4f).sp,
         ),
         bodyLarge = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Normal,
+            fontWeight = bodyWeight,
             fontSize = cappedBase.sp,
             lineHeight = (cappedBase * safeLineHeight).sp,
         ),
         bodyMedium = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Normal,
+            fontWeight = bodyWeight,
             fontSize = (14f + chromeDelta).sp,
             lineHeight = ((14f + chromeDelta) * 1.5f).sp,
         ),
         bodySmall = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Normal,
+            fontWeight = bodyWeight,
             fontSize = (12f + chromeDelta * 0.5f).sp,
             lineHeight = ((12f + chromeDelta * 0.5f) * 1.4f).sp,
         ),
         labelLarge = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Medium,
+            fontWeight = labelWeight,
             fontSize = 14.sp,
             lineHeight = 20.sp,
         ),
         labelMedium = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Medium,
+            fontWeight = labelWeight,
             fontSize = 12.sp,
             lineHeight = 16.sp,
         ),
         labelSmall = TextStyle(
             fontFamily = fontFamily,
             fontSynthesis = FontSynthesis.All,
-            fontWeight = FontWeight.Medium,
+            fontWeight = labelWeight,
             fontSize = 11.sp,
             lineHeight = 16.sp,
         ),

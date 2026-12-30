@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
+import net.jejer.hipda.data.settings.DefaultThreadToolbarGapDp
 import net.jejer.hipda.feature.common.ReaderButtons
 import net.jejer.hipda.feature.common.followPress
 import android.app.Activity
@@ -67,17 +68,16 @@ import net.jejer.hipda.ui.shell.ScrollHideBarController
 val ThreadBottomToolbarHeight: Dp = 44.dp
 
 /** 工具条距底部手势区/窗口底边间距。 */
-val ThreadBottomToolbarBottomGap: Dp = 10.dp
+val ThreadBottomToolbarBottomGap: Dp = DefaultThreadToolbarGapDp.dp
+
+internal val ReaderButtons.toolbarExtent: Dp
+    get() = ThreadBottomToolbarHeight * scale + toolbarGap
 
 /** 供楼层 `LazyColumn` 固定预留的底部留白，不随展开收起或 IME 弹出跳动。 */
-val ThreadBottomToolbarClearance: Dp = ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap + 10.dp
+internal val ThreadBottomToolbarContentGap = 10.dp
 
 private val ToolbarHorizontalMargin: Dp = 14.dp
 private val PillDividerHeight: Dp = 16.dp
-
-internal fun replyButtonBackground(colors: ColorScheme, darkTheme: Boolean, pureBlack: Boolean): Color =
-    if (darkTheme) colors.surfaceContainerHigh.copy(alpha = if (pureBlack) 0.90f else 0.84f)
-    else colors.surfaceContainerLowest.copy(alpha = 0.86f)
 
 /** 外部链接 scheme 安全白名单：委托至 [SafeLinkPolicy.sanitizeHttpUrl]，仅允许无 `rawUserInfo` 的 `http`/`https` URL。 */
 fun sanitizeExternalHttpUrl(rawUrl: String?): String? = SafeLinkPolicy.sanitizeHttpUrl(rawUrl)
@@ -131,7 +131,7 @@ fun shareExternalHttpUrl(
 
 /**
  * 精简版帖子详情底部高透悬浮控制栏：
- * - 左右键按可见页 [page] 翻页，长按直达顶楼或最新回复。没有相邻页时，点按直达对应首尾，抵达后禁用。
+ * - 按屏幕方向翻页，长按到阅读首尾。没有相邻页时点按直达，抵达后禁用。
  * - 多页时点按中间页码展开 [InlinePageJumpBar]，单页静态显示 `1`。
  * - 展开态切换为单块 `HiGlassRegion` + `HiGlassSurface` 承载 [InlinePageJumpBar]。
  */
@@ -148,20 +148,23 @@ fun ThreadBottomToolbar(
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
     pageLoading: Boolean = false,
-    isAtTop: Boolean = page <= 1,
-    isAtBottom: Boolean = page >= lastPage,
+    latestFirst: Boolean = false,
+    isAtTop: Boolean = if (latestFirst) page >= lastPage else page <= 1,
+    isAtBottom: Boolean = if (latestFirst) page <= 1 else page >= lastPage,
     onJumpToFirstFloor: () -> Unit = { onJumpToPage(1) },
     onJumpToLatestReply: () -> Unit = { onJumpToPage(lastPage.coerceAtLeast(1)) },
+    onJumpToReadingEnd: () -> Unit = { if (latestFirst) onJumpToPage(1) else onJumpToLatestReply() },
     scrollController: ScrollHideBarController? = null,
     buttons: ReaderButtons = ReaderButtons(),
     preview: Boolean = false,
-    latestFirst: Boolean = false,
 ) {
     if (suppressBottomGlass) return
 
     val safeLastPage = lastPage.coerceAtLeast(1)
     val safePage = page.coerceIn(1, safeLastPage)
+    val pageStep = if (latestFirst) -1 else 1
     val isMultiPage = safeLastPage > 1
+    val atLatestReply = isAtBottom && !latestFirst
     var toolbarHasFocus by remember { mutableStateOf(false) }
     val haptics = rememberHiHaptics(HapticAction.READING)
     val focusManager = LocalFocusManager.current
@@ -175,7 +178,7 @@ fun ThreadBottomToolbar(
     val darkTheme = themeState.darkTheme
     val replyLabel = stringResource(R.string.thread_detail_toolbar_reply)
     val firstFloorDesc = stringResource(R.string.thread_detail_jump_first_floor)
-    val latestReplyDesc = stringResource(R.string.thread_detail_jump_latest_reply)
+    val endDesc = stringResource(if (latestFirst) R.string.thread_detail_jump_reading_end else R.string.thread_detail_jump_latest_reply)
     val pageLabel = if (isMultiPage) "$safePage/$safeLastPage" else "1"
     // 只提示实际翻页的等待，命中预读或很快返回时不闪动、不改变胶囊宽度。
     val showProgress by produceState(false, pageLoading) {
@@ -226,7 +229,7 @@ fun ThreadBottomToolbar(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = effectiveBottomInset + ThreadBottomToolbarBottomGap)
+                .padding(bottom = effectiveBottomInset + buttons.toolbarGap)
                 .padding(horizontal = ToolbarHorizontalMargin),
             contentAlignment = Alignment.BottomCenter,
         ) {
@@ -278,7 +281,7 @@ fun ThreadBottomToolbar(
                                             onJumpToPage = { targetPage -> onExpandedChange(false); onJumpToPage(targetPage) },
                                             onCollapse = { onExpandedChange(false) },
                                             isAtTop = isAtTop,
-                                            isAtBottom = isAtBottom,
+                                            isAtBottom = atLatestReply,
                                             onJumpToFirstFloor = { onExpandedChange(false); onJumpToFirstFloor() },
                                             onJumpToLatestReply = { onExpandedChange(false); onJumpToLatestReply() },
                                         )
@@ -304,7 +307,7 @@ fun ThreadBottomToolbar(
                                         modifier = Modifier
                                             .weight(1f, fill = false)
                                             .height(controlHeight)
-                                            .border(pillBorderWidth, pillBorder, CircleShape),
+                                            .then(if (eInkMode) Modifier else Modifier.border(pillBorderWidth, pillBorder, CircleShape)),
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -314,8 +317,8 @@ fun ThreadBottomToolbar(
                                         ) {
                                             ToolbarPageButton(
                                                 scale = scale,
-                                                adjacentPage = (safePage + if (latestFirst) 1 else -1).takeIf { it in 1..safeLastPage },
-                                                pageIcon = ToolbarVectorIcons.ArrowUpward,
+                                                adjacentPage = (safePage - pageStep).takeIf { it in 1..safeLastPage },
+                                                pageIcon = ToolbarVectorIcons.PageUp,
                                                 pageLabel = stringResource(if (latestFirst) R.string.reading_newer else R.string.thread_detail_toolbar_previous_page),
                                                 edgeIcon = ToolbarVectorIcons.QuickJumpToTop,
                                                 edgeLabel = firstFloorDesc,
@@ -367,14 +370,14 @@ fun ThreadBottomToolbar(
 
                                             ToolbarPageButton(
                                                 scale = scale,
-                                                adjacentPage = (safePage + if (latestFirst) -1 else 1).takeIf { it in 1..safeLastPage },
-                                                pageIcon = ToolbarVectorIcons.ArrowDownward,
+                                                adjacentPage = (safePage + pageStep).takeIf { !isAtBottom && it in 1..safeLastPage },
+                                                pageIcon = ToolbarVectorIcons.PageDown,
                                                 pageLabel = stringResource(if (latestFirst) R.string.reading_older else R.string.thread_detail_toolbar_next_page),
                                                 edgeIcon = ToolbarVectorIcons.QuickJumpToBottom,
-                                                edgeLabel = latestReplyDesc,
+                                                edgeLabel = endDesc,
                                                 isFullyHidden = isFullyHidden,
                                                 onJumpToPage = onJumpToPage,
-                                                onJumpToEdge = if (isAtBottom && !latestFirst) null else onJumpToLatestReply,
+                                                onJumpToEdge = if (isAtBottom) null else onJumpToReadingEnd,
                                             )
                                         }
                                     }
@@ -457,38 +460,29 @@ private fun ToolbarPageButton(
     }
 }
 
-private object ToolbarVectorIcons {
+internal object ToolbarVectorIcons {
     private val strokeBrush = SolidColor(Color.Black)
+    val PageUp = arrow("PageUp", up = true)
+    val PageDown = arrow("PageDown", up = false)
+    val QuickJumpToTop = arrow("QuickJumpToTop", up = true, edge = true)
+    val QuickJumpToBottom = arrow("QuickJumpToBottom", up = false, edge = true)
 
-    val ArrowUpward = pageArrow("ArrowUpward", tipY = 4f, wingY = 11f, tailY = 20f)
-    val ArrowDownward = pageArrow("ArrowDownward", tipY = 20f, wingY = 13f, tailY = 4f)
-
-    private fun pageArrow(name: String, tipY: Float, wingY: Float, tailY: Float): ImageVector = ImageVector.Builder(
+    private fun arrow(name: String, up: Boolean, edge: Boolean = false): ImageVector = ImageVector.Builder(
         name = "ThreadToolbar.$name", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
     ).apply {
+        fun y(value: Float) = if (up) value else 24f - value
         path(stroke = strokeBrush, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(12f, tailY); lineTo(12f, tipY)
-            moveTo(5f, wingY); lineTo(12f, tipY); lineTo(19f, wingY)
-        }
-    }.build()
-
-    val QuickJumpToTop: ImageVector = ImageVector.Builder(
-        name = "ThreadToolbar.QuickJumpToTop", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
-    ).apply {
-        path(stroke = strokeBrush, strokeLineWidth = 2.0f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(5.5f, 4.75f); lineTo(18.5f, 4.75f)
-            moveTo(12f, 8.75f); lineTo(12f, 19.5f)
-            moveTo(7.5f, 13.25f); lineTo(12f, 8.75f); lineTo(16.5f, 13.25f)
-        }
-    }.build()
-
-    val QuickJumpToBottom: ImageVector = ImageVector.Builder(
-        name = "ThreadToolbar.QuickJumpToBottom", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
-    ).apply {
-        path(stroke = strokeBrush, strokeLineWidth = 2.0f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(5.5f, 19.25f); lineTo(18.5f, 19.25f)
-            moveTo(12f, 4.5f); lineTo(12f, 15.25f)
-            moveTo(7.5f, 10.75f); lineTo(12f, 15.25f); lineTo(16.5f, 10.75f)
+            if (edge) {
+                moveTo(5.5f, y(4.75f)); lineTo(18.5f, y(4.75f))
+                moveTo(12f, y(8.75f)); lineTo(12f, y(19.5f))
+                moveTo(7.5f, y(13.25f)); lineTo(12f, y(8.75f)); lineTo(16.5f, y(13.25f))
+            } else {
+                // 与悬浮翻屏的单折线区分，双折线表示翻一整页。
+                repeat(2) {
+                    val tip = 5f + 8f * it
+                    moveTo(5.5f, y(tip + 6f)); lineTo(12f, y(tip)); lineTo(18.5f, y(tip + 6f))
+                }
+            }
         }
     }.build()
 }

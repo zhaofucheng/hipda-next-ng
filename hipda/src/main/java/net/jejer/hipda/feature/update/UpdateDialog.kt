@@ -48,11 +48,18 @@ import net.jejer.hipda.data.update.ApkDownloads
 import net.jejer.hipda.data.update.UpdateController
 import net.jejer.hipda.data.update.UpdateFailure
 import net.jejer.hipda.data.update.UpdateState
+import net.jejer.hipda.data.update.preparingPackage
 import net.jejer.hipda.feature.routing.ExternalLinkOpener
 import net.jejer.hipda.feature.settings.formatCacheSizeBytes
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.state.displayDownloadProgress
 
 const val GITHUB_RELEASES_LATEST_URL: String = "https://github.com/zhaofucheng/hipda-next-ng/releases/latest"
+
+internal val UpdateState.hasDialog: Boolean
+    get() = this is UpdateState.Available || this is UpdateState.Downloading ||
+        this is UpdateState.NeedsInstallPermission || this is UpdateState.Failed
 
 /** 全局唯一的更新弹窗与安装确认页宿主，由 `NextAppRoot` 挂载。 */
 @Composable
@@ -60,8 +67,8 @@ fun UpdateDialogHost(
     controller: UpdateController,
     externalLinkOpener: ExternalLinkOpener,
     onOpenFeedback: (() -> Unit)? = null,
+    showDialog: Boolean = true,
 ) {
-    val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestContext by rememberUpdatedState(context)
@@ -80,6 +87,18 @@ fun UpdateDialogHost(
         }
     }
 
+    // System confirmation has its own lifecycle and must not rely on an app dialog being present.
+    if (!showDialog) return
+    val state by controller.state.collectAsStateWithLifecycle()
+    if (state.preparingPackage) {
+        UpdateAlertDialog(
+            title = stringResource(R.string.update_preparing),
+            onDismissRequest = controller::cancel,
+            dismissOnClickOutside = false,
+            confirmButton = { UpdateDialogAction(R.string.update_action_cancel, controller::cancel) },
+        )
+        return
+    }
     when (val current = state) {
         is UpdateState.Available -> UpdateAlertDialog(
             title = stringResource(R.string.update_dialog_available_title, current.manifest.versionName),
@@ -95,7 +114,7 @@ fun UpdateDialogHost(
         )
         is UpdateState.Downloading -> {
             val progress = if (current.totalBytes > 0L) {
-                (current.downloadedBytes.toFloat() / current.totalBytes.toFloat()).coerceIn(0f, 1f)
+                displayDownloadProgress((current.downloadedBytes.toFloat() / current.totalBytes).coerceIn(0f, 1f))
             } else {
                 0f
             }
@@ -117,7 +136,7 @@ fun UpdateDialogHost(
                                 style = style,
                             )
                             Text(
-                                text = stringResource(
+                                text = if (HiTheme.state.eInkMode) formatCacheSizeBytes(current.totalBytes) else stringResource(
                                     R.string.update_dialog_downloading_progress,
                                     formatCacheSizeBytes(current.downloadedBytes),
                                     formatCacheSizeBytes(current.totalBytes),
@@ -136,6 +155,7 @@ fun UpdateDialogHost(
             onInstallPermissionResult = controller::onInstallPermissionResult,
         )
         is UpdateState.Failed -> {
+            var noBrowser by rememberSaveable(current.failure) { mutableStateOf(false) }
             val (titleRes, messageRes) = when (current.failure) {
                 UpdateFailure.Check -> R.string.update_dialog_check_failed_title to R.string.update_dialog_check_failed_message
                 UpdateFailure.Download -> R.string.update_dialog_download_failed_title to R.string.update_dialog_download_failed_message
@@ -146,7 +166,8 @@ fun UpdateDialogHost(
             UpdateAlertDialog(
                 title = stringResource(titleRes),
                 onDismissRequest = controller::dismiss,
-                text = messageRes?.let { message -> { UpdateBodyText(stringResource(message)) } },
+                text = if (noBrowser) ({ UpdateBodyText(stringResource(R.string.routing_error_no_browser)) })
+                    else messageRes?.let { message -> { UpdateBodyText(stringResource(message)) } },
                 dismissButton = {
                     UpdateDialogAction(R.string.update_action_close, controller::dismiss)
                     if (onOpenFeedback != null && (current.failure == UpdateFailure.Check || current.failure == UpdateFailure.Download)) {
@@ -156,8 +177,8 @@ fun UpdateDialogHost(
                         }
                     }
                     UpdateDialogAction(R.string.update_action_open_github) {
-                        controller.dismiss()
-                        externalLinkOpener.open(GITHUB_RELEASES_LATEST_URL)
+                        if (externalLinkOpener.open(GITHUB_RELEASES_LATEST_URL)) controller.dismiss()
+                        else noBrowser = true
                     }
                 },
                 confirmButton = {
@@ -185,6 +206,7 @@ private fun NeedsInstallPermissionDialog(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnPermissionResult by rememberUpdatedState(onInstallPermissionResult)
     var pendingPermissionReturn by rememberSaveable { mutableStateOf(false) }
+    var settingsUnavailable by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -200,12 +222,15 @@ private fun NeedsInstallPermissionDialog(
     UpdateAlertDialog(
         title = stringResource(R.string.update_dialog_permission_title),
         onDismissRequest = onDismiss,
-        text = { UpdateBodyText(stringResource(R.string.update_dialog_permission_message)) },
+        text = {
+            UpdateBodyText(stringResource(if (settingsUnavailable) R.string.update_permission_settings_failed else R.string.update_dialog_permission_message))
+        },
         dismissButton = { UpdateDialogAction(R.string.update_action_cancel, onDismiss) },
         confirmButton = {
             UpdateDialogAction(R.string.update_action_open_settings) {
                 pendingPermissionReturn = true
-                if (!openUnknownAppSourcesSettings(context)) pendingPermissionReturn = false
+                settingsUnavailable = !openUnknownAppSourcesSettings(context)
+                if (settingsUnavailable) pendingPermissionReturn = false
             }
         },
     )

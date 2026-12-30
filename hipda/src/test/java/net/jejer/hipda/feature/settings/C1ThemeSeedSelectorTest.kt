@@ -1,5 +1,9 @@
 package net.jejer.hipda.feature.settings
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import android.Manifest
 import android.app.Application
 import android.graphics.Color as AndroidColor
@@ -9,7 +13,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -56,7 +59,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * C1 选色圆点外观、同心外环（无白勾）、壁纸半透态、Android 11 回退与全部 20 预设可点击语义测试。
+ * 两个入口的色板原色、互斥选择、Android 11 回退与全部 20 预设可点击语义测试。
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -71,7 +74,7 @@ class C1ThemeSeedSelectorTest {
     }
 
     @Test
-    fun ngClassic_dialogSwatchAndSolidControlsUseTheSameBrandBlue() = withAnimatorDurationScale(0f) {
+    fun ngClassic_dialogOnlyHighlightsCurrentModeAndPreservesTheBrandBlue() = withAnimatorDurationScale(0f) {
         setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT) {
                 SidebarThemePaletteDialog(
@@ -85,12 +88,50 @@ class C1ThemeSeedSelectorTest {
                 )
             }
         }
-        val swatch = onNodeWithContentDescription(HiColorPresets.Brand.label).assertIsSelected()
-        listOf(swatch, onNodeWithText("跟随系统"), onNodeWithText("完成")).forEach { node ->
-            val bitmap = node.performScrollTo().captureToImage().asAndroidBitmap()
-            // 避开居中文字和勾选图标，在实色区域取样。
-            assertColorClose("经典蓝填色", Color(0xFF33B6EA), bitmap.getPixel(bitmap.width / 8, bitmap.height / 2))
+        onNodeWithText("浅色").assertIsSelected()
+        onNodeWithText("跟随系统").assertIsNotSelected()
+        onNodeWithText("深色").assertIsNotSelected()
+        val swatch = onNodeWithContentDescription(HiColorPresets.Brand.label).performScrollTo()
+            .assertIsSelected().captureToImage().asAndroidBitmap()
+        assertColorClose("经典蓝色板", HiColorPresets.Brand.color, swatch.getPixel(swatch.width / 2, swatch.height / 2))
+        val done = onNodeWithText("完成").captureToImage().asAndroidBitmap()
+        assertColorClose("经典蓝按钮", HiColorPresets.Brand.color, done.getPixel(done.width / 8, done.height / 2))
+    }
+
+    @Test
+    fun darkPalette_keepsAllColorCentersAndWritesEachSwitchOnce() = withAnimatorDurationScale(0f) {
+        var settings by mutableStateOf(AppSettings(themeMode = ThemeMode.DARK, navBarTinted = false))
+        val changes = mutableListOf<String>()
+        setContent {
+            HiTheme(themeMode = HiThemeMode.DARK, eInkMode = settings.eInkModeEnabled) {
+                SidebarThemePaletteDialog(
+                    settings = settings,
+                    onSelectThemeMode = {},
+                    onSelectDarkBackground = {},
+                    onSelectLightBackground = {},
+                    onSelectThemeSeed = {},
+                    onToggleNavBarTinted = {
+                        changes += "tint:$it"
+                        settings = settings.copy(navBarTinted = it)
+                    },
+                    onToggleEInkMode = {
+                        changes += "ink:$it"
+                        settings = settings.copy(eInkModeEnabled = it)
+                    },
+                    onDismiss = {},
+                )
+            }
         }
+        HiColorPresets.ALL.forEach { preset ->
+            val swatch = onNodeWithContentDescription(preset.label).performScrollTo().captureToImage().asAndroidBitmap()
+            assertColorClose(preset.label, preset.color, swatch.getPixel(swatch.width / 2, swatch.height / 2))
+        }
+        onNodeWithText("系统栏着色").performScrollTo().assertIsOff().performClick().assertIsOn()
+        onNodeWithText("墨水屏模式").assertIsOff().performClick().assertIsOn()
+        onNodeWithContentDescription(HiColorPresets.Brand.label).assertDoesNotExist()
+        onNodeWithText("墨水屏模式").performClick().assertIsOff()
+        onNodeWithText("系统栏着色").performScrollTo().assertIsOn()
+        assertEquals(listOf("tint:true", "ink:true", "ink:false"), changes)
     }
 
     @Test
@@ -116,7 +157,7 @@ class C1ThemeSeedSelectorTest {
                 lineHeightPreset = cfg.lineHeightPreset,
                 lightBackground = cfg.lightBackground,
             ) {
-                val bg = MaterialTheme.colorScheme.background
+                val bg = MaterialTheme.colorScheme.surfaceContainerLow
                 SideEffect { screenBg = bg }
                 SettingsDetailPane(
                     group = SettingsGroup.Appearance,
@@ -143,12 +184,12 @@ class C1ThemeSeedSelectorTest {
         assertColorClose("选中圆点中心应保留品牌蓝", Color(0xFF33B6EA), centerPixel)
         assertNotEquals("选中圆点中心不得显示白勾", Color.White.toArgb(), centerPixel)
 
-        // 2dp 留白间隙（半径 ~13dp 处）应透出背景色
-        val gapPixel = brandBmp.getPixel(cx + (13f * pxPerDp).roundToInt(), cy)
+        // 2dp 留白间隙（半径 ~15dp 处）应透出背景色
+        val gapPixel = brandBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy)
         assertColorClose("选中圆点 2dp 留白间隙应为背景色", screenBg, gapPixel)
 
-        // 同心外环（半径 ~15dp 处）应与内芯同色
-        val ringPixel = brandBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy)
+        // 同心外环（半径 ~17dp 处）应与内芯同色
+        val ringPixel = brandBmp.getPixel(cx + (17f * pxPerDp).roundToInt(), cy)
         assertColorClose("选中圆点同心外环应与内芯同色", HiColorPresets.Brand.color, ringPixel)
 
         val redNode = onNodeWithContentDescription(HiColorPresets.Red.label).performScrollTo()
@@ -159,7 +200,7 @@ class C1ThemeSeedSelectorTest {
     }
 
     @Test
-    fun wallpaperActiveOnApi34_dimsDotsTo055WithNoSelectionRingAndAll20DotsClickable() = withAnimatorDurationScale(0f) {
+    fun wallpaperActiveOnApi34_keepsAll20PresetsAtFullColorAndMutuallyExclusive() = withAnimatorDurationScale(0f) {
         val repo = FakeSettingsRepository(
             AppSettings(
                 themeMode = ThemeMode.LIGHT,
@@ -181,7 +222,7 @@ class C1ThemeSeedSelectorTest {
                 lineHeightPreset = cfg.lineHeightPreset,
                 lightBackground = cfg.lightBackground,
             ) {
-                val bg = MaterialTheme.colorScheme.background
+                val bg = MaterialTheme.colorScheme.surfaceContainerLow
                 SideEffect { screenBg = bg }
                 SettingsDetailPane(
                     group = SettingsGroup.Appearance,
@@ -198,6 +239,8 @@ class C1ThemeSeedSelectorTest {
         waitForIdle()
 
         // 跟随壁纸生效时，20 个圆点均未选中且语义与触控区正确
+        onNodeWithText("跟随壁纸").performScrollTo().assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         HiColorPresets.ALL.forEach { preset ->
             onNodeWithContentDescription(preset.label)
                 .performScrollTo()
@@ -207,7 +250,7 @@ class C1ThemeSeedSelectorTest {
                 .assertHeightIsAtLeast(48.dp)
         }
 
-        // 跟随壁纸生效时，圆点呈 alpha = 0.55f 且无外环
+        // 壁纸与色板同为可选项，未选中的圆点仍显示原色。
         val brandBmp = onNodeWithContentDescription(HiColorPresets.Brand.label)
             .performScrollTo()
             .captureToImage()
@@ -215,8 +258,7 @@ class C1ThemeSeedSelectorTest {
         val cx = brandBmp.width / 2
         val cy = brandBmp.height / 2
         val pxPerDp = brandBmp.width / 48f
-        val expectedDimmed = HiColorPresets.Brand.color.copy(alpha = 0.55f).compositeOver(screenBg)
-        assertColorClose("跟随壁纸生效时圆点应按 alpha=0.55 混合底色", expectedDimmed, brandBmp.getPixel(cx, cy), tolerance = 6)
+        assertColorClose("跟随壁纸生效时圆点仍应为品牌蓝", HiColorPresets.Brand.color, brandBmp.getPixel(cx, cy))
         assertColorClose("跟随壁纸生效时圆点外圈无选中环", screenBg, brandBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy), tolerance = 6)
 
         // 20 个圆点均可点击切换并关闭跟随壁纸
@@ -226,6 +268,7 @@ class C1ThemeSeedSelectorTest {
             assertEquals("点击 ${preset.id} 应持久化该预设", preset.id, repo.state.value.themeSeed)
             onNodeWithContentDescription(preset.label).assertIsSelected()
         }
+        onNodeWithText("跟随壁纸").performScrollTo().assertIsNotSelected()
     }
 
     @Test
@@ -252,7 +295,7 @@ class C1ThemeSeedSelectorTest {
                 lineHeightPreset = cfg.lineHeightPreset,
                 lightBackground = cfg.lightBackground,
             ) {
-                val bg = MaterialTheme.colorScheme.background
+                val bg = MaterialTheme.colorScheme.surfaceContainerLow
                 SideEffect { screenBg = bg }
                 SettingsDetailPane(
                     group = SettingsGroup.Appearance,
@@ -281,8 +324,8 @@ class C1ThemeSeedSelectorTest {
 
         // Android 11 不降透明度，且 Brand 显示同心选中环
         assertColorClose("Android 11 下 Brand 圆点应全不透明", expectedBrandPrimary, brandBmp.getPixel(cx, cy))
-        assertColorClose("Android 11 下 Brand 2dp 留白间隙应为背景色", screenBg, brandBmp.getPixel(cx + (13f * pxPerDp).roundToInt(), cy))
-        assertColorClose("Android 11 下 Brand 应显示同心选中外环", expectedBrandPrimary, brandBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy))
+        assertColorClose("Android 11 下 Brand 2dp 留白间隙应为背景色", screenBg, brandBmp.getPixel(cx + (15f * pxPerDp).roundToInt(), cy))
+        assertColorClose("Android 11 下 Brand 应显示同心选中外环", expectedBrandPrimary, brandBmp.getPixel(cx + (17f * pxPerDp).roundToInt(), cy))
     }
 
     @Test

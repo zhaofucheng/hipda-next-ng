@@ -1,10 +1,5 @@
 package net.jejer.hipda.feature.threaddetail
 
-import net.jejer.hipda.feature.common.LocalRemarks
-import net.jejer.hipda.feature.common.RemarkTagIcon
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.compositeOver
-import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -24,6 +19,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,13 +52,16 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.jejer.hipda.R
-import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.AccountAvatarImage
 import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
-import net.jejer.hipda.feature.common.contentAccentOn
+import net.jejer.hipda.feature.common.LocalRemarks
+import net.jejer.hipda.feature.common.RemarkTagIcon
+import net.jejer.hipda.feature.common.identityAccentOn
+import net.jejer.hipda.feature.common.textAccentOn
 import net.jejer.hipda.feature.forum.formatRelativePostTime
 import net.jejer.hipda.feature.threaddetail.body.PostBodyRenderer
 import net.jejer.hipda.feature.threaddetail.interact.floorHighlight
@@ -78,6 +77,7 @@ import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 
 internal val PostMaxContentWidth = 680.dp
+internal val PostHorizontalPadding = 12.dp
 
 /** 单楼层卡片。正文长按和楼号点按复用同一菜单，头像、楼主标记和快捷回复各自响应点击。 */
 @Composable
@@ -94,11 +94,12 @@ internal fun PostFloorCard(
     onOpenMenu: ((PostFloor) -> Unit)? = null,
     isAuthorOnly: Boolean = false,
     onToggleAuthorOnly: (() -> Unit)? = null,
-    highlightToken: Long? = null,
+    highlight: HighlightedFloor? = null,
     onHighlightFinished: (Long) -> Unit = {},
     pollSlot: (@Composable (ThreadPoll) -> Unit)? = null,
     blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.MARK,
     isNewReply: Boolean = false,
+    reserveReplyBoundary: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
@@ -113,17 +114,18 @@ internal fun PostFloorCard(
     val remarks = LocalRemarks.current
     val remarkRecord = remarks?.items?.get(floor.uid.trim())
 
+    val activeHighlight = highlight?.takeUnless { it.isNewReplyBoundary && item.isAuthorBlocked }
     val cardModifier = modifier
         .widthIn(max = PostMaxContentWidth)
         .fillMaxWidth()
-        .floorHighlight(highlightToken = highlightToken, onHighlightFinished = onHighlightFinished)
+        .floorHighlight(activeHighlight, reserveReplyBoundary, onHighlightFinished)
     if (item.isAuthorBlocked && !temporarilyExpanded) {
         BlockedFloorCompactBanner(
             author = floor.author,
             floorNumber = floor.floor,
             expanded = false,
             onToggle = { temporarilyExpanded = true },
-            modifier = cardModifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = cardModifier.padding(horizontal = PostHorizontalPadding, vertical = 6.dp),
         )
         return
     }
@@ -169,7 +171,7 @@ internal fun PostFloorCard(
     Column(
         modifier = cardModifier
             .then(longClickModifier)
-            .padding(start = 16.dp, end = 16.dp, top = 5.dp, bottom = 12.dp),
+            .padding(start = PostHorizontalPadding, end = PostHorizontalPadding, top = 4.dp, bottom = if (eInkMode) 6.dp else 8.dp),
     ) {
         if (item.isAuthorBlocked) {
             BlockedFloorCompactBanner(
@@ -182,7 +184,10 @@ internal fun PostFloorCard(
         Box(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 // 先为操作留足热区，长用户名或备注在剩余宽度内省略。楼主标记与资料入口互为兄弟节点。
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (remarkRecord != null) {
                         val avatarClickModifier = if (hasProfile) {
                             Modifier
@@ -238,7 +243,7 @@ internal fun PostFloorCard(
                                         Text(
                                             text = remarkRecord.remark,
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
+                                            color = cs.identityAccentOn(cs.background),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -280,7 +285,7 @@ internal fun PostFloorCard(
                                     text = floor.author,
                                     modifier = Modifier.weight(1f, fill = false),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (themeState.isNgClassic) cs.contentAccentOn(cs.background) else cs.onSurface,
+                                    color = cs.identityAccentOn(cs.background),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -369,7 +374,7 @@ internal fun PostFloorCard(
                             Text(
                                 text = stringResource(R.string.remark_action_profile),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                                color = if (eInkMode) HiEInkTokens.InkBlack else cs.textAccentOn(cs.surfaceContainerHigh),
                                 maxLines = 1,
                                 modifier = Modifier
                                     .clip(HiShapeTokens.Small)
@@ -383,7 +388,7 @@ internal fun PostFloorCard(
                         Text(
                             text = stringResource(R.string.remark_action_edit),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.primary,
+                            color = if (eInkMode) HiEInkTokens.InkBlack else cs.textAccentOn(cs.surfaceContainerHigh),
                             maxLines = 1,
                             modifier = Modifier
                                 .clip(HiShapeTokens.Small)
@@ -465,7 +470,7 @@ private fun BlockedFloorCompactBanner(
             Text(
                 text = stringResource(if (expanded) R.string.common_floor_blocked_collapse else R.string.common_floor_blocked_expand),
                 style = MaterialTheme.typography.labelMedium,
-                color = cs.primary,
+                color = cs.onErrorContainer,
                 maxLines = 1,
             )
         }
@@ -545,9 +550,7 @@ private fun FloorOpBadge(isAuthorOnly: Boolean, onToggle: (() -> Unit)?) {
             color = background,
             border = if (eInkMode) BorderStroke(0.75.dp, HiEInkTokens.InkBlack) else null,
         ) {
-            val tint = if (isAuthorOnly) cs.onPrimary else remember(cs, background) {
-                TextColorContrastAdjuster.adjustForBackground(cs.primary, background.compositeOver(cs.background))
-            }
+            val tint = if (isAuthorOnly) cs.onPrimary else cs.textAccentOn(background, cs.background)
             Row(
                 Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -597,7 +600,9 @@ private fun FloorNumberBadge(floor: PostFloor, onOpenMenu: ((PostFloor) -> Unit)
             floor.isWarned -> Modifier.background(cs.errorContainer, HiShapeTokens.Small)
                 .then(if (theme.eInkMode) Modifier.border(1.dp, HiEInkTokens.InkBlack, HiShapeTokens.Small) else Modifier)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
-            theme.isNgClassic -> Modifier.background(HiNgClassicTokens.FloorBadgeBackground, HiShapeTokens.Small)
+            !theme.eInkMode -> Modifier.background(
+                if (theme.isNgClassic) HiNgClassicTokens.FloorBadgeBackground else cs.surfaceContainer, HiShapeTokens.Small,
+            )
                 .padding(horizontal = 8.dp, vertical = 2.dp)
             else -> Modifier
         }

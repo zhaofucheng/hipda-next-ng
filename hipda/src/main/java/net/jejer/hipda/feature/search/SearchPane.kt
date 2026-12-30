@@ -2,7 +2,6 @@ package net.jejer.hipda.feature.search
 
 import android.content.ClipboardManager
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -15,6 +14,7 @@ import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -44,13 +44,15 @@ import java.text.NumberFormat
 import java.time.LocalDate
 import java.util.Locale
 import kotlinx.coroutines.flow.collectLatest
-import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.search.ForumLinkResolver
 import net.jejer.hipda.data.search.ResolvedForumLink
 import net.jejer.hipda.data.search.SearchSortOrder
 import net.jejer.hipda.data.search.SearchTimeRange
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.feature.common.*
+import net.jejer.hipda.feature.common.authorMetadata
+import net.jejer.hipda.feature.common.identityAccentOn
 import net.jejer.hipda.feature.compose.ComposeSendCapsuleButton
 import net.jejer.hipda.feature.forum.formatThreadTime
 import net.jejer.hipda.feature.forum.threadRowClickable
@@ -60,11 +62,13 @@ import net.jejer.hipda.ui.designsystem.HiCappedFontScale
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiFilledTextField
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
+import net.jejer.hipda.ui.designsystem.HiSwitch
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.*
+import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.motion.*
 import net.jejer.hipda.ui.designsystem.state.HiStateAction
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarStyle
 import net.jejer.hipda.ui.designsystem.topbar.hiTopBarTapToScrollTop
 import net.jejer.hipda.ui.designsystem.topbar.rememberHiScrollToTopAction
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
@@ -87,6 +91,13 @@ fun SearchPane(
         null
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var handledSession by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(uiState.sessionGeneration, listState) {
+        if (uiState.sessionGeneration > handledSession) {
+            handledSession = uiState.sessionGeneration
+            listState.requestScrollToItem(0)
+        }
+    }
     val snackbar = LocalPaneSnackbarController.current
     val resources = LocalResources.current
     LaunchedEffect(viewModel, snackbar, resources) {
@@ -181,8 +192,7 @@ internal fun SearchScreenContent(
     val searchPaneTitle = stringResource(R.string.shell_nav_search)
     val isScrolled by rememberListScrolled(listState)
     val scrollToTop = rememberHiScrollToTopAction(listState)
-    val topBarColor by animateColorAsState(if (isScrolled) cs.surfaceContainer else cs.surface, HiMotion.effectsDefault(), label = "SearchTopBarColor")
-    val dividerAlpha = animateFloatAsState(if (isScrolled) 1f else 0f, HiMotion.effectsDefault(), label = "SearchTopBarDividerAlpha")
+    val bar = hiTopBarStyle()
     val clearDesc = stringResource(R.string.search_action_clear_input)
     val openLastPageLabel = stringResource(R.string.common_action_open_last_page)
     val resultQuery = uiState.submittedQuery ?: uiState.query
@@ -198,7 +208,7 @@ internal fun SearchScreenContent(
         val bodyWidthModifier = if (maxWidth >= SEARCH_WIDE_BREAKPOINT) Modifier.widthIn(max = SEARCH_MAX_BODY_WIDTH).fillMaxWidth() else Modifier.fillMaxWidth()
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(
-                Modifier.fillMaxWidth().background(topBarColor).hiTopBarTapToScrollTop(scrollToTop, enabled = isScrolled),
+                Modifier.fillMaxWidth().background(bar.background).hiTopBarTapToScrollTop(scrollToTop, enabled = isScrolled),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
@@ -247,11 +257,7 @@ internal fun SearchScreenContent(
                     }
                     SearchCompactControlBarAndPanels(uiState, clearDesc, vm)
                 }
-                HorizontalDivider(
-                    modifier = Modifier.graphicsLayer { alpha = dividerAlpha.value },
-                    color = if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.6f),
-                    thickness = if (eInkMode) 1.dp else 0.5.dp,
-                )
+                HorizontalDivider(color = bar.divider, thickness = bar.thickness)
             }
 
             val directLink = remember(uiState.resolvedLink, uiState.query, uiState.forumServer) {
@@ -471,11 +477,10 @@ private fun FullTextSearchRow(
             applySearchHighlight(AnnotatedString(it), highlightKeywords, highlightStyle)
         }
     }
-    val metaLeft = remember(item.forumName, item.author, item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
+    val authorColor = cs.identityAccentOn(rowBackground)
+    val metaLeft = remember(authorColor, item.forumName, item.author, item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
         val timeText = formatThreadTime(item.time.orEmpty(), referenceDate, yesterdayLabel, dayBeforeYesterdayLabel)
-        listOf(item.forumName?.trim().orEmpty(), item.author?.trim().orEmpty(), timeText)
-            .filter(String::isNotEmpty)
-            .joinToString(" · ")
+        authorMetadata(item.author?.trim(), authorColor, item.forumName?.trim(), timeText)
     }
     val replyLabel = item.replyCount?.let {
         stringResource(R.string.search_reply_count_short, formatCompactSearchCount(it))
@@ -494,7 +499,7 @@ private fun FullTextSearchRow(
             tid = item.tid,
             title = displayTitle,
             rowBackground = rowBackground,
-            style = HiTheme.typography.threadTitle.copy(fontWeight = FontWeight.Medium),
+            style = HiTheme.typography.threadTitle,
             color = cs.onSurface,
             maxLines = 1,
         )
@@ -584,7 +589,9 @@ private fun SearchCompactInput(
             modifier = modifier.focusRequester(focusRequester).defaultMinSize(minHeight = SEARCH_INPUT_TOUCH_HEIGHT),
             decorationBox = { innerTextField ->
                 Box(Modifier.fillMaxWidth().heightIn(min = SEARCH_INPUT_TOUCH_HEIGHT), contentAlignment = Alignment.CenterStart) {
-                    Box(Modifier.fillMaxWidth().height(SEARCH_INPUT_VISUAL_HEIGHT).clip(HiShapeTokens.Full).background(cs.surfaceContainerHigh))
+                    Box(Modifier.fillMaxWidth().height(SEARCH_INPUT_VISUAL_HEIGHT)
+                    .clip(HiShapeTokens.Full).background(cs.surfaceContainerHigh)
+                    .then(if (HiTheme.state.eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Full) else Modifier))
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = if (query.isNotEmpty()) 0.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -739,8 +746,7 @@ private fun SearchCompactControlBarAndPanels(
             when (displayedPanel) {
                 SearchFilterPanel.Forum -> {
                     val ordered = remember(uiState.followedForums) {
-                        val set = uiState.followedForums.toSet()
-                        ForumMetadataRegistry.resolveAll(uiState.followedForums) + ForumMetadataRegistry.BuiltInForums.filterNot { it.fid in set }
+                        ForumMetadataRegistry.orderedChoices(uiState.followedForums)
                     }
                     val forumRowState = rememberLazyListState()
                     LazyRow(
@@ -961,7 +967,7 @@ private fun SearchCompactFilterCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(stringResource(R.string.search_filter_digest_only), style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
-                Switch(
+                HiSwitch(
                     checked = uiState.digestOnly,
                     onCheckedChange = { vm?.toggleDigestOnly() },
                 )

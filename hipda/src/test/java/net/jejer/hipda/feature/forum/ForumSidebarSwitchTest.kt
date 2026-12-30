@@ -317,7 +317,7 @@ class ForumSidebarSwitchTest {
         onNodeWithText("已知悉").assertIsDisplayed().performClick()
         onNode(isDialog()).assertDoesNotExist()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
-        onNode(tabMatcher("今日新帖")).assertIsDisplayed()
+        onNode(tabMatcher("新帖")).assertIsDisplayed()
         onNodeWithContentDescription("切换为侧边栏导航", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(ForumSwitchStyle.TABS, harness.settingsRepo.settings.value.forumSwitchStyle)
     }
@@ -354,7 +354,7 @@ class ForumSidebarSwitchTest {
         onNodeWithText("侧边栏").performScrollTo().performClick()
         onNodeWithText("我的 › 设置 › 页面布局 › 版块切换", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("已知悉").assertIsDisplayed().performClick()
-        onNode(tabMatcher("今日新帖")).assertIsDisplayed()
+        onNode(tabMatcher("新帖")).assertIsDisplayed()
         assertTrue(harness.settingsRepo.settings.value.eInkModeEnabled)
     }
 
@@ -366,7 +366,7 @@ class ForumSidebarSwitchTest {
         waitForIdle()
 
         // 初始 TABS：显示标签行与底栏胶囊、无菜单按钮
-        onNode(tabMatcher("今日新帖")).assertIsDisplayed()
+        onNode(tabMatcher("新帖")).assertIsDisplayed()
         onNodeWithTag(HiShellTestTags.BottomPill).assertIsDisplayed()
         onNodeWithContentDescription("展开侧栏", substring = true).assertDoesNotExist()
         assertGlassSurfaceCountAtMost(2)
@@ -375,7 +375,7 @@ class ForumSidebarSwitchTest {
         runBlocking { harness.settingsRepo.setForumSwitchStyle(ForumSwitchStyle.SIDEBAR) }
         waitForIdle()
 
-        onNode(tabMatcher("今日新帖")).assertDoesNotExist()
+        onNode(tabMatcher("新帖")).assertDoesNotExist()
         onNodeWithTag(HiShellTestTags.BottomPill).assertDoesNotExist()
         val menuNode = onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().fetchSemanticsNode()
         assertTrue("菜单按钮触控宽应 ≥ 48dp", with(density) { menuNode.boundsInRoot.width.toDp().value } >= 47.5f)
@@ -394,7 +394,7 @@ class ForumSidebarSwitchTest {
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
         onNodeWithContentDescription("展开侧栏", substring = true).assertDoesNotExist()
         onNodeWithTag(HiShellTestTags.BottomPill).assertIsDisplayed()
-        onNode(tabMatcher("今日新帖")).assertIsDisplayed()
+        onNode(tabMatcher("新帖")).assertIsDisplayed()
     }
 
     @Test
@@ -408,7 +408,7 @@ class ForumSidebarSwitchTest {
         }
         waitForIdle()
 
-        onNode(tabMatcher("今日新帖")).assertDoesNotExist()
+        onNode(tabMatcher("新帖")).assertDoesNotExist()
         onNodeWithTag(HiShellTestTags.BottomPill).assertDoesNotExist()
         onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed()
         assertEquals(ForumListSource.Forum(2), harness.hostViewModel.state.value.activeForumSource)
@@ -434,7 +434,7 @@ class ForumSidebarSwitchTest {
         }
         waitForIdle()
 
-        onNode(tabMatcher("今日新帖")).assertDoesNotExist()
+        onNode(tabMatcher("新帖")).assertDoesNotExist()
         onNodeWithTag(HiShellTestTags.CompactPill).assertDoesNotExist()
         onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed().performClick()
         waitForIdle()
@@ -466,7 +466,7 @@ class ForumSidebarSwitchTest {
             }
             waitForIdle()
 
-            onNode(tabMatcher("今日新帖")).assertDoesNotExist()
+            onNode(tabMatcher("新帖")).assertDoesNotExist()
             onNodeWithContentDescription("展开侧栏").assertIsDisplayed()
             assertGlassSurfaceCountAtMost(3)
 
@@ -652,7 +652,7 @@ class ForumSidebarSwitchTest {
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
         }
 
-        // 回到 Forum 并打开浮层 → 进入单栏二级页（hideBottomNavigation = true）→ 浮层自动关闭且回调变 null
+        // 回到 Forum 并打开浮层 → 进入单栏二级页（hideBottomNavigation = true）→ 浮层关闭，底层保留的入口不可用
         selected = ShellDestination.Forum
         waitForIdle()
         runOnIdle { requireNotNull(callbacksByDest[ShellDestination.Forum]).invoke() }
@@ -662,7 +662,15 @@ class ForumSidebarSwitchTest {
         hideBottomNav = true
         waitForIdle()
         onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
-        assertNull("单栏进入二级页后不得暴露窄屏浮层打开回调", callbacksByDest[ShellDestination.Forum])
+        runOnIdle { callbacksByDest[ShellDestination.Forum]?.invoke() }
+        waitForIdle()
+        onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
+
+        hideBottomNav = false
+        waitForIdle()
+        runOnIdle { requireNotNull(callbacksByDest[ShellDestination.Forum]).invoke() }
+        waitForIdle()
+        onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertIsDisplayed()
     }
 
     @Test
@@ -1106,7 +1114,7 @@ class ForumSidebarSwitchTest {
                 setContent { harness.RenderRoot() }
                 waitForIdle()
 
-                onNode(tabMatcher("今日新帖")).assertDoesNotExist()
+                onNode(tabMatcher("新帖")).assertDoesNotExist()
                 onNodeWithContentDescription("展开侧栏，7 条未读").assertIsDisplayed()
 
                 val bmp = onRoot().captureToImage().asAndroidBitmap()

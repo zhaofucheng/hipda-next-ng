@@ -49,6 +49,9 @@ open class FakeSettingsRepository(
     override suspend fun setEInkModeEnabled(enabled: Boolean) =
         state.update { it.copy(eInkModeEnabled = enabled) }
 
+    override suspend fun setEInkBoldText(enabled: Boolean) =
+        state.update { it.copy(eInkBoldText = enabled) }
+
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) =
         state.update { it.copy(screenOrientation = mode, autoOrientationReturnTarget = null) }
 
@@ -95,6 +98,11 @@ open class FakeSettingsRepository(
             it.copy(bodyFontSizeSp = sizeSp.coerceIn(AppSettings.MIN_BODY_FONT_SIZE_SP, AppSettings.MAX_BODY_FONT_SIZE_SP))
         }
 
+    override suspend fun setLinkedFontSizeSp(sizeSp: Int) = state.update {
+        val size = sizeSp.coerceIn(AppSettings.MIN_TITLE_FONT_SIZE_SP, AppSettings.MAX_TITLE_FONT_SIZE_SP)
+        it.copy(linkTitleBodyFontSize = true, titleFontSizeSp = size, bodyFontSizeSp = size)
+    }
+
     override suspend fun setLinkTitleBodyFontSize(linked: Boolean) =
         state.update { it.copy(linkTitleBodyFontSize = linked) }
 
@@ -109,6 +117,12 @@ open class FakeSettingsRepository(
     override suspend fun setLineHeightMultiplier(multiplier: Float) =
         state.update { it.copy(lineHeightMultiplier = AppSettings.snapLineHeightMultiplier(multiplier)) }
 
+    override suspend fun setReadingDividerStyle(style: ReadingDividerStyle) =
+        state.update { it.copy(readingDividerStyle = style) }
+
+    override suspend fun setFloatingControls(scale: Int, transparency: Int, toolbarGapDp: Int) =
+        state.update { it.copy(floatingControlScalePercent = scale, floatingControlTransparencyPercent = transparency, threadToolbarGapDp = toolbarGapDp) }
+
     override suspend fun resetTypographyDefaults() =
         state.update {
             it.copy(
@@ -118,6 +132,7 @@ open class FakeSettingsRepository(
                 linkTitleBodyFontSize = true,
                 lineSpacing = LineSpacing.STANDARD,
                 lineHeightMultiplier = AppSettings.DEFAULT_LINE_HEIGHT_MULTIPLIER,
+                readingDividerStyle = ReadingDividerStyle.STANDARD,
                 readingFontId = AppSettings.READING_FONT_SYSTEM_DEFAULT,
             )
         }
@@ -139,6 +154,12 @@ open class FakeSettingsRepository(
 
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) =
         state.update { it.copy(volumeKeyPagingEnabled = enabled) }
+
+    override suspend fun setReverseVolumePaging(enabled: Boolean) =
+        state.update { it.copy(reverseVolumePaging = enabled) }
+
+    override suspend fun setEInkReadingGuide(enabled: Boolean) =
+        state.update { it.copy(eInkReadingGuide = enabled) }
 
     override suspend fun setThreadLongPressAction(action: ThreadLongPressAction) =
         state.update { it.copy(threadLongPressAction = action) }

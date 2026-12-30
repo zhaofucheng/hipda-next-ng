@@ -125,6 +125,7 @@ class ComposeChallengeInteractionPresenter internal constructor(
                         threadListLayout = themeConfig.threadListLayout,
                         threadListZebra = themeConfig.threadListZebra,
                         eInkMode = themeConfig.eInkMode,
+                        eInkBoldText = themeConfig.eInkBoldText,
                         animationsEnabled = settings.animationsEnabled,
                     ) {
                         SyncHiEdgeToEdge(darkTheme = HiTheme.state.darkTheme)

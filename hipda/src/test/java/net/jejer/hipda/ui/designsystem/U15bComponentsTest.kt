@@ -124,7 +124,7 @@ import org.robolectric.annotation.GraphicsMode
  * - `HiCountBadge` 0/1/99/100/1000 及 `SidebarUnreadBadge` 复用；
  * - 需登录 `UiError` 隐藏「查看详情」、其他错误保留；
  * - `FilterCapsuleBar` 32dp 视觉胶囊 + ≥ 48dp 触控区；
- * - 紧凑中栏（< 300dp）标题起点与顶栏对齐 16dp；
+ * - 紧凑中栏（< 300dp）标题起点与顶栏对齐 12dp；
  * - 省流图片点击加载文案防数字与单位断行；
  * - 补齐角标 5/99/100、需登录浅色错态、暗色新帖胶囊、跳页条浅单行/深双行、暗色 340dp 标签横滑渐隐截图。
  */
@@ -265,10 +265,10 @@ class U15bComponentsTest {
 
     @Test
     @Config(qualifiers = HiScreenshotTestSupport.Qualifiers.PHONE_411)
-    fun compactMiddlePane_alignsThreadTitleStartToTopBarTitle16dp() =
+    fun compactMiddlePane_alignsThreadTitleStartToTopBarTitle12dp() =
         withAnimatorDurationScale(0f) {
             val context = ApplicationProvider.getApplicationContext<Context>()
-            val titleText = "紧凑中栏 16dp 对齐校验主帖"
+            val titleText = "紧凑中栏 12dp 对齐校验主帖"
             val summary = ThreadSummary(
                 tid = "7701",
                 title = titleText,
@@ -315,13 +315,13 @@ class U15bComponentsTest {
                 }
             }
             waitForIdle()
-            val topBarTitleLeftDp = with(density) { onNodeWithText("Discovery").fetchSemanticsNode().boundsInRoot.left.toDp() }
+            val topBarTitleLeftDp = with(density) { onNodeWithText("D版").fetchSemanticsNode().boundsInRoot.left.toDp() }
             val rowTitleLeftDp = with(density) {
                 onNodeWithText(titleText, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left.toDp()
             }
-            assertEquals("顶栏标题左起点应为 16dp", 16f, topBarTitleLeftDp.value, 0.5f)
+            assertEquals("顶栏标题左起点应为 12dp", 12f, topBarTitleLeftDp.value, 0.5f)
             assertEquals(
-                "紧凑中栏标题起点应与顶栏对齐 16dp（实际 topBar=$topBarTitleLeftDp, row=$rowTitleLeftDp）",
+                "紧凑中栏标题起点应与顶栏对齐 12dp（实际 topBar=$topBarTitleLeftDp, row=$rowTitleLeftDp）",
                 topBarTitleLeftDp.value,
                 rowTitleLeftDp.value,
                 0.5f,
@@ -330,10 +330,10 @@ class U15bComponentsTest {
 
     @Test
     @Config(qualifiers = HiScreenshotTestSupport.Qualifiers.PHONE_411)
-    fun standardMiddlePane380dp_alignsThreadTitleStartToTopBarTitle16dp() =
+    fun standardMiddlePane380dp_alignsThreadTitleStartToTopBarTitle12dp() =
         withAnimatorDurationScale(0f) {
             val context = ApplicationProvider.getApplicationContext<Context>()
-            val titleText = "标准宽 380dp 16dp 对齐校验主帖"
+            val titleText = "标准宽 380dp 12dp 对齐校验主帖"
             val summary = ThreadSummary(
                 tid = "7702",
                 title = titleText,
@@ -380,13 +380,13 @@ class U15bComponentsTest {
                 }
             }
             waitForIdle()
-            val topBarTitleLeftDp = with(density) { onNodeWithText("Discovery").fetchSemanticsNode().boundsInRoot.left.toDp() }
+            val topBarTitleLeftDp = with(density) { onNodeWithText("D版").fetchSemanticsNode().boundsInRoot.left.toDp() }
             val rowTitleLeftDp = with(density) {
                 onNodeWithText(titleText, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left.toDp()
             }
-            assertEquals("顶栏标题左起点应为 16dp", 16f, topBarTitleLeftDp.value, 0.5f)
+            assertEquals("顶栏标题左起点应为 12dp", 12f, topBarTitleLeftDp.value, 0.5f)
             assertEquals(
-                "标准宽 380dp 标题起点应与顶栏对齐 16dp（实际 topBar=$topBarTitleLeftDp, row=$rowTitleLeftDp）",
+                "标准宽 380dp 标题起点应与顶栏对齐 12dp（实际 topBar=$topBarTitleLeftDp, row=$rowTitleLeftDp）",
                 topBarTitleLeftDp.value,
                 rowTitleLeftDp.value,
                 0.5f,
@@ -524,7 +524,7 @@ class U15bComponentsTest {
                 Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
                     BalancedForumTabRow(
                         selectedSource = ForumListSource.Forum(2),
-                        followedForums = listOf(2, 6, 7, 59, 12, 25),
+                        followedForums = listOf(2, 6, 7, 62, 12, 25),
                         onSelectSource = {},
                         onManageForumsClick = {},
                     )
@@ -616,7 +616,7 @@ class U15bComponentsTest {
         override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
         override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
             getNewPosts(page, searchId, priority)
-        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
+        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int) =
             SearchResult.Success(page, false, SearchPage("sid-1", 1, emptyList(), DiscuzPageMeta(DiscuzSessionInfo(true, "1001", "linus_hi"), "fh", null, PromptCounts())))
         override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
         override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()

@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.*
@@ -50,7 +49,6 @@ const val QuickReplyMaxHeightFraction: Float = 0.60f
 val QuickReplyCompactNetHeightThreshold: Dp = 180.dp
 val QuickReplyNormalWindowMinHeight: Dp = 480.dp
 val QuickReplyHandleHeight: Dp = 32.dp
-private val QuickReplySheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 private val QuickReplyDragDismissThreshold: Dp = 72.dp
 private val QuickReplyDragExpandThreshold: Dp = 56.dp
 private val QuickReplyMaxUpwardDrag: Dp = 84.dp
@@ -74,10 +72,6 @@ fun calculateQuickReplyLayoutMetrics(paneHeightDp: Dp, statusBarTopDp: Dp, imeBo
     val liftList = paneHeightDp >= QuickReplyNormalWindowMinHeight && netHeight >= QuickReplyCompactNetHeightThreshold
     return QuickReplyLayoutMetrics(maxSheet, compact, liftList)
 }
-
-/** 计算表情面板高度：优先复用最近键盘高度，缺失时按窗口高比例回退。 */
-fun calculateEmojiPanelHeight(lastKeyboardHeightDp: Dp, windowHeightDp: Dp): Dp =
-    resolveEmojiPanelHeight(lastKeyboardHeightDp, windowHeightDp)
 
 private enum class SheetMotionPhase { Entering, Open, Dismissing, Expanding }
 
@@ -184,12 +178,19 @@ internal fun QuickReplyHost(
     val snackbar = LocalPaneSnackbarController.current
     val resources = LocalResources.current
     val close by rememberUpdatedState(onClose)
-    LaunchedEffect(vm, target) { if (target != null) vm.open(target, resolveFloorInfo) }
+    var draftNotice by remember(vm) { mutableStateOf<Job?>(null) }
+    LaunchedEffect(vm, target) {
+        if (target != null) {
+            draftNotice?.cancel()
+            draftNotice = null
+            vm.open(target, resolveFloorInfo)
+        }
+    }
     LaunchedEffect(vm, snackbar, resources) {
         vm.events.collect { event ->
             when (event) {
                 QuickReplyEvent.Queued -> close()
-                is QuickReplyEvent.DraftSaved -> launch {
+                is QuickReplyEvent.DraftSaved -> draftNotice = launch {
                     snackbar.show(
                         resources.getString(R.string.compose_snackbar_draft_saved), PaneSnackbarTarget.DetailPane,
                         resources.getString(R.string.compose_action_discard_draft),
@@ -621,7 +622,7 @@ fun QuickReplySheet(
                 .semantics { paneTitle = contextLabel; isTraversalGroup = true },
         ) {
             HiGlassSurface(
-                state = glassState, style = HiGlassStyle.Sheet, shape = QuickReplySheetShape, floating = true,
+                state = glassState, style = HiGlassStyle.Sheet, shape = HiShapeTokens.Sheet, floating = true,
                 contentAlignment = Alignment.TopStart,
                 modifier = Modifier.fillMaxWidth().heightIn(max = metrics.maxSheetHeightDp)
                     .onSizeChanged { if (it.height > 0) measuredSheetHeightPx = it.height.toFloat() },
@@ -847,9 +848,10 @@ private fun QuickReplyBottomActionBar(
             IconButton(
                 onClick = onToggleFormat,
                 interactionSource = formatInt,
+        colors = formatButtonColors(showFormat),
                 modifier = Modifier.size(48.dp).hiPressScale(formatInt).semantics { contentDescription = formatLabel; selected = showFormat },
             ) {
-                Text("Tt", color = if (showFormat) cs.primary else cs.onSurface, style = MaterialTheme.typography.titleMedium)
+                Text("Tt", style = MaterialTheme.typography.titleMedium)
             }
             if (showExpand) QuickReplyToolIconButton(ComposeVectorIcons.ExpandFullScreen, stringResource(R.string.compose_action_expand_fullscreen), onExpandClick)
             Spacer(Modifier.weight(1f))

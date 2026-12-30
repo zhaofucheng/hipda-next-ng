@@ -1050,7 +1050,7 @@ class U26ThreadListLayoutTest {
                 setContent {
                     HiTheme(themeMode = mode, pureBlack = false, threadListLayout = layout, threadListZebra = true, seed = HiColorPresets.Brand.toSeed()) {
                         val cs = MaterialTheme.colorScheme
-                        expectedSelArgb = resolveThreadRowSelectedBackground(cs, mode == HiThemeMode.DARK).toArgb()
+                        expectedSelArgb = resolveThreadRowSelectedBackground(cs).toArgb()
                         expectedEvenArgb = cs.background.toArgb()
                         CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
                             Box(Modifier.fillMaxSize().background(cs.background)) {
@@ -1102,7 +1102,7 @@ class U26ThreadListLayoutTest {
                     val cs = MaterialTheme.colorScheme
                     bgArgb = cs.background.toArgb()
                     divArgb = cs.outlineVariant.copy(alpha = 0.5f).compositeOver(cs.background).toArgb()
-                    selArgb = resolveThreadRowSelectedBackground(cs, false).toArgb()
+                    selArgb = resolveThreadRowSelectedBackground(cs).toArgb()
                     CompositionLocalProvider(LocalHiImageLoader provides OfflineTestImageLoader) {
                         Box(Modifier.fillMaxSize().background(cs.background)) {
                             ForumPane(
@@ -1145,7 +1145,7 @@ class U26ThreadListLayoutTest {
                 Triple("pureBlack", hiColorSchemeFromSeed(preset.color, darkTheme = true, pureBlack = true), true),
             )
             sixModes.forEach { (mode, scheme, isDark) ->
-                val selectedBg = resolveThreadRowSelectedBackground(scheme, isDark)
+                val selectedBg = resolveThreadRowSelectedBackground(scheme)
                 assertTrue("${preset.id}/$mode 选中底色必须不透明", selectedBg.alpha >= 0.999f)
                 val deltaBg = abs(oklchL(selectedBg) - oklchL(scheme.background))
                 val deltaSc = abs(oklchL(selectedBg) - oklchL(scheme.surfaceContainer))
@@ -1487,7 +1487,7 @@ class U26ThreadListLayoutTest {
 
     private fun createTodayNewForumVm(items: List<SearchItem>): ForumViewModel {
         val searchRepo = object : SearchRepository by OfflineSearchRepository() {
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult =
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): SearchResult =
                 SearchResult.Success(page, false, SearchPage("tn", 1, items, offlinePageMeta()))
         }
         val emptyThreadRepo = object : ThreadListRepository {

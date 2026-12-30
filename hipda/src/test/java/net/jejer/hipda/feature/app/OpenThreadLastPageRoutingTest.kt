@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -43,6 +45,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class OpenThreadLastPageRoutingTest {
+
+    @Test
+    fun restoringGuest_keepsPendingLinkOnce_andSwitchingAccountsDiscardsStaleLink() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val gate = CompletableDeferred<Unit>()
+            val repo = RecordingThreadDetailRepo { tid ->
+                gate.await()
+                successLastPage(tid, "末页", 2, "Discovery", "998877")
+            }
+            val vm = NextAppHostViewModel(MultiPaneTestHarness().settingsRepo, repo)
+            vm.syncAccountUid(null)
+            vm.openThread(ThreadNavArgs("1001", openLastPage = true))
+            advanceUntilIdle()
+            vm.syncAccountUid("42")
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("998877", vm.state.value.selectedThread?.targetPid)
+            assertEquals(listOf("1001"), repo.lastPageTids)
+
+            vm.openThread(ThreadNavArgs("2002", openLastPage = true))
+            vm.syncAccountUid("99")
+            advanceUntilIdle()
+            assertEquals("1001", vm.state.value.selectedThread?.tid)
+            assertEquals(listOf("1001"), repo.lastPageTids)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     fun failedExplicitPage_preservesSourceAndDoesNotReplayAfterAccountChange() = runTest {
@@ -163,6 +194,10 @@ class OpenThreadLastPageRoutingTest {
             )
             val vm = NextAppHostViewModel(MultiPaneTestHarness().settingsRepo, repo)
 
+            val feedback = mutableListOf<DeepLinkFeedbackEvent>()
+            backgroundScope.launch { vm.deepLinkFeedback.collect { feedback += it } }
+            runCurrent()
+
             // 1. loadLastPage 失败时回退至原帖子元数据并清除旧 targetPid，确保页面仍可打开展示重试态
             vm.openThread(ThreadNavArgs(tid = "5001", title = "回退保留标题", fid = 2, forumName = "Discovery", author = "carol", targetPid = "old_pid", openLastPage = true))
             advanceUntilIdle()
@@ -172,16 +207,22 @@ class OpenThreadLastPageRoutingTest {
             assertEquals(2, fallback.fid)
             assertNull(fallback.targetPid)
             assertFalse(fallback.openLastPage)
+            assertEquals(listOf(DeepLinkFeedbackEvent.LastPageFallback), feedback)
 
             // 2. 在途末页解析被新打开的帖子打断后，陈旧结果不得覆盖新选中帖子
-            vm.openThread(ThreadNavArgs(tid = "6001", title = "慢网末页帖", fid = 2, openLastPage = true))
+            val slow = ThreadNavArgs(tid = "6001", title = "慢网末页帖", fid = 2, openLastPage = true)
+            vm.openThread(slow)
             advanceUntilIdle()
+            vm.openThread(slow)
+            advanceUntilIdle()
+            assertEquals(listOf("5001", "6001"), repo.lastPageTids)
             vm.openThread(ThreadNavArgs(tid = "6002", title = "后点击的新帖", fid = 7, openLastPage = false))
             gate.complete(successLastPage("6001", "陈旧末页帖", 2, "Discovery", "888888"))
             advanceUntilIdle()
 
             assertEquals("6002", vm.state.value.selectedThread?.tid)
             assertEquals("后点击的新帖", vm.state.value.selectedThread?.title)
+            assertEquals(1, feedback.size)
         } finally {
             Dispatchers.resetMain()
         }

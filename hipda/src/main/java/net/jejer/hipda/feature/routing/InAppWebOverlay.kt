@@ -263,7 +263,7 @@ fun InAppWebOverlay(
                 }
             }
         }
-        if (progress in 1..99) {
+        if (!themeState.eInkMode && progress in 1..99) {
             LinearProgressIndicator(
                 progress = { progress / 100f },
                 modifier = Modifier.fillMaxWidth().height(2.dp),

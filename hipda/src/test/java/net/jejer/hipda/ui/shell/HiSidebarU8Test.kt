@@ -417,7 +417,7 @@ class HiSidebarU8Test {
             hasTestTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew)) and hasAnyAncestor(containerMatcher),
         ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val todayTextBounds = composeRule.onNode(
-            hasText("今日新帖") and hasAnyAncestor(containerMatcher),
+            hasText("新帖") and hasAnyAncestor(containerMatcher),
             useUnmergedTree = true,
         ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
@@ -435,14 +435,14 @@ class HiSidebarU8Test {
             topBarBounds.right - toggleBounds.right <= with(density) { 8.dp.toPx() },
         )
 
-        // 用户名左缘与「今日新帖」文字左缘差 ≤ 0.5dp
+        // 用户名左缘与「新帖」文字左缘差 ≤ 0.5dp
         val textLeftDiffDp = with(density) { abs(usernameBounds.left - todayTextBounds.left).toDp().value }
         assertTrue(
-            "$label：用户名左缘(${usernameBounds.left}) 与「今日新帖」文字左缘(${todayTextBounds.left}) 差 ${textLeftDiffDp}dp 超过 0.5dp",
+            "$label：用户名左缘(${usernameBounds.left}) 与「新帖」文字左缘(${todayTextBounds.left}) 差 ${textLeftDiffDp}dp 超过 0.5dp",
             textLeftDiffDp <= 0.5f,
         )
 
-        // 通过真实像素中心验证头像中心 x 与「今日新帖」图标中心 x 差 ≤ 0.5dp
+        // 通过真实像素中心验证头像中心 x 与「新帖」图标中心 x 差 ≤ 0.5dp
         val bmp = composeRule.onRoot().captureToImage().asAndroidBitmap()
         val bg = bmp.getPixel((accountRowBounds.left + 4f).roundToInt(), accountRowBounds.center.y.roundToInt())
         val avatarPixelCenterX = findHorizontalNonBgCenterX(
@@ -462,10 +462,10 @@ class HiSidebarU8Test {
             bg = bmp.getPixel((todayRowBounds.left + 4f).roundToInt(), todayRowBounds.center.y.roundToInt()),
         )
         assertNotNull("$label：账号头像区域应渲染可见像素", avatarPixelCenterX)
-        assertNotNull("$label：「今日新帖」图标区域应渲染可见像素", todayIconPixelCenterX)
+        assertNotNull("$label：「新帖」图标区域应渲染可见像素", todayIconPixelCenterX)
         val centerDiffDp = with(density) { abs(requireNotNull(avatarPixelCenterX) - requireNotNull(todayIconPixelCenterX)).toDp().value }
         assertTrue(
-            "$label：头像中心 x($avatarPixelCenterX) 与「今日新帖」图标中心 x($todayIconPixelCenterX) 差 ${centerDiffDp}dp 超过 0.5dp",
+            "$label：头像中心 x($avatarPixelCenterX) 与「新帖」图标中心 x($todayIconPixelCenterX) 差 ${centerDiffDp}dp 超过 0.5dp",
             centerDiffDp <= 0.5f,
         )
 

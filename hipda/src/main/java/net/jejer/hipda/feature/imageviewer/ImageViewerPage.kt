@@ -219,7 +219,7 @@ internal fun ImageViewerPage(
         val res = executeBoundedImage(context, imageLoader, safeUrl, hdBounds.width, hdBounds.height, sourceKey)
         if (res != null) {
             hdImage = res.image
-            hdInstant = reducedMotion || (thumbImage == null && res.dataSource == DataSource.MEMORY_CACHE)
+            hdInstant = thumbImage == null && res.dataSource == DataSource.MEMORY_CACHE
             loadStatus = PageLoadStatus.Ready
             refs.onDecoded(IntSize(res.image.width, res.image.height), (res.image as? DrawableImage)?.drawable is Animatable)
             val bytes = imageLoader.cachedImageSize(safeUrl)
@@ -277,20 +277,17 @@ internal fun ImageViewerPage(
         if (isCurrentPage) refs.onZoomChanged(zoomScaleAnim.value, panAnim.value)
     }
 
-    val hdAlpha by animateFloatAsState(if (hdImage != null) 1f else 0f, HiMotion.effectsFast(), label = "viewerHdFadeIn")
-    val originalAlpha by animateFloatAsState(if (originalImage != null) 1f else 0f, HiMotion.effectsFast(), label = "viewerOrigFadeIn")
+    val hdAlpha = if (reducedMotion || hdInstant) 1f else
+        animateFloatAsState(if (hdImage != null) 1f else 0f, HiMotion.effectsFast(), label = "viewerHdFadeIn").value
+    val originalAlpha = if (reducedMotion) 1f else
+        animateFloatAsState(if (originalImage != null) 1f else 0f, HiMotion.effectsFast(), label = "viewerOrigFadeIn").value
 
     // 上层图像淡入完成后立即释放下层引用，避免缩略图/高清/原图三份 Bitmap 同时驻留内存。
-    LaunchedEffect(hdImage, hdAlpha, hdInstant) {
-        if (hdImage != null && (hdInstant || hdAlpha >= 0.999f)) {
-            placeholder = null
-        }
-    }
-    LaunchedEffect(originalImage, originalAlpha, reducedMotion) {
-        if (originalImage != null && (reducedMotion || originalAlpha >= 0.999f)) {
-            hdImage = null
-            placeholder = null
-        }
+    val originalReady = originalImage != null && originalAlpha >= 0.999f
+    val hdReady = hdImage != null && hdAlpha >= 0.999f
+    LaunchedEffect(originalReady, hdReady) {
+        if (originalReady) hdImage = null
+        if (originalReady || hdReady) placeholder = null
     }
 
     fun snapZoomPanSync(scale: Float, pan: Offset) {
@@ -450,9 +447,9 @@ internal fun ImageViewerPage(
                         }
                         val scale = if (isLong) ContentScale.FillWidth else ContentScale.Fit
                         val align = if (isLong) Alignment.TopCenter else Alignment.Center
-                        thumbImage?.let { ViewerImageLayer(it, context, imgMod, align, scale, 1f) }
-                        hdImage?.let { ViewerImageLayer(it, context, imgMod, align, scale, if (hdInstant) 1f else hdAlpha) }
-                        originalImage?.let { ViewerImageLayer(it, context, imgMod, align, scale, if (reducedMotion) 1f else originalAlpha) }
+                        if (!originalReady && !hdReady) thumbImage?.let { ViewerImageLayer(it, context, imgMod, align, scale, 1f) }
+                        if (!originalReady) hdImage?.let { ViewerImageLayer(it, context, imgMod, align, scale, hdAlpha) }
+                        originalImage?.let { ViewerImageLayer(it, context, imgMod, align, scale, originalAlpha) }
                     }
                 }
                 if (!transitionFrame.active && hdImage == null && originalImage == null && isCurrentPage) {

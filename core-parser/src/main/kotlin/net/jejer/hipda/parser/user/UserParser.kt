@@ -19,7 +19,8 @@ object UserParser {
     private const val EMPTY_BLACKLIST_MARKER = "暂无数据"
     private const val ERROR_BLACKLIST_DATA = "黑名单数据解析错误"
     private const val ERROR_INVALID_PAGE = "页面解析错误"
-    private const val MAX_PROFILE_SECTIONS = 2
+    private val privateAddress = Regex("""^(?:注册|上次访问|最后访问)\s*IP(?:地址)?\s*[:：]""", RegexOption.IGNORE_CASE)
+    private val groupLabel = Regex("""^用户组\s*[:：]\s*(管理员|管理猿|超级版主|版主)$""")
 
     fun parseUserInfo(html: String): UserProfile = parseUserInfo(Jsoup.parse(html))
 
@@ -39,20 +40,30 @@ object UserParser {
             ?.ifEmpty { null }
         val formhash = DiscuzCommonParser.parseLogoutFormhash(doc)
 
-        val detailBuilder = StringBuilder()
-        val titles = doc.select("h3.blocktitle")
-        var sectionIndex = 0
-        for (titleEl in titles) {
-            detailBuilder.append(DiscuzTextDecoder.decodeDoubleEscapedEntities(titleEl.text())).append("\n\n")
-            if (sectionIndex == 0) {
-                for (detailEl in doc.select("div.main div.s_clear ul.commonlist li")) {
-                    detailBuilder.append(DiscuzTextDecoder.decodeDoubleEscapedEntities(detailEl.text())).append('\n')
+        val profile = doc.firstMatch("#profilecontent")?.takeIf { it.selectFirst("h3.blocktitle") != null }
+            ?: doc.firstMatch("div.main")
+        val fields = mutableListOf<String>()
+        var managementRole: String? = null
+        for (element in profile?.select("h3.blocktitle, div.s_clear ul.commonlist li, p").orEmpty()) {
+            val text = DiscuzTextDecoder.decodeDoubleEscapedEntities(element.text()).trim()
+            if (text.isBlank() || privateAddress.containsMatchIn(text)) continue
+            when (element.tagName()) {
+                "h3" -> {
+                    if (text.startsWith("信用评价")) continue
+                    // 身份只来自站点的用户组标题，不允许签名、备注等普通文本触发徽标。
+                    val group = groupLabel.matchEntire(text)?.groupValues?.get(1)
+                    if (group != null) {
+                        managementRole = if (group == "管理猿") "管理员" else group
+                        continue
+                    }
+                    if (text.startsWith("用户组") || text.startsWith("积分")) {
+                        fields += text
+                    } else if (fields.isEmpty()) {
+                        fields += "$text\n"
+                    }
                 }
-            }
-            sectionIndex++
-            detailBuilder.append('\n')
-            if (sectionIndex >= MAX_PROFILE_SECTIONS) {
-                break
+                "p" -> if (text.startsWith("在线时间")) fields += text
+                else -> fields += text
             }
         }
 
@@ -62,7 +73,8 @@ object UserParser {
             isOnline = isOnline,
             avatarUrl = avatarUrl,
             formhash = formhash,
-            detail = detailBuilder.toString(),
+            detail = fields.joinToString("\n"),
+            managementRole = managementRole,
             meta = meta,
         )
     }

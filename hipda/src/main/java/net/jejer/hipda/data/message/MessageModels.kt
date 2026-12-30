@@ -2,9 +2,11 @@ package net.jejer.hipda.data.message
 
 import java.security.MessageDigest
 import net.jejer.hipda.data.auth.AuthRequiredReason
+import net.jejer.hipda.parser.common.DiscuzCommonParser
 import net.jejer.hipda.parser.common.DiscuzPageMeta
 import net.jejer.hipda.parser.common.PromptCounts
 import net.jejer.hipda.parser.message.NotifyItem
+import net.jejer.hipda.parser.message.NotifyKind
 import net.jejer.hipda.parser.message.SmsConversationItem
 
 /**
@@ -85,6 +87,12 @@ data class NotifyEntry(
     val item: NotifyItem,
     val isRead: Boolean,
 ) {
+    // 同一楼层的关注提醒会整行更新。版本仅用于核对回复与已读回执，列表和通知仍用稳定的 key。
+    val eventVersion: String? = if (item.kind == NotifyKind.THREAD && !item.tid.isNullOrBlank() && !item.pid.isNullOrBlank()) {
+        val time = DiscuzCommonParser.absoluteTime(item.time).orEmpty()
+        digest(item.info.trim() + "|" + time)
+    } else null
+
     companion object {
         private val HEX_CHARS: CharArray = "0123456789abcdef".toCharArray()
 
@@ -113,6 +121,10 @@ data class NotifyEntry(
                     appendField(item.info.trim())
                 }
             }
+            return "${item.kind.name}:${digest(canonical)}"
+        }
+
+        private fun digest(canonical: String): String {
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(canonical.toByteArray(Charsets.UTF_8))
             val hex = CharArray(32)
@@ -121,7 +133,7 @@ data class NotifyEntry(
                 hex[i * 2] = HEX_CHARS[b ushr 4]
                 hex[i * 2 + 1] = HEX_CHARS[b and 0x0F]
             }
-            return "${item.kind.name}:${String(hex)}"
+            return String(hex)
         }
 
         private fun StringBuilder.appendField(value: String) {

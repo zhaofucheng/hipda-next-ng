@@ -83,6 +83,7 @@ import net.jejer.hipda.data.threadlist.ThreadListLoadState
 import net.jejer.hipda.data.threadlist.ThreadListQuery
 import net.jejer.hipda.data.threadlist.ThreadListRepository
 import net.jejer.hipda.feature.common.LoginOverlayRenderer
+import net.jejer.hipda.feature.common.MessagesPaneRenderer
 import net.jejer.hipda.feature.common.SettingsGroup
 import net.jejer.hipda.feature.common.ThreadNavArgs
 import net.jejer.hipda.feature.forum.ForumViewModel
@@ -283,6 +284,7 @@ internal class MultiPaneTestHarness(
     fun RenderRoot(
         glassEnvironment: GlassEnvironmentState = GlassEnvironmentState.RefractionAndBlur,
         loginOverlayRenderer: LoginOverlayRenderer? = null,
+        messagesPaneRenderer: MessagesPaneRenderer? = null,
     ) {
         ProvideGlassEnvironment(state = glassEnvironment) {
             CompositionLocalProvider(LocalViewModelStoreOwner provides parentOwner) {
@@ -293,6 +295,7 @@ internal class MultiPaneTestHarness(
                     notifyUnreadCountFlow = notifyUnread,
                     imageLoader = OfflineTestImageLoader,
                     loginOverlayRenderer = loginOverlayRenderer,
+                    messagesPaneRenderer = messagesPaneRenderer,
                     hostViewModel = hostViewModel,
                     forumViewModel = forumViewModel,
                 )
@@ -354,7 +357,7 @@ internal class OfflineSearchRepository : SearchRepository {
         query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
     ): SearchResult = getNewPosts(page, searchId, priority)
 
-    override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult {
+    override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): SearchResult {
         newPostsCalls.incrementAndGet()
         val items = (1..8).map { idx ->
             val tid = (9000 + idx).toString()

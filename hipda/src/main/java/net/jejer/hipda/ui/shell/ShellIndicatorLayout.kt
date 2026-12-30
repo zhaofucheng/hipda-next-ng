@@ -61,6 +61,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
+import net.jejer.hipda.feature.common.accentBacking
+import net.jejer.hipda.feature.common.identityAccentOn
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -466,7 +468,7 @@ internal fun ShellNavItem(
     val labelStyle = MaterialTheme.typography.labelMedium.let {
         if (isBottomPill) it.copy(fontSize = 11.sp, lineHeight = 14.sp, lineHeightStyle = BottomPillLineHeightStyle) else it
     }
-    val tint = if (highlighted) cs.primary else cs.onSurfaceVariant
+    val tint = if (highlighted) cs.identityAccentOn(cs.surfaceContainer, icon = true) else cs.onSurfaceVariant
     val onClick = remember(destination, onSelect) { { onSelect(destination) } }
     val content: @Composable () -> Unit = {
         Box(contentAlignment = Alignment.Center) {
@@ -474,7 +476,7 @@ internal fun ShellNavItem(
                 imageVector = if (highlighted) destination.selectedIcon else destination.unselectedIcon,
                 contentDescription = if (sampling || showLabel || unreadDesc != null) null else label,
                 tint = tint,
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier.size(iconSize).accentBacking(highlighted, cs.surfaceContainer),
             )
             if (unreadCount > 0) {
                 SidebarUnreadBadge(
@@ -491,7 +493,7 @@ internal fun ShellNavItem(
             text = label,
             modifier = if (sampling) Modifier.clearAndSetSemantics {} else Modifier,
             style = labelStyle,
-            color = tint,
+            color = if (highlighted) cs.identityAccentOn(cs.surfaceContainer) else tint,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

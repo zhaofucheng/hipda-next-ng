@@ -25,7 +25,6 @@ import java.time.LocalDate
 import kotlinx.coroutines.flow.collectLatest
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.*
-import net.jejer.hipda.feature.forum.resolveThreadRowDividerStartIndent
 import net.jejer.hipda.feature.forum.resolveThreadRowZebraBackground
 import net.jejer.hipda.ui.designsystem.HiFilledTextField
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -151,7 +150,7 @@ internal fun BrowseHistoryScreenContent(
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     val layoutDir = LocalLayoutDirection.current
                     val rowWidth = (maxWidth - listBottomPadding.calculateStartPadding(layoutDir) - listBottomPadding.calculateEndPadding(layoutDir)).coerceAtLeast(0.dp)
-                    val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowWidth, allowAvatarLayout = false)
+                    val dividerStartIndent = mineRowPadding(rowWidth)
                     val remarksMap = LocalRemarks.current?.items
                     val remarksByName = remember(remarksMap) {
                         remarksMap?.values?.filter { it.username.isNotBlank() }?.associateBy { it.username.trim().lowercase() }.orEmpty()

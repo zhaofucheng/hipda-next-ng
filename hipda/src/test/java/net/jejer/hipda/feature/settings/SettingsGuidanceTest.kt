@@ -289,7 +289,9 @@ class SettingsGuidanceTest {
         onNodeWithText("帮助").assertIsDisplayed().performClick()
         onNodeWithText("使用帮助").assertIsDisplayed()
         val body = hasText("速览首楼", substring = true) and hasText("发送超时", substring = true) and
-            hasText("我的 › 设置 › 页面布局 › 版块切换", substring = true) and hasScrollAction()
+            hasText("我的 › 设置 › 页面布局 › 版块切换", substring = true) and
+            hasText("悬浮单箭头", substring = true) and hasText("页码两侧的双箭头", substring = true) and
+            hasText("箭头带横线", substring = true) and hasScrollAction()
         waitUntil(timeoutMillis = 3_000L) { onAllNodes(body).fetchSemanticsNodes().isNotEmpty() }
         onNode(body).assertIsDisplayed()
         onNodeWithText("关闭").performClick()

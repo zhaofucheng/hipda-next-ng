@@ -1,5 +1,8 @@
 package net.jejer.hipda.feature.messages
 
+import net.jejer.hipda.ui.designsystem.hiSheetBorder
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +54,7 @@ import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.message.MessageResult
 import net.jejer.hipda.data.message.NotifyEntry
+import net.jejer.hipda.data.message.NotificationReadBatch
 import net.jejer.hipda.data.message.NotifyRepository
 import net.jejer.hipda.data.message.SmsLastMessagePreview
 import net.jejer.hipda.data.message.SmsRepository
@@ -70,7 +74,7 @@ import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
  * 底部呼吸提醒胶囊点击后原地弹出的未读速览抽屉：
  * - 不跳离当前版块或丢失滚动进度；
  * - 仅展示成功的分区收起本批胶囊。打开速览不标记已读，点击单条直达对话/帖子楼层；
- * - 加载失败时给出明确重试入口（绝不误报“暂无未读”）；右上角提供「全部已读」与「查看全部」。
+ * - 加载失败时给出明确重试入口（绝不误报“暂无未读”）；右上角提供「提醒已读」与「查看全部」。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,10 +87,10 @@ internal fun UnreadQuickSheetOverlay(
     onOpenThread: (ThreadNavArgs) -> Unit,
     onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit,
     onOpenAllMessages: () -> Unit,
-    onAllNotificationsMarkedRead: () -> Unit = {},
+    visible: Boolean = true,
     referenceDate: LocalDate = LocalDate.now(),
 ) {
-    val sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val previews by remember(smsRepository, accountUid) {
         smsRepository.observePreviews(accountUid.orEmpty())
@@ -94,42 +98,71 @@ internal fun UnreadQuickSheetOverlay(
     val smsUnreadCount by notifyRepository.smsUnreadCount.collectAsStateWithLifecycle()
     val notifyUnreadCount by notifyRepository.notifyUnreadCount.collectAsStateWithLifecycle()
     val allNotifications by notifyRepository.notifications.collectAsStateWithLifecycle()
-    val unreadNotifications = remember(allNotifications) { allNotifications.filterNot { it.isRead }.distinctBy { it.key } }
-    val batch = remember { notifyRepository.unreadPillBatch?.value?.takeIf { it.accountUid == accountUid } }
-    val sms = remember { QuickSection(accountUid != null && smsUnreadCount > 0) }
-    val notify = remember { QuickSection(accountUid != null && notifyUnreadCount > 0) }
-    var unreadSmsItems by remember { mutableStateOf<List<SmsConversationItem>>(emptyList()) }
+    var expandedNotice by remember(accountUid) { mutableStateOf<ExpandedNotice?>(null) }
+    val visibleNotifications = remember(allNotifications, expandedNotice) {
+        allNotifications.filter { !it.isRead || expandedNotice?.matches(it) == true }.distinctBy { it.key }
+    }
+    val batch = notifyRepository.unreadPillBatch?.collectAsStateWithLifecycle()?.value?.takeIf { it.accountUid == accountUid }
+    val peers = notifyRepository.unreadSmsPeers?.collectAsStateWithLifecycle()?.value?.takeIf { it.ownerUid == accountUid }
+    val smsRevision = batch?.takeIf { it.smsUnreadCount > 0 }?.smsRevision
+    val notifyRevision = batch?.takeIf { it.notifyUnreadCount > 0 }?.notifyRevision
+    val sms = remember { QuickSection(accountUid != null && smsUnreadCount > 0, smsRevision) }
+    val notify = remember { QuickSection(accountUid != null && notifyUnreadCount > 0, notifyRevision) }
+    var smsRows by remember { mutableStateOf<List<SmsConversationItem>>(emptyList()) }
+    val unreadSmsItems = remember(smsRows, peers, smsUnreadCount) {
+        if (smsUnreadCount == 0) emptyList() else smsRows.filter { peers == null || it.uid in peers.summaries }
+    }
+    val notifyShown = remember(visibleNotifications) { visibleNotifications.unreadKeys().size }
     var isMarkingAll by remember { mutableStateOf(false) }
     var markIncomplete by remember { mutableStateOf(false) }
-    var isNavigating by remember { mutableStateOf(false) }
 
-    LaunchedEffect(smsRepository, sms.attempt) {
+    // 详情打开时也观察已读确认，避免返回时闪现空窗。加载中页头可能暂时归零，展开中的公告仍需可读。
+    if (!sms.pending && !notify.pending && !isMarkingAll &&
+        smsUnreadCount == 0 && notifyUnreadCount == 0 && visibleNotifications.isEmpty()
+    ) {
+        LaunchedEffect(notifyRepository) {
+            // 两个分区分别推送，关闭前以仓库当前值为准，避免错过同时到达的新消息。
+            if (notifyRepository.smsUnreadCount.value == 0 && notifyRepository.notifyUnreadCount.value == 0) onDismiss()
+        }
+        return
+    }
+
+    // Keep the data and scroll position, but remove the entire modal in detail.
+    if (!visible) return
+    val sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+    LaunchedEffect(smsRevision, notifyRevision) {
+        sms.arrival(smsRevision)
+        notify.arrival(notifyRevision)
+    }
+    LaunchedEffect(smsRepository, sms.revision, sms.attempt) {
         sms.load { priority ->
             val result = smsRepository.getConversations(unreadOnly = true, priority = priority)
             if (result !is MessageResult.Success) return@load false
-            unreadSmsItems = result.data.items.distinctBy { it.uid }.map { if (it.isNew) it else it.copy(isNew = true) }
-            unreadSmsItems.isNotEmpty() || notifyRepository.smsUnreadCount.value == 0
+            val known = notifyRepository.unreadSmsPeers?.value?.summaries
+            val fresh = result.data.items.filter { it.uid.isNotBlank() }.map { if (it.isNew) it else it.copy(isNew = true) }
+            smsRows = (fresh + smsRows.filter { known?.containsKey(it.uid) == true }).distinctBy { it.uid }
+            true
         }
     }
-    LaunchedEffect(notifyRepository, notify.attempt) {
-        notify.load { priority ->
-            val result = notifyRepository.getUnreadNotifications(priority)
-            result is MessageResult.Success && (result.data.entries.any { !it.isRead } || notifyRepository.notifyUnreadCount.value == 0)
-        }
+    LaunchedEffect(notifyRepository, notify.revision, notify.attempt) {
+        notify.load { priority -> notifyRepository.getUnreadNotifications(priority) is MessageResult.Success }
     }
 
     val cs = MaterialTheme.colorScheme
     val themeState = HiTheme.state
     val dividerColor = hiListDividerColor(cs, themeState)
     val dividerThickness = hiListDividerThickness(themeState)
-    val canMarkAllNotify = !isMarkingAll && (notifyUnreadCount > 0 || unreadNotifications.isNotEmpty())
+    val canMarkNotify = !isMarkingAll && !notify.pending && notifyShown in 1..notifyUnreadCount &&
+        (notifyRevision == null || notify.revision == notifyRevision)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = HiShapeTokens.Large,
+        modifier = Modifier.hiSheetBorder(),
+        shape = HiShapeTokens.Sheet,
+        scrimColor = if (HiTheme.state.eInkMode) Color.Transparent else BottomSheetDefaults.ScrimColor,
         containerColor = cs.surfaceContainerLow,
     ) {
         Column(
@@ -151,11 +184,12 @@ internal fun UnreadQuickSheetOverlay(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (canMarkAllNotify) {
+                if (canMarkNotify) {
                     TextButton(
                         onClick = {
                             if (isMarkingAll) return@TextButton
-                            val confirmed = notifyRepository.unreadBatchForMarking()
+                            val confirmed = notifyRepository.visibleBatch(visibleNotifications, allowPartial = true) ?: return@TextButton
+                            expandedNotice = null
                             isMarkingAll = true
                             markIncomplete = false
                             scope.launch {
@@ -168,16 +202,11 @@ internal fun UnreadQuickSheetOverlay(
                                 } finally {
                                     isMarkingAll = false
                                 }
-                                if (markIncomplete) return@launch
-                                onAllNotificationsMarkedRead()
-                                if (smsUnreadCount <= 0 && unreadSmsItems.isEmpty()) {
-                                    onDismiss()
-                                }
                             }
                         },
                         modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                     ) {
-                        Text(stringResource(R.string.messages_action_mark_all_read))
+                        Text(markReadLabel(notifyShown, notifyUnreadCount, R.string.messages_action_mark_notifications_read), maxLines = 1)
                     }
                 }
                 TextButton(
@@ -193,9 +222,9 @@ internal fun UnreadQuickSheetOverlay(
             HorizontalDivider(color = dividerColor, thickness = dividerThickness)
 
             // Acknowledge only after the successful section is composed. Closing during a GET does nothing.
-            val shownSms = sms.status == SectionStatus.Loaded && unreadSmsItems.isNotEmpty()
-            val shownNotify = notify.status == SectionStatus.Loaded && unreadNotifications.isNotEmpty()
-            LaunchedEffect(shownSms, shownNotify) {
+            val shownSms = sms.complete(unreadSmsItems.size, smsUnreadCount) && sms.revision == smsRevision
+            val shownNotify = notify.complete(notifyShown, notifyUnreadCount) && notify.revision == notifyRevision
+            LaunchedEffect(batch?.id, shownSms, shownNotify) {
                 if (batch != null && (shownSms || shownNotify)) {
                     notifyRepository.onUnreadBatchOpened(batch.id, sms = shownSms, notify = shownNotify)
                 }
@@ -205,20 +234,19 @@ internal fun UnreadQuickSheetOverlay(
                     modifier = Modifier.padding(horizontal = 16.dp), color = cs.error, style = MaterialTheme.typography.bodySmall)
             }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                 contentPadding = PaddingValues(vertical = 6.dp),
             ) {
-                if (sms.pending || unreadSmsItems.isNotEmpty()) {
+                if (sms.pending || smsUnreadCount > 0) {
                     item(key = "section_sms") {
-                        QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_sms))
-                        QuickSectionStatus(sms, stringResource(R.string.messages_unread_sheet_sms_failed))
+                        QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_sms, smsUnreadCount))
+                        QuickSectionStatus(sms, stringResource(R.string.messages_unread_sheet_sms_failed), unreadSmsItems.size, smsUnreadCount)
                     }
                 }
-                itemsIndexed(unreadSmsItems, key = { idx, sms -> "sms:${sms.uid}:${sms.time}:$idx" }) { _, sms ->
+                items(unreadSmsItems, key = { "sms:" + it.uid }) { sms ->
                     QuickSheetSmsRow(sms, previews[sms.uid], referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
-                        if (isNavigating) return@QuickSheetSmsRow
-                        isNavigating = true
-                        onDismiss()
+                        expandedNotice = null
                         onOpenConversation(SmsConversationArgs(sms.uid, sms.author))
                     }
                     HorizontalDivider(
@@ -227,34 +255,31 @@ internal fun UnreadQuickSheetOverlay(
                         thickness = dividerThickness,
                     )
                 }
-                if (notify.pending || unreadNotifications.isNotEmpty()) {
+                if (notify.pending || notifyUnreadCount > 0 || visibleNotifications.isNotEmpty()) {
                     item(key = "section_notify") {
-                        QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_notify))
-                        QuickSectionStatus(notify, stringResource(R.string.messages_unread_sheet_notify_failed))
+                        QuickSheetSectionHeader(stringResource(R.string.messages_unread_sheet_section_notify, notifyUnreadCount))
+                        QuickSectionStatus(notify, stringResource(R.string.messages_unread_sheet_notify_failed), notifyShown, notifyUnreadCount)
                     }
                 }
-                items(unreadNotifications, key = { "notify:${it.key}" }) { entry ->
-                    QuickSheetNotifyRow(entry, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) {
-                        if (isNavigating) return@QuickSheetNotifyRow
-                        isNavigating = true
-                        scope.launch {
-                            notifyRepository.markNotificationRead(entry.key)
-                            onDismiss()
-                            dispatchNotificationTarget(entry, onOpenThread, onOpenUserProfile)
+                items(visibleNotifications, key = { "notify:${it.key}" }) { entry ->
+                    val notice = expandedNotice?.takeIf { it.matches(entry) }
+                    val expanded = notice != null
+                    if (notice != null && !entry.isRead) LaunchedEffect(notice) { notice.confirm?.invoke() }
+                    QuickSheetNotifyRow(entry, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel, expanded,
+                        onOpenUserProfile = onOpenUserProfile) {
+                        val open = notifyRepository.notificationTarget(entry, onOpenThread)
+                        if (open == null) {
+                            expandedNotice = if (expanded) null else ExpandedNotice(entry, notifyRepository.readConfirmation(entry))
+                            return@QuickSheetNotifyRow
                         }
+                        expandedNotice = null
+                        open()
                     }
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 60.dp),
                         color = dividerColor,
                         thickness = dividerThickness,
                     )
-                }
-                if (!sms.pending && !notify.pending && unreadSmsItems.isEmpty() && unreadNotifications.isEmpty()) {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.messages_unread_sheet_empty), color = cs.onSurfaceVariant)
-                        }
-                    }
                 }
             }
             Spacer(Modifier.size(8.dp))
@@ -264,15 +289,53 @@ internal fun UnreadQuickSheetOverlay(
 
 private enum class SectionStatus { Skipped, Loading, Loaded, Failed }
 
-private class QuickSection(required: Boolean) {
+internal fun List<NotifyEntry>.unreadKeys(): Set<String> =
+    asSequence().filter { !it.isRead && it.key.isNotBlank() }.map { it.key }.toSet()
+
+internal fun List<SmsConversationItem>.unreadPeers(): Set<String> =
+    asSequence().filter { it.isNew && it.uid.isNotBlank() }.map { it.uid }.toSet()
+
+@Composable
+internal fun markReadLabel(shown: Int, expected: Int, allLabel: Int): String =
+    if (shown < expected) stringResource(R.string.messages_action_mark_shown_read, shown) else stringResource(allLabel)
+
+// 只有主动点已读才可处理部分明细。仅展示列表时，仍须核对完整批次才能收起本轮提示。
+internal fun NotifyRepository.visibleBatch(
+    entries: List<NotifyEntry>,
+    allowPartial: Boolean = false,
+): NotificationReadBatch? {
+    val batch = unreadBatchForMarking()
+    val shown = entries.unreadKeys()
+    if (shown.isEmpty() || !batch.keys.containsAll(shown) ||
+        entries.any { !it.isRead && it.eventVersion != batch.versions[it.key] }
+    ) return null
+    return when {
+        shown.size == batch.expected && shown.size == batch.keys.size -> batch
+        allowPartial && shown.size < batch.expected -> batch.copy(keys = shown, partial = true)
+        else -> null
+    }
+}
+
+private class QuickSection(required: Boolean, initialRevision: Long?) {
+    var revision by mutableStateOf(initialRevision)
+        private set
     var status by mutableStateOf(if (required) SectionStatus.Loading else SectionStatus.Skipped)
         private set
     var attempt by mutableIntStateOf(0)
         private set
-    val pending get() = status == SectionStatus.Loading || status == SectionStatus.Failed
+    val pending get() = status == SectionStatus.Loading
+
+    fun complete(shown: Int, expected: Int) = status == SectionStatus.Loaded && expected > 0 && shown == expected
+
+    fun arrival(next: Long?) {
+        if (next == null || next == revision) return
+        revision = next
+        status = SectionStatus.Loading
+        attempt = 0
+    }
 
     fun retry() {
-        if (status != SectionStatus.Failed) return
+        if (pending) return
         status = SectionStatus.Loading
         attempt++
     }
@@ -291,19 +354,28 @@ private class QuickSection(required: Boolean) {
 }
 
 @Composable
-private fun QuickSectionStatus(section: QuickSection, failure: String) {
-    when (section.status) {
-        SectionStatus.Loading -> Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+private fun QuickSectionStatus(section: QuickSection, failure: String, shown: Int, expected: Int) {
+    if (section.pending && section.attempt == 0) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
             HiLoadingSpinner(Modifier.size(24.dp), strokeWidth = 2.5.dp)
         }
-        SectionStatus.Failed -> Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(failure, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = section::retry) { Text(stringResource(R.string.common_action_retry)) }
+    } else if (expected > shown) {
+        UnreadRetryRow(shown, expected, section::retry, section.pending, failure.takeIf { section.status == SectionStatus.Failed && shown == 0 })
+    }
+}
+
+@Composable
+internal fun UnreadRetryRow(shown: Int, expected: Int, retry: () -> Unit, pending: Boolean, failure: String? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(failure ?: stringResource(R.string.messages_partial_unread, shown, expected - shown),
+            modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = retry, enabled = !pending) {
+            // 保留原按钮的触控区和文字尺寸，避免等待中下方消息移到手指下。
+            Box(contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.common_action_retry), color = if (pending) Color.Transparent else Color.Unspecified)
+                if (pending) HiLoadingSpinner(Modifier.size(16.dp))
+            }
         }
-        else -> Unit
     }
 }
 
@@ -376,6 +448,8 @@ private fun QuickSheetNotifyRow(
     referenceDate: LocalDate,
     yesterdayLabel: String,
     dayBeforeYesterdayLabel: String,
+    expanded: Boolean,
+    onOpenUserProfile: (String, String, Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -398,7 +472,9 @@ private fun QuickSheetNotifyRow(
     ) {
         if (HiTheme.state.showAvatars) {
             if (item.author != null || item.avatarUrl != null) {
-                MessageAvatar(item.avatarUrl, item.author.orEmpty(), 36.dp)
+                MessageAvatar(item.avatarUrl, item.author.orEmpty(), 36.dp, onClick = item.authorUid?.takeIf { it.isNotBlank() }?.let { uid ->
+                    { onOpenUserProfile(uid, item.author.orEmpty(), true) }
+                })
             } else {
                 Box(
                     modifier = Modifier
@@ -423,7 +499,7 @@ private fun QuickSheetNotifyRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

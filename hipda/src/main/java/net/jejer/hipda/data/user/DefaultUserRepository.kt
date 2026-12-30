@@ -27,32 +27,7 @@ class DefaultUserRepository @Inject constructor(
         val normalizedUid = validateUid(uid)
             ?: return UserError.InvalidInput("用户 ID 无效")
 
-        val response = try {
-            forumHttpClient.getHtml(
-                relativePath = "$USER_INFO_PATH_PREFIX$normalizedUid",
-                priority = priority,
-                requireAuth = true,
-            )
-        } catch (e: IOException) {
-            return mapUserIoException(e)
-        }
-
-        val parsed = response.parseDocument(UserParser::parseUserInfo)
-        val siteError = parsed.meta.errorMessage
-        if (siteError != null) {
-            return UserError.SiteError(siteError.trim().ifEmpty { "获取用户资料失败" })
-        }
-
-        if (parsed.uid.isNullOrBlank() || parsed.username.isNullOrBlank()) {
-            return UserError.InvalidPage("用户资料页面解析失败")
-        }
-
-        val resolved = if (parsed.formhash.isNullOrBlank() && !parsed.meta.formhash.isNullOrBlank()) {
-            parsed.copy(formhash = parsed.meta.formhash)
-        } else {
-            parsed
-        }
-        return UserProfileResult.Success(profile = resolved)
+        return fetchProfile("$USER_INFO_PATH_PREFIX$normalizedUid", priority, expectedUid = normalizedUid)
     }
 
     override suspend fun getUserProfileByUsername(
@@ -61,33 +36,32 @@ class DefaultUserRepository @Inject constructor(
     ): UserProfileResult {
         val trimmed = username.trim()
         if (trimmed.isEmpty()) return UserError.InvalidInput("用户名无效")
-        val encoded = encodeGbkQueryValue(trimmed)
+        return fetchProfile("$USER_NAME_PATH_PREFIX${encodeGbkQueryValue(trimmed)}", priority)
+    }
+
+    private suspend fun fetchProfile(
+        path: String,
+        priority: AccessPriority,
+        expectedUid: String? = null,
+    ): UserProfileResult {
         val response = try {
-            forumHttpClient.getHtml(
-                relativePath = "$USER_NAME_PATH_PREFIX$encoded",
-                priority = priority,
-                requireAuth = true,
-            )
+            forumHttpClient.getHtml(relativePath = path, priority = priority, requireAuth = true)
         } catch (e: IOException) {
             return mapUserIoException(e)
         }
-
         val parsed = response.parseDocument(UserParser::parseUserInfo)
-        val siteError = parsed.meta.errorMessage
-        if (siteError != null) {
-            return UserError.SiteError(siteError.trim().ifEmpty { "获取用户资料失败" })
+        parsed.meta.errorMessage?.let {
+            return UserError.SiteError(it.trim().ifEmpty { "获取用户资料失败" })
         }
+        val uid = validateUid(parsed.uid.orEmpty())
+        if (uid == null || parsed.username.isNullOrBlank()) return UserError.InvalidPage("用户资料页面解析失败")
+        if (expectedUid != null && uid.toLong() != expectedUid.toLong()) return UserError.InvalidPage("返回的用户资料与请求不符")
 
-        if (parsed.uid.isNullOrBlank() || parsed.username.isNullOrBlank()) {
-            return UserError.InvalidPage("用户资料页面解析失败")
-        }
-
-        val resolved = if (parsed.formhash.isNullOrBlank() && !parsed.meta.formhash.isNullOrBlank()) {
-            parsed.copy(formhash = parsed.meta.formhash)
-        } else {
-            parsed
-        }
-        return UserProfileResult.Success(profile = resolved)
+        return UserProfileResult.Success(
+            parsed.copy(
+                formhash = parsed.formhash?.takeIf(String::isNotBlank) ?: parsed.meta.formhash,
+            ),
+        )
     }
 
     override suspend fun getUserThreads(

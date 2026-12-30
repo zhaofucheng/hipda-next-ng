@@ -9,11 +9,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
@@ -42,17 +41,20 @@ import net.jejer.hipda.data.auth.*
 import net.jejer.hipda.data.favorite.FavoriteError
 import net.jejer.hipda.data.network.access.*
 import net.jejer.hipda.feature.common.*
+import net.jejer.hipda.feature.common.authorMetadata
+import net.jejer.hipda.feature.common.identityAccentOn
 import net.jejer.hipda.feature.forum.THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH
 import net.jejer.hipda.feature.forum.THREAD_ROW_AVATAR_SIZE
 import net.jejer.hipda.feature.forum.THREAD_ROW_LARGE_AVATAR_SIZE
 import net.jejer.hipda.feature.forum.THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD
 import net.jejer.hipda.feature.forum.ThreadAuthorAvatar
+import net.jejer.hipda.feature.forum.ThreadAvatarColumnGap
 import net.jejer.hipda.feature.forum.formatThreadTime
+import net.jejer.hipda.feature.forum.rememberThreadTitleStyle
 import net.jejer.hipda.feature.forum.resolveHighlightedThreadTitleColor
 import net.jejer.hipda.feature.forum.resolveLargeAvatarTopOffset
 import net.jejer.hipda.feature.forum.resolveThreadRowDividerStartIndent
 import net.jejer.hipda.feature.forum.resolveThreadRowZebraBackground
-import net.jejer.hipda.feature.forum.resolveThreadTitleFontWeight
 import net.jejer.hipda.feature.forum.threadRowClickable
 import net.jejer.hipda.ui.challenge.*
 import net.jejer.hipda.ui.designsystem.*
@@ -206,7 +208,8 @@ internal fun <T : Enum<T>> MineTabPager(
     content: @Composable (T) -> Unit,
 ) {
     val page = tabs.indexOf(selected)
-    val pager = rememberPagerState(initialPage = page, pageCount = { tabs.size })
+    // 选中页由入口或 ViewModel 保存。只恢复各页列表位置，避免旧页覆盖新入口。
+    val pager = remember(tabs) { PagerState(currentPage = page, pageCount = { tabs.size }) }
     val instant = HiTheme.isReducedMotion
     val currentSelection by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
@@ -226,7 +229,7 @@ internal fun <T : Enum<T>> MineTabPager(
     }
 }
 
-/** 空态和错误态没有列表，需要滚动子节点将下拉手势传递给 PullToRefreshBox。 */
+/** 空态和错误态没有列表，需要滚动子节点将下拉手势传递给 HiPullToRefreshBox。 */
 @Composable
 internal fun Modifier.pullToRefreshTarget(enabled: Boolean): Modifier =
     if (enabled) scrollable(rememberScrollableState { 0f }, Orientation.Vertical) else this
@@ -249,13 +252,14 @@ internal fun <T> MinePaginatedList(
         when {
             !isSignedIn -> Box(Modifier.fillMaxSize().padding(listBottomPadding), Alignment.Center) { HiErrorState(stringResource(R.string.common_error_login_required), action = HiStateAction(stringResource(R.string.common_action_login), onOpenLogin)) }
             showChallenge -> Box(Modifier.fillMaxSize().padding(listBottomPadding), Alignment.Center) { ChallengeStatusView(challengeState, onRetry, failure = tabState.challengeFailure, errorDetails = tabState.error?.details) }
-            (tabState.isLoading || !tabState.hasLoadedOnce) && tabState.items.isEmpty() && tabState.error == null -> MineListSkeleton(listBottomPadding)
+            (tabState.isLoading || tabState.isLoadingMore || !tabState.hasLoadedOnce) && tabState.items.isEmpty() && tabState.error == null -> MineListSkeleton(listBottomPadding)
             tabState.error != null && tabState.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(listBottomPadding), Alignment.Center) { HiErrorState(stringResource(tabState.error.messageRes), details = tabState.error.details, action = tabState.error.toStateAction(onRetry, onOpenLogin)) }
-            !tabState.isLoading && tabState.items.isEmpty() -> PullToRefreshBox(
+            !tabState.isLoading && tabState.items.isEmpty() -> HiPullToRefreshBox(
                 isRefreshing = tabState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize(),
             ) {
                 Box(Modifier.fillMaxSize().pullToRefreshTarget(true).padding(listBottomPadding), Alignment.Center) {
-                    HiEmptyState(emptyMessage, action = emptyAction)
+                    val action = if (tabState.hasMore) HiStateAction(stringResource(R.string.common_action_load_more), onLoadMore) else emptyAction
+                    HiEmptyState(emptyMessage, action = action)
                 }
             }
             else -> {
@@ -301,12 +305,16 @@ internal fun <T> MinePaginatedList(
                         }
                     }
                 }
-                PullToRefreshBox(isRefreshing = tabState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+                HiPullToRefreshBox(isRefreshing = tabState.isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val themeState = HiTheme.state
                         val layoutDir = LocalLayoutDirection.current
                         val rowWidth = (maxWidth - listBottomPadding.calculateStartPadding(layoutDir) - listBottomPadding.calculateEndPadding(layoutDir)).coerceAtLeast(0.dp)
-                        val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowWidth, allowAvatarLayout = allowAvatarLayout)
+                        val dividerStartIndent = resolveThreadRowDividerStartIndent(
+                            themeState.threadListLayout, rowWidth,
+                            allowAvatarLayout = allowAvatarLayout && themeState.showAvatars,
+                            horizontalPadding = mineRowPadding(rowWidth),
+                        )
                         CompositionLocalProvider(LocalMineListRowContext provides MineListRowContext(rowWidth, allowAvatarLayout)) {
                             LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = listBottomPadding) {
                                 if (headerContent != null) {
@@ -359,11 +367,7 @@ internal fun ListLoadMoreButton(onClick: () -> Unit) {
 @Composable
 internal fun MineThreadDivider(startIndent: Dp) {
     val themeState = HiTheme.state
-    HorizontalDivider(
-        Modifier.padding(start = if (themeState.isNgClassic) 0.dp else startIndent),
-        color = hiListDividerColor(MaterialTheme.colorScheme, themeState),
-        thickness = hiListDividerThickness(themeState),
-    )
+    ReadingDivider(Modifier.padding(start = if (themeState.isNgClassic) 0.dp else startIndent))
 }
 
 @Composable
@@ -448,26 +452,22 @@ private fun MineThreadRowContent(
     val isAvatarMode = allowAvatarLayout && themeState.showAvatars && themeState.threadListLayout == HiThreadListLayout.AVATAR
     val useAvatarLayout = isAvatarMode && availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH
     val showInlineAvatar = isAvatarMode && !useAvatarLayout && !isUltraNarrow
-    val horizontalPadding = if (isUltraNarrow) 12.dp else 16.dp
-    val resolvedTitleColor = remember(cs, titleColor, rowBackground, darkTheme) {
-        resolveHighlightedThreadTitleColor(cs, titleColor, rowBackground, isVisited = false, darkTheme = darkTheme)
+    val horizontalPadding = mineRowPadding(availableWidth)
+    val resolvedTitleColor = remember(cs, titleColor, rowBackground, darkTheme, themeState.eInkMode) {
+        if (themeState.eInkMode) cs.onSurface
+        else resolveHighlightedThreadTitleColor(cs, titleColor, rowBackground, isVisited = false, darkTheme = darkTheme)
     }
-    val baseTitleStyle = HiTheme.typography.threadTitle
-    val titleWeight = resolveThreadTitleFontWeight(isVisited = false, isTitleBold = isTitleBold)
-    val titleStyle = remember(baseTitleStyle, titleWeight) {
-        if (baseTitleStyle.fontWeight == titleWeight) baseTitleStyle else baseTitleStyle.copy(fontWeight = titleWeight)
-    }
+    val titleStyle = rememberThreadTitleStyle(isVisited = false, isTitleBold = isTitleBold)
     val hasDismiss = dismissDesc != null && onDismiss != null
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
     val trimmedAuthor = remember(author) { author?.trim().orEmpty() }
     val trimmedForumName = remember(forumName) { forumName?.trim().orEmpty() }
-    val meta = remember(trimmedForumName, trimmedAuthor, isAvatarMode, isUltraNarrow) {
-        when {
-            isUltraNarrow -> trimmedAuthor
-            isAvatarMode -> listOf(trimmedAuthor, trimmedForumName).filter(String::isNotEmpty).joinToString(" · ")
-            else -> listOf(trimmedForumName, trimmedAuthor).filter(String::isNotEmpty).joinToString(" · ")
-        }
+    val authorColor = cs.identityAccentOn(rowBackground)
+    val meta = remember(trimmedForumName, trimmedAuthor, authorColor, isAvatarMode, isUltraNarrow) {
+        val forum = trimmedForumName.takeUnless { isUltraNarrow }
+        if (isAvatarMode) authorMetadata(trimmedAuthor, authorColor, after = forum)
+        else authorMetadata(trimmedAuthor, authorColor, before = forum)
     }
     val timeText = remember(time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel, isUltraNarrow) {
         if (isUltraNarrow) "" else formatThreadTime(time.orEmpty(), referenceDate, yesterdayLabel, dayBeforeYesterdayLabel)
@@ -480,7 +480,7 @@ private fun MineThreadRowContent(
             .threadRowClickable(onClick, enabled, onLongClickLabel, onLongClick)
             .padding(start = horizontalPadding, end = if (hasDismiss) 4.dp else horizontalPadding, top = 12.dp, bottom = 12.dp),
         verticalAlignment = if (useAvatarLayout) Alignment.Top else Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (useAvatarLayout) 12.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (useAvatarLayout) ThreadAvatarColumnGap else 8.dp),
     ) {
         if (useAvatarLayout) {
             Box(Modifier.padding(top = resolveLargeAvatarTopOffset(with(LocalDensity.current) { titleStyle.lineHeight.toDp() }))) {
@@ -530,7 +530,7 @@ private fun MineThreadRowContent(
                             val avatarAndGap = if (showInlineAvatar && trimmedAuthor.isNotEmpty()) THREAD_ROW_AVATAR_SIZE + 6.dp else 0.dp
                             avatarAndGap + 8.dp + (bodySmall.fontSize * 3.5f).toDp().coerceAtLeast(48.dp)
                         }
-                        val rightColWidth = availableWidth - horizontalPadding - (if (hasDismiss) 56.dp else horizontalPadding) - (if (useAvatarLayout) THREAD_ROW_LARGE_AVATAR_SIZE + 12.dp else 0.dp)
+                        val rightColWidth = availableWidth - horizontalPadding - (if (hasDismiss) 56.dp else horizontalPadding) - (if (useAvatarLayout) THREAD_ROW_LARGE_AVATAR_SIZE + ThreadAvatarColumnGap else 0.dp)
                         val maxTimeWidth = if (reservedLeftDp > 0.dp) (rightColWidth - reservedLeftDp).coerceAtLeast(0.dp) else Dp.Unspecified
                         // 单独的右侧信息（如“我的主题”的完整时间）在窄分栏内允许换行。
                         val wrapTrailing = time == null && trailingStats != null
@@ -553,6 +553,7 @@ private fun MineThreadRowContent(
 
 @Composable
 internal fun MineListSkeleton(contentPadding: PaddingValues) {
+    if (HiTheme.state.eInkMode) return HiEInkPageLoading(Modifier.padding(contentPadding))
     Column(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         repeat(6) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -594,3 +595,5 @@ private val MineAttachmentBadgeIcon: ImageVector by lazy {
         }
     }.build()
 }
+
+internal fun mineRowPadding(width: Dp) = if (width < THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD) 12.dp else 16.dp

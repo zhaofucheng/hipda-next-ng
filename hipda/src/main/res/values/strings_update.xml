@@ -8,6 +8,11 @@
     <string name="update_settings_available">发现新版本 %1$s</string>
     <string name="update_settings_check_failed">检查失败，请稍后再试</string>
 
+    <string name="update_preparing">正在准备安装包…</string>
+    <string name="update_waiting_permission">等待安装授权</string>
+    <string name="update_waiting_confirmation">等待系统确认</string>
+    <string name="update_installing">正在安装…</string>
+    <string name="update_permission_settings_failed">无法打开系统设置，请在系统设置中允许本应用安装未知应用。</string>
     <string name="update_dialog_available_title">发现新版本 %1$s</string>
     <string name="update_dialog_downloading_title">正在下载…</string>
     <string name="update_dialog_downloading_progress">%1$s / %2$s</string>

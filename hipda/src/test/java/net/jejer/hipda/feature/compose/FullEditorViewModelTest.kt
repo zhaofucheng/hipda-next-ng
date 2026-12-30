@@ -111,6 +111,7 @@ class FullEditorViewModelTest {
         vm.open(request)
         advanceUntilIdle()
         vm.confirmDraftPrompt()
+        assertEquals(net.jejer.hipda.R.string.compose_edit_review_images, vm.uiState.value.inlineError?.uiError?.messageRes)
         assertTrue(vm.uiState.value.deletedEditAttachmentIds.isEmpty())
         vm.removeUpload(vm.uiState.value.uploads.single { it.imageIdOrNull == "2" }.localId)
         assertEquals(listOf("2"), vm.uiState.value.deletedEditAttachmentIds)
@@ -153,10 +154,82 @@ class FullEditorViewModelTest {
         val changed = visible.replace("改动", "修改")
         vm.onTextBlockChanged(body.firstTextBlockId, changed, 10, 10)
         val serialized = vm.uiState.value.body.serialize()
+        assertEquals(raw.replace("改动", "修改"), serialized)
         assertEquals(changed, EditorBodyDocument.parse(serialized).activeText().text)
         assertTrue(vm.uiState.value.canRestoreOriginal)
         vm.restoreOriginal()
         assertEquals(raw, vm.uiState.value.body.serialize())
+    }
+
+    @Test
+    fun singleEditsPreserveAdjacentQuotesNestedSizesListsFilesAndLiteralCode() {
+        val raw = "[QUOTE]甲[/QUOTE][quote]乙[/quote]\r\n" +
+            "[url=https://example.org][size=12pt]原文字[/size][/url][list=1][*]一[*]二[/list]" +
+            "前[attach]28[/attach]后[code][list][*][attach]9[/attach][/list][/code]"
+        val body = EditorBodyDocument.parse(raw, preserveSource = true)
+        val text = body.activeText().text
+        assertTrue(text.contains("• 一\n• 二"))
+        assertTrue(text.contains("前〔附件 28〕后"))
+        assertTrue(text.endsWith("[code][list][*][attach]9[/attach][/list][/code]"))
+        val caret = text.indexOf("文字") + 1
+        val edited = body.updateTextBlock(body.firstTextBlockId, text.replace("文字", "文新字"), caret + 1, caret + 1)
+        assertEquals(raw.replace("文字", "文新字"), edited.serialize())
+        val second = edited.updateTextBlock(edited.firstTextBlockId, edited.activeText().text.replace("乙", "丙"), 2, 2)
+        assertEquals(raw.replace("文字", "文新字").replace("乙", "丙"), second.serialize())
+        val unsafe = body.updateTextBlock(body.firstTextBlockId, text.replace("28", "8"), 0, 0)
+        assertTrue(unsafe.unsafeEdit)
+        assertEquals(raw, unsafe.serialize())
+    }
+
+    @Test
+    fun formattingOnlyTouchesSelectedTextAndAddingALinkKeepsBold() {
+        val raw = "[p][B]粗体[/B][/p][p][color=#AA0022]相邻[/color][/p]"
+        val body = EditorBodyDocument.parse(raw, preserveSource = true).selectTextBlockByOrdinal(0, 0, 2)
+        val linked = body.applyTag("url", "https://example.org/", "粗体")
+        assertTrue(linked.activeText().spans.any { it.kind == RichFormatKind.Bold })
+        assertEquals(raw.replace("粗体", "[url=https://example.org/]粗体[/url]"), linked.serialize())
+        assertEquals(raw.replace("[B]粗体[/B]", "粗体"), body.applyTag("b").serialize())
+    }
+
+    @Test
+    fun removingOneReferenceKeepsOtherUsesAndDoesNotDeleteOriginal() = runTest(testDispatcher) {
+        val image = "[attachimg]12[/attachimg]"
+        val raw = "[p]甲$image 乙$image 丙[/p]"
+        val posts = FakePostRepository()
+        posts.prePostHandler = { PrePostResult.Success(defaultSamplePrePostInfo().copy(
+            text = raw, existingImages = listOf("12", "13"), hash = null,
+        )) }
+        val uploads = FakeImageUploadRepository()
+        val vm = FullEditorViewModel(posts, uploads, FakeQuickReplyAuthRepository(), FakeComposeSettingsRepository()) { 10_000L }
+        vm.open(FullEditorRequest.EditPost(2, "31", "123"))
+        advanceUntilIdle()
+        vm.onRemoveInlineImageBlock(vm.uiState.value.body.blocks.filterIsInstance<EditorBodyBlock.Image>().first().id)
+        assertEquals(raw.replaceFirst(image, ""), vm.uiState.value.body.serialize())
+        assertTrue(vm.uiState.value.newEditAttachmentIds.isEmpty())
+        assertTrue(vm.uiState.value.deletedEditAttachmentIds.isEmpty())
+        vm.onPickImages(listOf(Uri.parse("content://test/new.jpg")))
+        advanceUntilIdle()
+        assertTrue(uploads.calls.isEmpty())
+        assertTrue(vm.uiState.value.hasFailedUploads)
+        val failed = vm.uiState.value.uploads.single { it.isFailed }
+        posts.prePostHandler = { PrePostResult.Success(defaultSamplePrePostInfo().copy(uid = "9999")) }
+        vm.retryUpload(failed.localId)
+        advanceUntilIdle()
+        assertTrue(uploads.calls.isEmpty())
+        assertTrue(vm.uiState.value.hasFailedUploads)
+        posts.prePostHandler = { PrePostResult.Success(defaultSamplePrePostInfo().copy(
+            text = raw, existingImages = listOf("12", "13"),
+        )) }
+        vm.retryUpload(failed.localId)
+        advanceUntilIdle()
+        assertEquals(1, uploads.calls.size)
+        assertEquals(listOf("1721001"), vm.uiState.value.newEditAttachmentIds)
+        vm.removeUpload(vm.uiState.value.uploads.first { it.imageIdOrNull == "12" }.localId)
+        assertEquals(raw.replace(image, ""), vm.uiState.value.body.serialize())
+        assertEquals(listOf("12"), vm.uiState.value.deletedEditAttachmentIds)
+        vm.restoreOriginal()
+        assertEquals(raw, vm.uiState.value.body.serialize())
+        assertTrue(vm.uiState.value.deletedEditAttachmentIds.isEmpty())
     }
 
     @Test

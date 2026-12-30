@@ -43,6 +43,7 @@ internal object SettingsPreferenceKeys {
     val THEME_SEED = stringPreferencesKey("theme_seed")
     val NAV_BAR_TINTED = booleanPreferencesKey("nav_bar_tinted")
     val E_INK_MODE_ENABLED = booleanPreferencesKey("e_ink_mode_enabled")
+    val E_INK_BOLD_TEXT = booleanPreferencesKey("e_ink_bold_text")
     val SCREEN_ORIENTATION = stringPreferencesKey("screen_orientation")
     val AUTO_ORIENTATION_RETURN = stringPreferencesKey("auto_orientation_return")
     val SHELL_LAYOUT = stringPreferencesKey("shell_layout_mode")
@@ -64,11 +65,15 @@ internal object SettingsPreferenceKeys {
     val FORUM_LIST_PREVIEW_EXPANDED = booleanPreferencesKey("forum_list_preview_expanded")
     val AUTO_HIDE_TOP_BAR_ON_SCROLL = booleanPreferencesKey("auto_hide_top_bar_on_scroll")
     val FLOATING_SCALE = intPreferencesKey("floating_control_scale")
+    val READING_DIVIDER_STYLE = stringPreferencesKey("reading_divider_style")
+    val THREAD_TOOLBAR_GAP = intPreferencesKey("thread_toolbar_gap_dp")
     val FLOATING_TRANSPARENCY = intPreferencesKey("floating_control_transparency")
     val FLOATING_PAGING_ENABLED = booleanPreferencesKey("floating_paging_enabled")
     val SWIPE_PAGING_MODE = stringPreferencesKey("swipe_paging_mode")
     val THREAD_TOP_BAR_PINNED_ACTIONS = stringPreferencesKey("thread_top_bar_pinned_actions")
     val VOLUME_KEY_PAGING_ENABLED = booleanPreferencesKey("volume_key_paging_enabled")
+    val REVERSE_VOLUME_PAGING = booleanPreferencesKey("reverse_volume_paging")
+    val E_INK_READING_GUIDE = booleanPreferencesKey("e_ink_reading_guide")
     val THREAD_LONG_PRESS_ACTION = stringPreferencesKey("thread_long_press_action")
     val HAPTIC_FEEDBACK_LEVEL = stringPreferencesKey("haptic_feedback_level")
     val DISABLED_HAPTICS = stringSetPreferencesKey("disabled_haptics")
@@ -77,6 +82,7 @@ internal object SettingsPreferenceKeys {
 
     // 论坛与发帖
     val FOLLOWED_FORUMS = stringPreferencesKey("followed_forums")
+    val RESTRICTED_FORUM_POSITIONS = stringPreferencesKey("restricted_forum_positions")
     val FORUM_SWITCH_STYLE = stringPreferencesKey("forum_switch_style")
     val REFRESH_ON_FORUM_SWITCH = booleanPreferencesKey("refresh_on_forum_switch")
     val FLOATING_REFRESH_ENABLED = booleanPreferencesKey("floating_refresh_enabled")
@@ -166,6 +172,9 @@ class DataStoreSettingsRepository(
     override suspend fun setEInkModeEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.E_INK_MODE_ENABLED, enabled)
 
+    override suspend fun setEInkBoldText(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.E_INK_BOLD_TEXT, enabled)
+
     override suspend fun setScreenOrientation(mode: ScreenOrientationMode) {
         dataStore.edit { prefs ->
             prefs[SettingsPreferenceKeys.SCREEN_ORIENTATION] = mode.name
@@ -230,6 +239,15 @@ class DataStoreSettingsRepository(
             sizeSp.coerceIn(AppSettings.MIN_BODY_FONT_SIZE_SP, AppSettings.MAX_BODY_FONT_SIZE_SP),
         )
 
+    override suspend fun setLinkedFontSizeSp(sizeSp: Int) {
+        val size = sizeSp.coerceIn(AppSettings.MIN_TITLE_FONT_SIZE_SP, AppSettings.MAX_TITLE_FONT_SIZE_SP)
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.LINK_TITLE_BODY_FONT_SIZE] = true
+            prefs[SettingsPreferenceKeys.TITLE_FONT_SIZE_SP] = size
+            prefs[SettingsPreferenceKeys.BODY_FONT_SIZE_SP] = size
+        }
+    }
+
     override suspend fun setLinkTitleBodyFontSize(linked: Boolean) =
         setPreference(SettingsPreferenceKeys.LINK_TITLE_BODY_FONT_SIZE, linked)
 
@@ -247,6 +265,9 @@ class DataStoreSettingsRepository(
             AppSettings.snapLineHeightMultiplier(multiplier),
         )
 
+    override suspend fun setReadingDividerStyle(style: ReadingDividerStyle) =
+        setPreference(SettingsPreferenceKeys.READING_DIVIDER_STYLE, style.name)
+
     override suspend fun resetTypographyDefaults() {
         dataStore.edit { prefs ->
             prefs[SettingsPreferenceKeys.FONT_STEP] = AppSettings.DEFAULT_FONT_STEP
@@ -254,6 +275,7 @@ class DataStoreSettingsRepository(
             prefs[SettingsPreferenceKeys.BODY_FONT_SIZE_SP] = AppSettings.DEFAULT_BODY_FONT_SIZE_SP
             prefs[SettingsPreferenceKeys.LINK_TITLE_BODY_FONT_SIZE] = true
             prefs[SettingsPreferenceKeys.LINE_SPACING] = LineSpacing.STANDARD.name
+            prefs.remove(SettingsPreferenceKeys.READING_DIVIDER_STYLE)
             prefs[SettingsPreferenceKeys.LINE_HEIGHT_MULTIPLIER] = AppSettings.DEFAULT_LINE_HEIGHT_MULTIPLIER
             prefs[SettingsPreferenceKeys.READING_FONT_ID] = AppSettings.READING_FONT_SYSTEM_DEFAULT
         }
@@ -268,9 +290,10 @@ class DataStoreSettingsRepository(
     override suspend fun setAutoHideTopBarOnScroll(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL, enabled)
 
-    override suspend fun setFloatingControls(scale: Int, transparency: Int) {
+    override suspend fun setFloatingControls(scale: Int, transparency: Int, toolbarGapDp: Int) {
         dataStore.edit {
             it[SettingsPreferenceKeys.FLOATING_SCALE] = scale.coerceIn(80, 120)
+            it[SettingsPreferenceKeys.THREAD_TOOLBAR_GAP] = toolbarGapDp.coerceIn(ThreadToolbarGapRange)
             it[SettingsPreferenceKeys.FLOATING_TRANSPARENCY] = transparency.coerceIn(0, 80)
         }
     }
@@ -283,6 +306,12 @@ class DataStoreSettingsRepository(
 
     override suspend fun setVolumeKeyPagingEnabled(enabled: Boolean) =
         setPreference(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED, enabled)
+
+    override suspend fun setReverseVolumePaging(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.REVERSE_VOLUME_PAGING, enabled)
+
+    override suspend fun setEInkReadingGuide(enabled: Boolean) =
+        setPreference(SettingsPreferenceKeys.E_INK_READING_GUIDE, enabled)
 
     override suspend fun setThreadTopBarPinnedActions(actions: List<ThreadTopBarAction>) =
         setPreference(SettingsPreferenceKeys.THREAD_TOP_BAR_PINNED_ACTIONS, ThreadTopBarAction.encode(actions))
@@ -309,6 +338,21 @@ class DataStoreSettingsRepository(
 
     override suspend fun setFollowedForums(forumIds: List<Int>) =
         setPreference(SettingsPreferenceKeys.FOLLOWED_FORUMS, encodeFollowedForums(forumIds))
+
+    override suspend fun setForumOrder(forumIds: List<Int>, uid: String, positions: Map<Int, Int>) {
+        dataStore.edit { prefs ->
+            prefs[SettingsPreferenceKeys.FOLLOWED_FORUMS] = encodeFollowedForums(forumIds)
+            val key = SettingsPreferenceKeys.RESTRICTED_FORUM_POSITIONS
+            val previous = prefs.restrictedForumPositions()
+            val updated = if (positions.isEmpty()) previous - uid else previous + (uid to positions)
+            if (updated.isEmpty()) prefs.remove(key) else prefs[key] = Json.encodeToString(updated)
+        }
+    }
+
+    private fun Preferences.restrictedForumPositions(): Map<String, Map<Int, Int>> {
+        val raw = safeString(SettingsPreferenceKeys.RESTRICTED_FORUM_POSITIONS) ?: return emptyMap()
+        return runCatching { Json.decodeFromString<Map<String, Map<Int, Int>>>(raw) }.getOrDefault(emptyMap())
+    }
 
     override suspend fun setForumSwitchStyle(style: ForumSwitchStyle) =
         setPreference(SettingsPreferenceKeys.FORUM_SWITCH_STYLE, style.name)
@@ -497,6 +541,7 @@ class DataStoreSettingsRepository(
             themeSeed = sanitizeThemeSeed(prefs.safeString(SettingsPreferenceKeys.THEME_SEED)),
             navBarTinted = prefs.safeBoolean(SettingsPreferenceKeys.NAV_BAR_TINTED) ?: false,
             eInkModeEnabled = prefs.safeBoolean(SettingsPreferenceKeys.E_INK_MODE_ENABLED) ?: false,
+            eInkBoldText = prefs.safeBoolean(SettingsPreferenceKeys.E_INK_BOLD_TEXT) ?: true,
             autoOrientationReturnTarget = prefs.safeString(SettingsPreferenceKeys.AUTO_ORIENTATION_RETURN)?.let { raw ->
                 ScreenOrientationMode.entries.firstOrNull { it.name == raw }
             },
@@ -511,6 +556,11 @@ class DataStoreSettingsRepository(
                 raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_LAYOUT),
                 entries = ThreadListLayout.entries,
                 default = ThreadListLayout.AVATAR,
+            ),
+            readingDividerStyle = parseEnumOrDefault(
+                raw = prefs.safeString(SettingsPreferenceKeys.READING_DIVIDER_STYLE),
+                entries = ReadingDividerStyle.entries,
+                default = ReadingDividerStyle.STANDARD,
             ),
             threadListOrder = parseEnumOrDefault(
                 raw = prefs.safeString(SettingsPreferenceKeys.THREAD_LIST_ORDER),
@@ -540,6 +590,7 @@ class DataStoreSettingsRepository(
         forumListPreviewExpanded = prefs.safeBoolean(SettingsPreferenceKeys.FORUM_LIST_PREVIEW_EXPANDED) ?: false,
         autoHideTopBarOnScroll = prefs.safeBoolean(SettingsPreferenceKeys.AUTO_HIDE_TOP_BAR_ON_SCROLL) ?: true,
         floatingControlScalePercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_SCALE) ?: 100).coerceIn(80, 120),
+        threadToolbarGapDp = (prefs.safeInt(SettingsPreferenceKeys.THREAD_TOOLBAR_GAP) ?: DefaultThreadToolbarGapDp).coerceIn(ThreadToolbarGapRange),
         floatingControlTransparencyPercent = (prefs.safeInt(SettingsPreferenceKeys.FLOATING_TRANSPARENCY) ?: 50).coerceIn(0, 80),
         floatingPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.FLOATING_PAGING_ENABLED) ?: false,
         swipePagingMode = parseEnumOrDefault(
@@ -548,6 +599,8 @@ class DataStoreSettingsRepository(
             default = SwipePagingMode.OFF,
         ),
         volumeKeyPagingEnabled = prefs.safeBoolean(SettingsPreferenceKeys.VOLUME_KEY_PAGING_ENABLED) ?: false,
+        reverseVolumePaging = prefs.safeBoolean(SettingsPreferenceKeys.REVERSE_VOLUME_PAGING) ?: false,
+        eInkReadingGuide = prefs.safeBoolean(SettingsPreferenceKeys.E_INK_READING_GUIDE) ?: DefaultEInkReadingGuide,
         threadTopBarPinnedActions = ThreadTopBarAction.decode(
             prefs.safeString(SettingsPreferenceKeys.THREAD_TOP_BAR_PINNED_ACTIONS),
         ),
@@ -564,6 +617,7 @@ class DataStoreSettingsRepository(
         disabledHaptics = HapticAction.fromNames((prefs.asMap()[SettingsPreferenceKeys.DISABLED_HAPTICS] as? Set<*>).orEmpty()),
         animationsEnabled = prefs.safeBoolean(SettingsPreferenceKeys.ANIMATIONS_ENABLED) ?: true,
         swipeBackEnabled = prefs.safeBoolean(SettingsPreferenceKeys.SWIPE_BACK_ENABLED) ?: true,
+        restrictedForumPositions = prefs.restrictedForumPositions(),
         followedForums = decodeFollowedForums(
             prefs.safeString(SettingsPreferenceKeys.FOLLOWED_FORUMS),
         ),

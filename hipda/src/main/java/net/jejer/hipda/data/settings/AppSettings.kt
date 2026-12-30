@@ -1,5 +1,11 @@
 package net.jejer.hipda.data.settings
 
+internal const val DefaultThreadToolbarGapDp = 10
+internal const val DefaultEInkReadingGuide = true
+internal val ThreadToolbarGapRange = 4..40
+
+enum class ReadingDividerStyle { LIGHT, STANDARD, STRONG }
+
 /**
  * Light/dark theme mode preference.
  */
@@ -87,7 +93,7 @@ enum class DirectConnectMode {
     }
 }
 
-/** 上下滑动整屏翻页模式（墨水屏默认开启，普通屏也可选用）。 */
+/** 滑动翻屏默认关闭。生效时，单指翻一屏，双指跟手滚动。 */
 enum class SwipePagingMode {
     OFF,
     EINK_ONLY,
@@ -172,6 +178,7 @@ data class AppSettings(
     val themeSeed: String = THEME_SEED_HIPDA,
     val navBarTinted: Boolean = false,
     val eInkModeEnabled: Boolean = false,
+    val eInkBoldText: Boolean = true,
     val screenOrientation: ScreenOrientationMode = ScreenOrientationMode.AUTO,
     val autoOrientationReturnTarget: ScreenOrientationMode? = null,
     val shellLayoutMode: ShellLayoutMode = ShellLayoutMode.AUTO,
@@ -194,9 +201,13 @@ data class AppSettings(
     val autoHideTopBarOnScroll: Boolean = true,
     val floatingControlScalePercent: Int = 100,
     val floatingControlTransparencyPercent: Int = 50,
+    val readingDividerStyle: ReadingDividerStyle = ReadingDividerStyle.STANDARD,
+    val threadToolbarGapDp: Int = DefaultThreadToolbarGapDp,
     val floatingPagingEnabled: Boolean = false,
     val swipePagingMode: SwipePagingMode = SwipePagingMode.OFF,
     val volumeKeyPagingEnabled: Boolean = false,
+    val reverseVolumePaging: Boolean = false,
+    val eInkReadingGuide: Boolean = DefaultEInkReadingGuide,
     val threadTopBarPinnedActions: List<ThreadTopBarAction> = ThreadTopBarAction.DEFAULT_PINNED,
     val threadLongPressAction: ThreadLongPressAction = ThreadLongPressAction.PREVIEW,
     val hapticFeedbackLevel: HapticFeedbackLevel = HapticFeedbackLevel.STANDARD,
@@ -205,6 +216,7 @@ data class AppSettings(
     val swipeBackEnabled: Boolean = true,
     // 论坛与发帖
     val followedForums: List<Int> = DEFAULT_FOLLOWED_FORUMS,
+    val restrictedForumPositions: Map<String, Map<Int, Int>> = emptyMap(),
     val forumSwitchStyle: ForumSwitchStyle = ForumSwitchStyle.SIDEBAR,
     val refreshOnForumSwitch: Boolean = true,
     val floatingRefreshEnabled: Boolean = false,

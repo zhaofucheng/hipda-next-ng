@@ -30,6 +30,8 @@ data class PrePostInfo(
     val meta: DiscuzPageMeta,
     val postTimeSeconds: Long? = null,
     val imageSources: Map<String, String> = emptyMap(),
+    val useSignature: Boolean? = null,
+    val attachmentNames: Map<String, String> = emptyMap(),
 )
 
 sealed interface PrePostParseResult {

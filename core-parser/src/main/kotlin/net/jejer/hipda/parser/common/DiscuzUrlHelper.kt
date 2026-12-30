@@ -9,7 +9,8 @@ import org.jsoup.nodes.Element
 object DiscuzUrlHelper {
 
     const val AVATAR_SUFFIX_MIDDLE = "_avatar_middle.jpg"
-    const val NEW_PM_IMAGE_MARKER = "images/default/notice_newpm.gif"
+    internal fun isNewPmIcon(source: String): Boolean = source.trim()
+        .substringBefore('?').substringBefore('#').substringAfterLast('/').equals("notice_newpm.gif", ignoreCase = true)
     private const val AVATAR_UID_PAD_LENGTH = 9
 
     /** 服务器配置既可指向站点根目录，也可包含论坛目录。 */

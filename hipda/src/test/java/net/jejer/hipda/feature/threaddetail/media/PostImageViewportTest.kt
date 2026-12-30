@@ -41,6 +41,7 @@ import net.jejer.hipda.data.network.ImageTransfers
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
 import net.jejer.hipda.feature.common.LocalHiImageLoader
+import net.jejer.hipda.feature.imageviewer.FakeAnimatableDrawable
 import net.jejer.hipda.feature.imageviewer.LocalImageViewerVisible
 import net.jejer.hipda.parser.threaddetail.ContentBlock
 import net.jejer.hipda.parser.threaddetail.PostFloor
@@ -57,6 +58,7 @@ import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -74,6 +76,7 @@ class PostImageViewportTest {
     private lateinit var saved: SavedTestNetworkState
     private lateinit var list: LazyListState
     private val viewer = mutableStateOf(false)
+    private val eInk = mutableStateOf(false)
     private val mounted = mutableStateOf(true)
     private val floorMounted = mutableStateOf(true)
     private val tid = mutableStateOf("t")
@@ -104,7 +107,6 @@ class PostImageViewportTest {
         quality: PostImageQuality = PostImageQuality.HIGH_PROGRESSIVE,
         blocks: List<ContentBlock.Image> = images,
         width: Dp = 320.dp,
-        eInk: Boolean = false,
     ) {
         val floor = PostFloor(
             postId = "p", floor = 1, page = 1, uid = "1", author = "a", avatarUrl = null,
@@ -122,7 +124,7 @@ class PostImageViewportTest {
                 list = rememberLazyListState()
                 val requests = rememberThreadImageRequests(tid.value, list, floors, gallery)
                 CompositionLocalProvider(LocalThreadImageRequests provides requests) {
-                    HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed(), eInkMode = eInk) {
+                    HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed(), eInkMode = eInk.value) {
                         LazyColumn(state = list, modifier = Modifier.size(width, 240.dp)) {
                             item(key = "floor:p") {
                                 if (floorMounted.value) Column { blocks.forEach { PostImageBlock(it, "p", list, {}) } }
@@ -205,6 +207,10 @@ class PostImageViewportTest {
         open(0).use { known ->
             show(OfflineTestImageLoader { awaitCancellation() }, blocks = pair)
             compose.onNodeWithText("50%").assertIsDisplayed()
+            compose.runOnIdle { eInk.value = true }
+            compose.onNodeWithText("50%").assertIsDisplayed()
+            compose.runOnIdle { eInk.value = false }
+            compose.onNodeWithText("50%").assertIsDisplayed()
             scrollToImage(1)
             compose.onNodeWithText("50%").assertDoesNotExist()
             compose.onNodeWithText("加载中").assertIsDisplayed()
@@ -212,6 +218,9 @@ class PostImageViewportTest {
                 unknown.body.source().readByteArray()
                 settle()
                 compose.onNodeWithText("已下载 16 KB").assertIsDisplayed()
+                compose.runOnIdle { eInk.value = true }
+                compose.onNodeWithText("已下载 16 KB").assertDoesNotExist()
+                compose.onNodeWithText("加载中").assertIsDisplayed()
             }
             known.body.source().readByteArray()
         }
@@ -219,8 +228,27 @@ class PostImageViewportTest {
 
     @Test
     fun eInkSlowThumbnailHasTextBeforeHeadersArrive() {
-        show(OfflineTestImageLoader { awaitCancellation() }, PostImageQuality.THUMB_ONLY, images.take(1), eInk = true)
+        eInk.value = true
+        show(OfflineTestImageLoader { awaitCancellation() }, PostImageQuality.THUMB_ONLY, images.take(1))
         compose.onNodeWithText("缩略图 · 加载中").assertIsDisplayed()
+    }
+
+    @Test
+    fun inlineGif_followsEInkWithoutRestartingRequest() {
+        val drawable = FakeAnimatableDrawable()
+        val loader = OfflineTestImageLoader { request ->
+            SuccessResult(drawable.asImage(), request, DataSource.NETWORK)
+        }
+        eInk.value = true
+        show(loader, blocks = listOf(images.first().copy(thumbUrl = null)))
+        assertFalse(drawable.isRunning)
+        compose.runOnIdle { eInk.value = false }
+        settle()
+        assertTrue(drawable.isRunning)
+        compose.runOnIdle { eInk.value = true }
+        settle()
+        assertFalse(drawable.isRunning)
+        assertEquals(1, loader.requestCount)
     }
 
     @Test
@@ -291,6 +319,8 @@ class PostImageViewportTest {
         compose.waitUntil(4000) { attempts == 1 }
         settle()
         compose.onNodeWithText("缩略图 · 重试").assertIsDisplayed().performClick()
+        // 真实 IO 调度器完成本地缓存检查后才会重试，不能只推进 Compose 时钟。
+        compose.waitUntil(4000) { loader.requestedUrls.count { it == images[0].fullUrl } >= 2 }
         settle()
         assertEquals(2, attempts)
         assertEquals(1, loader.requestedUrls.count { it == images[0].thumbUrl })

@@ -58,7 +58,13 @@
     <string name="compose_upload_failed_retry_cd">上传失败，点击重试</string>
     <string name="compose_upload_remove_cd">移除图片</string>
     <string name="compose_upload_uninserted_badge">未插入</string>
+    <string name="compose_upload_insert_body">将这张图片插入正文</string>
     <string name="compose_upload_inline_image_cd">已插入图片</string>
+    <string name="compose_edit_unconfirmed">保存结果尚未确认，请先查看原帖，避免重复提交</string>
+    <string name="compose_edit_review_images">已保留草稿中缺少的原图，请在附件栏核对</string>
+    <string name="compose_edit_review_version">线上原帖已变化，请核对正文和附件后再保存</string>
+    <string name="compose_edit_preserve_layout">已保留原排版，请分段修改或完整选中附件标记</string>
+    <string name="compose_upload_missing_credentials">无法验证图片上传信息，请重试或移除待上传图片后继续编辑</string>
     <string name="compose_image_no_preview">暂无预览</string>
     <string name="compose_upload_in_progress_hint">图片正在上传，请等待完成后再发送</string>
     <string name="compose_upload_has_failed_hint">有图片上传失败，请重试或移除后再发送</string>

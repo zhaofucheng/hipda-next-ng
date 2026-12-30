@@ -400,6 +400,18 @@ class SearchRepositoryTest {
     }
 
     @Test
+    fun getNewPosts_usesNativeHourWindows() = runBlocking {
+        val (repo, _) = createRepository()
+        val html = SampleTestLoader.loadSample("search/search_result.html")
+        for ((hours, seconds) in listOf(1 to 3600, 4 to 14400, 8 to 28800, 24 to 86400)) {
+            server.enqueue(searchTestGbkHtmlResponse(html))
+            assertTrue(repo.getNewPosts(hours = hours) is SearchResult.Success)
+            assertEquals("/forum/search.php?srchfrom=$seconds&searchsubmit=yes", server.takeRequest().target)
+        }
+        assertTrue(repo.getNewPosts(hours = 48) is SearchError.InvalidInput)
+    }
+
+    @Test
     fun getNewPosts_buildsInitialAndSearchIdPaginationPathsAndParsesRealSample() = runBlocking {
         val sampleHtml = SampleTestLoader.loadSample("search/search_result.html")
         server.enqueue(searchTestGbkHtmlResponse(sampleHtml))

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,12 +35,12 @@ import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.feature.common.*
-import net.jejer.hipda.feature.forum.resolveThreadRowDividerStartIndent
 import net.jejer.hipda.feature.forum.resolveThreadRowZebraBackground
 import net.jejer.hipda.feature.mine.ListLoadMoreButton
 import net.jejer.hipda.feature.mine.MineTabPager
 import net.jejer.hipda.feature.mine.pullToRefreshTarget
 import net.jejer.hipda.feature.mine.MineThreadDivider
+import net.jejer.hipda.feature.mine.mineRowPadding
 import net.jejer.hipda.feature.mine.MineThreadRow
 import net.jejer.hipda.ui.designsystem.HI_HIGHLIGHTER_TAB_ROW_HEIGHT
 import net.jejer.hipda.ui.designsystem.HiHighlighterTab
@@ -194,7 +193,7 @@ fun UserProfileScreenContent(
         ) { tab ->
             val info = tab == UserProfileTab.Info
             val refresh = if (info) onRetryProfile else onRetryThreads
-            PullToRefreshBox(
+            HiPullToRefreshBox(
                 isRefreshing = if (info) uiState.isRefreshingProfile else uiState.isRefreshingThreads,
                 onRefresh = { refresh(AccessPriority.UserBlocking) },
                 modifier = Modifier.fillMaxSize(),
@@ -292,17 +291,37 @@ private fun ProfileFixedHeader(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(note?.remark ?: displayName, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (uiState.isOnline) Surface(shape = HiShapeTokens.Full, color = cs.primaryContainer) { Text(stringResource(R.string.profile_status_online), style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) }
+                    Text(
+                        note?.remark ?: displayName, style = MaterialTheme.typography.titleLarge,
+                        color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    uiState.managementRole?.let { ProfileBadge(it) }
+                    if (uiState.isOnline) ProfileBadge(stringResource(R.string.profile_status_online), online = true)
                 }
-                if (note != null) Text("原名  $displayName", style = MaterialTheme.typography.bodyMedium)
-                Text((listOf(stringResource(R.string.profile_uid_format, uiState.uid)) + uiState.headerStats).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (uiState.uid.isNotBlank()) {
+                    val stats = listOf(stringResource(R.string.profile_uid_format, uiState.uid)) + uiState.headerStats
+                    Text(
+                        stats.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (note != null) {
+                    Text(
+                        stringResource(R.string.remark_original_id, displayName), style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         val tonalBorder = hiTonalButtonBorder(HiTheme.state.eInkMode)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val smsInt = remember { MutableInteractionSource() }
-            FilledTonalButton(onOpenSms, Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).hiPressScale(smsInt), contentPadding = PaddingValues(horizontal = 4.dp), shape = HiShapeTokens.Small, border = tonalBorder, interactionSource = smsInt) { Text(stringResource(R.string.profile_action_sms), maxLines = 1) }
+            FilledTonalButton(
+                onOpenSms, Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).hiPressScale(smsInt),
+                enabled = DiscuzUrlHelper.isValidId(uiState.uid), contentPadding = PaddingValues(horizontal = 4.dp),
+                shape = HiShapeTokens.Small, border = tonalBorder, interactionSource = smsInt,
+            ) { Text(stringResource(R.string.profile_action_sms), maxLines = 1) }
             if (remarks != null && DiscuzUrlHelper.isValidId(uiState.uid)) {
                 FilledTonalButton(
                     { remarks.edit(uiState.uid, uiState.displayUsername) },
@@ -339,13 +358,14 @@ private fun ProfileInfoTab(uiState: UserProfileUiState, listState: LazyListState
     ) { parsed ->
         val context = LocalContext.current
         val imageLoader = currentHiImageLoader()
+        val accent = cs.textAccentOn(cs.surfaceContainerLow)
         LazyColumn(state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
             itemsIndexed(parsed.sections, key = { idx, it -> "${idx}:${it.title.orEmpty()}" }) { _, section ->
-                Surface(Modifier.fillMaxWidth(), shape = HiShapeTokens.Medium, color = cs.surfaceContainerLow) {
+                Surface(Modifier.fillMaxWidth(), shape = HiShapeTokens.Medium, color = cs.surfaceContainerLow, border = hiTonalButtonBorder(HiTheme.state.eInkMode)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        section.title?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.semantics { heading() }) }
+                        section.title?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = accent, modifier = Modifier.semantics { heading() }) }
                         section.lines.forEach { line ->
-                            val annotated = remember(line, cs.primary, onLinkClick) { ProfileUrlSanitizer.buildSafeAnnotatedText(line, cs.primary, onLinkClick) }
+                            val annotated = remember(line, accent, onLinkClick) { ProfileUrlSanitizer.buildSafeAnnotatedText(line, accent, onLinkClick) }
                             if (annotated.isNotEmpty()) Text(annotated, style = HiTheme.typography.postBody, color = cs.onSurface, modifier = Modifier.fillMaxWidth())
                             remember(line) { ProfileUrlSanitizer.extractSafeSignatureImageUrls(line) }.forEach { imgUrl ->
                                 AsyncImage(remember(context, imgUrl) { ImageRequest.Builder(context).data(imgUrl).build() }, null, imageLoader, Modifier.fillMaxWidth().heightIn(max = 180.dp).clip(HiShapeTokens.Small), contentScale = ContentScale.Fit)
@@ -382,11 +402,11 @@ private fun ProfileThreadsTab(uiState: UserProfileUiState, listState: LazyListSt
         val openLastPageLabel = stringResource(R.string.common_action_open_last_page)
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val rowWidth = maxWidth
-            val dividerStartIndent = resolveThreadRowDividerStartIndent(themeState.threadListLayout, rowWidth, allowAvatarLayout = false)
+            val dividerStartIndent = mineRowPadding(rowWidth)
             LazyColumn(state = listState, contentPadding = PaddingValues(top = 4.dp, bottom = contentPadding.calculateBottomPadding() + 24.dp), modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(items, key = { idx, it -> "${idx}:${it.tid.orEmpty()}:${it.pid.orEmpty()}" }) { index, item ->
                     val tid = item.tid?.trim().orEmpty()
-                    val navArgs = ThreadNavArgs(tid, item.title, forumName = item.forumName, author = item.author ?: uiState.displayUsername.ifBlank { null }, targetPid = item.pid)
+                    val navArgs = ThreadNavArgs(tid, item.title, fid = item.fid ?: 0, forumName = item.forumName, author = item.author ?: uiState.displayUsername.ifBlank { null }, targetPid = item.pid, titleColor = item.titleColor)
                     val rowBg = resolveThreadRowZebraBackground(MaterialTheme.colorScheme, index, pureBlack = themeState.pureBlack || themeState.eInkMode, zebraEnabled = themeState.threadListZebra)
                     Column(Modifier.fillMaxWidth().background(rowBg)) {
                         MineThreadRow(

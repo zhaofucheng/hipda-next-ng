@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.app
 
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import net.jejer.hipda.feature.common.LocalRemarks
 import net.jejer.hipda.feature.common.rememberRemarks
 import net.jejer.hipda.feature.common.RemarkDialog
@@ -76,12 +77,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.data.account.SavedAccount
 import net.jejer.hipda.data.favorite.FavoriteError
+import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.favorite.FavoriteMutationResult
 import net.jejer.hipda.data.network.ForumDoh
 import net.jejer.hipda.data.network.NetworkAdvisory
@@ -91,6 +95,7 @@ import net.jejer.hipda.data.network.networkHealthAdvisor
 import net.jejer.hipda.data.network.resolveNetworkSuggestion
 import net.jejer.hipda.data.readlater.ReadLaterStore
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.SettingsIssue
 import net.jejer.hipda.data.settings.DirectConnectMode
 import net.jejer.hipda.data.settings.ForumSwitchStyle
@@ -107,6 +112,7 @@ import net.jejer.hipda.feature.common.ImageViewerBoundsRegistry
 import net.jejer.hipda.feature.common.LocalAutoHideTopBarOnScroll
 import net.jejer.hipda.feature.common.LocalFeatureTipController
 import net.jejer.hipda.feature.common.LocalFloatingRefreshConfig
+import net.jejer.hipda.feature.common.LocalPagingBounds
 import net.jejer.hipda.feature.common.LocalReadingTypographyController
 import net.jejer.hipda.feature.common.LocalThreadPrefetchConfig
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
@@ -166,8 +172,11 @@ import net.jejer.hipda.feature.threaddetail.ThreadDetailPane
 import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.feature.threaddetail.media.LocalVideoCardEnabled
 import net.jejer.hipda.feature.update.UpdateDialogHost
+import net.jejer.hipda.feature.update.hasDialog
+import net.jejer.hipda.data.settings.SwipePagingMode
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarBottomGap
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbarHeight
+import net.jejer.hipda.feature.threaddetail.chrome.toolbarExtent
 import net.jejer.hipda.ui.designsystem.HiLocalFontStore
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.motion.HiWindowMotionScale
@@ -189,7 +198,6 @@ import net.jejer.hipda.ui.designsystem.state.HiStateAction
 import net.jejer.hipda.ui.shell.HiAdaptiveShell
 import net.jejer.hipda.ui.shell.HiSidebarAccount
 import net.jejer.hipda.ui.shell.HiSidebarState
-import net.jejer.hipda.feature.common.SmsConversationArgs
 import net.jejer.hipda.ui.shell.LocalSidebarNetworkOpener
 import net.jejer.hipda.ui.shell.LocalSidebarOrientationControl
 import net.jejer.hipda.ui.shell.LocalSidebarPaletteOpener
@@ -206,7 +214,6 @@ private data class ThreadPeekTarget(
     val authorId: String?,
     val avatarUrl: String?,
     val origin: List<DetailDrilldownEntry>,
-    val isAuthorBlocked: Boolean = false,
 )
 
 /** M5/M6 新版应用根容器：驱动实时主题、单源设置持久化、宿主级槽位缓存、多栏阅读引擎、分区 Snackbar 与 M6 可选功能插槽。 */
@@ -240,7 +247,11 @@ fun NextAppRoot(
     val notifyUnread by notifyUnreadCountFlow.collectAsStateWithLifecycle()
 
     var savedAppState by rememberSaveable(stateSaver = NextAppStateSaver) { mutableStateOf(hostViewModel.state.value) }
-    remember(hostViewModel) { hostViewModel.restoreSavedStateIfFresh(savedAppState); true }
+    remember(hostViewModel) {
+        hostViewModel.restoreSavedStateIfFresh(savedAppState)
+        initialSettings?.let { hostViewModel.syncDefaultForum(ForumMetadataRegistry.followed(it, account?.uid)) }
+        true
+    }
     val appState by hostViewModel.state.collectAsStateWithLifecycle()
     val searchFocusRequest by hostViewModel.pendingSearchFocusRequest.collectAsStateWithLifecycle()
     val showReleaseNotesPrompt by hostViewModel.showReleaseNotesPrompt.collectAsStateWithLifecycle()
@@ -264,7 +275,10 @@ fun NextAppRoot(
         return
     }
 
-    LaunchedEffect(settings.followedForums) { hostViewModel.syncDefaultForum(settings.followedForums) }
+    val visibleForums = remember(settings.followedForums, settings.restrictedForumPositions, account?.uid) {
+        ForumMetadataRegistry.followed(settings, account?.uid)
+    }
+    LaunchedEffect(visibleForums) { hostViewModel.syncDefaultForum(visibleForums) }
 
     val pendingIntents by hostViewModel.pendingIntents.collectAsStateWithLifecycle()
     LaunchedEffect(pendingIntents, settings.forumServer) {
@@ -300,12 +314,11 @@ fun NextAppRoot(
             }
         }
     }
-    val selectForum: (ForumListSource) -> Unit = remember(forumViewModel, hostViewModel) {
-        { target ->
-            forumViewModel.bindSource(target)
-            hostViewModel.selectForumSource(target)
-        }
+    // 系统返回、侧栏、顶栏和外链共用同一来源，路由生效时即可准备列表。
+    LaunchedEffect(hostViewModel, forumViewModel) {
+        hostViewModel.state.map { it.activeForumSource }.distinctUntilChanged().collect(forumViewModel::bindSource)
     }
+    val selectForum: (ForumListSource) -> Unit = remember(hostViewModel) { hostViewModel::selectForumSource }
     val openForum: (Int) -> Unit = { fid -> selectForum(ForumListSource.Forum(fid)) }
     val postLinkDispatcher = remember(hostViewModel, forumViewModel, resolvedExternalLinkOpener, snackbarController, resources) {
         DefaultPostLinkDispatcher(
@@ -413,6 +426,10 @@ fun NextAppRoot(
                         }
                     }
                 }
+                DeepLinkFeedbackEvent.LastPageFallback -> snackbarController.show(
+                    message = resources.getString(R.string.thread_last_page_fallback),
+                    target = PaneSnackbarTarget.DetailPane,
+                )
                 DeepLinkFeedbackEvent.PostResolveFailed -> {
                     snackbarController.show(
                         message = resources.getString(R.string.common_error_load_failed),
@@ -432,7 +449,7 @@ fun NextAppRoot(
     }
     val sidebarState = remember(
         appState.selectedSidebarEntry,
-        settings.followedForums,
+        visibleForums,
         settings.forumServer,
         smsUnread,
         notifyUnread,
@@ -442,7 +459,7 @@ fun NextAppRoot(
     ) {
         HiSidebarState(
             selectedEntry = appState.selectedSidebarEntry,
-            followedForumIds = settings.followedForums,
+            followedForumIds = visibleForums,
             unreadSmsCount = smsUnread,
             unreadNotifyCount = notifyUnread,
             account = resolveSidebarAccount(account, settings.forumServer),
@@ -470,17 +487,19 @@ fun NextAppRoot(
     }
     var latestBottomPaddingDp by remember { mutableStateOf(0.dp) }
     var isModalDrawerVisible by remember { mutableStateOf(false) }
-    var showUnreadQuickSheet by remember { mutableStateOf(false) }
     var showThemePaletteDialog by remember { mutableStateOf(false) }
     var showNetworkSheet by rememberSaveable { mutableStateOf(false) }
-    var showEInkSwipeTipDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(account?.uid, smsUnread, notifyUnread, appState.selectedDestination) {
-        if (account == null || (smsUnread <= 0 && notifyUnread <= 0) || appState.selectedDestination == ShellDestination.Messages) {
-            showUnreadQuickSheet = false
-        }
-    }
     var activeImageViewerArgs by remember { mutableStateOf<ImageViewerLaunchArgs?>(null) }
     val forumSession by forumViewModel.authGeneration.collectAsStateWithLifecycle()
+    // The sheet only opens over a list. Retain its state through this one detail trip.
+    var showUnreadQuickSheet by remember(account?.uid, forumSession, settings.forumServer, appState.selectedDestination,
+        appState.selectedSidebarEntry, appState.activeForumSource) { mutableStateOf(false) }
+    val unreadSheetVisible = showUnreadQuickSheet && !appState.hasDetailContent
+    if (showUnreadQuickSheet && appState.hasDetailContent) {
+        val root = appState.selectedThread?.navSeq ?: appState.selectedSmsConversation ?: appState.detailDrilldownStack.firstOrNull()
+        val opened = remember { root }
+        LaunchedEffect(root) { if (root != opened) showUnreadQuickSheet = false }
+    }
     var threadPeek by remember(forumSession, settings.forumServer, appState.activeForumSource, appState.selectedDestination, appState.selectedThread?.navSeq) {
         mutableStateOf<ThreadPeekTarget?>(null)
     }
@@ -532,6 +551,13 @@ fun NextAppRoot(
     val openUpdateThread = remember(hostViewModel) {
         { hostViewModel.openThreadInDetail(ThreadNavArgs(FEEDBACK_THREAD_TID, openFirstFloor = true)) }
     }
+    val openFeedbackPost: () -> Unit = {
+        threadPeek = null
+        if (account == null && loginOverlayRenderer != null) {
+            updateAfterLogin = true
+            openLogin()
+        } else openUpdateThread()
+    }
     val editorHost = rememberFullEditorHostController(
         paneLayout = currentPaneLayout,
         windowHeightDp = windowDpSize.height.value,
@@ -576,14 +602,35 @@ fun NextAppRoot(
     }
     val isInAppWebOpen = activeInAppWebUrl != null
     val failedPage by hostViewModel.failedPage.collectAsStateWithLifecycle()
-    val hasShellOtherOverlay = failedPage != null || peekVisible || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible || appState.loginOverlayMode != null ||
-        settingsIssue != null || resetState != NextAppHostViewModel.ResetState.Hidden || showReleaseNotesPrompt || showPostUpdateRecommendPrompt || showUnreadQuickSheet || showThemePaletteDialog || showNetworkSheet || showEInkSwipeTipDialog ||
+    val userOverlay = peekVisible || feedbackOpen || isImageViewerOpen || isInAppWebOpen || editorHost.isVisible ||
+        appState.loginOverlayMode != null || unreadSheetVisible || showThemePaletteDialog || showNetworkSheet ||
         (appState.visibleThread?.tid?.let { detailInlineOverlayTids[it] } == true)
-    val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && !hasShellOtherOverlay && !isModalDrawerVisible
+    val canPrompt = !userOverlay && !isModalDrawerVisible && settingsIssue == null &&
+        resetState == NextAppHostViewModel.ResetState.Hidden && failedPage == null
+    val releaseNotesVisible = canPrompt && showReleaseNotesPrompt
+    val canShowDelayedRecommend = canPrompt && !releaseNotesVisible && showPostUpdateRecommendPrompt
+    val updateController = hostViewModel.updateController
+    val updateRequested = updateController?.let { controller ->
+        remember(controller) { controller.state.map { it.hasDialog }.distinctUntilChanged() }
+            .collectAsStateWithLifecycle(initialValue = controller.state.value.hasDialog).value
+    } == true
+    val networkAdvisory by networkHealthAdvisor.advisory.collectAsStateWithLifecycle()
+    val canShowAdvice = canPrompt && !releaseNotesVisible && !canShowDelayedRecommend
+    val updateVisible = canShowAdvice && updateRequested
+    val activeNetworkAdvice = networkAdvisory.takeIf { canShowAdvice && !updateVisible }
+    val networkDialogVisible = activeNetworkAdvice is NetworkAdvisory.ExcessiveNetworkErrors ||
+        activeNetworkAdvice is NetworkAdvisory.RepeatedAuthFailure
+    val hasShellOtherOverlay = userOverlay || settingsIssue != null || resetState != NextAppHostViewModel.ResetState.Hidden ||
+        failedPage != null || releaseNotesVisible || canShowDelayedRecommend || updateVisible || networkDialogVisible
+    val pagingEnabled = !hasShellOtherOverlay && !isModalDrawerVisible
+    val effectiveVolumeKeyPaging = settings.volumeKeyPagingEnabled && pagingEnabled
+    val effectiveSwipePaging = if (pagingEnabled) settings.swipePagingMode else SwipePagingMode.OFF
     val floatingRefreshConfig = remember(
         settings.floatingRefreshEnabled,
         settings.floatingPagingEnabled,
-        settings.swipePagingMode,
+        effectiveSwipePaging,
+        settings.reverseVolumePaging,
+        settings.eInkReadingGuide,
         effectiveVolumeKeyPaging,
         settings.floatingRefreshXRatio,
         settings.floatingRefreshYRatio,
@@ -593,7 +640,9 @@ fun NextAppRoot(
             enabled = settings.floatingRefreshEnabled,
             pagingEnabled = settings.floatingPagingEnabled,
             volumeKeyPagingEnabled = effectiveVolumeKeyPaging,
-            swipePagingMode = settings.swipePagingMode,
+            swipePagingMode = effectiveSwipePaging,
+            reverseVolumePaging = settings.reverseVolumePaging,
+            eInkReadingGuide = settings.eInkReadingGuide,
             xRatio = settings.floatingRefreshXRatio,
             yRatio = settings.floatingRefreshYRatio,
             onDockChanged = hostViewModel::persistFloatingRefreshDock,
@@ -618,37 +667,35 @@ fun NextAppRoot(
         )
     }
     val readingTypographyController = remember(
-        settings.fontStep,
         settings.titleFontSizeSp,
         settings.bodyFontSizeSp,
-        settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent,
+        settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent, settings.threadToolbarGapDp,
         settings.floatingRefreshEnabled, settings.floatingPagingEnabled,
         settings.linkTitleBodyFontSize,
-        settings.lineSpacing,
         settings.lineHeightMultiplier,
+        settings.readingDividerStyle,
         settings.readingFontId,
         hostViewModel,
     ) {
         ReadingTypographyController(
-            fontStep = settings.fontStep,
             titleFontSizeSp = settings.titleFontSizeSp,
             bodyFontSizeSp = settings.bodyFontSizeSp,
             linkTitleBodyFontSize = settings.linkTitleBodyFontSize,
-            lineSpacing = settings.lineSpacing,
             lineHeightMultiplier = settings.lineHeightMultiplier,
+            readingDividerStyle = settings.readingDividerStyle,
             readingFontId = settings.readingFontId,
-            floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent),
+            floatingStyle = ReaderButtons(settings.floatingControlScalePercent, settings.floatingControlTransparencyPercent, settings.threadToolbarGapDp),
             onSetFloatingControls = hostViewModel::persistFloatingControls,
             floatingRefreshEnabled = settings.floatingRefreshEnabled,
             floatingPagingEnabled = settings.floatingPagingEnabled,
             onToggleFloatingRefresh = hostViewModel::persistFloatingRefreshEnabled,
             onToggleFloatingPaging = hostViewModel::persistFloatingPagingEnabled,
-            onSelectFontStep = hostViewModel::persistFontStep,
             onSetTitleFontSizeSp = hostViewModel::persistTitleFontSizeSp,
             onSetBodyFontSizeSp = hostViewModel::persistBodyFontSizeSp,
+            onSetLinkedFontSizeSp = hostViewModel::persistLinkedFontSizeSp,
             onSetLinkTitleBodyFontSize = hostViewModel::persistLinkTitleBodyFontSize,
-            onSelectLineSpacing = hostViewModel::persistLineSpacing,
             onSetLineHeightMultiplier = hostViewModel::persistLineHeightMultiplier,
+            onSetReadingDividerStyle = hostViewModel::persistReadingDividerStyle,
             onSelectReadingFont = hostViewModel::persistReadingFontId,
             onResetDefaults = hostViewModel::persistResetTypographyDefaults,
         )
@@ -766,6 +813,7 @@ fun NextAppRoot(
         threadListOrder = themeConfig.threadListOrder,
         threadListZebra = themeConfig.threadListZebra,
         eInkMode = themeConfig.eInkMode,
+        eInkBoldText = themeConfig.eInkBoldText,
         animationsEnabled = settings.animationsEnabled,
         showAvatars = themeConfig.showAvatars,
         fontFamily = readingFontFamily,
@@ -776,7 +824,9 @@ fun NextAppRoot(
             val scale = HiTheme.motionDurationScale.scaleFactor
             SideEffect { windowScale.scaleFactor = scale }
         }
-        val systemBarTintColor = resolveSystemBarTintColor(MaterialTheme.colorScheme, HiTheme.state)
+        val canTintSystemBars = !isImageViewerOpen && !isInAppWebOpen && appState.loginOverlayMode == null &&
+            !(editorHost.isVisible && !editorHost.isInRightPane)
+        val systemBarTintColor = if (canTintSystemBars) resolveSystemBarTintColor(MaterialTheme.colorScheme, HiTheme.state) else null
         val useLightSystemBarIcons = isImageViewerOpen || if (systemBarTintColor != null) {
             systemBarTintColor.hasWhiteTextContrast()
         } else {
@@ -790,12 +840,8 @@ fun NextAppRoot(
             ReadLaterStore.ensureInitialized(appContext, owner)
             laterReady = true
         }
-        val readLater = if (laterReady) remember(owner, snackbarController, resources) {
-            ReadLaterActions(coroutineScope, snackbarController, resources)
-        } else null
         val remarks = hostViewModel.remarks?.let { rememberRemarks(it, snackbarController) }
         val seenFeatureTips by hostViewModel.seenFeatureTips.collectAsStateWithLifecycle()
-        val attentionTids by hostViewModel.attentionTids.collectAsStateWithLifecycle()
         val relations = hostViewModel.threadRelations?.collectAsStateWithLifecycle()?.value
         LaunchedEffect(account?.uid) {
             val uid = account?.uid ?: return@LaunchedEffect
@@ -805,6 +851,9 @@ fun NextAppRoot(
         val featureTipController = remember(seenFeatureTips, hostViewModel) {
             seenFeatureTips?.let { FeatureTipController(it, hostViewModel::markFeatureTipSeen) }
         }
+        val readLater = if (laterReady) remember(owner, snackbarController, resources, featureTipController) {
+            ReadLaterActions(coroutineScope, snackbarController, resources, featureTipController)
+        } else null
         val forumTopBarScrollState = rememberForumTopBarScrollState(collapsible = settings.autoHideTopBarOnScroll)
         val isDarkThemeNow = HiTheme.state.darkTheme
         val onToggleSidebarTheme = remember(isDarkThemeNow, hostViewModel) {
@@ -837,6 +886,7 @@ fun NextAppRoot(
                 )
             },
             LocalFloatingRefreshConfig provides floatingRefreshConfig,
+            LocalPagingBounds provides remember { mutableStateMapOf<Any, androidx.compose.ui.geometry.Rect>() },
             LocalAutoHideTopBarOnScroll provides settings.autoHideTopBarOnScroll,
             LocalPostImageQuality provides settings.postImageQuality,
             LocalVideoCardEnabled provides settings.videoCardEnabled,
@@ -874,7 +924,6 @@ fun NextAppRoot(
                     },
                     sidebarState = sidebarState,
                     onSelectSidebarEntry = { entry ->
-                        entry.toForumListSourceOrNull()?.let(forumViewModel::bindSource)
                         hostViewModel.selectSidebarEntry(
                             entry = entry,
                             layoutMode = currentPaneLayout.layoutMode,
@@ -943,7 +992,7 @@ fun NextAppRoot(
                                     hostViewModel.selectDestination(ShellDestination.Search, paneLayout.layoutMode)
                                 },
                                 onPreviewThread = { args, item ->
-                                    threadPeek = ThreadPeekTarget(args, item.summary.authorId, item.summary.avatarUrl, appState.detailDrilldownStack, item.isAuthorBlocked)
+                                    threadPeek = ThreadPeekTarget(args, item.summary.authorId, item.summary.avatarUrl, appState.detailDrilldownStack)
                                 },
                                 viewModel = forumViewModel,
                                 topBarScrollState = forumTopBarScrollState,
@@ -1105,54 +1154,43 @@ fun NextAppRoot(
                 // 速览与看图共用一个窗口。退场过程中始终由原卡片承接，不重建缩略图和滚动区域。
                 threadPeek?.let { target ->
                     val args = target.args
+                    val blockedUsernames = hostViewModel.blockedUsernames?.collectAsStateWithLifecycle()?.value.orEmpty()
                     ThreadPeekPreviewDialog(
                         navArgs = args,
                         coveredByProfile = !peekVisible,
-                        viewerUid = account?.uid,
-                        onMessage = { uid, author -> hostViewModel.pushSmsConversation(SmsConversationArgs(uid, author)) },
                         listAuthorId = target.authorId,
                         listAvatarUrl = target.avatarUrl,
-                        isAuthorBlocked = target.isAuthorBlocked,
-                        isAttention = args.tid in attentionTids,
-                        onToggleAttention = {
-                            if (account == null) {
-                                coroutineScope.launch {
-                                    snackbarController.show(
+                        blockedUsernames = blockedUsernames,
+                        hideBlockedAuthors = settings.blacklistDisplayMode == BlacklistDisplayMode.HIDE,
+                        onToggleRelation = { kind ->
+                            val owner = account?.uid
+                            coroutineScope.launch {
+                                if (currentAccountFlow.value?.uid != owner) return@launch
+                                val change = if (owner != null) {
+                                    hostViewModel.toggleThreadRelation(args.tid, kind) ?: return@launch
+                                } else null
+                                if (currentAccountFlow.value?.uid != owner) return@launch
+                                when (val result = change?.second) {
+                                    null, is FavoriteError.AuthRequired -> snackbarController.show(
                                         message = resources.getString(R.string.thread_detail_login_to_operate),
                                         target = PaneSnackbarTarget.ContentArea,
                                         actionLabel = resources.getString(R.string.common_action_login),
                                         onAction = openLogin,
                                     )
-                                }
-                            } else {
-                                val owner = account?.uid
-                                coroutineScope.launch {
-                                    if (owner == null || currentAccountFlow.value?.uid != owner) return@launch
-                                    val (targetAdded, result) = hostViewModel.toggleThreadAttention(args.tid) ?: return@launch
-                                    if (currentAccountFlow.value?.uid != owner) return@launch
-                                    when (result) {
-                                        is FavoriteMutationResult.Success -> if (!result.alreadyApplied) snackbarController.show(
-                                            message = resources.getString(
-                                                if (targetAdded) R.string.forum_peek_snackbar_attention_added
-                                                else R.string.thread_detail_snackbar_attention_removed,
-                                            ),
-                                            target = PaneSnackbarTarget.ContentArea,
-                                        )
-                                        is FavoriteError.AuthRequired -> snackbarController.show(
-                                            message = resources.getString(R.string.thread_detail_login_to_operate),
-                                            target = PaneSnackbarTarget.ContentArea,
-                                            actionLabel = resources.getString(R.string.common_action_login),
-                                            onAction = openLogin,
-                                        )
-                                        is FavoriteError.SiteError -> snackbarController.show(
-                                            message = result.message.ifBlank { resources.getString(R.string.common_error_load_failed) },
-                                            target = PaneSnackbarTarget.ContentArea,
-                                        )
-                                        is FavoriteError -> snackbarController.show(
-                                            message = resources.getString(R.string.common_error_load_failed),
-                                            target = PaneSnackbarTarget.ContentArea,
-                                        )
+                                    is FavoriteMutationResult.Success -> if (!result.alreadyApplied) {
+                                        val message = when (kind) {
+                                            FavoriteKind.FAVORITE -> if (change.first) R.string.thread_detail_snackbar_favorited
+                                                else R.string.thread_detail_snackbar_unfavorited
+                                            FavoriteKind.ATTENTION -> if (change.first) R.string.forum_peek_snackbar_attention_added
+                                                else R.string.thread_detail_snackbar_attention_removed
+                                        }
+                                        snackbarController.show(resources.getString(message), PaneSnackbarTarget.ContentArea)
                                     }
+                                    is FavoriteError -> snackbarController.show(
+                                        message = (result as? FavoriteError.SiteError)?.message?.takeIf { it.isNotBlank() }
+                                            ?: resources.getString(R.string.common_error_load_failed),
+                                        target = PaneSnackbarTarget.ContentArea,
+                                    )
                                 }
                             }
                         },
@@ -1210,13 +1248,6 @@ fun NextAppRoot(
                     )
                 }
 
-                val canShowDelayedRecommend = showPostUpdateRecommendPrompt &&
-                    !isImageViewerOpen &&
-                    overlayMode == null &&
-                    !isInAppWebOpen &&
-                    !editorHost.isVisible &&
-                    !feedbackOpen &&
-                    threadPeek == null
                 val issue = settingsIssue
                 if (issue != null) {
                     val message = when (issue) {
@@ -1241,7 +1272,7 @@ fun NextAppRoot(
                     )
                 } else if (resetState != NextAppHostViewModel.ResetState.Hidden) {
                     SettingsResetDialog(resetState, hostViewModel)
-                } else if (showReleaseNotesPrompt && !showNetworkSheet) {
+                } else if (releaseNotesVisible) {
                     AboutAssetDocumentDialog(
                         document = AboutAssetDocument.ReleaseNotes,
                         onDismiss = hostViewModel::dismissReleaseNotesPrompt,
@@ -1277,11 +1308,7 @@ fun NextAppRoot(
                         dismissButton = {
                             TextButton(onClick = {
                                 hostViewModel.dismissPostUpdateRecommendPrompt()
-                                threadPeek = null
-                                if (account == null && loginOverlayRenderer != null) {
-                                    updateAfterLogin = true
-                                    openLogin()
-                                } else openUpdateThread()
+                                openFeedbackPost()
                             }) {
                                 Text(stringResource(R.string.post_update_recommend_open_post))
                             }
@@ -1292,20 +1319,14 @@ fun NextAppRoot(
                             }
                         },
                     )
-                } else {
-                    hostViewModel.updateController?.let { updateController ->
-                        UpdateDialogHost(
-                            controller = updateController,
-                            externalLinkOpener = resolvedExternalLinkOpener,
-                            onOpenFeedback = {
-                                threadPeek = null
-                                if (account == null && loginOverlayRenderer != null) {
-                                    updateAfterLogin = true
-                                    openLogin()
-                                } else openUpdateThread()
-                            },
-                        )
-                    }
+                }
+                if (updateController != null) {
+                    UpdateDialogHost(
+                        controller = updateController,
+                        externalLinkOpener = resolvedExternalLinkOpener,
+                        onOpenFeedback = openFeedbackPost,
+                        showDialog = updateVisible,
+                    )
                 }
 
                 val bottomPillVisible = !currentPaneLayout.isSidebar && !appState.isFullScreenReading &&
@@ -1330,15 +1351,20 @@ fun NextAppRoot(
                 val pill = rememberUnreadVisibility(
                     account?.uid, unreadKey, showBottomUnreadPill && snackbarHostState.currentSnackbarData == null,
                 )
+                LaunchedEffect(showUnreadQuickSheet, unreadKey) {
+                    if (showUnreadQuickSheet) pill.hide()
+                }
                 val unreadAnchor = currentPaneLayout.pillAnchor
                 HiUnreadPulsePill(
                     smsUnreadCount = batch?.smsUnreadCount ?: smsUnread,
                     notifyUnreadCount = batch?.notifyUnreadCount ?: notifyUnread,
                     batchId = batch?.id,
                     visible = pill.visible,
+                    onTouch = pill.touch,
                     onClick = {
                         if (messagesPaneRenderer != null) {
                             showUnreadQuickSheet = true
+                            pill.hide()
                         } else {
                             hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
                         }
@@ -1364,14 +1390,7 @@ fun NextAppRoot(
                         onOpenAllMessages = {
                             hostViewModel.openMessagesDestination(smsUnread, notifyUnread)
                         },
-                        onAllNotificationsMarkedRead = {
-                            coroutineScope.launch {
-                                snackbarController.show(
-                                    resources.getString(R.string.messages_snackbar_all_read),
-                                    PaneSnackbarTarget.ContentArea,
-                                )
-                            }
-                        },
+                        visible = unreadSheetVisible && resolvingPostId == null,
                     )
                 }
                 if (showNetworkSheet && settingsProfilePaneRenderer != null) {
@@ -1384,11 +1403,9 @@ fun NextAppRoot(
                 }
                 val forumResponseState by forumResponses.changes.collectAsStateWithLifecycle(initialValue = forumResponses.current)
                 val dohStatus by ForumDoh.status.collectAsStateWithLifecycle()
-                val networkAdvisory by networkHealthAdvisor.advisory.collectAsStateWithLifecycle()
                 LaunchedEffect(forumResponseState, dohStatus.paused) {
                     networkHealthAdvisor.observeResponseState(forumResponseState, dohStatus.paused)
                 }
-                val activeNetworkAdvice = networkAdvisory
                 LaunchedEffect(activeNetworkAdvice?.id) {
                     val slow = activeNetworkAdvice as? NetworkAdvisory.SlowConnection ?: return@LaunchedEffect
                     val msg = if (slow.isFailed) {
@@ -1407,7 +1424,7 @@ fun NextAppRoot(
                     )
                     networkHealthAdvisor.dismissCurrent(muteSlowForDay = true)
                 }
-                if (activeNetworkAdvice is NetworkAdvisory.ExcessiveNetworkErrors && !hasShellOtherOverlay) {
+                if (activeNetworkAdvice is NetworkAdvisory.ExcessiveNetworkErrors) {
                     val suggestion = remember(settings, dohStatus) { resolveNetworkSuggestion(settings, dohStatus) }
                     val eInkMode = HiTheme.state.eInkMode
                     AlertDialog(
@@ -1450,7 +1467,7 @@ fun NextAppRoot(
                         },
                     )
                 }
-                if (activeNetworkAdvice is NetworkAdvisory.RepeatedAuthFailure && !hasShellOtherOverlay) {
+                if (activeNetworkAdvice is NetworkAdvisory.RepeatedAuthFailure) {
                     AlertDialog(
                         onDismissRequest = { networkHealthAdvisor.dismissCurrent() },
                         containerColor = if (HiTheme.state.eInkMode) net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1489,31 +1506,7 @@ fun NextAppRoot(
                     )
                 }
 
-                var previousEInkEnabled by remember { mutableStateOf<Boolean?>(null) }
-                LaunchedEffect(settings.eInkModeEnabled, settings.swipePagingMode) {
-                    val prev = previousEInkEnabled
-                    previousEInkEnabled = settings.eInkModeEnabled
-                    if (prev == false && settings.eInkModeEnabled && settings.swipePagingMode == net.jejer.hipda.data.settings.SwipePagingMode.OFF) {
-                        showEInkSwipeTipDialog = true
-                    }
-                }
-                if (showEInkSwipeTipDialog) {
-                    AlertDialog(
-                        onDismissRequest = { showEInkSwipeTipDialog = false },
-                        properties = DialogProperties(dismissOnClickOutside = false),
-                        containerColor = net.jejer.hipda.ui.designsystem.HiEInkTokens.PaperWhite,
-                        tonalElevation = 0.dp,
-                        title = { Text(stringResource(R.string.settings_eink_swipe_tip_title)) },
-                        text = { Text(stringResource(R.string.settings_eink_swipe_tip_body)) },
-                        confirmButton = {
-                            TextButton(onClick = { showEInkSwipeTipDialog = false }) {
-                                Text(stringResource(R.string.post_update_recommend_ack))
-                            }
-                        },
-                    )
-                }
-
-                if (systemBarTintColor != null && !isImageViewerOpen && !isInAppWebOpen && overlayMode == null && !(editorHost.isVisible && !editorHost.isInRightPane)) {
+                if (systemBarTintColor != null) {
                     // 导航栏着色：顶部状态栏与底部虚拟导航栏统一直接着所选主题色（实色，风格一致）
                     Box(
                         modifier = Modifier
@@ -1542,7 +1535,8 @@ fun NextAppRoot(
                 val detailToolbarClearanceDp = when {
                     isImageViewerOpen -> navBarsBottomDp + ImageViewerBottomBarHeight
                     detailTopHasBottomBar && !(editorHost.isVisible && (editorHost.isInRightPane || editorHost.isFullScreen)) ->
-                        navBarsBottomDp + ThreadBottomToolbarHeight * readingTypographyController.floatingStyle.scale + ThreadBottomToolbarBottomGap
+                        if (appState.visibleThread != null) navBarsBottomDp + readingTypographyController.floatingStyle.toolbarExtent
+                        else navBarsBottomDp + ThreadBottomToolbarHeight + ThreadBottomToolbarBottomGap
                     else -> 0.dp
                 }
                 val activeThreadClearanceTid = appState.visibleThread?.tid?.takeIf {

@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.compose
 
+import kotlinx.coroutines.Job
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -213,9 +214,13 @@ fun rememberFullEditorHostController(
         remember(vm) { vm.restoreSavedStateIfFresh(savedState); true }
     }
     val uiState = vm?.uiState?.collectAsStateWithLifecycle()?.value
+    // 重新编辑时旧草稿的「放弃」已失去上下文，也不应占用随后发送回执的位置。
+    var draftNotice by remember(vm) { mutableStateOf<Job?>(null) }
     LaunchedEffect(vm, pendingReq?.id) {
         val targetVm = vm ?: return@LaunchedEffect
         val p = pendingReq ?: return@LaunchedEffect
+        draftNotice?.cancel()
+        draftNotice = null
         targetVm.open(p.request)
         if (pendingReq?.id == p.id) pendingReq = null
     }
@@ -223,12 +228,17 @@ fun rememberFullEditorHostController(
 
     LaunchedEffect(vm, snackbarController, resources) {
         val targetVm = vm ?: return@LaunchedEffect
-        fun showBar(msgRes: Int, target: PaneSnackbarTarget, actionRes: Int, onAction: () -> Unit) {
-            coroutineScope.launch { snackbarController.show(resources.getString(msgRes), target, resources.getString(actionRes), onAction) }
-        }
         targetVm.events.collect { ev ->
             when (ev) {
-                is FullEditorEvent.DraftSaved -> showBar(R.string.compose_snackbar_draft_saved, if (ev.isReply) PaneSnackbarTarget.DetailPane else PaneSnackbarTarget.ContentArea, R.string.compose_action_discard_draft) { targetVm.discardSavedDraft(ev) }
+                is FullEditorEvent.DraftSaved -> {
+                    draftNotice = launch {
+                        snackbarController.show(
+                            resources.getString(R.string.compose_snackbar_draft_saved),
+                            if (ev.isReply) PaneSnackbarTarget.DetailPane else PaneSnackbarTarget.ContentArea,
+                            resources.getString(R.string.compose_action_discard_draft),
+                        ) { targetVm.discardSavedDraft(ev) }
+                    }
+                }
                 is FullEditorEvent.PostEdited -> {
                     savedState = FullEditorSavedState()
                     if (ev.isFirstFloor) latestRefreshForum()

@@ -1,15 +1,16 @@
 package net.jejer.hipda.feature.forum
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -22,19 +23,24 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,22 +52,24 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
+import net.jejer.hipda.data.search.NewPostHours
+import net.jejer.hipda.data.threadlist.HotPeriod
 import net.jejer.hipda.feature.common.ForumListSource
 import net.jejer.hipda.feature.common.HiTopBarIcons
 import net.jejer.hipda.feature.common.RootSidebarMenuButton
 import net.jejer.hipda.feature.common.effectiveAutoHideTopBarOnScroll
 import net.jejer.hipda.feature.common.rememberRefreshSpinAngleState
 import net.jejer.hipda.ui.designsystem.HiCappedFontScale
-import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.HiGlassState
 import net.jejer.hipda.ui.designsystem.glass.HiGlassStyle
 import net.jejer.hipda.ui.designsystem.glass.HiGlassSurface
+import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
 import net.jejer.hipda.ui.designsystem.motion.rememberHiMotionCoroutineScope
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarStyle
 import net.jejer.hipda.ui.designsystem.topbar.hiTopBarTapToScrollTop
 
 internal val FORUM_TOP_BAR_TITLE_ROW_HEIGHT: Dp = 48.dp
@@ -150,7 +158,7 @@ internal fun forumTopBarExpandedHeight(showForumTabs: Boolean): Dp {
     return statusBar + FORUM_TOP_BAR_TITLE_ROW_HEIGHT + if (showForumTabs) FORUM_TAB_ROW_HEIGHT else 0.dp
 }
 
-/** 论坛透明吸顶顶栏（严格兄弟玻璃拓扑）：`glassState != null` 渲染 1 块 `HiGlassStyle.TopBar` 玻璃，否则纯色 `surface → surfaceContainer`。 */
+/** 可折叠的论坛顶栏，玻璃层与采样源保持同级，关闭玻璃时直接使用统一顶栏底色。 */
 @Composable
 fun ForumTopBar(
     title: String,
@@ -176,6 +184,8 @@ fun ForumTopBar(
     onSearchClick: (() -> Unit)? = null,
     previewExpanded: Boolean = false,
     onTogglePreviewExpanded: (() -> Unit)? = null,
+    periodHours: Int = 24,
+    onSelectPeriod: (Int) -> Unit = {},
 ) {
     val barState = scrollState.forCurrentMode()
     val showCategoryFilter = source == ForumListSource.Forum(BUY_AND_SELL_FID)
@@ -183,10 +193,11 @@ fun ForumTopBar(
     val canScrollToTop by remember(barState) {
         derivedStateOf { latestIsScrolled() || barState.collapseOffsetPx > 0f }
     }
-    val dividerThicknessPx = with(LocalDensity.current) { 0.5.dp.toPx() }
+    val bar = hiTopBarStyle()
+    val dividerThicknessPx = with(LocalDensity.current) { bar.thickness.toPx() }
     val topBarHeightRef = remember { floatArrayOf(0f) }
     Box(modifier = modifier.fillMaxWidth().onSizeChanged { topBarHeightRef[0] = it.height.toFloat() }.clipToBounds()) {
-        ForumTopBarBackground(glassState, isScrolled, Modifier.matchParentSize().graphicsLayer { translationY = -barState.collapseOffsetPx })
+        ForumTopBarBackground(glassState, isScrolled, bar.background, Modifier.matchParentSize().graphicsLayer { translationY = -barState.collapseOffsetPx })
         Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
             Box(Modifier.fillMaxWidth().clipToBounds()) {
@@ -196,7 +207,9 @@ fun ForumTopBar(
                             title = title,
                             showCategoryFilter = showCategoryFilter,
                             selectedTypeId = if (showCategoryFilter) selectedTypeId else null,
-                            showSortMenu = source is ForumListSource.Forum,
+                            source = source,
+                            periodHours = periodHours,
+                            onSelectPeriod = onSelectPeriod,
                             sortByPostTime = sortByPostTime,
                             scrollState = barState,
                             canScrollToTop = canScrollToTop,
@@ -217,53 +230,33 @@ fun ForumTopBar(
                 }
             }
         }
-        ForumTopBarDivider(
-            isScrolled = isScrolled,
-            translationY = { -barState.collapseOffsetPx.coerceAtMost((topBarHeightRef[0] - dividerThicknessPx).coerceAtLeast(0f)) },
-            modifier = Modifier.align(Alignment.BottomCenter),
+        HorizontalDivider(
+            modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                translationY = -barState.collapseOffsetPx.coerceAtMost((topBarHeightRef[0] - dividerThicknessPx).coerceAtLeast(0f))
+            },
+            color = bar.divider,
+            thickness = bar.thickness,
         )
     }
 }
 
 @Composable
-private fun ForumTopBarDivider(isScrolled: () -> Boolean, translationY: () -> Float, modifier: Modifier = Modifier) {
-    val theme = HiTheme.state
-    if (theme.eInkMode) {
-        HorizontalDivider(modifier = modifier, color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-        return
-    }
-    val isNgClassic = theme.isNgClassic
-    val alpha = animateFloatAsState(if (isNgClassic || isScrolled()) 1f else 0f, HiMotion.effectsDefault(), label = "ForumTopBarDividerAlpha")
-    HorizontalDivider(
-        modifier = modifier.graphicsLayer { this.alpha = alpha.value; this.translationY = translationY() },
-        color = if (isNgClassic) HiNgClassicTokens.TopBarDivider else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-        thickness = if (isNgClassic) 1.dp else 0.5.dp,
-    )
-}
-
-@Composable
-private fun ForumTopBarBackground(glassState: HiGlassState?, isScrolled: () -> Boolean, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val theme = HiTheme.state
-    if (theme.eInkMode) {
-        Box(modifier.background(cs.surface))
-        return
-    }
-    val isNgClassic = theme.isNgClassic
-    val scrolled = isScrolled()
-    val restSurfaceColor = if (isNgClassic) HiNgClassicTokens.TopBarBackground else cs.surface
-    if (glassState != null) {
+private fun ForumTopBarBackground(glassState: HiGlassState?, isScrolled: () -> Boolean, restSurfaceColor: Color, modifier: Modifier) {
+    if (glassState != null && !HiTheme.state.eInkMode) {
+        val scrolled = isScrolled()
         val glassAlpha = animateFloatAsState(if (scrolled) 1f else 0f, HiMotion.effectsDefault(), label = "ForumTopBarGlassAlpha")
         Box(modifier) {
-            HiGlassSurface(state = glassState, style = HiGlassStyle.TopBar, shape = RectangleShape, floating = false, modifier = Modifier.matchParentSize().graphicsLayer { alpha = glassAlpha.value }) {}
+            HiGlassSurface(
+                state = glassState, style = HiGlassStyle.TopBar, shape = RectangleShape, floating = false,
+                surfaceColor = restSurfaceColor, modifier = Modifier.matchParentSize().graphicsLayer { alpha = glassAlpha.value },
+            ) {}
             Box(Modifier.matchParentSize().drawBehind {
                 val solidAlpha = (1f - glassAlpha.value).coerceIn(0f, 1f)
                 if (solidAlpha > 0.001f) drawRect(restSurfaceColor.copy(alpha = solidAlpha))
             })
         }
     } else {
-        val solidColor = animateColorAsState(if (scrolled) cs.surfaceContainer else restSurfaceColor, HiMotion.effectsDefault(), label = "ForumTopBarSolidColor")
-        Box(modifier.drawBehind { drawRect(solidColor.value) })
+        Box(modifier.background(restSurfaceColor))
     }
 }
 
@@ -286,7 +279,9 @@ private fun ForumTopBarUpperRow(
     title: String,
     showCategoryFilter: Boolean,
     selectedTypeId: String?,
-    showSortMenu: Boolean,
+    source: ForumListSource,
+    periodHours: Int,
+    onSelectPeriod: (Int) -> Unit,
     sortByPostTime: Boolean,
     scrollState: ForumTopBarScrollState,
     canScrollToTop: Boolean,
@@ -305,8 +300,10 @@ private fun ForumTopBarUpperRow(
     val cs = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     var upperRowHasFocus by remember { mutableStateOf(false) }
-    var menuExpanded by remember { mutableStateOf(false) }
-    var categoryMenuExpanded by remember { mutableStateOf(false) }
+    val showSortMenu = source is ForumListSource.Forum
+    val orientation = LocalConfiguration.current.orientation
+    var menuExpanded by remember(source, orientation) { mutableStateOf(false) }
+    var categoryMenuExpanded by remember(source, orientation) { mutableStateOf(false) }
     val normalizedSelectedTypeId = selectedTypeId?.trim().orEmpty()
     val activeCategory = remember(normalizedSelectedTypeId) {
         BUY_AND_SELL_CATEGORIES.firstOrNull { it.typeId == normalizedSelectedTypeId } ?: BUY_AND_SELL_CATEGORIES.first()
@@ -322,33 +319,55 @@ private fun ForumTopBarUpperRow(
     val collapsed = remember(scrollState) { derivedStateOf { scrollState.collapseFraction >= 0.99f } }
     SideEffect { scrollState.isCollapsePaused = menuExpanded || categoryMenuExpanded }
     LaunchedEffect(showCategoryFilter) { if (!showCategoryFilter) categoryMenuExpanded = false }
-    LaunchedEffect(scrollState) {
-        snapshotFlow { collapsed.value }.collect { if (it && upperRowHasFocus) focusManager.clearFocus() }
+    LaunchedEffect(scrollState, source, orientation) {
+        snapshotFlow { collapsed.value }.collect { hidden ->
+            if (hidden) {
+                menuExpanded = false
+                categoryMenuExpanded = false
+                if (upperRowHasFocus) focusManager.clearFocus()
+            }
+        }
     }
     val refreshSpinAngleState = rememberRefreshSpinAngleState(isRefreshing && onRefresh != null)
 
     HiCappedFontScale {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val hasLeadingButton = onOpenSidebar != null
-            val startPadding = if (hasLeadingButton) 4.dp else 16.dp
-            val hasDigestAction = onTogglePreviewExpanded != null
+            val startPadding = if (hasLeadingButton) 4.dp else ThreadRowPadding
+            val fontScale = LocalDensity.current.fontScale
+            val minTitle = if (showSortMenu) FORUM_TOP_BAR_MIN_TITLE_WIDTH else 48.dp * fontScale + 20.dp
+            val leadingWidth = if (hasLeadingButton) FORUM_TOP_BAR_ACTION_SIZE else 0.dp
+            val collapseDigest = !showSortMenu && onTogglePreviewExpanded != null &&
+                maxWidth < startPadding + leadingWidth + FORUM_TOP_BAR_ACTION_SIZE * 2 + minTitle + 4.dp
+            val hasDigestAction = onTogglePreviewExpanded != null && !collapseDigest
             val hasRefreshAction = onRefresh != null
             val hasSearchAction = onSearchClick != null
             val fixedButtons = (if (hasLeadingButton) 1 else 0) +
                 (if (hasDigestAction) 1 else 0) +
                 1 + // 发新帖按钮
                 (if (showSortMenu) 1 else 0)
-            val widthForButtons: (Int) -> Dp = { count ->
-                FORUM_TOP_BAR_ACTION_SIZE * count + startPadding + 4.dp + FORUM_TOP_BAR_MIN_TITLE_WIDTH
-            }
-            // 空间不足时依次将分类、刷新、搜索移入更多菜单。
-            val maxOptionalSlots = ((maxWidth - widthForButtons(fixedButtons)) / FORUM_TOP_BAR_ACTION_SIZE).toInt().coerceAtLeast(0)
-            val canOverflow = showSortMenu
-            val collapseCategoryIntoMore = canOverflow && showCategoryFilter &&
+            // 先保证标题、时段与发帖按钮有空间，其余操作收进当前菜单。
+            val available = maxWidth - FORUM_TOP_BAR_ACTION_SIZE * fixedButtons - startPadding - 4.dp
+            val maxOptionalSlots = ((available - minTitle) / FORUM_TOP_BAR_ACTION_SIZE).toInt().coerceAtLeast(0)
+            val collapseCategoryIntoMore = showCategoryFilter &&
                 maxOptionalSlots < (if (hasSearchAction) 1 else 0) + (if (hasRefreshAction) 1 else 0) + 1
-            val collapseRefreshIntoMore = canOverflow && hasRefreshAction &&
+            val collapseRefreshIntoMore = hasRefreshAction &&
                 maxOptionalSlots < (if (hasSearchAction) 1 else 0) + 1
-            val collapseSearchIntoMore = canOverflow && hasSearchAction && maxOptionalSlots < 1
+            val collapseSearchIntoMore = hasSearchAction && maxOptionalSlots < 1
+            val overflowActions: @Composable () -> Unit = {
+                if (collapseSearchIntoMore) DropdownMenuItem(
+                    text = { Text(searchLabel) },
+                    onClick = { menuExpanded = false; onSearchClick.invoke() },
+                )
+                if (collapseRefreshIntoMore) DropdownMenuItem(
+                    text = { Text(refreshLabel) }, enabled = !isRefreshing,
+                    onClick = { menuExpanded = false; onRefresh.invoke() },
+                )
+                if (collapseDigest) DropdownMenuItem(
+                    text = { Text(digestLabel) },
+                    onClick = { menuExpanded = false; onTogglePreviewExpanded.invoke() },
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().height(FORUM_TOP_BAR_TITLE_ROW_HEIGHT)
                     .onFocusChanged { upperRowHasFocus = it.hasFocus }
@@ -369,7 +388,21 @@ private fun ForumTopBarUpperRow(
                         .then(if (onScrollToTop != null) Modifier.hiTopBarTapToScrollTop(onScrollToTop, enabled = canScrollToTop) else Modifier),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(title, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (showSortMenu) {
+                        Text(title, style = MaterialTheme.typography.titleLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        val hasOverflow = collapseSearchIntoMore || collapseRefreshIntoMore || collapseDigest
+                        ForumPeriodSelector(
+                            hot = source == ForumListSource.HotDay,
+                            hours = periodHours,
+                            expanded = menuExpanded,
+                            onExpandedChange = { menuExpanded = it },
+                            onSelect = onSelectPeriod,
+                        ) {
+                            if (hasOverflow) HorizontalDivider()
+                            overflowActions()
+                        }
+                    }
                 }
                 if (hasDigestAction) {
                     val digestInteraction = remember { MutableInteractionSource() }
@@ -397,7 +430,9 @@ private fun ForumTopBarUpperRow(
                             interactionSource = filterInteraction,
                             modifier = Modifier.defaultMinSize(FORUM_TOP_BAR_ACTION_SIZE, FORUM_TOP_BAR_ACTION_SIZE).hiPressScale(filterInteraction).semantics { stateDescription = activeCategoryLabel },
                         ) {
-                            Icon(HiTopBarIcons.FilterList, contentDescription = filterTypeLabel, tint = if (isFiltered) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
+                            FilterIndicator(isFiltered) {
+                                Icon(HiTopBarIcons.FilterList, contentDescription = filterTypeLabel, tint = if (isFiltered) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
+                            }
                         }
                         BuyAndSellCategoryDropdownMenu(categoryMenuExpanded, activeCategory.typeId, { categoryMenuExpanded = false }, onSelectTypeId)
                     }
@@ -448,28 +483,19 @@ private fun ForumTopBarUpperRow(
                                 .hiPressScale(moreInteraction)
                                 .then(if (collapseCategoryIntoMore && isFiltered) Modifier.semantics { stateDescription = activeCategoryLabel } else Modifier),
                         ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.forum_action_more), tint = cs.onSurface, modifier = Modifier.size(22.dp))
+                            FilterIndicator(collapseCategoryIntoMore && isFiltered) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.forum_action_more), tint = cs.onSurface, modifier = Modifier.size(22.dp))
+                            }
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, modifier = Modifier.background(cs.surfaceContainerHigh)) {
                             if (collapseCategoryIntoMore) {
                                 DropdownMenuItem(
                                     text = { Text(categoryMenuItemLabel) },
+                                    trailingIcon = if (isFiltered) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
                                     onClick = { menuExpanded = false; categoryMenuExpanded = true },
                                 )
                             }
-                            if (collapseSearchIntoMore) {
-                                DropdownMenuItem(
-                                    text = { Text(searchLabel) },
-                                    onClick = { menuExpanded = false; onSearchClick.invoke() },
-                                )
-                            }
-                            if (collapseRefreshIntoMore) {
-                                DropdownMenuItem(
-                                    text = { Text(refreshLabel) },
-                                    enabled = !isRefreshing,
-                                    onClick = { menuExpanded = false; onRefresh.invoke() },
-                                )
-                            }
+                            overflowActions()
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.forum_sort_by_reply)) },
                                 trailingIcon = if (!sortByPostTime) ({ Icon(Icons.Rounded.Check, null, tint = cs.primary, modifier = Modifier.size(18.dp)) }) else null,
@@ -487,6 +513,82 @@ private fun ForumTopBarUpperRow(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ForumPeriodSelector(
+    hot: Boolean,
+    hours: Int,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelect: (Int) -> Unit,
+    overflow: @Composable () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val options = remember(hot) { if (hot) HotPeriod.entries.map { it.hours } else NewPostHours }
+    val label = periodLabel(hot, hours)
+    val sourceLabel = stringResource(if (hot) R.string.shell_sidebar_hot_day else R.string.shell_sidebar_new_short)
+    val description = stringResource(R.string.forum_period_description, sourceLabel, label)
+    val haptics = rememberHiHaptics()
+    Box {
+        Row(
+            Modifier.fillMaxHeight()
+                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.forum_select_period)) { onExpandedChange(true) }
+                .semantics { contentDescription = description }
+                .padding(end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurface,
+                maxLines = 1,
+            )
+            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+        }
+        DropdownMenu(
+            expanded = expanded, onDismissRequest = { onExpandedChange(false) },
+            modifier = Modifier.background(cs.surfaceContainerHigh),
+        ) {
+            options.forEach { option ->
+                val active = option == hours
+                DropdownMenuItem(
+                    text = { Text(periodLabel(hot, option)) },
+                    modifier = Modifier.semantics { selected = active },
+                    trailingIcon = if (active) ({ Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp)) }) else null,
+                    onClick = {
+                        onExpandedChange(false)
+                        if (!active) {
+                            haptics.tap()
+                            onSelect(option)
+                        }
+                    },
+                )
+            }
+            overflow()
+        }
+    }
+}
+
+@Composable
+private fun periodLabel(hot: Boolean, hours: Int): String {
+    if (!hot) return stringResource(R.string.forum_period_hours, hours)
+    return stringResource(when (hours) {
+        HotPeriod.TWO_DAYS.hours -> R.string.forum_period_two_days
+        HotPeriod.WEEK.hours -> R.string.forum_period_week
+        else -> R.string.forum_period_day
+    })
+}
+
+@Composable
+private fun FilterIndicator(active: Boolean, icon: @Composable () -> Unit) {
+    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+        icon()
+        if (active) {
+            Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.BottomEnd).size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurface)
         }
     }
 }

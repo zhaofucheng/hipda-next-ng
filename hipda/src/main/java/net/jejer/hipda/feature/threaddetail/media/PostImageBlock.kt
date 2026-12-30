@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.threaddetail.media
 
+import androidx.compose.foundation.indication
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import coil3.DrawableImage
 import coil3.Image as CoilImage
 import coil3.compose.asPainter
 import coil3.decode.DataSource
@@ -77,6 +79,7 @@ import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.LocalGifAutoplay
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.hiTonalButtonBorder
 import net.jejer.hipda.ui.designsystem.motion.HiMotion
@@ -242,7 +245,7 @@ fun PostImageBlock(
     val scrollAuthority by rememberUpdatedState(LocalAboveViewportHeightCompensationAuthority.current)
     val threadGallery = LocalThreadImageGallery.current
     val latestThreadGallery by rememberUpdatedState(threadGallery)
-    val reducedMotion = HiTheme.isReducedMotion
+    val reducedMotion by rememberUpdatedState(HiTheme.isReducedMotion)
 
     val actualThumb = remember(image.thumbUrl) { sanitizeImageUrl(image.thumbUrl) }
     val initialMode = remember(context, displayUrl, imageQuality, actualThumb) {
@@ -357,7 +360,7 @@ fun PostImageBlock(
                     image = result.image,
                     memoryCacheKey = result.memoryCacheKey,
                     thumbnail = targetUrl == actualThumb,
-                    instant = upgrade || result.dataSource == DataSource.DISK || result.dataSource == DataSource.MEMORY_CACHE || reducedMotion,
+                    instant = upgrade || result.dataSource == DataSource.DISK || result.dataSource == DataSource.MEMORY_CACHE,
                 )
             }
             if (manual && !cacheOnly) return fetch()
@@ -549,7 +552,7 @@ fun PostImageBlock(
             onDispose { sources.unregister(boundsKey, source) }
         }
     }
-    val animatedAlpha by animateFloatAsState(
+    val animatedAlpha = if (reducedMotion || loaded?.instant == true) null else animateFloatAsState(
         targetValue = if (loaded != null) 1f else 0f,
         animationSpec = HiMotion.effectsDefault(),
         label = "postImageFadeIn",
@@ -599,6 +602,14 @@ fun PostImageBlock(
         when (val current = loadState) {
             is PostImageLoadState.Loaded -> {
                 val painter = remember(current.image, context) { current.image.asPainter(context) }
+                // Coil 的 DrawablePainter 挂载时会自动播放，切换墨水屏不应重发请求。
+                val animation = (current.image as? DrawableImage)?.drawable as? android.graphics.drawable.Animatable
+                if (animation != null) {
+                    val autoplay = LocalGifAutoplay.current
+                    LaunchedEffect(animation, autoplay) {
+                        if (!autoplay) animation.stop() else if (!animation.isRunning) animation.start()
+                    }
+                }
                 val interaction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
@@ -629,7 +640,9 @@ fun PostImageBlock(
                         contentDescription = null,
                         alignment = Alignment.TopCenter,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (current.instant) 1f else animatedAlpha },
+                        modifier = Modifier.fillMaxSize().then(
+                            if (animatedAlpha == null) Modifier else Modifier.graphicsLayer { alpha = animatedAlpha.value },
+                        ),
                     )
                     if (current.thumbnail) {
                         ThumbnailBadge(
@@ -730,10 +743,13 @@ private fun ThumbnailBadge(modifier: Modifier, upgradingUrl: String?, retry: Boo
         upgradingUrl != null && HiTheme.state.eInkMode -> "$label · ${stringResource(R.string.image_loading)}"
         else -> label
     }
-    Box(modifier.then(if (retry) Modifier.defaultMinSize(minHeight = 48.dp).clickable(role = Role.Button, onClick = onRetry) else Modifier)
+    val interaction = if (retry) remember { MutableInteractionSource() } else null
+    Box(modifier.then(if (interaction != null) Modifier.defaultMinSize(minHeight = 48.dp)
+        .clickable(interaction, indication = null, role = Role.Button, onClick = onRetry) else Modifier)
         .padding(8.dp), contentAlignment = Alignment.Center) {
         Surface(shape = HiShapeTokens.Full, color = Color.Black.copy(alpha = if (HiTheme.state.eInkMode) 1f else 0.58f)) {
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.then(if (interaction != null) Modifier.indication(interaction, LocalIndication.current) else Modifier)
+                .padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (upgradingUrl != null && bytes?.fraction == null && !HiTheme.state.eInkMode) {
                     HiLoadingSpinner(Modifier.size(12.dp), 1.5.dp, Color.White, Color.Gray)

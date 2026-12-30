@@ -10,6 +10,7 @@ data class UserProfile(
     val formhash: String?,
     val detail: String,
     val meta: DiscuzPageMeta,
+    val managementRole: String? = null,
 )
 
 sealed interface BlacklistParseResult {

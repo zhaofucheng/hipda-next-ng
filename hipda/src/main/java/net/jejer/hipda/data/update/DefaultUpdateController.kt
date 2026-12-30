@@ -103,9 +103,7 @@ class DefaultUpdateController internal constructor(
     override fun checkNow() {
         val autoToCancel: Task?
         synchronized(lock) {
-            if (_state.value is UpdateState.Downloading || _state.value is UpdateState.NeedsInstallPermission ||
-                _state.value is UpdateState.ConfirmInstall || _state.value is UpdateState.Installing || manualTask?.job?.isActive == true
-            ) return
+            if (_state.value.busy || manualTask?.job?.isActive == true) return
             autoToCancel = autoTask.also { autoTask = null }
             manualTask = launchTask { task ->
                 try {
@@ -137,7 +135,7 @@ class DefaultUpdateController internal constructor(
             if (workTask?.job?.isActive == true) return
             autoToCancel = autoTask.also { autoTask = null }
             workTask = launchWorkTask { task -> stageAndInstall(manifest, task, allowDownload = true) }
-            _state.value = UpdateState.Downloading(manifest, 0L, manifest.size)
+            _state.value = UpdateState.Downloading(manifest, 0L, manifest.size, preparing = true)
         }
         autoToCancel?.cancel()
     }
@@ -147,6 +145,7 @@ class DefaultUpdateController internal constructor(
             val current = _state.value as? UpdateState.NeedsInstallPermission ?: return
             if (workTask?.job?.isActive == true || activeSessionId != null || !canInstallUnknownApps()) return
             workTask = launchWorkTask { task -> stageAndInstall(current.manifest, task, allowDownload = false) }
+            _state.value = current.copy(preparing = true)
         }
     }
 
@@ -235,6 +234,7 @@ class DefaultUpdateController internal constructor(
                 synchronized(lock) {
                     if (workTask !== task) throw CancellationException()
                     if (finalFile.exists()) finalFile.delete()
+                    _state.value = UpdateState.Downloading(manifest, 0L, manifest.size)
                 }
                 val tmpPart = downloads.download(httpClient, manifest) { progress ->
                     synchronized(lock) {
@@ -246,6 +246,7 @@ class DefaultUpdateController internal constructor(
                         tmpPart.delete()
                         throw CancellationException()
                     }
+                    _state.value = UpdateState.Downloading(manifest, manifest.size, manifest.size, preparing = true)
                     if (!tmpPart.renameTo(finalFile)) {
                         tmpPart.delete()
                         throw UpdateStorageException(IOException("Failed to rename APK"))

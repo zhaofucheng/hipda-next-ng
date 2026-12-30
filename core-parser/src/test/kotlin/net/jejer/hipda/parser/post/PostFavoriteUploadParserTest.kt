@@ -30,6 +30,42 @@ class PostFavoriteUploadParserTest {
     }
 
     @Test
+    fun separateFormsScopeEditorAndMediaToTheirOwnFields() {
+        val body = """
+            <form><input name=formhash value=search><input name=hash value=wrong><textarea>search</textarea></form>
+            <form id=postform action="post.php?action=edit&amp;tid=23&amp;pid=45">
+              <input name=formhash value=ok><input name=usesig type=checkbox><input name=noticeauthor value=7>
+              <textarea name=message>正文</textarea>
+            </form>
+            <form id=attachform><input name=uid value=9><input name=hash value=file></form>
+            <div id=e_imgattachlist>
+              ${(1..5).joinToString("") { """<img id="image_$it" src="attachments/$it.jpg">""" }}
+              <div id=unusedimgattachlist><img id=image_6 src="attachments/6.jpg"></div>
+            </div>
+            <div id=e_attachlist><a onclick="insertAttachTag('22')">附件</a></div>
+        """.trimIndent()
+        val image = "<form id=imgattachform><input name=uid value=9><input name=hash value=test></form>"
+        val doc = org.jsoup.Jsoup.parse(body + image)
+        val info = (PrePostParser.parse(doc, PrePostMode.EDIT_POST, expectedTid = "23", expectedPid = "45") as PrePostParseResult.Success).info
+        assertEquals("正文", info.text)
+        assertEquals("test", info.hash)
+        assertEquals("9", info.uid)
+        assertEquals(false, info.useSignature)
+        assertEquals((1..5).map { it.toString() }, info.existingImages)
+        assertEquals(info.existingImages.toSet(), info.imageSources.keys)
+        assertEquals(listOf("22"), info.existingAttachments)
+        assertTrue(PrePostParser.parse(doc, PrePostMode.EDIT_POST, expectedPid = "46") is PrePostParseResult.Error)
+        for (mode in listOf(PrePostMode.QUOTE_POST, PrePostMode.REPLY_POST, PrePostMode.NEW_THREAD)) {
+            val form = (PrePostParser.parse(doc, mode) as PrePostParseResult.Success).info
+            assertEquals("ok", form.formhash)
+            assertEquals("正文", form.quoteText.ifEmpty { form.text })
+        }
+        for (html in listOf(body, body + image + image.replace("test", "other"))) {
+            assertNull((PrePostParser.parse(html, PrePostMode.EDIT_POST) as PrePostParseResult.Success).info.hash)
+        }
+    }
+
+    @Test
     fun editFormImageSources_preserveLazyAttachmentsWithoutChangingSubmittedIds() {
         val html = """
             <form><img id="image_1" src="attachments/other.jpg"></form>
@@ -135,8 +171,9 @@ class PostFavoriteUploadParserTest {
         assertTrue(editInfo.isDeletable)
         assertEquals(512 * 1024, editInfo.maxUploadFileSizeBytes)
         assertNull(editInfo.noticeAuthor, "EDIT_POST must not populate noticeAuthor")
-        assertEquals(listOf("1001", "1002", "1003"), editInfo.existingImages)
+        assertEquals(listOf("1002", "1001", "1003"), editInfo.existingImages)
         assertEquals(listOf("2001", "2002"), editInfo.existingAttachments)
+        assertEquals(mapOf("2001" to "doc1.pdf", "2002" to "doc2.zip"), editInfo.attachmentNames)
         assertEquals("33", editInfo.typeId)
 
         // 2. QUOTE_POST & REPLY_POST：quoteText + 3 个 notice* 字段

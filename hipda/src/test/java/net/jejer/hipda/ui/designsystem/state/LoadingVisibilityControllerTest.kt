@@ -174,6 +174,64 @@ class LoadingVisibilityControllerTest {
 class LoadingVisibilityReducedMotionTest {
 
     @Test
+    fun eInkPageAndRefresh_showOneStaticLabelAndNeverDelayContent() = withAnimatorDurationScale(0f) {
+        var page by mutableStateOf<HiLoadState<String>>(HiLoadState.Loading)
+        var refreshing by mutableStateOf(false)
+        mainClock.autoAdvance = false
+        setContent {
+            HiTheme(eInkMode = true) {
+                HiContentState(
+                    state = page,
+                    skeleton = { error("墨水屏不应绘制骨架") },
+                    empty = {}, error = {},
+                ) { title ->
+                    HiPullToRefreshBox(isRefreshing = refreshing, onRefresh = {}) { Text(title) }
+                }
+            }
+        }
+        mainClock.advanceTimeBy(200L)
+        onNodeWithText("正在加载…").assertIsDisplayed()
+        page = HiLoadState.Content("消息列表")
+        Snapshot.sendApplyNotifications()
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("消息列表").assertIsDisplayed()
+        onNodeWithText("正在加载…").assertDoesNotExist()
+
+        refreshing = true
+        Snapshot.sendApplyNotifications()
+        mainClock.advanceTimeBy(100L)
+        onNodeWithText("正在加载…").assertDoesNotExist()
+        mainClock.advanceTimeBy(100L)
+        onNodeWithText("正在加载…").assertIsDisplayed()
+        refreshing = false
+        Snapshot.sendApplyNotifications()
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("正在加载…").assertDoesNotExist()
+        onNodeWithText("消息列表").assertIsDisplayed()
+    }
+
+    @Test
+    fun eInkPageLoading_delaysOnlyTheLabelAndReleasesContentImmediately() = withAnimatorDurationScale(0f) {
+        var loading by mutableStateOf(true)
+        mainClock.autoAdvance = false
+        setContent {
+            HiTheme(themeMode = HiThemeMode.LIGHT, eInkMode = true) {
+                if (loading) HiEInkPageLoading() else Text("正文")
+            }
+        }
+        mainClock.advanceTimeBy(100L)
+        onNodeWithText("正在加载…").assertDoesNotExist()
+        mainClock.advanceTimeBy(100L)
+        onNodeWithText("正在加载…").assertIsDisplayed()
+
+        loading = false
+        Snapshot.sendApplyNotifications()
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("正文").assertIsDisplayed()
+        onNodeWithText("正在加载…").assertDoesNotExist()
+    }
+
+    @Test
     fun reducedMotionScaleZero_stillEnforces150msShowDelayAnd250msMinShow() = withAnimatorDurationScale(0f) {
         var isLoading by mutableStateOf(true)
         var observedVisible = false

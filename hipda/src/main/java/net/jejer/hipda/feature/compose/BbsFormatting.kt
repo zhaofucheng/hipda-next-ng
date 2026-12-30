@@ -22,11 +22,11 @@ internal data class BbsRange(
     val tag: String, val parameter: String?, val start: Int, val contentStart: Int, val contentEnd: Int, val end: Int,
 )
 
-private val tagToken = Regex("""\[(/?)(b|i|u|s|url|color|size|quote|code|hide|img|indent|align|font|p)(?:=([^\]\r\n]+))?]""", RegexOption.IGNORE_CASE)
+private val tagToken = Regex("""\[(/?)(b|i|u|s|url|color|size|quote|code|hide|img|indent|align|font|p|list|attach)(?:=([^\]\r\n]+))?]""", RegexOption.IGNORE_CASE)
 
 // 论坛可视化编辑器写入的段落与字号。字体参数可能包含转义实体，绝不对正文重复解码。
 private val webSize = Regex("""([0-9]{1,3}(?:\.[0-9]+)?)(px|pt)""", RegexOption.IGNORE_CASE)
-private val webLayoutTags = setOf("p", "indent", "align", "font")
+private val webLayoutTags = setOf("p", "indent", "align", "font", "list")
 private const val FORMAT_SLOT_COUNT = 5
 
 private fun webSizeScale(parameter: String): Float? {
@@ -106,7 +106,7 @@ internal data class RichTextParseResult(
     val spans: List<RichFormatSpan>,
     val selectionStart: Int,
     val selectionEnd: Int,
-    val importedLayout: Boolean = false,
+    val sourceMarks: List<SourceMark>? = null,
 )
 
 @Immutable
@@ -116,6 +116,7 @@ internal data class RichTextEditResult(
     val selectionStart: Int,
     val selectionEnd: Int,
     val typingStyle: RichTypingStyle?,
+    val change: TextChange? = null,
 )
 
 /** 单一字号比例源，供实时编辑器与本地预览共同使用。 */
@@ -256,13 +257,17 @@ internal fun parseBbcodeToRichText(
     raw: String,
     rawSelectionStart: Int? = null,
     rawSelectionEnd: Int? = null,
+    preserveSource: Boolean = false,
+    importLayout: Boolean = false,
 ): RichTextParseResult {
     val rawS = (rawSelectionStart ?: raw.length).coerceIn(0, raw.length)
     val rawE = (rawSelectionEnd ?: rawS).coerceIn(0, raw.length)
     val allRanges = if ('[' in raw) bbsRanges(raw) else emptyList()
     if (allRanges.isEmpty()) return RichTextParseResult(raw, emptyList(), rawS, rawE)
     val rangeByStart = allRanges.associateBy { it.start }
-    var importedLayout = false
+    val marks = if (preserveSource || importLayout && allRanges.any {
+        it.tag in webLayoutTags || it.tag == "attach" || it.tag == "size" && it.parameter?.matches(webSize) == true
+    }) mutableListOf<SourceMark>() else null
     val sb = StringBuilder(raw.length)
     val spans = mutableListOf<RichFormatSpan>()
     var mappedS: Int? = null
@@ -281,7 +286,12 @@ internal fun parseBbcodeToRichText(
         sb.append(raw, from, to)
     }
 
-    fun visit(from: Int, to: Int, depth: Int = 0) {
+    fun display(start: Int, end: Int, label: String) {
+        marks?.add(SourceMark(sb.length, start, end, width = label.length))
+        sb.append(label)
+    }
+
+    fun visit(from: Int, to: Int, depth: Int = 0, inList: Boolean = false) {
         if (depth >= 64) {
             emitLiteral(from, to)
             return
@@ -289,6 +299,11 @@ internal fun parseBbcodeToRichText(
         var pos = from
         while (pos < to) {
             recordSelectionAt(pos, sb.length)
+            if (inList && raw.startsWith("[*]", pos)) {
+                display(pos, pos + 3, if (sb.isEmpty() || sb.last() == '\n') "• " else "\n• ")
+                pos += 3
+                continue
+            }
             val pair = rangeByStart[pos]
             if (pair == null || pair.end > to) {
                 var next = pos + 1
@@ -297,19 +312,27 @@ internal fun parseBbcodeToRichText(
                 pos = next
                 continue
             }
+            if (marks != null && pair.tag == "attach" && pair.contentEnd > pair.contentStart &&
+                (pair.contentStart until pair.contentEnd).all { raw[it] in '0'..'9' }
+            ) {
+                display(pair.start, pair.end, "〔附件 ${raw.substring(pair.contentStart, pair.contentEnd)}〕")
+                pos = pair.end
+                continue
+            }
             val kind = toRichFormatKind(pair, raw)
-            val layout = pair.tag in webLayoutTags
+            val layout = pair.tag in webLayoutTags && (marks != null || pair.tag != "list")
             if (kind != null || layout) {
-                if (layout || kind is RichFormatKind.Size && kind.parameter != kind.level.toString()) importedLayout = true
                 if (pair.tag == "p" && sb.isNotEmpty() && sb.last() != '\n' && raw.getOrNull(pair.contentStart) != '\n') {
-                    sb.append('\n')
+                    display(pair.start, pair.start, "\n")
                 }
+                marks?.add(SourceMark(sb.length, pair.start, pair.contentStart, kind))
                 val plainStart = sb.length
                 if (mappedS == null && rawS in pair.start until pair.contentStart) mappedS = plainStart
                 if (mappedE == null && rawE in pair.start until pair.contentStart) mappedE = plainStart
                 val spanIndex = spans.size
                 if (kind != null) spans += RichFormatSpan(plainStart, plainStart, kind)
-                visit(pair.contentStart, pair.contentEnd, depth + 1)
+                visit(pair.contentStart, pair.contentEnd, depth + 1, inList || pair.tag == "list")
+                marks?.add(SourceMark(sb.length, pair.contentEnd, pair.end, kind, pair.start))
                 val plainEnd = sb.length
                 if (mappedS == null && rawS in pair.contentEnd until pair.end) mappedS = plainEnd
                 if (mappedE == null && rawE in pair.contentEnd until pair.end) mappedE = plainEnd
@@ -317,11 +340,14 @@ internal fun parseBbcodeToRichText(
                 if (kind != null) spans[spanIndex] = RichFormatSpan(plainStart, plainEnd, kind)
                 if (pair.tag == "p" && sb.isNotEmpty() && sb.last() != '\n' &&
                     pair.end < to && raw[pair.end] != '\n' && raw[pair.end] != '\r'
-                ) sb.append('\n')
+                ) display(pair.end, pair.end, "\n")
             } else {
-                emitLiteral(pair.start, pair.contentStart)
-                visit(pair.contentStart, pair.contentEnd, depth + 1)
-                emitLiteral(pair.contentEnd, pair.end)
+                if (pair.tag == "code") emitLiteral(pair.start, pair.end)
+                else {
+                    emitLiteral(pair.start, pair.contentStart)
+                    visit(pair.contentStart, pair.contentEnd, depth + 1, inList)
+                    emitLiteral(pair.contentEnd, pair.end)
+                }
             }
             pos = pair.end
         }
@@ -332,7 +358,7 @@ internal fun parseBbcodeToRichText(
     val plain = sb.toString()
     val finalS = (mappedS ?: plain.length).coerceIn(0, plain.length)
     val finalE = (mappedE ?: finalS).coerceIn(0, plain.length)
-    return RichTextParseResult(plain, normalizeRichSpans(plain.length, spans), finalS, finalE, importedLayout)
+    return RichTextParseResult(plain, normalizeRichSpans(plain.length, spans), finalS, finalE, marks)
 }
 
 private fun openingTag(kind: RichFormatKind): String = when (kind) {
@@ -493,22 +519,11 @@ internal fun activeRichTagParams(
     return out
 }
 
-/** 增量纯文本编辑：平滑调整已有样式区间，新输入文字自然继承 `explicitTypingStyle` 或光标处样式。 */
-internal fun applyPlainTextEdit(
-    oldText: String,
-    oldSpans: List<RichFormatSpan>,
-    newText: String,
-    newSelStart: Int,
-    newSelEnd: Int,
-    explicitTypingStyle: RichTypingStyle?,
-    oldSelStart: Int = 0,
-    oldSelEnd: Int = oldSelStart,
-): RichTextEditResult {
-    val s = newSelStart.coerceIn(0, newText.length)
-    val e = newSelEnd.coerceIn(0, newText.length)
-    if (oldText == newText) {
-        return RichTextEditResult(newText, normalizeRichSpans(newText.length, oldSpans), s, e, explicitTypingStyle)
-    }
+internal data class TextChange(val start: Int, val oldEnd: Int, val newEnd: Int)
+
+internal fun textChange(
+    oldText: String, newText: String, oldSelStart: Int, oldSelEnd: Int, s: Int, e: Int,
+): TextChange {
     // Equal neighbours make the longest common prefix ambiguous. Prefer the actual selection
     // or caret when it describes an exact replacement, otherwise fall back to the text diff.
     val oldStart = minOf(oldSelStart, oldSelEnd).coerceIn(0, oldText.length)
@@ -532,7 +547,27 @@ internal fun applyPlainTextEdit(
         oldEnd--
         newEnd--
     }
-    val editStart = prefixLen
+    return TextChange(prefixLen, oldEnd, newEnd)
+}
+
+/** 增量纯文本编辑：平滑调整已有样式区间，新输入文字自然继承 `explicitTypingStyle` 或光标处样式。 */
+internal fun applyPlainTextEdit(
+    oldText: String,
+    oldSpans: List<RichFormatSpan>,
+    newText: String,
+    newSelStart: Int,
+    newSelEnd: Int,
+    explicitTypingStyle: RichTypingStyle?,
+    oldSelStart: Int = 0,
+    oldSelEnd: Int = oldSelStart,
+): RichTextEditResult {
+    val s = newSelStart.coerceIn(0, newText.length)
+    val e = newSelEnd.coerceIn(0, newText.length)
+    if (oldText == newText) {
+        return RichTextEditResult(newText, normalizeRichSpans(newText.length, oldSpans), s, e, explicitTypingStyle)
+    }
+    val change = textChange(oldText, newText, oldSelStart, oldSelEnd, s, e)
+    val (editStart, oldEnd, newEnd) = change
     val delta = newEnd - oldEnd
     val adjusted = ArrayList<RichFormatSpan>(oldSpans.size + 4)
 
@@ -571,6 +606,7 @@ internal fun applyPlainTextEdit(
         selectionStart = s,
         selectionEnd = e,
         typingStyle = explicitTypingStyle,
+        change = change,
     )
 }
 
@@ -593,20 +629,11 @@ internal fun applyRichFormat(
         val safeUrl = SafeLinkPolicy.sanitizeHttpUrl(parameter)
             ?: return RichTextEditResult(text, spans, start, end, typingStyle)
         val linkText = label.ifBlank { safeUrl }
-        val delta = linkText.length - (end - start)
         val nextText = text.replaceRange(start, end, linkText)
-        val nextSpans = ArrayList<RichFormatSpan>(spans.size + 1)
-        for (s in spans) {
-            when {
-                s.end <= start -> nextSpans += s
-                s.start >= end -> nextSpans += s.copy(start = s.start + delta, end = s.end + delta)
-                else -> {
-                    if (s.start < start) nextSpans += s.copy(end = start)
-                    if (s.end > end) nextSpans += s.copy(start = end + delta, end = s.end + delta)
-                }
-            }
-        }
-        nextSpans += RichFormatSpan(start, start + linkText.length, RichFormatKind.Link(safeUrl))
+        val nextSpans = replaceStyledSelection(
+            spans, start, end, linkText.length, listOf(RichFormatSpan(0, linkText.length, RichFormatKind.Link(safeUrl))),
+            preserveText = text.substring(start, end) == linkText,
+        )
         val caret = start + linkText.length
         return RichTextEditResult(
             text = nextText,
@@ -764,27 +791,35 @@ private val picture = Regex("""https?://[^\s\[\]]+\.(?:jpe?g|gif|png|webp)(?:\?[
 private val markdownLink = Regex("""\[([^\]\n]+)]\((https?://[^\s()\[\]]+)\)""")
 private val markdownBold = Regex("""\*\*([^*\n]+)\*\*""")
 
+private fun replaceStyledSelection(
+    spans: List<RichFormatSpan>,
+    start: Int,
+    end: Int,
+    length: Int,
+    inserted: List<RichFormatSpan>,
+    preserveText: Boolean = false,
+): List<RichFormatSpan> = buildList {
+    val delta = length - (end - start)
+    for (span in spans) {
+        when {
+            span.end <= start || preserveText && span.kind !is RichFormatKind.Link -> add(span)
+            span.start >= end -> add(span.copy(start = span.start + delta, end = span.end + delta))
+            else -> {
+                if (span.start < start) add(span.copy(end = start))
+                if (span.end > end) add(span.copy(start = start + length, end = span.end + delta))
+            }
+        }
+    }
+    for (span in inserted) add(span.copy(start = start + span.start, end = start + span.end))
+}
+
 internal data class PasteChange(val id: String, val expected: String, val start: Int, val end: Int, val replacement: String) {
     fun apply(body: EditorBodyDocument): EditorBodyDocument {
         val active = body.activeText()
         if (body.activeTextBlockId != id || active.text != expected) return body
         val parsed = parseBbcodeToRichText(replacement)
         val nextText = expected.replaceRange(start, end, parsed.text)
-        val delta = parsed.text.length - (end - start)
-        val mergedSpans = ArrayList<RichFormatSpan>(active.spans.size + parsed.spans.size)
-        for (span in active.spans) {
-            when {
-                span.end <= start -> mergedSpans += span
-                span.start >= end -> mergedSpans += span.copy(start = span.start + delta, end = span.end + delta)
-                else -> {
-                    if (span.start < start) mergedSpans += span.copy(end = start)
-                    if (span.end > end) mergedSpans += span.copy(start = end + delta, end = span.end + delta)
-                }
-            }
-        }
-        for (span in parsed.spans) {
-            mergedSpans += span.copy(start = span.start + start, end = span.end + start)
-        }
+        val mergedSpans = replaceStyledSelection(active.spans, start, end, parsed.text.length, parsed.spans)
         val caret = start + parsed.text.length
         return body.replaceTextBlockRich(id, nextText, normalizeRichSpans(nextText.length, mergedSpans), caret, caret, null)
     }

@@ -1766,7 +1766,7 @@ private class FullPageSearchRepository : net.jejer.hipda.data.search.SearchRepos
         query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
     ): net.jejer.hipda.data.search.SearchResult = getNewPosts(page, searchId, priority)
 
-    override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): net.jejer.hipda.data.search.SearchResult {
+    override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): net.jejer.hipda.data.search.SearchResult {
         newPostsCalls.incrementAndGet()
         val items = (1..25).map { idx ->
             val tid = (9000 + idx).toString()

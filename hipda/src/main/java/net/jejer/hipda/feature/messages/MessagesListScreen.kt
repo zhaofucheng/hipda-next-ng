@@ -1,27 +1,24 @@
 package net.jejer.hipda.feature.messages
 
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarStyle
 import net.jejer.hipda.feature.common.AccountAvatarImage
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -39,6 +36,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.message.NotifyEntry
+import net.jejer.hipda.data.message.NotifyRepository
 import net.jejer.hipda.data.message.SmsLastMessagePreview
 import net.jejer.hipda.data.network.access.*
 import net.jejer.hipda.feature.common.*
@@ -55,6 +53,18 @@ import net.jejer.hipda.ui.designsystem.state.*
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 
 private val TOP_BAR_ROW_HEIGHT = 48.dp
+
+private fun Modifier.messageSurface(
+    colors: ColorScheme,
+    theme: HiThemeState,
+    unread: Boolean,
+    selected: Boolean = false,
+): Modifier = when {
+    theme.eInkMode -> if (selected) border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Medium) else this
+    selected -> background(resolveThreadRowBackground(colors, true))
+    unread -> background(colors.primaryContainer.copy(alpha = if (theme.pureBlack) 0.22f else if (theme.darkTheme) 0.28f else 0.36f))
+    else -> this
+}
 
 /** 消息列表主界面（纯色顶栏，零毛玻璃）：单栏与铰链双栏含 `短消息 | 提醒` 标签行与未读点，侧栏态隐藏标签行。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,9 +99,8 @@ fun MessagesListScreen(
 
     val notifyListState = rememberLazyListState()
     val smsListState = listState
-    val activeListState = if (activeEntry == ShellSidebarEntry.Notify) notifyListState else smsListState
-    val activeHasItems = if (activeEntry == ShellSidebarEntry.Notify) uiState.notify.entries.isNotEmpty() else uiState.sms.items.isNotEmpty()
-    val pagerState = rememberPagerState(initialPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0, pageCount = { 2 })
+    val targetPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0
+    val pagerState = remember { PagerState(currentPage = targetPage, pageCount = { 2 }) }
     val lifecycleOwner = LocalLifecycleOwner.current
     // Both pages stay composed. Only the settled foreground SMS page may fetch previews.
     if (activeEntry == ShellSidebarEntry.Sms && pagerState.settledPage == 1) {
@@ -105,17 +114,28 @@ fun MessagesListScreen(
     }
     val coroutineScope = rememberCoroutineScope()
     val instantSwitch = HiTheme.state.eInkMode || HiTheme.isReducedMotion
-    val targetPage = if (activeEntry == ShellSidebarEntry.Sms) 1 else 0
-    val loadedBatch = if (activeEntry == ShellSidebarEntry.Sms) uiState.sms.loadedBatchId else uiState.notify.loadedBatchId
-    LaunchedEffect(viewModel, activeEntry, loadedBatch, pagerState.settledPage) {
-        if (loadedBatch != null && pagerState.settledPage == targetPage) viewModel.onTabDisplayed(activeEntry, loadedBatch)
+    val batch = viewModel.unreadBatch?.collectAsStateWithLifecycle()?.value
+    val smsActive = activeEntry == ShellSidebarEntry.Sms
+    val revision = if (smsActive) batch?.takeIf { it.smsUnreadCount > 0 }?.smsRevision
+        else batch?.takeIf { it.notifyUnreadCount > 0 }?.notifyRevision
+    val busy = if (smsActive) uiState.sms.isLoading || uiState.sms.isRefreshing
+        else uiState.notify.isLoading || uiState.notify.isRefreshing
+    val loadedBatch = if (smsActive) uiState.sms.loadedBatchId else uiState.notify.loadedBatchId
+    val shownSms = remember(uiState.sms.items) { uiState.sms.items.unreadPeers().size }
+    val displayedNotifications = uiState.notify.entries
+    val shownNotify = remember(displayedNotifications) { displayedNotifications.unreadKeys().size }
+    val complete = if (smsActive) shownSms == uiState.smsUnreadCount else shownNotify == uiState.notifyUnreadCount
+    LaunchedEffect(viewModel, activeEntry, revision, loadedBatch, busy, complete, pagerState.settledPage) {
+        if (revision != null && !busy && pagerState.settledPage == targetPage) {
+            if (revision != loadedBatch) viewModel.bindEntry(activeEntry)
+            else if (complete) viewModel.onTabDisplayed(activeEntry, revision)
+        }
     }
     var lastReportedPage by remember { mutableStateOf(targetPage) }
     LaunchedEffect(targetPage) {
         lastReportedPage = targetPage
         if (pagerState.currentPage != targetPage && !pagerState.isScrollInProgress) {
-            if (instantSwitch) pagerState.scrollToPage(targetPage)
-            else pagerState.animateScrollToPage(targetPage)
+            pagerState.scrollToPage(targetPage)
         }
     }
     val latestOnSelectMessageEntry by rememberUpdatedState(onSelectMessageEntry)
@@ -163,9 +183,6 @@ fun MessagesListScreen(
             smsListState.scrollToItem(0, 0)
         }
     }
-    val isScrolled by remember(activeListState, activeHasItems) {
-        derivedStateOf { activeHasItems && (activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 0) }
-    }
     var clearDialogTarget by remember(uiState.sms.ownerUid) { mutableStateOf<SmsConversationItem?>(null) }
     val layoutDir = LocalLayoutDirection.current
     val listBottomPadding = remember(contentPadding, layoutDir) {
@@ -173,9 +190,8 @@ fun MessagesListScreen(
     }
     val cs = MaterialTheme.colorScheme
     val topTitle = stringResource(R.string.shell_nav_messages)
-    val showMarkAllRead = uiState.isLoggedIn && uiState.notify.error == null && uiState.notify.challengeFailure == null &&
-        (uiState.notify.entries.isNotEmpty() || uiState.challengeState is ChallengeState.Idle)
-    val canMarkAllRead = showMarkAllRead && !uiState.notify.isMarkingAllRead && (uiState.notifyUnreadCount > 0 || uiState.notify.entries.any { !it.isRead })
+    val showMarkRead = uiState.isLoggedIn && uiState.notify.error == null && uiState.notify.challengeFailure == null &&
+        shownNotify in 1..uiState.notifyUnreadCount
 
     val renderTab: @Composable (ShellSidebarEntry) -> Unit = { target ->
         val isNotify = target == ShellSidebarEntry.Notify
@@ -186,6 +202,9 @@ fun MessagesListScreen(
         val hasLoadedOnce = if (isNotify) uiState.notify.hasLoadedOnce else uiState.sms.hasLoadedOnce
         val error = if (isNotify) uiState.notify.error else uiState.sms.error
         val chFailure = if (isNotify) uiState.notify.challengeFailure else uiState.sms.challengeFailure
+        val shown = if (isNotify) shownNotify else shownSms
+        val expected = if (isNotify) uiState.notifyUnreadCount else uiState.smsUnreadCount
+        val partial = hasLoadedOnce && error == null && chFailure == null && shown < expected
         val emptyMsg = stringResource(if (isNotify) R.string.common_empty_notify else R.string.common_empty_sms)
         val uidCounts = remember(uiState.sms.items) { uiState.sms.items.groupingBy { it.uid }.eachCount() }
 
@@ -194,22 +213,26 @@ fun MessagesListScreen(
             val showAvatars = HiTheme.state.showAvatars
             val dividerStartIndent = if (compact || !showAvatars) 16.dp else 68.dp
             MessagePaneStateBox(
-                isEmpty, isLoading, hasLoadedOnce, error, uiState.challengeState, chFailure, emptyMsg, listBottomPadding,
+                isEmpty && !partial, isLoading, hasLoadedOnce, error, uiState.challengeState, chFailure, emptyMsg, listBottomPadding,
                 { viewModel.refresh(target, it, forceFullLoad = true) }, onOpenLogin, skeleton = { MessagesListSkeleton(compact, listBottomPadding) },
             ) {
-                PullToRefreshBox(isRefreshing = isRefreshing, onRefresh = { viewModel.refresh(target) }, modifier = Modifier.fillMaxSize()) {
+                HiPullToRefreshBox(isRefreshing = isRefreshing && !partial, onRefresh = { viewModel.refresh(target) }, modifier = Modifier.fillMaxSize()) {
                     val themeState = HiTheme.state
                     val dividerColor = hiListDividerColor(MaterialTheme.colorScheme, themeState)
                     val dividerThickness = hiListDividerThickness(themeState)
                     LazyColumn(state = tabState, modifier = Modifier.fillMaxSize(), contentPadding = listBottomPadding) {
+                        if (partial) item(key = "pending_unread") {
+                            UnreadRetryRow(shown, expected, { viewModel.refresh(target, AccessPriority.UserExplicit) }, isLoading || isRefreshing)
+                        }
                         if (isNotify) {
-                            items(uiState.notify.entries, key = { it.key }, contentType = { "notify_row" }) { item ->
+                            items(displayedNotifications, key = { it.key }, contentType = { "notify_row" }) { item ->
                                 Column(Modifier.animateItem(HiMotion.effectsDefault(), HiMotion.spatialDefault(), HiMotion.exit(HiMotion.effectsDefault()))) {
                                     NotifyEntryRow(
                                         entry = item,
                                         compact = compact,
                                         referenceDate = referenceDate,
-                                        onClick = { viewModel.onNotificationOpened(item); dispatchNotificationTarget(item, onOpenThread, onOpenUserProfile) },
+                                        openTarget = viewModel.notificationTarget(item, onOpenThread),
+                                        onExpand = { viewModel.expandedNotice(item) },
                                         onMarkRead = { viewModel.onNotificationOpened(item) },
                                         onOpenAuthorProfile = { uid, username -> onOpenUserProfile(uid, username, true) },
                                     )
@@ -228,7 +251,7 @@ fun MessagesListScreen(
                                     SmsConversationRow(
                                         item, isSelected, compact, uiState.sms.clearingUid == item.uid, referenceDate,
                                         uiState.sms.previews[item.uid], item.uid in uiState.sms.loadingPreviews,
-                                        { viewModel.markConversationLocallyRead(item.uid); onOpenConversation(SmsConversationArgs(item.uid, item.author)) },
+                                        { viewModel.onConversationOpening(item.uid); onOpenConversation(SmsConversationArgs(item.uid, item.author)) },
                                         { uid, username -> onOpenUserProfile(uid, username, true) },
                                         { clearDialogTarget = item },
                                     )
@@ -249,14 +272,14 @@ fun MessagesListScreen(
 
     Column(modifier = modifier.fillMaxSize().background(cs.surface)) {
         MessagesSolidTopBarFrame(
-            title = topTitle, showBack = showBack, onBack = onBack, isScrolled = isScrolled,
+            title = topTitle, showBack = showBack, onBack = onBack,
             sidebarMenu = if (!isSidebar) LocalRootSidebarMenuSpec.current else null,
             actions = {
                 if (activeEntry == ShellSidebarEntry.Notify) {
-                    if (showMarkAllRead) {
+                    if (showMarkRead) {
                         val interaction = remember { MutableInteractionSource() }
-                        TextButton(onClick = viewModel::markAllNotificationsRead, enabled = canMarkAllRead, interactionSource = interaction, shape = HiShapeTokens.Small, modifier = Modifier.defaultMinSize(48.dp, 48.dp).hiPressScale(interaction)) {
-                            Text(stringResource(R.string.messages_action_mark_all_read), maxLines = 1, softWrap = false)
+                        TextButton(onClick = { viewModel.markAllNotificationsRead(displayedNotifications) }, enabled = !busy && !uiState.notify.isMarkingAllRead, interactionSource = interaction, shape = HiShapeTokens.Small, modifier = Modifier.defaultMinSize(48.dp, 48.dp).hiPressScale(interaction)) {
+                            Text(markReadLabel(shownNotify, uiState.notifyUnreadCount, R.string.messages_action_mark_all_read), maxLines = 1, softWrap = false)
                         }
                     }
                 } else {
@@ -328,15 +351,14 @@ fun MessagesListScreen(
 
 @Composable
 internal fun MessagesSolidTopBarFrame(
-    title: String, showBack: Boolean, onBack: (() -> Unit)?, isScrolled: Boolean,
+    title: String, showBack: Boolean, onBack: (() -> Unit)?,
     onTitleClick: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}, belowRow: @Composable ColumnScope.() -> Unit = {},
     sidebarMenu: RootSidebarMenuSpec? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val hasBack = showBack && onBack != null
-    val bgColor by animateColorAsState(if (isScrolled) cs.surfaceContainer else cs.surface, HiMotion.effectsDefault(), label = "MessagesTopBarBg")
-    val dividerAlpha by animateFloatAsState(if (isScrolled) 1f else 0f, HiMotion.effectsDefault(), label = "MessagesTopBarDividerAlpha")
-    Column(Modifier.fillMaxWidth().background(bgColor)) {
+    val bar = hiTopBarStyle()
+    Column(Modifier.fillMaxWidth().background(bar.background)) {
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
         HiCappedFontScale {
             Row(Modifier.fillMaxWidth().height(TOP_BAR_ROW_HEIGHT).padding(start = if (hasBack || sidebarMenu != null) 4.dp else 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -356,7 +378,7 @@ internal fun MessagesSolidTopBarFrame(
             }
             belowRow()
         }
-        HorizontalDivider(modifier = Modifier.graphicsLayer { alpha = dividerAlpha }, color = cs.outlineVariant.copy(alpha = 0.6f), thickness = 0.5.dp)
+        HorizontalDivider(color = bar.divider, thickness = bar.thickness)
     }
 }
 
@@ -413,18 +435,13 @@ private fun SmsConversationRow(
     val avatarClick: (() -> Unit)? = item.uid.trim().takeIf(String::isNotEmpty)?.let { uid -> { onOpenPeerThreads(uid, item.author) } }
 
     val themeState = HiTheme.state
-    val rowBg = when {
-        selected -> resolveThreadRowBackground(cs, true)
-        item.isNew -> cs.primaryContainer.copy(alpha = if (themeState.pureBlack) 0.22f else if (themeState.darkTheme) 0.28f else 0.36f)
-        else -> Color.Transparent
-    }
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(HiShapeTokens.Medium)
-                .background(rowBg)
+                .messageSurface(cs, themeState, item.isNew, selected)
                 .semantics { stateDescription = stateLabel }
                 .combinedClickable(
                     interactionSource = interaction, indication = hiListItemPressIndication(),
@@ -465,15 +482,19 @@ private fun NotifyEntryRow(
     entry: NotifyEntry,
     compact: Boolean,
     referenceDate: LocalDate,
-    onClick: () -> Unit,
+    openTarget: (() -> Unit)?,
+    onExpand: () -> ExpandedNotice,
     onMarkRead: () -> Unit = {},
     onOpenAuthorProfile: ((uid: String, username: String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val item = entry.item
     val unread = !entry.isRead
+    var notice by remember(entry.key, entry.eventVersion) { mutableStateOf<ExpandedNotice?>(null) }
+    val expanded = notice != null
+    if (expanded && unread) LaunchedEffect(notice) { notice?.confirm?.invoke() }
     val interaction = remember { MutableInteractionSource() }
-    var menuExpanded by remember { mutableStateOf(false) }
+    var menuExpanded by remember(entry.key, entry.eventVersion) { mutableStateOf(false) }
     val stateLabel = stringResource(if (unread) R.string.messages_state_unread else R.string.messages_state_read)
     val yesterdayLabel = stringResource(R.string.forum_time_yesterday)
     val dayBeforeYesterdayLabel = stringResource(R.string.forum_time_day_before_yesterday)
@@ -488,24 +509,21 @@ private fun NotifyEntryRow(
         onOpenAuthorProfile?.let { open -> { open(uid, item.author.orEmpty()) } }
     }
 
-    val rowBg = if (unread) {
-        cs.primaryContainer.copy(alpha = if (themeState.pureBlack) 0.22f else if (themeState.darkTheme) 0.28f else 0.36f)
-    } else {
-        Color.Transparent
-    }
-
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(HiShapeTokens.Medium)
-                .background(rowBg)
+                .messageSurface(cs, themeState, unread)
                 .semantics { stateDescription = stateLabel }
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = hiListItemPressIndication(),
                     hapticFeedbackEnabled = unread,
-                    onClick = onClick,
+                    onClick = {
+                        if (openTarget == null) notice = if (expanded) null else onExpand()
+                        else openTarget()
+                    },
                     onLongClickLabel = if (unread) stringResource(R.string.messages_action_mark_read) else null,
                     onLongClick = if (unread) ({ menuExpanded = true }) else null,
                 )
@@ -556,7 +574,7 @@ private fun NotifyEntryRow(
                     }
                     item.quoteReply?.trim()?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (unread) cs.onSurface else cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 } else if (item.info.isNotBlank()) {
-                    Text(item.info.trim(), style = MaterialTheme.typography.bodyMedium, color = if (unread) cs.onSurface else cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(item.info.trim(), style = MaterialTheme.typography.bodyMedium, color = if (unread) cs.onSurface else cs.onSurfaceVariant, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
                 }
                 val authorText = item.author?.trim().orEmpty()
                 val timeText = remember(item.time, referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) { formatThreadTime(item.time.orEmpty(), referenceDate, yesterdayLabel, dayBeforeYesterdayLabel) }
@@ -647,9 +665,24 @@ internal fun MessagesListSkeleton(compact: Boolean, contentPadding: PaddingValue
     }
 }
 
-internal fun dispatchNotificationTarget(entry: NotifyEntry, onOpenThread: (ThreadNavArgs) -> Unit, onOpenUserProfile: (uid: String, username: String, openThreadsTab: Boolean) -> Unit) {
+internal class ExpandedNotice(private val entry: NotifyEntry, val confirm: (suspend () -> Unit)?) {
+    fun matches(other: NotifyEntry): Boolean = entry.key == other.key && entry.eventVersion == other.eventVersion
+}
+
+/** 点击时绑定账号与该次事件，防止详情显示前同一条提醒已收到新回复。 */
+internal fun NotifyRepository.readConfirmation(entry: NotifyEntry): (suspend () -> Unit)? {
+    if (entry.isRead) return null
+    val generation = unreadGeneration?.value
+    return { markNotificationRead(entry, generation) }
+}
+
+/** Private messages have their own read path. A profile/avatar tap is never a read receipt. */
+internal fun NotifyRepository.notificationTarget(entry: NotifyEntry, onOpenThread: (ThreadNavArgs) -> Unit): (() -> Unit)? {
     val item = entry.item
-    val tid = item.tid?.trim()?.takeIf { it.isNotEmpty() }
-    if (tid != null) onOpenThread(ThreadNavArgs(tid = tid, title = item.title, author = item.author, targetPid = item.pid?.trim()?.takeIf { it.isNotEmpty() }))
-    else if (item.kind == NotifyKind.FRIEND) item.authorUid?.trim()?.takeIf { it.isNotEmpty() }?.let { onOpenUserProfile(it, item.author.orEmpty(), false) }
+    val tid = item.tid?.trim().orEmpty()
+    val pid = item.pid?.trim()?.takeIf { it.isNotEmpty() }
+    if (tid.isEmpty() && pid == null) return null
+    return {
+        onOpenThread(ThreadNavArgs(tid = tid, title = item.title, author = item.author, targetPid = pid, onNoticeDisplayed = readConfirmation(entry)))
+    }
 }

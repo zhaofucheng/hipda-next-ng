@@ -113,7 +113,7 @@ fun resolveMultiPaneBackAction(
             }
         }
     }
-    // 切换版块不入栈，各版块根列表沿用首页的系统返回行为。今日新帖等其他入口仍返回默认版块。
+    // 切换版块不入栈，各版块根列表沿用首页的系统返回行为。新帖等其他入口仍返回默认版块。
     val onForumRoot = state.selectedDestination == ShellDestination.Forum && state.activeForumSource is ForumListSource.Forum
     return if (onForumRoot) MultiPaneBackAction.PassToSystem else MultiPaneBackAction.ReturnToDefaultForum
 }

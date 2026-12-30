@@ -29,12 +29,24 @@ sealed interface UpdateState {
         val totalBytes: Long,
         val retry: Int = 0,
         val resumed: Boolean = false,
+        val preparing: Boolean = false,
     ) : UpdateState
-    data class NeedsInstallPermission(val manifest: UpdateManifest) : UpdateState
+    data class NeedsInstallPermission(val manifest: UpdateManifest, val preparing: Boolean = false) : UpdateState
     data class ConfirmInstall(val manifest: UpdateManifest, val confirmIntent: Intent) : UpdateState
     data class Installing(val manifest: UpdateManifest) : UpdateState
     data class Failed(val manifest: UpdateManifest?, val failure: UpdateFailure) : UpdateState
 }
+
+internal val UpdateState.busy: Boolean
+    get() = this is UpdateState.Checking || this is UpdateState.Downloading || this is UpdateState.NeedsInstallPermission ||
+        this is UpdateState.ConfirmInstall || this is UpdateState.Installing
+
+internal val UpdateState.preparingPackage: Boolean
+    get() = when (this) {
+        is UpdateState.Downloading -> preparing
+        is UpdateState.NeedsInstallPermission -> preparing
+        else -> false
+    }
 
 interface UpdateController {
     val state: StateFlow<UpdateState>

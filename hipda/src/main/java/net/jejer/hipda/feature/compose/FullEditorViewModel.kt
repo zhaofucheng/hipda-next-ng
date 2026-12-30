@@ -241,8 +241,10 @@ class FullEditorViewModel internal constructor(
             }
         }
         viewModelScope.launch {
-            settingsRepository.settings.collect { s ->
-                val ordered = buildOrderedForums(s.followedForums)
+            combine(settingsRepository.settings, authRepository.currentAccount) { settings, account ->
+                ForumMetadataRegistry.followed(settings, account?.uid)
+            }.distinctUntilChanged().collect { followed ->
+                val ordered = ForumMetadataRegistry.orderedChoices(followed)
                 _uiState.update { if (it.availableForums == ordered) it else it.copy(availableForums = ordered) }
             }
         }
@@ -319,7 +321,7 @@ class FullEditorViewModel internal constructor(
         if (saved.ownerUid != null && saved.ownerUid != authRepository.currentAccount.value?.uid) return
         val token = ++sessionToken
         ownerUid = saved.ownerUid ?: authRepository.currentAccount.value?.uid
-        val doc = EditorBodyDocument.parse(saved.serializedBody).selectTextBlockByOrdinal(saved.activeTextBlockOrdinal, saved.selectionStart, saved.selectionEnd)
+        val doc = EditorBodyDocument.parse(saved.serializedBody, preserveSource = saved.mode is FullEditorMode.EditPost).selectTextBlockByOrdinal(saved.activeTextBlockOrdinal, saved.selectionStart, saved.selectionEnd)
         val restoredOrig = saved.editOriginalSubject?.takeIf { saved.mode is FullEditorMode.EditPost }?.let {
             EditOriginalSnapshot(it, saved.editOriginalTypeId.ifBlank { "0" }, saved.editOriginalSerializedBody, saved.editOriginalImageIds)
         }
@@ -331,7 +333,9 @@ class FullEditorViewModel internal constructor(
             editOriginal = restoredOrig, isLoadingEditOriginal = saved.mode is FullEditorMode.EditPost && restoredOrig == null,
             requestFocus = false, isFeedback = saved.isFeedback,
         )
-        _uiState.update { it.copy(deletedIds = saved.deletedIds.toSet()) }
+        if (saved.ownerUid != null && restoredOrig != null) {
+            _uiState.update { it.copy(deletedIds = saved.deletedIds.intersect(restoredOrig.imageIds.toSet())) }
+        }
         if (saved.hadPersistedDraft) launchDraftRead(currentDraftKey(), token) { draft ->
             if (saved.draftUpdatedAt == draft.updatedAt) _uiState.update { it.copy(draftVersion = draft) }
         }
@@ -347,7 +351,15 @@ class FullEditorViewModel internal constructor(
         if (snap.isOpen && snap.isEditPost && snap.prePostInfo == null && prePostJob?.isActive != true) loadEditPostSession(sessionToken, preserveRestoredInput = snap.editOriginal != null)
     }
 
-    /** 顶栏「还原原文」：将标题/分类/正文/已有图片换回线上原文，并生成独立撤销令牌（立即作废前一次撤销令牌）。 */
+    private fun FullEditorUiState.withOriginal(original: EditOriginalSnapshot) = copy(
+        deletedIds = emptySet(), subject = original.subject, selectedTypeId = original.typeId,
+        body = EditorBodyDocument.parse(original.serializedBody, preserveSource = true),
+        bodySyncVersion = bodySyncVersion + 1, uploads = toUploadedItems(original.imageIds),
+        uploadBatchTotal = 0, uploadBatchCompleted = 0, showDraftRestoredBanner = false,
+        validationError = null, inlineError = null,
+    )
+
+    /** 顶栏「还原原文」同时恢复原图与删除状态，生成独立撤销令牌。 */
     fun restoreOriginal() {
         val cur = _uiState.value
         val orig = cur.editOriginal ?: return
@@ -357,7 +369,9 @@ class FullEditorViewModel internal constructor(
         activeRestoreUndoToken = RestoreOriginalUndoToken(tokenId, cur.sessionId, cur.subject, cur.selectedTypeId, cur.body, cur.uploads.filter { it.imageIdOrNull != null }, cur.showDraftRestoredBanner, cur.deletedIds)
         val nextReset = ++snackbarResetSeq; val nextEventId = ++restoreSnackbarSeq
         _uiState.update { state ->
-            state.copy(deletedIds = emptySet(), subject = orig.subject, selectedTypeId = orig.typeId, body = EditorBodyDocument.parse(orig.serializedBody), bodySyncVersion = state.bodySyncVersion + 1L, uploads = toUploadedItems(orig.imageIds), uploadBatchTotal = 0, uploadBatchCompleted = 0, showDraftRestoredBanner = false, validationError = null, inlineError = null, restoreSnackbarEvent = RestoreOriginalSnackbarEvent(nextEventId, tokenId), snackbarResetSeq = nextReset)
+            state.withOriginal(orig).copy(
+                restoreSnackbarEvent = RestoreOriginalSnackbarEvent(nextEventId, tokenId), snackbarResetSeq = nextReset,
+            )
         }
     }
 
@@ -430,14 +444,17 @@ class FullEditorViewModel internal constructor(
     }
 
     private fun FullEditorUiState.restoreDraft(draft: DraftEntity): FullEditorUiState {
-        val doc = EditorBodyDocument.parse(draft.content)
-        val ids = (draft.attachments + doc.insertedImageIds() + editOriginal?.imageIds.orEmpty()).distinct()
+        val doc = EditorBodyDocument.parse(draft.content, preserveSource = isEditPost)
+        val draftIds = (draft.attachments + doc.insertedImageIds()).distinct()
+        val restored = editOriginal?.imageIds.orEmpty() - draftIds.toSet()
+        val ids = draftIds + restored
         return copy(
             subject = draft.subject, body = doc, bodySyncVersion = bodySyncVersion + 1,
             selectedTypeId = draft.typeId.takeIf { it.isNotBlank() && (typeOptions.isEmpty() || it in typeOptions) } ?: selectedTypeId,
             focusRequestVersion = if (isLoggedIn && draft.subject.isNotBlank()) focusRequestVersion + 1 else focusRequestVersion,
             uploads = toUploadedItems(ids), hadPersistedDraft = true, showDraftRestoredBanner = true,
             draftVersion = draft, pendingDraft = null, draftPrompt = null, deletedIds = emptySet(),
+            inlineError = if (restored.isNotEmpty()) FullEditorInlineError(UiError(R.string.compose_edit_review_images)) else null,
         )
     }
 
@@ -456,6 +473,7 @@ class FullEditorViewModel internal constructor(
 
     fun onTextBlockChanged(blockId: String, newText: String, selectionStart: Int, selectionEnd: Int) = _uiState.update { cur ->
         val next = cur.body.updateTextBlock(blockId, newText, selectionStart, selectionEnd)
+        if (next.unsafeEdit) return@update cur.rejectUnsafeEdit()
         if (next == cur.body) cur
         else (if (next.blocks != cur.body.blocks) cur.invalidateUndo() else cur).copy(body = next, bodySyncVersion = if (next.blocks.size != cur.body.blocks.size) cur.bodySyncVersion + 1L else cur.bodySyncVersion, validationError = cur.validationError.takeUnless { it == FullEditorValidationError.ContentTooShort }, inlineError = clearRetryError(cur.inlineError))
     }
@@ -493,6 +511,12 @@ class FullEditorViewModel internal constructor(
         val snap = _uiState.value
         val item = snap.uploads.firstOrNull { it.localId == localId }?.takeIf { it.isFailed && it.contentUri != null } ?: return
         if (!snap.isLoggedIn) { showLoginError(); return }
+        if (snap.prePostInfo?.hash.isNullOrBlank() || snap.prePostInfo.uid != ownerUid) {
+            if (prePostJob?.isActive != true) {
+                val token = sessionToken
+                prePostJob = viewModelScope.async { fetchPrePostAndApply(token, reportAuthError = true) }
+            }
+        }
         val reset = item.copy(status = UploadAttachmentStatus.Compressing)
         enqueueUploadBatch(listOf(reset), keepError = false) { list -> list.map { if (it.localId == localId) reset else it } }
     }
@@ -503,6 +527,7 @@ class FullEditorViewModel internal constructor(
             val removed = cur.uploads.firstOrNull { it.localId == localId } ?: return@update cur
             val remaining = cur.uploads.filterNot { it.localId == localId }
             val nextBody = removed.imageIdOrNull?.let { cur.body.removeImagesByImageId(it) } ?: cur.body
+            if (nextBody.unsafeEdit) return@update cur.rejectUnsafeEdit()
             val active = remaining.any { it.isInProgress }
             val deleted = removed.imageIdOrNull?.takeIf { it in cur.editOriginal?.imageIds.orEmpty() }
             cur.invalidateUndo().copy(
@@ -514,7 +539,7 @@ class FullEditorViewModel internal constructor(
         }
     }
 
-    /** 点横条「清空」：清零表单并显式调用 `deleteDraft`（闭合 R-D6 S2）；仅草稿恢复的引用回复同步还原为整帖回复。 */
+    /** 清空草稿时，旧帖回到线上原文，普通回复回到空表单。 */
     fun clearRestoredDraft() {
         cancelUploadJobs()
         openDraftJob?.cancel(); openDraftJob = null
@@ -524,6 +549,11 @@ class FullEditorViewModel internal constructor(
         val version = _uiState.value.draftVersion
         val nextReset = ++snackbarResetSeq
         _uiState.update { cur ->
+            cur.editOriginal?.let { original ->
+                return@update cur.withOriginal(original).copy(
+                    draftVersion = null, hadPersistedDraft = false, restoreSnackbarEvent = null, snackbarResetSeq = nextReset,
+                )
+            }
             val nextMode = (cur.mode as? FullEditorMode.QuotePost)
                 ?.takeIf { it.quoteRestoredFromDraft }
                 ?.let { FullEditorMode.ReplyThread(it.tid, it.fid, it.threadAuthor) }
@@ -724,15 +754,21 @@ class FullEditorViewModel internal constructor(
     private fun startUploadJob(item: UploadAttachmentItem, token: Long) {
         val uri = item.contentUri ?: return
         uploadJobs.remove(item.localId)?.cancel()
-        uploadJobs[item.localId] = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val current = coroutineContext.job
+            fun isCurrent() = token == sessionToken && uploadJobs[item.localId] === current && current.isActive
             try {
                 val prePost = awaitOrFetchPrePost(token)
-                if (token != sessionToken) return@launch
-                val uid = prePost?.uid?.takeIf { it.isNotBlank() } ?: authRepository.currentAccount.value?.uid.orEmpty()
-                val hash = prePost?.hash?.takeIf { it.isNotBlank() }.orEmpty()
-                if (uid.isBlank() || hash.isBlank()) { markUploadTerminal(item.localId, UploadAttachmentStatus.Failed(), token); return@launch }
-                imageUploadRepository.uploadImage(ImageUploadInput.ContentUri(uri), uid, hash, prePost?.maxUploadFileSizeBytes).collect { p ->
-                    if (token != sessionToken) return@collect
+                if (!isCurrent()) return@launch
+                val uid = prePost?.uid?.takeIf { it.isNotBlank() }
+                val hash = prePost?.hash?.takeIf { it.isNotBlank() }
+                if (prePost == null || uid == null || hash == null || uid != ownerUid || uid != authRepository.currentAccount.value?.uid) {
+                    markUploadTerminal(item.localId, UploadAttachmentStatus.Failed(), token)
+                    _uiState.update { it.copy(inlineError = FullEditorInlineError(UiError(R.string.compose_upload_missing_credentials))) }
+                    return@launch
+                }
+                imageUploadRepository.uploadImage(ImageUploadInput.ContentUri(uri), uid, hash, prePost.maxUploadFileSizeBytes).collect { p ->
+                    if (!isCurrent()) return@collect
                     when (p) {
                         ImageUploadProgress.Compressing -> updateUploadStatus(item.localId, UploadAttachmentStatus.Compressing)
                         is ImageUploadProgress.Uploading -> updateUploadStatus(item.localId, UploadAttachmentStatus.Uploading(p.fraction))
@@ -744,13 +780,14 @@ class FullEditorViewModel internal constructor(
                     }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Throwable) { if (token == sessionToken) markUploadTerminal(item.localId, UploadAttachmentStatus.Failed(e.message), token) }
-            finally { uploadJobs.remove(item.localId) }
+            catch (e: Exception) { if (isCurrent()) markUploadTerminal(item.localId, UploadAttachmentStatus.Failed(e.message), token) }
+            finally { uploadJobs.remove(item.localId, current) }
         }
+        uploadJobs[item.localId] = job
+        job.start()
     }
 
     private suspend fun awaitOrFetchPrePost(token: Long): PrePostInfo? {
-        _uiState.value.prePostInfo?.let { return it }
         prePostJob?.join()
         if (token != sessionToken) return null
         _uiState.value.prePostInfo?.let { return it }
@@ -768,11 +805,20 @@ class FullEditorViewModel internal constructor(
     private suspend fun fetchPrePostAndApply(token: Long, reportAuthError: Boolean): PrePostInfo? {
         val req = buildPrePostRequest(_uiState.value) ?: return null
         val res = runCatching { postRepository.fetchPrePost(req) }.onFailure { if (it is CancellationException) throw it }.getOrNull()
-        if (token != sessionToken || !_uiState.value.isOpen || req != buildPrePostRequest(_uiState.value) || ownerUid != authRepository.currentAccount.value?.uid) return (res as? PrePostResult.Success)?.info
+        if (token != sessionToken || !_uiState.value.isOpen || req != buildPrePostRequest(_uiState.value) || ownerUid != authRepository.currentAccount.value?.uid) {
+            // The send queue may still own this prefetch after the editor closes.
+            return (res as? PrePostResult.Success)?.info
+        }
         return when (res) {
             is PrePostResult.Success -> {
                 val info = res.info
                 _uiState.update { cur ->
+                    if (cur.isEditPost && cur.prePostInfo != null) {
+                        // Retrying an upload must not replace the edit baseline or its preview URLs.
+                        return@update cur.copy(prePostInfo = cur.prePostInfo.copy(
+                            uid = info.uid, hash = info.hash, maxUploadFileSizeBytes = info.maxUploadFileSizeBytes,
+                        ))
+                    }
                     val opts = if (cur.isNewThread) info.typeOptions else cur.typeOptions
                     val infoType = info.typeId
                     val nextType = when {
@@ -829,7 +875,7 @@ class FullEditorViewModel internal constructor(
                 _uiState.update { cur -> cur.copy(isLoadingEditOriginal = false, editLoadError = mapPrePostFailure(res)) }
                 return@async null
             }
-            val origDoc = EditorBodyDocument.parse(res.info.text)
+            val origDoc = EditorBodyDocument.parse(res.info.text, preserveSource = true)
             val origImages = (res.info.existingImages + origDoc.insertedImageIds()).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
             // 优先复用原楼的缩略图或已加载原图。表单补足未出现在正文的附件，地址不能决定附件的增删。
             val sources = (res.info.imageSources + floorImageSources).filterKeys { it in origImages }
@@ -856,8 +902,24 @@ class FullEditorViewModel internal constructor(
                     prePostInfo = info, typeOptions = info.typeOptions, editOriginal = original,
                     pendingDraft = pending, isLoadingEditOriginal = false, editLoadError = null,
                 )
-                if (preserveRestoredInput) loaded
-                else loaded.copy(
+                if (preserveRestoredInput) {
+                    // Process restoration carries an owner-scoped snapshot. A persisted draft alone
+                    // has no deletion history, so a missing image can never authorize attachdel[].
+                    val changed = cur.editOriginal != original
+                    val deleted = if (changed) emptySet() else cur.deletedIds
+                    val missing = origImages - cur.uploadedImageIds.toSet() - deleted
+                    // Attachments removed on the web are not newly uploaded local images.
+                    val stale = cur.editOriginal?.imageIds.orEmpty().toSet() - origImages.toSet()
+                    loaded.copy(
+                        uploads = cur.uploads.filterNot { it.imageIdOrNull in stale } + toUploadedItems(missing),
+                        deletedIds = deleted,
+                        inlineError = when {
+                            changed -> FullEditorInlineError(UiError(R.string.compose_edit_review_version))
+                            missing.isNotEmpty() -> FullEditorInlineError(UiError(R.string.compose_edit_review_images))
+                            else -> cur.inlineError
+                        },
+                    )
+                } else loaded.copy(
                     subject = original.subject, selectedTypeId = origType, body = origDoc, bodySyncVersion = cur.bodySyncVersion + 1L,
                     focusRequestVersion = if (cur.isLoggedIn) cur.focusRequestVersion + 1L else cur.focusRequestVersion,
                     uploads = toUploadedItems(origImages), draftPrompt = pending?.let { DraftPrompt.RestoreEdit },
@@ -894,8 +956,14 @@ class FullEditorViewModel internal constructor(
 
     private fun updateBodyAndBump(clearContentErr: Boolean, transform: (EditorBodyDocument) -> EditorBodyDocument) = _uiState.update { cur ->
         val next = transform(cur.body)
+        if (next.unsafeEdit) return@update cur.rejectUnsafeEdit()
         if (next == cur.body) cur else (if (next.blocks != cur.body.blocks) cur.invalidateUndo() else cur).copy(body = next, bodySyncVersion = cur.bodySyncVersion + 1L, validationError = if (clearContentErr) cur.validationError.takeUnless { it == FullEditorValidationError.ContentTooShort } else cur.validationError)
     }
+
+    private fun FullEditorUiState.rejectUnsafeEdit() = copy(
+        bodySyncVersion = bodySyncVersion + 1,
+        inlineError = FullEditorInlineError(UiError(R.string.compose_edit_preserve_layout)),
+    )
 
     private fun showLoginError() = _uiState.update { it.copy(inlineError = FullEditorInlineError(UiError(R.string.thread_detail_login_to_operate, action = UiErrorAction.Login))) }
     private fun toUploadedItems(ids: Collection<String>): List<UploadAttachmentItem> = ids.map { UploadAttachmentItem(nextUploadLocalId(), status = UploadAttachmentStatus.Uploaded(it)) }
@@ -917,7 +985,11 @@ class FullEditorViewModel internal constructor(
     }
 
     private fun cancelSessionJobs() { openDraftJob?.cancel(); openDraftJob = null; prePostJob?.cancel(); prePostJob = null; submitJob?.cancel(); submitJob = null; cancelUploadJobs() }
-    private fun cancelUploadJobs() { uploadJobs.values.forEach { it.cancel() }; uploadJobs.clear() }
+    private fun cancelUploadJobs() {
+        val jobs = uploadJobs.values.toList()
+        uploadJobs.clear()
+        jobs.forEach { it.cancel() }
+    }
 
     private fun updateCooldown(seconds: Int) = _uiState.update { cur ->
         val nextErr = if (seconds <= 0 && cur.inlineError?.cooldownMessageSeconds != null) null else cur.inlineError
@@ -1030,15 +1102,11 @@ class FullEditorViewModel internal constructor(
         }
 
         private fun mapSubmitFailure(result: PostSubmitResult): FullEditorInlineError =
-            FullEditorInlineError(mapPostSubmitFailureUiError(result), customMessage = (result as? PostSubmitResult.SiteError)?.message?.trim()?.ifEmpty { null })
+            if (result == PostSubmitResult.Unconfirmed) FullEditorInlineError(UiError(R.string.compose_edit_unconfirmed))
+            else FullEditorInlineError(mapPostSubmitFailureUiError(result), customMessage = (result as? PostSubmitResult.SiteError)?.message?.trim()?.ifEmpty { null })
 
-        private fun buildOrderedForums(followedFids: List<Int>): List<ForumMetadata> {
-            val seen = LinkedHashSet<Int>()
-            return buildList { followedFids.forEach { if (it > 0 && seen.add(it)) add(ForumMetadataRegistry.resolve(it)) }; ForumMetadataRegistry.BuiltInForums.forEach { if (seen.add(it.fid)) add(it) } }
-        }
-
-        private fun clearRetryError(err: FullEditorInlineError?): FullEditorInlineError? = if (err?.uiError?.action == UiErrorAction.Retry) null else err
+        private fun clearRetryError(err: FullEditorInlineError?): FullEditorInlineError? = if (err?.uiError?.action == UiErrorAction.Retry || err?.uiError?.messageRes == R.string.compose_edit_preserve_layout) null else err
         private fun clearUploadHintError(err: FullEditorInlineError?): FullEditorInlineError? =
-            if (err?.uiError?.messageRes in setOf(R.string.compose_upload_in_progress_hint, R.string.compose_upload_has_failed_hint, R.string.compose_upload_invalid_uri)) null else err
+            if (err?.uiError?.messageRes in setOf(R.string.compose_upload_in_progress_hint, R.string.compose_upload_has_failed_hint, R.string.compose_upload_invalid_uri, R.string.compose_upload_missing_credentials)) null else err
     }
 }

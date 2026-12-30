@@ -250,8 +250,8 @@ fun HiAdaptiveShell(
     val currentSelected by rememberUpdatedState(selected)
 
     var isModalDrawerOpen by rememberSaveable { mutableStateOf(false) }
-    var mineGroupOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val mineGroupExpanded = mineGroupOverride ?: false
+    val commonGroupExpanded = rememberSaveable { mutableStateOf(true) }
+    var mineGroupExpanded by rememberSaveable { mutableStateOf(false) }
     val canShowModalSidebar = canShowModalSidebar(paneLayout, selected, allowNarrowModalSidebar, isFullScreen, hideBottomNavigation)
     val latestCanShowModalSidebar by rememberUpdatedState(canShowModalSidebar)
     val modalDrawerVisible = isModalDrawerOpen && canShowModalSidebar
@@ -300,7 +300,8 @@ fun HiAdaptiveShell(
         }
     }
     val handleCollapsedMineClick: () -> Unit = {
-        mineGroupOverride = true
+        commonGroupExpanded.value = true
+        mineGroupExpanded = true
         if (paneLayout.canToggleSidebarPermanent) {
             handlePermanentCollapseToggle(false)
         } else {
@@ -425,16 +426,20 @@ fun HiAdaptiveShell(
                     },
             ) {
                 HiAnimatedContent(
-                    targetState = selected,
+                    targetState = selected to hasDetailContent,
+                    contentKey = { it.first },
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
-                        (
-                            hiFadeIn(animationSpec = HiMotion.effectsFast()) togetherWith
-                                ExitTransition.KeepUntilTransitionsFinished
-                            ).apply { targetContentZIndex = 1f }.using(null)
+                        // 退场页的详情已释放，淡入会短暂露出其下方的列表。
+                        if (initialState.second || targetState.second) {
+                            (EnterTransition.None togetherWith ExitTransition.None).using(null)
+                        } else {
+                            (hiFadeIn(animationSpec = HiMotion.effectsFast()) togetherWith ExitTransition.KeepUntilTransitionsFinished)
+                                .apply { targetContentZIndex = 1f }.using(null)
+                        }
                     },
                     label = "HiAdaptiveShellContent",
-                ) { destination ->
+                ) { (destination, _) ->
                     val isActiveDestination = currentSelected == destination
                     val gatedGlassState = if (!isSidebar && !bottomPillSuppressed && isActiveDestination) glassState else null
                     val sourceClaim = remember(destination) { ShellGlassSourceClaim() }
@@ -498,9 +503,10 @@ fun HiAdaptiveShell(
                     HiNavigationSidebar(
                         state = resolvedSidebarState,
                         expanded = paneLayout.isSidebarExpanded,
+                        commonGroupExpanded = commonGroupExpanded,
                         mineGroupExpanded = mineGroupExpanded,
                         onToggleSidebar = handleSidebarToggleClick,
-                        onToggleMineGroup = { mineGroupOverride = !mineGroupExpanded },
+                        onToggleMineGroup = { mineGroupExpanded = !mineGroupExpanded },
                         onCollapsedMineClick = handleCollapsedMineClick,
                         onSelectEntry = handleSelectSidebarEntry,
                         onAccountClick = onAccountClick,
@@ -568,9 +574,10 @@ fun HiAdaptiveShell(
             HiNavigationSidebarModalOverlay(
                 visible = modalDrawerVisible,
                 state = resolvedSidebarState,
+                commonGroupExpanded = commonGroupExpanded,
                 mineGroupExpanded = mineGroupExpanded,
                 onDismiss = { isModalDrawerOpen = false },
-                onToggleMineGroup = { mineGroupOverride = !mineGroupExpanded },
+                onToggleMineGroup = { mineGroupExpanded = !mineGroupExpanded },
                 onSelectEntry = handleSelectSidebarEntry,
                 onAccountClick = onAccountClick,
                 onManageForumsClick = onManageForumsClick,

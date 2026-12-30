@@ -30,6 +30,7 @@ import net.jejer.hipda.ui.designsystem.*
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
 import net.jejer.hipda.ui.designsystem.motion.*
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
+import net.jejer.hipda.ui.designsystem.state.displayDownloadProgress
 
 /** 横向滚动多图上传条（压缩/确定进度/汇总 `正在上传 {current}/{total}`/单图失败重试/未插图角标/点击插入/`×` 取消移除）。 */
 @Composable
@@ -60,7 +61,7 @@ private fun UploadThumbnailTile(item: UploadAttachmentItem, isInserted: Boolean,
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val retryCd = stringResource(R.string.compose_upload_failed_retry_cd)
-    val insertCd = stringResource(R.string.compose_action_insert_image)
+    val insertCd = stringResource(R.string.compose_upload_insert_body)
     val tileClickModifier = when (item.status) {
         is UploadAttachmentStatus.Uploaded -> Modifier.hiPressScale(interaction).clickable(interaction, null, role = Role.Button, onClick = onClickUploaded).semantics { contentDescription = insertCd }
         is UploadAttachmentStatus.Failed -> Modifier.hiPressScale(interaction).clickable(interaction, null, role = Role.Button, onClick = onRetryFailed).semantics { contentDescription = retryCd }
@@ -74,7 +75,8 @@ private fun UploadThumbnailTile(item: UploadAttachmentItem, isInserted: Boolean,
                     HiLoadingSpinner(Modifier.size(26.dp), strokeWidth = 2.5.dp, color = cs.surface, trackColor = cs.surface.copy(alpha = 0.30f))
                 }
                 is UploadAttachmentStatus.Uploading -> Box(Modifier.fillMaxSize().background(cs.scrim.copy(alpha = 0.45f)), Alignment.Center) {
-                    CircularProgressIndicator({ st.fraction.coerceIn(0f, 1f) }, Modifier.size(28.dp), cs.surface, 2.5.dp, cs.surface.copy(alpha = 0.30f))
+                    val progress = displayDownloadProgress(st.fraction.coerceIn(0f, 1f))
+                    CircularProgressIndicator({ progress }, Modifier.size(28.dp), cs.surface, 2.5.dp, cs.surface.copy(alpha = 0.30f))
                 }
                 is UploadAttachmentStatus.Failed -> Box(Modifier.fillMaxSize().background(cs.errorContainer.copy(alpha = 0.85f)), Alignment.Center) {
                     Icon(Icons.Rounded.Refresh, null, tint = cs.onErrorContainer, modifier = Modifier.size(26.dp))

@@ -1,5 +1,7 @@
 package net.jejer.hipda.feature.threaddetail.chrome
 
+import net.jejer.hipda.feature.common.textAccentOn
+
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -184,7 +186,7 @@ private fun QuickPageJumpButton(label: String, enabled: Boolean, onClick: () -> 
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = if (enabled) cs.primary else cs.onSurface.copy(alpha = 0.38f), maxLines = 1, softWrap = false)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = if (enabled) cs.textAccentOn(cs.surface) else cs.onSurface.copy(alpha = 0.38f), maxLines = 1, softWrap = false)
     }
 }
 

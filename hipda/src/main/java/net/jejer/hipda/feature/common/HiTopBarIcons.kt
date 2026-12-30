@@ -145,6 +145,17 @@ object HiTopBarIcons {
         }.build()
     }
 
+    val FavoriteOutline: ImageVector by lazy {
+        ImageVector.Builder("HiTopBar.FavoriteOutline", 24.dp, 24.dp, 24f, 24f).apply {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3.8f); lineTo(14.6f, 9.1f); lineTo(20.4f, 9.9f)
+                lineTo(16.2f, 14f); lineTo(17.2f, 19.8f); lineTo(12f, 17f)
+                lineTo(6.8f, 19.8f); lineTo(7.8f, 14f); lineTo(3.6f, 9.9f)
+                lineTo(9.4f, 9.1f); close()
+            }
+        }.build()
+    }
+
     /** 关注帖子（空心爱心）。 */
     val Attention: ImageVector by lazy {
         ImageVector.Builder("HiTopBar.Attention", 24.dp, 24.dp, 24f, 24f).apply {

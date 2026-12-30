@@ -46,8 +46,8 @@ internal fun FilterCapsuleBar(
     AnimatedVisibility(
         visible = active,
         modifier = modifier.fillMaxWidth(),
-        enter = hiExpandVertically(expandFrom = Alignment.Top) + hiFadeIn(),
-        exit = hiShrinkVertically(shrinkTowards = Alignment.Top) + hiFadeOut(),
+        enter = hiFadeIn(),
+        exit = androidx.compose.animation.ExitTransition.None,
         label = "FilterCapsuleBar",
     ) {
         val label = when (display) {

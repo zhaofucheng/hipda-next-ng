@@ -1,6 +1,8 @@
 package net.jejer.hipda.feature.forum
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,9 +22,13 @@ import androidx.compose.runtime.tooling.CompositionRegistrationObserver
 import androidx.compose.runtime.tooling.IdentifiableRecomposeScope
 import androidx.compose.runtime.tooling.LocalInspectionTables
 import androidx.compose.runtime.tooling.ObservableComposition
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -37,13 +43,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.testTag
-import org.robolectric.annotation.GraphicsMode
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlinx.coroutines.flow.Flow
@@ -107,6 +106,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -149,7 +149,7 @@ class ForumTopBarScrollTest {
 
             val lazyState = requireNotNull(listState)
             val expandedTopPaddingPx = lazyState.layoutInfo.beforeContentPadding
-            val expandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val expandedTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
             val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
             assertTrue("展开态 contentPadding(top) 应涵盖完整顶栏高度", expandedTopPaddingPx >= titleRowHeightPx)
 
@@ -165,8 +165,8 @@ class ForumTopBarScrollTest {
             waitForIdle()
 
             // (a) 上行收起后，版块标签行吸顶且保持可见
-            val collapsedTabBounds = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot
-            onNodeWithText("今日新帖").assertIsDisplayed()
+            val collapsedTabBounds = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot
+            onNodeWithText("新帖").assertIsDisplayed()
             onNodeWithContentDescription("管理版块").assertIsDisplayed()
             assertEquals(
                 "上行完全折叠后标签行应上移恰好等于上行高度并吸顶",
@@ -198,7 +198,7 @@ class ForumTopBarScrollTest {
             }
             waitForIdle()
 
-            val reExpandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val reExpandedTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
             assertEquals("略微上划后上行应重新展开，标签行回到原位", expandedTabTop, reExpandedTabTop, 2f)
             onNodeWithContentDescription("发新帖").assertIsDisplayed()
             assertEquals(expandedTopPaddingPx, lazyState.layoutInfo.beforeContentPadding)
@@ -213,19 +213,19 @@ class ForumTopBarScrollTest {
                 up()
             }
             waitForIdle()
-            assertEquals(expandedTabTop - titleRowHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertEquals(expandedTabTop - titleRowHeightPx, onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
 
             onNodeWithText("Buy & Sell").performClick()
             waitForIdle()
             assertEquals(ForumListSource.Forum(6), activeSource)
-            assertEquals("关闭自动回顶后切换版块应保持收起", expandedTabTop - titleRowHeightPx, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertEquals("关闭自动回顶后切换版块应保持收起", expandedTabTop - titleRowHeightPx, onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
 
             settings.setRefreshOnForumSwitch(true)
             waitForIdle()
             onNodeWithText("Discovery").performClick()
             waitForIdle()
             assertEquals(ForumListSource.Forum(2), activeSource)
-            assertEquals("开启自动回顶后切换版块应展开标题行", expandedTabTop, onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertEquals("开启自动回顶后切换版块应展开标题行", expandedTabTop, onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top, 2f)
             assertEquals(0, lazyState.firstVisibleItemIndex)
             assertEquals(0, lazyState.firstVisibleItemScrollOffset)
         }
@@ -254,7 +254,7 @@ class ForumTopBarScrollTest {
         waitForIdle()
 
         val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-        val expandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+        val expandedTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
 
         // 向下拖动 65%（未满 100%）松手：减动效下首帧即吸附至 100% 完全折叠
         onNode(verticalScrollMatcher()).performTouchInput {
@@ -270,7 +270,7 @@ class ForumTopBarScrollTest {
         try {
             onNode(verticalScrollMatcher()).performTouchInput { up() }
             mainClock.advanceTimeByFrame()
-            val snappedTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val snappedTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
             assertEquals(
                 "减动效下 > 50% 松手必须一帧到位至完全折叠，无残留中间态",
                 expandedTabTop - titleRowHeightPx,
@@ -295,7 +295,7 @@ class ForumTopBarScrollTest {
         try {
             onNode(verticalScrollMatcher()).performTouchInput { up() }
             mainClock.advanceTimeByFrame()
-            val expandedBackTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val expandedBackTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
             assertEquals(
                 "减动效下 <= 50% 松手必须一帧到位至完全展开",
                 expandedTabTop,
@@ -305,6 +305,32 @@ class ForumTopBarScrollTest {
         } finally {
             mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun sidebarWithoutRows_restoresMenuAfterCollapsedListBecomesEmpty() = withAnimatorDurationScale(0f) {
+        var empty = false
+        val vm = createForumViewModel(emptyResult = { empty })
+        var opened = false
+        setContent {
+            HiTheme {
+                ForumPane(
+                    source = ForumListSource.Forum(2),
+                    chromeSpec = ForumChromeSpec(showForumTabs = false, useGlassTopBar = true, onOpenSidebar = { opened = true }),
+                    selectedTid = null, onSelectSource = {}, onOpenThread = {}, onOpenLogin = {}, viewModel = vm,
+                )
+            }
+        }
+        val menu = onNodeWithContentDescription("展开侧栏")
+        menu.assertIsDisplayed()
+        dragListUp()
+        menu.assertDoesNotExist()
+        runOnIdle { empty = true; vm.refresh() }
+        waitForIdle()
+        assertTrue(vm.uiState.value.items.isEmpty())
+        menu.assertIsDisplayed().performClick()
+        assertTrue(opened)
     }
 
     @Test
@@ -379,7 +405,7 @@ class ForumTopBarScrollTest {
             }
         }
         waitForIdle()
-        val tab = onNodeWithText("今日新帖")
+        val tab = onNodeWithText("新帖")
         val action = onNodeWithContentDescription("发新帖")
         val tabY = tab.fetchSemanticsNode().positionInRoot.y
         val actionY = action.fetchSemanticsNode().positionInRoot.y
@@ -545,7 +571,7 @@ class ForumTopBarScrollTest {
         Snapshot.sendApplyNotifications()
         waitForIdle()
         assertGlassSurfaceCountAtMost(0)
-        onNodeWithText("今日新帖").assertIsDisplayed()
+        onNodeWithText("新帖").assertIsDisplayed()
     }
 
     /**
@@ -595,7 +621,7 @@ class ForumTopBarScrollTest {
         // 先将列表定位到中段（远离顶部与底部自动续载阈值），让 isScrolled=true 首帧稳定
         runOnIdle { lazyState.requestScrollToItem(index = 6, scrollOffset = 0) }
         waitForIdle()
-        val expandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+        val expandedTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
 
         // 校验 LocalInspectionTables 确实能解析真实 ForumPane 及其所有内层 Composable 的 sourceInfo（防止断言空转假绿）
         fun collectAllSourceInfos(): Set<String> {
@@ -686,7 +712,7 @@ class ForumTopBarScrollTest {
                 up()
             }
             waitForIdle()
-            val collapsedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val collapsedTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
             assertEquals("中段持续下滑应真正折叠顶栏上行（防止静止假绿）", expandedTabTop - titleRowHeightPx, collapsedTabTop, 2f)
 
             // 连续 6 步向上拖动重新展开上行（停留在中段不触顶）
@@ -699,7 +725,7 @@ class ForumTopBarScrollTest {
                 up()
             }
             waitForIdle()
-            val reExpandedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val reExpandedTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
             assertEquals("中段持续上滑应真正恢复顶栏上行展开", expandedTabTop, reExpandedTabTop, 2f)
             assertTrue("整个往返过程应停留在中段避免跨过 (0,0) 临界点", lazyState.firstVisibleItemIndex >= 1)
 
@@ -770,11 +796,11 @@ class ForumTopBarScrollTest {
         }
     }
 
-    /** U1/U5a 验收：论坛顶栏无标签态高严格 48dp，静止态底线透明度为 0f（像素零色差），滚动后随动效平滑淡入显示。 */
+    /** U1/U5a 验收：论坛顶栏无标签态高严格 48dp，静止、滚动和切入墨水屏时均保持可见边界。 */
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
-    fun forumTopBar_height48dp_andBottomDividerHiddenAtRestFadesInOnScroll() = withAnimatorDurationScale(1f) {
+    fun forumTopBar_height48dp_andBottomDividerStableOnScroll() = withAnimatorDurationScale(1f) {
         var scrolled by mutableStateOf(false)
         var eInk by mutableStateOf(false)
         var useGlass by mutableStateOf(false)
@@ -819,7 +845,8 @@ class ForumTopBarScrollTest {
             )
         }
 
-        assertEquals("静止态论坛顶栏底线透明度必须为 0f（底缘与顶栏底色完全一致）", 0, bottomLineMaxChannelDelta())
+        val restDelta = bottomLineMaxChannelDelta()
+        assertTrue("静止态顶栏底线可见", restDelta >= 10)
 
         fun assertInkColors() {
             val bmp = onNodeWithTag("forum_top_bar_host").captureToImage().asAndroidBitmap()
@@ -837,10 +864,10 @@ class ForumTopBarScrollTest {
             val midDelta = bottomLineMaxChannelDelta()
             mainClock.advanceTimeBy(1_000L)
             val settledDelta = bottomLineMaxChannelDelta()
-            assertTrue("滚动后底线应渐显（settledDelta=$settledDelta 应 >= 10）", settledDelta >= 10)
-            assertTrue("渐显过程中应平滑淡入而非突跳（midDelta=$midDelta, settledDelta=$settledDelta）", midDelta in 1 until settledDelta)
+            assertEquals(restDelta, midDelta)
+            assertEquals(restDelta, settledDelta)
 
-            // 回顶淡出尚未结束时切入墨水屏，玻璃与纯色布局都应立即固定白底和分隔线。
+            // 切入墨水屏，玻璃与纯色布局都应立即固定白底和分隔线。
             runOnIdle { scrolled = false }
             mainClock.advanceTimeBy(48L)
             onFirstFrameAfterSwitch({ eInk = true }) { assertInkColors() }
@@ -892,7 +919,11 @@ class ForumTopBarScrollTest {
         return false
     }
 
-    private fun createForumViewModel(itemCount: Int = 30, settingsRepo: SettingsRepository = FakeSettingsRepository()): ForumViewModel {
+    private fun createForumViewModel(
+        itemCount: Int = 30,
+        settingsRepo: SettingsRepository = FakeSettingsRepository(),
+        emptyResult: () -> Boolean = { false },
+    ): ForumViewModel {
         val itemsByFid = mapOf(
             2 to (1..itemCount).map { sampleSummary("20$it", "Discovery 滚动验证帖子 $it") },
             6 to (1..itemCount).map { sampleSummary("60$it", "Buy & Sell 帖子 $it") },
@@ -903,7 +934,7 @@ class ForumTopBarScrollTest {
             override suspend fun loadPage(query: ThreadListQuery, startPage: Int, existingTids: Set<String>, minVisibleItems: Int, maxAutoBackfillPages: Int, priority: AccessPriority) =
                 refresh(query, minVisibleItems, maxAutoBackfillPages, priority)
             override suspend fun refresh(query: ThreadListQuery, minVisibleItems: Int, maxAutoBackfillPages: Int, priority: AccessPriority): ThreadListLoadResult {
-                val raw = itemsByFid[query.fid].orEmpty()
+                val raw = if (emptyResult()) emptyList() else itemsByFid[query.fid].orEmpty()
                 val items = raw.map { ThreadListItem(it, false) }
                 stateFor(query).value = ThreadListLoadState(query, items, 1, 2, true, 1, emptyMeta(), false)
                 return ThreadListBatchResult(query, query.sortByPostTime == true, raw, items, 1, 2, true, 1, emptyMeta())
@@ -917,7 +948,7 @@ class ForumTopBarScrollTest {
             override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
             override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
                 getNewPosts(page, searchId, priority)
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int) =
                 SearchResult.Success(page, false, SearchPage("sid-1", 1, emptyList(), emptyMeta()))
             override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
             override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()

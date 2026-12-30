@@ -24,16 +24,17 @@ object NotifyParser {
 
     fun parseNotifyList(doc: Document, avatarBaseUrl: String? = null): NotifyListPage {
         val meta = DiscuzCommonParser.parsePageMeta(doc)
-        val feed = doc.firstMatch("ul.feed")
-            ?: return NotifyListPage(items = emptyList(), meta = meta, hasFeedContainer = false)
-
+        // A page may contain one sibling feed per day. Ignore lists embedded in a summary or sidebar.
+        val content = doc.selectFirst(".content ul.feed")?.closest(".content") ?: doc
+        val feeds = content.select("ul.feed").filter { it.parents().none { parent -> parent.hasClass("feed") || parent.hasClass("sidebar") } }
         val items = buildList {
-            for (li in feed.select("li")) {
-                val root = li.firstMatch("div") ?: continue
+            for (feed in feeds) for (li in feed.children()) {
+                if (li.tagName() != "li") continue
+                val root = li.children().firstOrNull { it.tagName() == "div" } ?: continue
                 val parsed = when {
-                    root.hasClass("f_thread") -> parseNotifyThread(root)
-                    root.hasClass("f_quote") -> parseNotifyQuoteOrReply(root, NotifyKind.QUOTE, avatarBaseUrl)
-                    root.hasClass("f_reply") -> parseNotifyQuoteOrReply(root, NotifyKind.REPLY, avatarBaseUrl)
+                    root.hasClass("f_thread") -> parsePostNotice(root, NotifyKind.THREAD, avatarBaseUrl)
+                    root.hasClass("f_quote") -> parsePostNotice(root, NotifyKind.QUOTE, avatarBaseUrl)
+                    root.hasClass("f_reply") -> parsePostNotice(root, NotifyKind.REPLY, avatarBaseUrl)
                     root.hasClass("f_manage") -> parseSystemInfo(root)
                     root.hasClass("f_buddy") -> parseFriendInfo(root, avatarBaseUrl)
                     else -> null
@@ -41,92 +42,59 @@ object NotifyParser {
                 if (parsed != null) add(parsed)
             }
         }
-        return NotifyListPage(items = items, meta = meta, hasFeedContainer = true)
+        return NotifyListPage(items = items, meta = meta, hasFeedContainer = feeds.isNotEmpty())
     }
 
-    private fun parseNotifyThread(root: Element): NotifyItem? {
-        val infoBuilder = StringBuilder()
-        var title = ""
-        var tid: String? = null
-        var pid: String? = null
+    private fun hasNewIcon(root: Element): Boolean =
+        root.select("img[src]").any {
+            DiscuzUrlHelper.isNewPmIcon(it.attr("src")) && it.closest(".summary") == null
+        } || root.parent()?.children()?.any {
+            it.tagName() == "img" && DiscuzUrlHelper.isNewPmIcon(it.attr("src"))
+        } == true
 
-        for (anchor in root.select("a")) {
-            val href = anchor.attr("href")
-            if (href.contains("space.php")) {
-                infoBuilder.append(anchor.text()).append(' ')
-            } else if (href.contains("redirect.php?")) {
-                title = DiscuzTextDecoder.decodeDoubleEscapedEntities(anchor.text())
-                tid = DiscuzUrlHelper.extractQueryParam(href, "ptid")
-                pid = DiscuzUrlHelper.extractQueryParam(href, "pid")
-                break
-            }
-        }
-
-        val timeElement = root.firstMatch("em") ?: return null
-        if (root.text().contains(PHRASE_FAVORITE_REPLY)) {
-            infoBuilder.append(PHRASE_FAVORITE_REPLY)
-        } else {
-            infoBuilder.append(PHRASE_THREAD_REPLY)
-        }
-
-        val isNew = root.select("img").any {
-            it.attr("src").contains(DiscuzUrlHelper.NEW_PM_IMAGE_MARKER)
-        }
-
-        return NotifyItem(
-            kind = NotifyKind.THREAD,
-            title = title,
-            info = DiscuzTextDecoder.decodeDoubleEscapedEntities(infoBuilder.toString()),
-            author = null,
-            authorUid = null,
-            avatarUrl = null,
-            tid = tid,
-            pid = pid,
-            time = timeElement.text(),
-            isNew = isNew,
-        )
-    }
-
-    private fun parseNotifyQuoteOrReply(
-        root: Element,
-        kind: NotifyKind,
-        avatarBaseUrl: String?,
-    ): NotifyItem? {
+    private fun parsePostNotice(root: Element, kind: NotifyKind, avatarBaseUrl: String?): NotifyItem? {
+        val isThread = kind == NotifyKind.THREAD
+        val names = if (isThread) StringBuilder() else null
         var author: String? = null
         var authorUid: String? = null
-        var avatarUrl: String? = null
         var title = ""
         var tid: String? = null
         var pid: String? = null
-
-        for (anchor in root.select("a")) {
+        for (anchor in root.select("a[href]")) {
+            if (anchor.closest(".summary") != null) continue
             val href = anchor.attr("href")
-            when {
-                href.contains("space.php") -> {
-                    val uid = DiscuzUrlHelper.extractQueryParam(href, "uid")
-                    authorUid = uid
+            if (href.contains("space.php")) {
+                if (names != null) {
+                    if (title.isBlank()) names.append(anchor.text()).append(' ')
+                } else {
+                    authorUid = DiscuzUrlHelper.extractQueryParam(href, "uid")
                     author = anchor.text()
-                    avatarUrl = DiscuzUrlHelper.avatarUrlForUid(uid, avatarBaseUrl)
                 }
-                href.contains("viewthread.php") -> {
-                    title = DiscuzTextDecoder.decodeDoubleEscapedEntities(anchor.text())
-                    tid = DiscuzUrlHelper.extractQueryParam(href, "tid")
-                }
-                href.contains("redirect.php") -> {
-                    val redirectTid = DiscuzUrlHelper.extractQueryParam(href, "ptid")
-                    if (redirectTid != null) tid = redirectTid
-                    pid = DiscuzUrlHelper.extractQueryParam(href, "pid")
-                }
+                continue
             }
+            // 标题链接和「查看」链接分别提供 TID 和 PID 时，只合并同一主题的目标。
+            val redirect = href.contains("redirect.php?")
+            if (!redirect && !href.contains("viewthread.php?")) continue
+            val target = DiscuzUrlHelper.extractQueryParam(href, "ptid") ?: DiscuzUrlHelper.extractQueryParam(href, "tid")
+            if (tid != null && target != null && tid != target) continue
+            if (tid == null) tid = target
+            if (pid == null || redirect) pid = DiscuzUrlHelper.extractQueryParam(href, "pid") ?: pid
+            if (!redirect || (isThread && title.isBlank())) {
+                title = DiscuzTextDecoder.decodeDoubleEscapedEntities(anchor.text())
+            }
+            if (isThread && title.isNotBlank() && pid != null && tid != null) break
         }
-
-        val timeElement = root.firstMatch("em") ?: return null
+        if (tid.isNullOrBlank() && pid.isNullOrBlank()) return null
+        if (isThread && title.isBlank()) return null
 
         var quoteOriginal: String? = null
         var quoteReply: String? = null
         var info = ""
-        val summaryElement = root.firstMatch(".summary")
-        if (summaryElement != null) {
+        val summaryElement = if (isThread) null else root.firstMatch(".summary")
+        if (names != null) {
+            names.append(if (root.text().contains(PHRASE_FAVORITE_REPLY)) PHRASE_FAVORITE_REPLY else PHRASE_THREAD_REPLY)
+            info = DiscuzTextDecoder.decodeDoubleEscapedEntities(names.toString())
+        } else if (summaryElement != null) {
             val ddElements = summaryElement.select("dd")
             if (ddElements.size == 2) {
                 val originalText = DiscuzTextDecoder.decodeDoubleEscapedEntities(ddElements[0].text())
@@ -139,46 +107,52 @@ object NotifyParser {
             }
         }
 
-        val isNew = root.select("img").any {
-            it.attr("src").contains(DiscuzUrlHelper.NEW_PM_IMAGE_MARKER)
-        }
-
+        if (title.isBlank() && info.isBlank()) return null
         return NotifyItem(
             kind = kind,
             title = title,
             info = info,
             author = author,
             authorUid = authorUid,
-            avatarUrl = avatarUrl,
+            avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorUid, avatarBaseUrl),
             tid = tid,
             pid = pid,
-            time = timeElement.text(),
-            isNew = isNew,
+            time = root.firstMatch("em")?.let(DiscuzCommonParser::listTime),
+            isNew = hasNewIcon(root),
             quoteOriginal = quoteOriginal,
             quoteReply = quoteReply,
         )
     }
 
+    // Keep absolute dates in existing keys, but never hash relative times embedded in a notice body.
+    private fun noticeBody(root: Element, stripFriendAction: Boolean = false): Pair<String, String?> {
+        val copy = root.clone()
+        if (stripFriendAction) copy.select("a").getOrNull(1)?.remove()
+        val timestamp = copy.firstMatch("em")
+        val relative = timestamp?.text()?.takeIf {
+            it.endsWith("前") || it == "刚刚" || it.startsWith("昨天") || it.startsWith("前天") || it.startsWith("今天")
+        }
+        if (relative != null) timestamp.remove()
+        return DiscuzTextDecoder.decodeDoubleEscapedEntities(copy.text()) to relative
+    }
+
     private fun parseSystemInfo(root: Element): NotifyItem {
-        val firstAnchor = root.firstMatch("a")
-        val tid = firstAnchor?.attr("href")?.let { href ->
-            DiscuzUrlHelper.extractQueryParam(href, "tid")
-                ?: DiscuzUrlHelper.extractQueryParam(href, "ptid")
-        }
-        val isNew = root.select("img").any {
-            it.attr("src").contains(DiscuzUrlHelper.NEW_PM_IMAGE_MARKER)
-        }
+        val (info, time) = noticeBody(root)
+        val target = root.select("a[href]").firstOrNull {
+            it.attr("href").contains("viewthread.php") || it.attr("href").contains("redirect.php")
+        }?.attr("href")
+        val tid = DiscuzUrlHelper.extractQueryParam(target, "tid") ?: DiscuzUrlHelper.extractQueryParam(target, "ptid")
         return NotifyItem(
             kind = NotifyKind.SYSTEM,
             title = TITLE_SYSTEM,
-            info = DiscuzTextDecoder.decodeDoubleEscapedEntities(root.text()),
+            info = info,
             author = null,
             authorUid = null,
             avatarUrl = null,
             tid = tid,
-            pid = null,
-            time = null,
-            isNew = isNew,
+            pid = DiscuzUrlHelper.extractQueryParam(target, "pid"),
+            time = time,
+            isNew = hasNewIcon(root),
         )
     }
 
@@ -193,30 +167,19 @@ object NotifyParser {
             author = firstAnchor.text()
             avatarUrl = DiscuzUrlHelper.avatarUrlForUid(authorUid, avatarBaseUrl)
         }
-        val isNew = root.select("img").any {
-            it.attr("src").contains(DiscuzUrlHelper.NEW_PM_IMAGE_MARKER)
-        }
 
-        // 不修改原 DOM：克隆子树后移除第 2 个操作链接（如“批准申请”）再提取文本
-        val infoText = if (anchors.size > 1) {
-            val cloned = root.clone()
-            cloned.select("a").getOrNull(1)?.remove()
-            cloned.text()
-        } else {
-            root.text()
-        }
-
+        val (info, time) = noticeBody(root, stripFriendAction = true)
         return NotifyItem(
             kind = NotifyKind.FRIEND,
             title = TITLE_FRIEND,
-            info = DiscuzTextDecoder.decodeDoubleEscapedEntities(infoText),
+            info = info,
             author = author,
             authorUid = authorUid,
             avatarUrl = avatarUrl,
             tid = null,
             pid = null,
-            time = null,
-            isNew = isNew,
+            time = time,
+            isNew = hasNewIcon(root),
         )
     }
 }

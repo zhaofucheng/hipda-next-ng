@@ -50,7 +50,7 @@ object SmsParser {
                 val avatarSrc = li.firstMatch("a.avatar img")?.attr("src")
                 val uid = DiscuzUrlHelper.extractQueryParam(authorLink.attr("href"), "uid").orEmpty()
                 val isNew = pCite.select("img").any {
-                    it.attr("src").contains("notice_newpm.gif", ignoreCase = true)
+                    DiscuzUrlHelper.isNewPmIcon(it.attr("src"))
                 }
 
                 add(
@@ -124,7 +124,7 @@ object SmsParser {
                 }
 
                 val isNew = pCite.select("img").any {
-                    it.attr("src").contains(DiscuzUrlHelper.NEW_PM_IMAGE_MARKER)
+                    DiscuzUrlHelper.isNewPmIcon(it.attr("src"))
                 }
 
                 add(

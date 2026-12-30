@@ -4,9 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -15,9 +13,6 @@ import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
@@ -56,6 +51,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -77,8 +73,6 @@ import net.jejer.hipda.feature.threaddetail.media.LocalPostImageQuality
 import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
-import net.jejer.hipda.ui.designsystem.hiListDividerColor
-import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import net.jejer.hipda.ui.designsystem.feedback.rememberHiHaptics
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
@@ -96,6 +90,9 @@ private const val THREAD_PREFETCH_IDLE_DELAY_MS: Long = 350L
 private const val THREAD_PREFETCH_INTERVAL_MS: Long = 150L
 private const val THREAD_PREFETCH_MAX_ITEMS: Int = 8
 private const val THREAD_PREFETCH_CONCURRENCY: Int = 2
+private const val FORUM_TIP_KEY = "forum_feature_tip"
+
+private enum class ForumTip { PERIOD, NEW_REPLIES, GENERAL }
 
 internal fun threadListFingerprint(item: ThreadListItem): String =
     "${item.summary.title}|${item.summary.replyCountText.trim()}|${item.summary.timeUpdate?.trim().orEmpty()}"
@@ -121,10 +118,9 @@ internal fun selectCenterRadiatingPrefetchTids(
     .map { it.tid }
 
 /** 列表、预取与翻页共用同一份可见顺序。顶部的提示条与折叠入口各自独立占位。 */
-private class ForumRows(items: List<ThreadListItem>, collapsed: Boolean, hasTipBanner: Boolean = false) {
-    val tipCount = if (hasTipBanner) 1 else 0
-    val stickyCount = items.count { it.summary.isSticky }
-    val firstThreadIndex = tipCount + if (stickyCount > 0) 1 else 0
+private class ForumRows(source: ForumListSource, items: List<ThreadListItem>, collapsed: Boolean, hasTipBanner: Boolean) {
+    val stickyCount = if (source is ForumListSource.Forum) items.count { it.summary.isSticky } else 0
+    val firstThreadIndex = (if (hasTipBanner) 1 else 0) + (if (stickyCount > 0) 1 else 0)
     val threads = if (collapsed && stickyCount > 0) items.filterNot { it.summary.isSticky } else items
     val footerIndex = firstThreadIndex + threads.size
     val onlyHeader get() = stickyCount > 0 && threads.isEmpty()
@@ -166,7 +162,7 @@ private data class ForumPrefetchTick(
 private fun isScrolledPast(pos: Pair<Int, Int>, anchor: Pair<Int, Int>): Boolean =
     pos.first > anchor.first || (pos.first == anchor.first && pos.second > anchor.second)
 
-/** 完整论坛/今日新帖列表面板（保持 `E0` 锁定顶层签名，透明顶栏与 `LazyColumn` 严格兄弟拓扑）。 */
+/** 完整论坛/新帖列表面板（保持 `E0` 锁定顶层签名，透明顶栏与 `LazyColumn` 严格兄弟拓扑）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ForumPane(
@@ -192,30 +188,23 @@ fun ForumPane(
     // 横滑手势和滚动监听的生命周期可能跨越模式切换。
     val barState by rememberUpdatedState(topBarScrollState.forCurrentMode())
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
-    LaunchedEffect(source, listState) {
-        viewModel.bindSource(source)
-        // 返回预览也会重新挂载列表，只有恢复到顶部时才需要展开侧栏模式的标题行。
-        if (!chromeSpec.showForumTabs && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-            barState.expand()
-        }
-    }
+    LaunchedEffect(source, viewModel) { viewModel.bindSource(source) }
     var handledScrollResetToken by rememberSaveable { mutableLongStateOf(0L) }
     val authGen = viewModel.authGeneration.collectAsStateWithLifecycle().value
     val sourceMatched = uiState.source == source && uiState.sessionGeneration == authGen
-    LaunchedEffect(sourceMatched, uiState.scrollResetToken, uiState.refreshOnForumSwitch) {
+    val sidebar = !chromeSpec.showForumTabs
+    val emptySidebar = sidebar && uiState.items.isEmpty()
+    LaunchedEffect(listState, sourceMatched, sidebar, emptySidebar, uiState.scrollResetToken, uiState.refreshOnForumSwitch) {
         if (!sourceMatched) return@LaunchedEffect
-        if (!uiState.refreshOnForumSwitch || uiState.scrollResetToken == 0L) {
-            handledScrollResetToken = uiState.scrollResetToken
-        } else if (uiState.scrollResetToken != handledScrollResetToken) {
-            handledScrollResetToken = uiState.scrollResetToken
-            barState.expand()
-            listState.requestScrollToItem(0)
-        }
+        val reset = uiState.refreshOnForumSwitch && uiState.scrollResetToken != 0L &&
+            uiState.scrollResetToken != handledScrollResetToken
+        handledScrollResetToken = uiState.scrollResetToken
+        // 侧栏模式只有一行菜单。列表变空后没有滚动手势可以把它拉回来。
+        if (reset || emptySidebar || (sidebar && !listState.canScrollBackward)) barState.expand()
+        if (reset) listState.requestScrollToItem(0)
     }
     val resolvedForumMeta = source.fid?.let { ForumMetadataRegistry.resolve(it) }
-    val headerTitle = resolvedForumMeta?.fullName ?: stringResource(R.string.shell_sidebar_today_new)
-    val topBarTitle = if (source == ForumListSource.HotDay) stringResource(R.string.forum_hot_day_title)
-    else resolvedForumMeta?.topBarTitle ?: headerTitle
+    val headerTitle = resolvedForumMeta?.fullName ?: stringResource(R.string.shell_sidebar_new_short)
 
     val snackbarController = LocalPaneSnackbarController.current
     val resources = LocalResources.current
@@ -250,9 +239,25 @@ fun ForumPane(
     val thumbLoader = if (canPrefetch && !previewExpanded) currentHiImageLoader() else null
     var lastInteractedTid by remember(source, authGen) { mutableStateOf<String?>(null) }
     val tipController = LocalFeatureTipController.current
-    val showForumTip = tipController?.shouldShow(FeatureTip.FORUM_LIST) == true && uiState.items.isNotEmpty()
-    val rows = remember(uiState.items, uiState.stickyCollapsed, showForumTip) { ForumRows(uiState.items, uiState.stickyCollapsed, showForumTip) }
+    val showForumTip = sourceMatched && tipController?.shouldShow(FeatureTip.FORUM_LIST) == true && uiState.items.isNotEmpty()
+    val rows = remember(source, uiState.items, uiState.stickyCollapsed, showForumTip) {
+        ForumRows(source, uiState.items, uiState.stickyCollapsed, showForumTip)
+    }
     val latestRows by rememberUpdatedState(rows)
+    val tip = when {
+        !showForumTip -> null
+        source !is ForumListSource.Forum -> ForumTip.PERIOD
+        else -> {
+            var kind by remember(source, listState, authGen) { mutableStateOf(ForumTip.GENERAL) }
+            // 只在提示第一次可见时检查同屏帖子，折叠的置顶和屏外行不参与，后续滚动不换文案。
+            LaunchedEffect(source, listState, authGen) {
+                val visible = snapshotFlow { listState.layoutInfo.visibleItemsInfo }
+                    .first { items -> items.any { it.key == FORUM_TIP_KEY } }
+                if (visible.any { (latestRows.threadAt(it)?.newReplies ?: 0) > 0 }) kind = ForumTip.NEW_REPLIES
+            }
+            kind
+        }
+    }
     val latestUiState by rememberUpdatedState(uiState)
     // 单栏返回预览不显示分栏选中底色，仍保留当前帖的预加载保护。
     val highlightedTid = selectedTid.takeUnless { shellContentScope?.paneLayout?.hasDetailPane == false }
@@ -416,7 +421,7 @@ fun ForumPane(
         val forumHaptics by rememberUpdatedState(rememberHiHaptics(HapticAction.SWITCH_FORUM))
         val latestOnSelectSource by rememberUpdatedState(onSelectSource)
         val latestWidthPx by rememberUpdatedState(widthPx)
-        val latestFollowed by rememberUpdatedState(uiState.followedForums)
+        val latestSources by rememberUpdatedState(remember(uiState.followedForums) { forumSources(uiState.followedForums) })
         val swipeState = remember(source, viewModel, motionScope, authGen) {
             val enterSign = viewModel.consumeSwipeHandoff(source).takeIf { chromeSpec.showForumTabs }
             val initPx = if (enterSign != null && widthPx > 0f && !latestReducedMotion) enterSign * widthPx else 0f
@@ -434,7 +439,7 @@ fun ForumPane(
                 swipeState = swipeState,
                 getWidthPx = { latestWidthPx },
                 getTopBarBottomPx = { ((topBarHeightRef[0].takeIf { it > 0f } ?: defaultTopBarHeightPx) - barState.collapseOffsetPx).coerceAtLeast(0f) },
-                getNeighbor = { step -> adjacentForumSource(source, latestFollowed, step) },
+                getNeighbor = { step -> adjacentForumSource(source, latestSources, step) },
                 onCommitSwitch = { neighbor, enterSign ->
                     if (enterSign != 0f) viewModel.armSwipeHandoff(neighbor, enterSign) else viewModel.clearSwipeHandoff()
                     forumHaptics.tap()
@@ -448,23 +453,26 @@ fun ForumPane(
 
         Box(modifier = swipeContainerModifier) {
             when {
-                !sourceMatched -> Box(Modifier.fillMaxSize())
+                !sourceMatched -> ForumListSkeleton(listContentPadding)
                 showChallenge -> Box(Modifier.fillMaxSize().padding(listContentPadding), Alignment.Center) {
                     ChallengeStatusView(uiState.challengeState, viewModel::retry, failure = uiState.challengeFailure, errorDetails = uiState.error?.details)
                 }
-                uiState.isLoading && uiState.items.isEmpty() -> ForumListSkeleton(listContentPadding)
+                (uiState.isLoading || uiState.isLoadingMore) && uiState.items.isEmpty() -> ForumListSkeleton(listContentPadding)
                 uiState.error != null && uiState.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(listContentPadding), Alignment.Center) {
                     uiState.error.let { err -> HiErrorState(stringResource(err.messageRes), details = err.displayDetails, action = err.toStateAction(viewModel::retry, onOpenLogin)) }
                 }
                 !uiState.isLoading && uiState.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(listContentPadding), Alignment.Center) {
                     HiEmptyState(
                         message = stringResource(R.string.common_empty_threads),
-                        action = HiStateAction(stringResource(R.string.common_action_refresh)) { viewModel.refreshIfIdle() },
+                        action = if (uiState.hasMore) {
+                            HiStateAction(stringResource(R.string.common_action_load_more)) { viewModel.loadMore() }
+                        } else {
+                            HiStateAction(stringResource(R.string.common_action_refresh)) { viewModel.refreshIfIdle() }
+                        },
                         icon = Icons.AutoMirrored.Outlined.List,
                     )
                 }
-                else -> key(source, authGen) {
-                    val pullState = rememberPullToRefreshState()
+                else -> key(source, authGen, uiState.periodHours) {
                     // 自动刷新用顶栏已有的进度提示，避免下拉指示器遮住刚切入的首行。
                     val pullRefreshing = uiState.isRefreshing && !uiState.isSwitchRefresh
                     val glassSourceModifier = if (shellContentScope?.shellGlassState != null) {
@@ -518,32 +526,11 @@ fun ForumPane(
                         }
                     }
 
-                    PullToRefreshBox(
+                    HiPullToRefreshBox(
                         isRefreshing = pullRefreshing,
                         onRefresh = { viewModel.refreshIfIdle() },
-                        state = pullState,
                         modifier = Modifier.fillMaxSize(),
-                        indicator = {
-                            if (eInkMode) {
-                                if (pullRefreshing) {
-                                    Surface(
-                                        shape = HiShapeTokens.Full,
-                                        color = HiEInkTokens.PaperWhite,
-                                        border = BorderStroke(1.dp, HiEInkTokens.WireframeBorder),
-                                        modifier = Modifier.align(Alignment.TopCenter).padding(top = topBarExpandedHeight + 8.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.state_loading),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = HiEInkTokens.InkBlack,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                PullToRefreshDefaults.Indicator(pullState, pullRefreshing, Modifier.align(Alignment.TopCenter).padding(top = topBarExpandedHeight))
-                            }
-                        },
+                        indicatorInset = topBarExpandedHeight,
                     ) {
                         val themeState = HiTheme.state
                         val showDividers = !themeState.threadListZebra
@@ -555,16 +542,15 @@ fun ForumPane(
                         val newTids = uiState.refreshBatch?.newTids.orEmpty()
                         val floatingConfig = LocalFloatingRefreshConfig.current
                         val swipePagingActive = floatingConfig.isSwipePagingActive(themeState.eInkMode)
-                        val instantPaging = latestReducedMotion
                         val swipePagingModifier = Modifier.hiSwipePaging(
                             enabled = swipePagingActive,
-                            canScrollBackward = { listState.canScrollBackward },
-                            onPageUp = { coroutineScope.launch { listState.pageByViewport(down = false, instant = instantPaging) } },
+                            listState = listState,
+                            onPageUp = { coroutineScope.launch { listState.pageByViewport(down = false, instant = true) } },
                             onPageDown = {
                                 if (!listState.canScrollForward && uiState.hasMore && !uiState.isLoadingMore) {
                                     viewModel.loadMore()
                                 } else {
-                                    coroutineScope.launch { listState.pageByViewport(down = true, instant = instantPaging) }
+                                    coroutineScope.launch { listState.pageByViewport(down = true, instant = true) }
                                 }
                             },
                             onPullRefresh = { viewModel.refreshIfIdle() },
@@ -575,28 +561,11 @@ fun ForumPane(
                             modifier = Modifier.fillMaxSize().then(swipePagingModifier).background(MaterialTheme.colorScheme.background).then(glassSourceModifier),
                             contentPadding = listContentPadding,
                         ) {
-                            if (showForumTip) {
-                                item(key = "forum_feature_tip", contentType = "feature_tip") {
-                                    val isSidebarPerm = shellContentScope?.paneLayout?.isSidebar == true
-                                    val hasSticky = rows.stickyCount > 0 && source is ForumListSource.Forum
-                                    val longPressText = stringResource(
-                                        if (threadPrefetchConfig.longPressAction == ThreadLongPressAction.PREVIEW) {
-                                            R.string.forum_tip_long_press_preview
-                                        } else {
-                                            R.string.forum_tip_long_press_last_page
-                                        },
-                                    )
-                                    val navText = stringResource(
-                                        when {
-                                            isSidebarPerm -> R.string.forum_tip_nav_wide
-                                            chromeSpec.showForumTabs -> R.string.forum_tip_nav_tabs
-                                            else -> R.string.forum_tip_nav_sidebar
-                                        },
-                                    )
-                                    val stickySuffix = if (hasSticky) stringResource(R.string.forum_tip_sticky_suffix) else ""
+                            if (tip != null) {
+                                item(key = FORUM_TIP_KEY, contentType = "feature_tip") {
                                     FeatureTipBanner(
-                                        text = stringResource(R.string.forum_tip_fmt, longPressText, navText, stickySuffix),
-                                        onDismiss = { tipController.markSeen(FeatureTip.FORUM_LIST) },
+                                        text = forumTipText(tip, preview != null, chromeSpec, rows.stickyCount > 0),
+                                        onDismiss = { tipController?.markSeen(FeatureTip.FORUM_LIST) },
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     )
                                 }
@@ -664,6 +633,7 @@ fun ForumPane(
                                         },
                                         onNewReplies = {
                                             if (viewModel.isCurrentSession(uiState)) {
+                                                if (tip == ForumTip.NEW_REPLIES) tipController?.markSeen(FeatureTip.FORUM_LIST)
                                                 lastInteractedTid = item.tid
                                                 onOpenThread(navArgs.copy(openNewReplies = true))
                                             }
@@ -673,7 +643,7 @@ fun ForumPane(
                                         previewDigest = visibleDigest,
                                         onLongClick = {
                                             if (!viewModel.isCurrentSession(uiState)) return@ThreadListRow
-                                            tipController?.markSeen(FeatureTip.FORUM_LIST)
+                                            if (tip == ForumTip.GENERAL) tipController?.markSeen(FeatureTip.FORUM_LIST)
                                             lastInteractedTid = item.tid
                                             if (preview != null) {
                                                 preview(navArgs, item)
@@ -684,29 +654,22 @@ fun ForumPane(
                                         },
                                     )
                                     if (showDividers) {
-                                        val isNgClassic = themeState.isNgClassic
-                                        val dividerThickness = hiListDividerThickness(themeState)
                                         val nextIsSelected = highlightedTid != null && rows.threads.getOrNull(index + 1)?.tid == highlightedTid
-                                        if (!isSelected && !nextIsSelected) {
-                                            HorizontalDivider(
-                                                Modifier.padding(start = if (isNgClassic) 0.dp else dividerStartIndent),
-                                                color = hiListDividerColor(MaterialTheme.colorScheme, themeState),
-                                                thickness = dividerThickness,
-                                            )
-                                        } else {
-                                            Spacer(Modifier.height(dividerThickness))
-                                        }
+                                        ReadingDivider(
+                                            Modifier.padding(start = if (themeState.isNgClassic) 0.dp else dividerStartIndent),
+                                            visible = !isSelected && !nextIsSelected,
+                                        )
                                     }
                                 }
                             }
                             item(key = "forum_footer") {
                                 when {
                                     uiState.isLoadingMore -> HiListFooter(HiFooterState.Loading)
-                                    uiState.error != null -> HiListFooter(HiFooterState.Failed { viewModel.loadMore() })
+                                    uiState.error != null -> HiListFooter(HiFooterState.Failed { viewModel.retry() })
                                     (uiState.autoLoadMorePaused || rows.onlyHeader) && uiState.hasMore -> Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), Alignment.Center) {
                                         TextButton(
                                             onClick = { viewModel.loadMore() },
-                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.run { textAccentOn(background) }),
                                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                                         ) {
                                             Text(stringResource(R.string.common_action_load_more))
@@ -790,7 +753,7 @@ fun ForumPane(
         )
 
         ForumTopBar(
-            title = topBarTitle,
+            title = resolvedForumMeta?.topBarTitle ?: headerTitle,
             source = source,
             followedForums = uiState.followedForums,
             sortByPostTime = uiState.sortByPostTime,
@@ -804,6 +767,15 @@ fun ForumPane(
             onManageForumsClick = onManageForumsClick,
             onOpenSidebar = chromeSpec.onOpenSidebar,
             modifier = Modifier.align(Alignment.TopStart).onSizeChanged { topBarHeightRef[0] = it.height.toFloat() },
+            periodHours = if (sourceMatched) uiState.periodHours else viewModel.selectedPeriodHours(source),
+            onSelectPeriod = { hours ->
+                if (sourceMatched && hours != uiState.periodHours) {
+                    viewModel.selectPeriod(source, hours)
+                    if (tip == ForumTip.PERIOD) tipController?.markSeen(FeatureTip.FORUM_LIST)
+                    barState.expand()
+                    listState.requestScrollToItem(0)
+                }
+            },
             selectedTypeId = if (sourceMatched) uiState.selectedTypeId else null,
             onSelectTypeId = onSelectTypeId,
             onScrollToTop = scrollToTop,
@@ -829,6 +801,20 @@ fun ForumPane(
             },
         )
     }
+}
+
+@Composable
+private fun forumTipText(tip: ForumTip, canPreview: Boolean, chrome: ForumChromeSpec, hasSticky: Boolean): String {
+    if (tip == ForumTip.PERIOD) return stringResource(R.string.forum_tip_period)
+    if (tip == ForumTip.NEW_REPLIES) return stringResource(R.string.forum_tip_new_replies)
+    val longPress = stringResource(if (canPreview) R.string.forum_tip_long_press_preview else R.string.forum_tip_long_press_last_page)
+    val navigation = stringResource(when {
+        chrome.showForumTabs -> R.string.forum_tip_nav_tabs
+        chrome.onOpenSidebar != null -> R.string.forum_tip_nav_sidebar
+        else -> R.string.forum_tip_nav_wide
+    })
+    val sticky = if (hasSticky) stringResource(R.string.forum_tip_sticky_suffix) else ""
+    return stringResource(R.string.forum_tip_fmt, longPress, navigation, sticky)
 }
 
 /** 只在悬浮控件内观察滚动方向，避免一次转向让整个列表和顶栏重新组合。 */
@@ -915,17 +901,19 @@ private fun StickyThreadHeader(count: Int, collapsed: Boolean, onToggle: () -> U
 
 @Composable
 private fun ForumListSkeleton(contentPadding: PaddingValues) {
+    if (HiTheme.state.eInkMode) return HiEInkPageLoading(Modifier.padding(contentPadding))
+    val alpha = rememberSkeletonAlpha()
     Column(
         modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         repeat(6) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HiSkeletonBlock(Dp.Unspecified, 18.dp, modifier = Modifier.fillMaxWidth(0.92f))
+                HiSkeletonBlock(Dp.Unspecified, 18.dp, modifier = Modifier.fillMaxWidth(0.92f), alphaState = alpha)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HiSkeletonBlock(18.dp, 18.dp, HiShapeTokens.Full)
-                    HiSkeletonBlock(76.dp, 14.dp)
-                    HiSkeletonBlock(48.dp, 14.dp)
+                    HiSkeletonBlock(18.dp, 18.dp, HiShapeTokens.Full, alphaState = alpha)
+                    HiSkeletonBlock(76.dp, 14.dp, alphaState = alpha)
+                    HiSkeletonBlock(48.dp, 14.dp, alphaState = alpha)
                 }
             }
         }

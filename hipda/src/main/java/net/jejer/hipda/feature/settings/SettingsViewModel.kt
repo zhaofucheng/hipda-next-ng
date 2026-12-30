@@ -1,5 +1,14 @@
 package net.jejer.hipda.feature.settings
 
+import net.jejer.hipda.data.auth.AuthRepository
+import net.jejer.hipda.data.threadlist.ThreadListRepository
+import net.jejer.hipda.data.threadlist.ThreadListBatchResult
+import net.jejer.hipda.data.threadlist.ThreadListQuery
+import net.jejer.hipda.data.threadlist.ThreadListError
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import net.jejer.hipda.R
 import net.jejer.hipda.data.settings.ShellLayoutMode
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -11,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.jejer.hipda.data.settings.AppSettings
+import net.jejer.hipda.data.settings.ReadingDividerStyle
 import net.jejer.hipda.data.settings.BlacklistDisplayMode
 import net.jejer.hipda.data.settings.DarkBackground
 import net.jejer.hipda.data.settings.DirectConnectMode
@@ -19,7 +29,6 @@ import net.jejer.hipda.data.settings.ForumSwitchStyle
 import net.jejer.hipda.data.settings.HapticFeedbackLevel
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.LightBackground
-import net.jejer.hipda.data.settings.LineSpacing
 import net.jejer.hipda.data.settings.PostImageQuality
 import net.jejer.hipda.data.settings.ScreenOrientationMode
 import net.jejer.hipda.data.settings.SettingsRepository
@@ -33,7 +42,11 @@ import net.jejer.hipda.service.NotificationPoster
 import net.jejer.hipda.service.NotificationScheduler
 
 @Immutable
+data class ForumAccess(val fid: Int, val message: Int? = null)
+
+@Immutable
 data class SettingsUiState(
+    val forumAccess: ForumAccess? = null,
     val settings: AppSettings = AppSettings(),
     val imageCacheSizeBytes: Long = 0L,
     val isClearingImageCache: Boolean = false,
@@ -51,13 +64,29 @@ class SettingsViewModel(
     private val cacheManager: SettingsCacheManager,
     private val errorLogStore: SettingsErrorLogStore,
     private val notificationPoster: NotificationPoster? = null,
+    private val auth: AuthRepository? = null,
+    private val threadLists: ThreadListRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
+    private var owner: String? = null
+
     init {
-        viewModelScope.launch { settingsRepository.settings.collect { s -> _uiState.update { it.copy(settings = s) } } }
+        viewModelScope.launch {
+            combine(settingsRepository.settings, auth?.currentAccount ?: flowOf(null)) { settings, account ->
+                settings to account?.uid
+            }.collect { (settings, uid) ->
+                val changed = uid != owner
+                owner = uid
+                val visible = ForumMetadataRegistry.followed(settings, uid)
+                _uiState.update { it.copy(
+                    settings = settings.copy(followedForums = visible),
+                    forumAccess = it.forumAccess.takeUnless { changed },
+                ) }
+            }
+        }
         refreshImageCacheSize()
     }
 
@@ -67,6 +96,7 @@ class SettingsViewModel(
     fun setThemeSeed(seed: String) = persist { settingsRepository.setThemeSeed(seed) }
     fun setNavBarTinted(enabled: Boolean) = persist { settingsRepository.setNavBarTinted(enabled) }
     fun setEInkModeEnabled(enabled: Boolean) = persist { settingsRepository.setEInkModeEnabled(enabled) }
+    fun setEInkBoldText(enabled: Boolean) = persist { settingsRepository.setEInkBoldText(enabled) }
     fun setScreenOrientation(mode: ScreenOrientationMode) = persist { settingsRepository.setScreenOrientation(mode) }
 
     fun applyShellLayoutMode(mode: ShellLayoutMode, canRotateToThreePane: Boolean) =
@@ -80,19 +110,21 @@ class SettingsViewModel(
     fun setThreadListZebra(enabled: Boolean) = persist { settingsRepository.setThreadListZebra(enabled) }
     fun setShowAvatars(enabled: Boolean) = persist { settingsRepository.setShowAvatars(enabled) }
     fun setBlacklistDisplayMode(mode: BlacklistDisplayMode) = persist { settingsRepository.setBlacklistDisplayMode(mode) }
-    fun setFontStep(step: Int) = persist { settingsRepository.setFontStep(step) }
     fun setTitleFontSizeSp(sizeSp: Int) = persist { settingsRepository.setTitleFontSizeSp(sizeSp) }
     fun setBodyFontSizeSp(sizeSp: Int) = persist { settingsRepository.setBodyFontSizeSp(sizeSp) }
+    fun setLinkedFontSizeSp(sizeSp: Int) = persist { settingsRepository.setLinkedFontSizeSp(sizeSp) }
     fun setLinkTitleBodyFontSize(linked: Boolean) = persist { settingsRepository.setLinkTitleBodyFontSize(linked) }
-    fun setLineSpacing(spacing: LineSpacing) = persist { settingsRepository.setLineSpacing(spacing) }
     fun setLineHeightMultiplier(multiplier: Float) = persist { settingsRepository.setLineHeightMultiplier(multiplier) }
+    fun setReadingDividerStyle(style: ReadingDividerStyle) = persist { settingsRepository.setReadingDividerStyle(style) }
     fun resetTypographyDefaults() = persist { settingsRepository.resetTypographyDefaults() }
     fun setReadingFontId(fontId: String) = persist { settingsRepository.setReadingFontId(fontId) }
     fun setAutoHideTopBarOnScroll(enabled: Boolean) = persist { settingsRepository.setAutoHideTopBarOnScroll(enabled) }
-    fun setFloatingControls(scale: Int, transparency: Int) = persist { settingsRepository.setFloatingControls(scale, transparency) }
+    fun setFloatingControls(scale: Int, transparency: Int, toolbarGapDp: Int) = persist { settingsRepository.setFloatingControls(scale, transparency, toolbarGapDp) }
     fun setFloatingPagingEnabled(enabled: Boolean) = persist { settingsRepository.setFloatingPagingEnabled(enabled) }
     fun setSwipePagingMode(mode: SwipePagingMode) = persist { settingsRepository.setSwipePagingMode(mode) }
     fun setVolumeKeyPagingEnabled(enabled: Boolean) = persist { settingsRepository.setVolumeKeyPagingEnabled(enabled) }
+    fun setReverseVolumePaging(enabled: Boolean) = persist { settingsRepository.setReverseVolumePaging(enabled) }
+    fun setEInkReadingGuide(enabled: Boolean) = persist { settingsRepository.setEInkReadingGuide(enabled) }
     fun setThreadLongPressAction(action: ThreadLongPressAction) = persist { settingsRepository.setThreadLongPressAction(action) }
     fun setHapticFeedbackLevel(level: HapticFeedbackLevel) = persist { settingsRepository.setHapticFeedbackLevel(level) }
     fun setHapticActionEnabled(action: HapticAction, enabled: Boolean) = persist { settingsRepository.setHapticActionEnabled(action, enabled) }
@@ -115,20 +147,60 @@ class SettingsViewModel(
         persist { settingsRepository.setTailUrl(valid) }; true
     } ?: false
 
+    private suspend fun saveForums(ids: List<Int>, uid: String?) {
+        val restricted = ids.withIndex().filter { ForumMetadataRegistry.resolve(it.value).restricted }
+            .associate { it.value to it.index }
+        if (uid != null && (restricted.isNotEmpty() || uid in _uiState.value.settings.restrictedForumPositions)) {
+            settingsRepository.setForumOrder(ids.filterNot(restricted::containsKey), uid, restricted)
+        } else {
+            settingsRepository.setFollowedForums(ids.filterNot(restricted::containsKey))
+        }
+    }
+
     fun addFollowedForum(fid: Int) {
         val cur = _uiState.value.settings.followedForums
-        if (fid > 0 && fid !in cur) persist { settingsRepository.setFollowedForums(cur + fid) }
+        if (fid <= 0 || fid in cur) return
+        val uid = owner
+        if (!ForumMetadataRegistry.resolve(fid).restricted) {
+            persist { saveForums(cur + fid, uid) }
+            return
+        }
+        if (uid == null || auth?.currentAccount?.value?.uid != uid) {
+            _uiState.update { it.copy(forumAccess = ForumAccess(fid, R.string.forum_access_login)) }
+            return
+        }
+        if (_uiState.value.forumAccess?.let { it.message == null } == true) return
+        val pending = ForumAccess(fid)
+        _uiState.update { it.copy(forumAccess = pending) }
+        fun finish(message: Int?) {
+            _uiState.update { if (it.forumAccess !== pending) it else it.copy(forumAccess = message?.let { id -> ForumAccess(fid, id) }) }
+        }
+        persist(onFailure = { finish(R.string.forum_access_retry) }) {
+            val result = threadLists?.loadPage(ThreadListQuery(fid), maxAutoBackfillPages = 1)
+            if (auth.currentAccount.value?.uid != uid || _uiState.value.forumAccess !== pending) return@persist
+            when {
+                result is ThreadListBatchResult && result.verifiedForumId == fid &&
+                    result.meta.session.isLoggedIn && result.meta.session.uid == uid -> {
+                    saveForums((_uiState.value.settings.followedForums + fid).distinct(), uid)
+                    finish(null)
+                }
+                result is ThreadListError.SiteError &&
+                    listOf("权限", "管理员", "版主", "用户组", "无权").any(result.message::contains) -> finish(R.string.forum_access_denied)
+                result is ThreadListError.AuthRequired -> finish(R.string.forum_access_login)
+                else -> finish(R.string.forum_access_retry)
+            }
+        }
     }
 
     fun removeFollowedForum(fid: Int) {
         val cur = _uiState.value.settings.followedForums
-        if (fid in cur) persist { settingsRepository.setFollowedForums(cur.filterNot { it == fid }) }
+        if (fid in cur) persist { saveForums(cur.filterNot { it == fid }, owner) }
     }
 
     fun moveFollowedForum(fromIndex: Int, toIndex: Int) {
         val cur = _uiState.value.settings.followedForums
         if (fromIndex in cur.indices && toIndex in cur.indices && fromIndex != toIndex) {
-            persist { settingsRepository.setFollowedForums(cur.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }) }
+            persist { saveForums(cur.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }, owner) }
         }
     }
 

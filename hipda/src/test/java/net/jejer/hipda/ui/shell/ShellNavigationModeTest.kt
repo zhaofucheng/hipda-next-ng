@@ -1,5 +1,6 @@
 package net.jejer.hipda.ui.shell
 
+import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.ShellLayoutMode
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ShoppingCart
@@ -382,13 +383,17 @@ class ShellNavigationModeTest {
     }
 
     @Test
-    fun forumMetadata_hasAll21UniqueBuiltInForumsAndHandlesCollisionAndUnknownFallback() {
+    fun forumMetadata_hasUniqueBuiltInForumsAndHandlesCollisionAndUnknownFallback() {
+        val settings = AppSettings(restrictedForumPositions = mapOf("42" to mapOf(5 to 1, 59 to 3)))
+        assertEquals(listOf(2, 5, 6, 59), ForumMetadataRegistry.followed(settings, "42"))
+        assertEquals(listOf(2, 6), ForumMetadataRegistry.followed(settings, "7"))
+        assertEquals(listOf(2, 6), ForumMetadataRegistry.followed(settings, null))
+        assertEquals(listOf(5, 57, 59, 65), ForumMetadataRegistry.AllForums.filter { it.restricted }.map { it.fid })
         val builtIns = ForumMetadataRegistry.BuiltInForums
-        assertEquals("应包含全部 22 个内置版块", 22, builtIns.size)
-        assertEquals("22 个内置版块 fid 应唯一", 22, builtIns.map { it.fid }.distinct().size)
-        assertEquals("22 个内置版块矢量图标应互不撞车", 22, builtIns.mapNotNull { it.icon }.distinct().size)
+        assertEquals(listOf(2, 6, 7, 12, 40, 63, 62, 9, 56, 60, 14, 22, 50, 24, 23, 25, 51, 64, 70), builtIns.map { it.fid })
+        assertEquals("内置版块矢量图标应互不撞车", builtIns.size, builtIns.mapNotNull { it.icon }.distinct().size)
 
-        // 21 个内置版块一起关注时全部走居中纯矢量图标（无下方字母/文字）
+        // 全部内置版块一起关注时全部走居中纯矢量图标（无下方字母/文字）
         val allDisplays = resolveCollapsedForumDisplays(builtIns)
         builtIns.forEach { forum ->
             val display = allDisplays[forum.fid]

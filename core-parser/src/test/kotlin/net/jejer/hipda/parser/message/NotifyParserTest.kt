@@ -79,7 +79,7 @@ class NotifyParserTest {
                     <em>2026-11-20 14:00</em>
                   </div>
                 </li>
-                <li><div class="f_thread"><a href="redirect.php?pid=1&amp;ptid=2">缺em被跳过</a></div></li>
+                <li><div class="f_thread"><a href="redirect.php?pid=1&amp;ptid=2">缺时间仍保留</a></div></li>
                 <li><div class="f_unknown">未知类型跳过</div></li>
               </ul>
             </body></html>
@@ -92,7 +92,9 @@ class NotifyParserTest {
         assertEquals(before, doc.outerHtml(), "NotifyParser must never mutate caller Document DOM (especially f_buddy)")
         assertEquals(2, doc.select("div.f_buddy a").size, "Second anchor inside f_buddy must remain in original DOM")
         assertTrue(page.hasFeedContainer)
-        assertEquals(6, page.items.size)
+        assertEquals(7, page.items.size)
+        assertEquals("1", page.items.last().pid)
+        assertNull(page.items.last().time)
 
         // 0: f_thread 普通主题
         val t0 = page.items[0]
@@ -165,6 +167,50 @@ class NotifyParserTest {
         assertNull(t5.pid)
         assertNull(t5.time)
         assertTrue(t5.isNew)
+    }
+
+    @Test
+    fun parseNotifyList_scopesSiblingFeedsAndRecognizesOnlyActualNewIcons() {
+        val html = """
+            <div class="sidebar"><ul class="feed"><li><div class="f_manage">旁栏</div></li></ul></div>
+            <div class="content">
+                <ul class="feed"><li><div class="f_thread"><img src="/theme/NOTICE_NEWPM.gif?v=1">
+                    <a href="redirect.php?pid=7&amp;ptid=2">第一条</a>
+                </div></li></ul>
+                <ul class="feed"><li><div class="f_reply"><img src="/img/other-notice_newpm.gif">
+                    <a href="redirect.php?pid=8">查看</a>
+                    <div class="summary"><img src="/theme/notice_newpm.gif">第二条</div>
+                </div></li></ul>
+            </div>
+        """.trimIndent()
+        val page = NotifyParser.parseNotifyList(html)
+        assertEquals(listOf("7", "8"), page.items.map { it.pid })
+        assertEquals(listOf(true, false), page.items.map { it.isNew })
+        assertFalse(page.meta.hasCompleteNotifyCounts)
+        assertFalse(page.meta.hasPmCount)
+    }
+
+    @Test
+    fun parseNotifyList_combinesThreadAndPostLinksOnlyWithinTheSameTarget() {
+        val html = """
+            <ul class="feed">
+              <li><img src="notice_newpm.gif"><div class="f_thread">
+                <a href="viewthread.php?tid=7">主题</a>
+                <a href="redirect.php?ptid=7&amp;pid=11">查看</a>
+              </div></li>
+              <li><div class="f_thread"><a href="viewthread.php?tid=7">主题</a>
+                <a href="redirect.php?ptid=8&amp;pid=18">另一主题</a>
+                <a href="redirect.php?ptid=7&amp;pid=12">查看</a>
+              </div></li>
+              <li><div class="f_reply"><a href="viewthread.php?tid=7&amp;pid=13">主题</a>
+                <div class="summary"><a href="redirect.php?pid=99">摘要</a></div>
+              </div></li>
+            </ul>
+        """.trimIndent()
+        val rows = NotifyParser.parseNotifyList(html).items
+        assertEquals(listOf("11", "12", "13"), rows.map { it.pid })
+        assertTrue(rows.all { it.tid == "7" && it.title == "主题" })
+        assertEquals(listOf(true, false, false), rows.map { it.isNew })
     }
 
     @Test

@@ -98,29 +98,31 @@ class ForumSwipeSwitchTest {
 
     @Test
     fun adjacentForumSource_followedOrderBoundariesEmptyAndUnfollowed() {
-        val followed = listOf(2, 6, 7)
+        val followed = forumSources(listOf(2, 6, 7))
 
-        // TodayNew 左滑(下一个) -> 2；7 再左滑 -> null；TodayNew 右滑 -> null；6 右滑 -> 2
-        assertEquals(ForumListSource.Forum(2), adjacentForumSource(ForumListSource.TodayNew, followed, +1))
+        assertEquals(ForumListSource.HotDay, adjacentForumSource(ForumListSource.TodayNew, followed, +1))
+        assertEquals(ForumListSource.Forum(2), adjacentForumSource(ForumListSource.HotDay, followed, +1))
         assertEquals(ForumListSource.Forum(6), adjacentForumSource(ForumListSource.Forum(2), followed, +1))
         assertEquals(ForumListSource.Forum(7), adjacentForumSource(ForumListSource.Forum(6), followed, +1))
         assertNull(adjacentForumSource(ForumListSource.Forum(7), followed, +1))
 
         assertNull(adjacentForumSource(ForumListSource.TodayNew, followed, -1))
-        assertEquals(ForumListSource.TodayNew, adjacentForumSource(ForumListSource.Forum(2), followed, -1))
+        assertEquals(ForumListSource.TodayNew, adjacentForumSource(ForumListSource.HotDay, followed, -1))
+        assertEquals(ForumListSource.HotDay, adjacentForumSource(ForumListSource.Forum(2), followed, -1))
         assertEquals(ForumListSource.Forum(2), adjacentForumSource(ForumListSource.Forum(6), followed, -1))
         assertEquals(ForumListSource.Forum(6), adjacentForumSource(ForumListSource.Forum(7), followed, -1))
 
         // direction == 0 -> null
         assertNull(adjacentForumSource(ForumListSource.Forum(2), followed, 0))
 
-        // followed = [] 时 TodayNew 两向皆 null
-        assertNull(adjacentForumSource(ForumListSource.TodayNew, emptyList(), +1))
-        assertNull(adjacentForumSource(ForumListSource.TodayNew, emptyList(), -1))
+        val noFollowed = forumSources(emptyList())
+        assertEquals(ForumListSource.HotDay, adjacentForumSource(ForumListSource.TodayNew, noFollowed, +1))
+        assertEquals(ForumListSource.TodayNew, adjacentForumSource(ForumListSource.HotDay, noFollowed, -1))
+        assertNull(adjacentForumSource(ForumListSource.TodayNew, noFollowed, -1))
+        assertNull(adjacentForumSource(ForumListSource.HotDay, noFollowed, +1))
 
-        // 当前源 fid=57 不在关注中 -> 两向皆 null
-        assertNull(adjacentForumSource(ForumListSource.Forum(57), followed, +1))
-        assertNull(adjacentForumSource(ForumListSource.Forum(57), followed, -1))
+        assertNull(adjacentForumSource(ForumListSource.Forum(12), followed, +1))
+        assertNull(adjacentForumSource(ForumListSource.Forum(12), followed, -1))
     }
 
     // ---- 验收 2：手势分流、位移阈值、快甩、首项回弹、竖滑不误触 ----
@@ -1093,7 +1095,7 @@ class ForumSwipeSwitchTest {
                 page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean,
             ) = getNewPosts(page, searchId, priority)
 
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority): SearchResult {
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int): SearchResult {
                 val items = (1..20).map { idx ->
                     SearchItem("90$idx", null, "今日新帖 $idx", null, "作者$idx", "$idx", null, "刚刚", "Discovery")
                 }

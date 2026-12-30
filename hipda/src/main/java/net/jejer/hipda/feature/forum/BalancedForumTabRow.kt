@@ -47,7 +47,7 @@ internal val FORUM_TAB_ROW_HEIGHT: Dp = HI_HIGHLIGHTER_TAB_ROW_HEIGHT
 @Immutable
 internal data class ForumTabEntry(val source: ForumListSource, val label: String)
 
-/** 自适应吸顶版块标签行：首位固定「今日新帖」+ 关注版块全名 + 右侧固定「管理版块」48dp 钮，放得下等分、放不下横滑，荧光笔选中高光。 */
+/** 新帖、热帖及关注版块放得下时等分，放不下横滑，管理按钮固定在右侧。 */
 @Composable
 fun BalancedForumTabRow(
     selectedSource: ForumListSource,
@@ -56,11 +56,16 @@ fun BalancedForumTabRow(
     onManageForumsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val todayLabel = stringResource(R.string.shell_sidebar_today_new)
-    val tabs = remember(todayLabel, followedForums) {
-        buildList(followedForums.size + 1) {
-            add(ForumTabEntry(ForumListSource.TodayNew, todayLabel))
-            followedForums.forEach { fid -> add(ForumTabEntry(ForumListSource.Forum(fid), ForumMetadataRegistry.resolve(fid).fullName)) }
+    val newLabel = stringResource(R.string.shell_sidebar_new_short)
+    val hotLabel = stringResource(R.string.shell_sidebar_hot_day)
+    val tabs = remember(newLabel, hotLabel, followedForums) {
+        forumSources(followedForums).map { source ->
+            val label = when (source) {
+                ForumListSource.TodayNew -> newLabel
+                ForumListSource.HotDay -> hotLabel
+                is ForumListSource.Forum -> ForumMetadataRegistry.resolve(source.fid).fullName
+            }
+            ForumTabEntry(source, label)
         }
     }
 

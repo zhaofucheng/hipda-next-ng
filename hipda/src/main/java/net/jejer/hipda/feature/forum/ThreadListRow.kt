@@ -1,6 +1,5 @@
 package net.jejer.hipda.feature.forum
 
-import net.jejer.hipda.feature.common.RemarkBadge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,13 +37,15 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
-import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
-import net.jejer.hipda.feature.common.contentAccentOn
+import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.data.settings.ThreadListTime
 import net.jejer.hipda.data.threaddetail.ThreadPreviewDigest
 import net.jejer.hipda.data.threadlist.ThreadListItem
 import net.jejer.hipda.feature.common.AccountAvatarImage
+import net.jejer.hipda.feature.common.RemarkBadge
+import net.jejer.hipda.feature.common.identityAccentOn
+import net.jejer.hipda.feature.common.textAccentOn
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiNgClassicTokens
@@ -70,10 +71,11 @@ const val THREAD_TITLE_READ_DARK_ALPHA: Float = 0.52f
 private const val THREAD_TITLE_READ_LIGHT_ALPHA: Float = 0.62f
 
 internal const val THREAD_ROW_SELECTED_ALPHA: Float = 0.36f
-private const val THREAD_ROW_SELECTED_LIGHT_ALPHA: Float = 0.14f
-private const val THREAD_ROW_SELECTED_DARK_ALPHA: Float = 0.14f
+private const val THREAD_ROW_SELECTED_TINT_ALPHA: Float = 0.14f
 private const val STICKY_PIN_INLINE_ID: String = "sticky_pin"
 internal val THREAD_ROW_AVATAR_SIZE: Dp = 18.dp
+internal val ThreadRowPadding = 12.dp
+internal val ThreadAvatarColumnGap = 12.dp
 internal val THREAD_ROW_LARGE_AVATAR_SIZE: Dp = 36.dp
 private val ReplyIconSize = 13.dp
 private val ReplyIconGap = 2.dp
@@ -168,6 +170,18 @@ fun resolveThreadTitleFontWeight(isVisited: Boolean, isTitleBold: Boolean): Font
     else -> FontWeight.Normal
 }
 
+@Composable
+internal fun rememberThreadTitleStyle(isVisited: Boolean, isTitleBold: Boolean): TextStyle {
+    val base = if (isVisited) HiTheme.typography.threadTitleRead else HiTheme.typography.threadTitle
+    val weight = resolveThreadTitleFontWeight(isVisited, isTitleBold)
+    return remember(base, weight) {
+        if ((base.fontWeight ?: FontWeight.Normal) >= weight) base else base.copy(fontWeight = weight)
+    }
+}
+
+private fun inkThreadColor(visited: Boolean, bold: Boolean): Color =
+    if (visited) HiEInkTokens.visitedText(bold) else HiEInkTokens.InkBlack
+
 fun resolveThreadRowBackground(colorScheme: ColorScheme, selected: Boolean): Color =
     if (selected) colorScheme.secondaryContainer.copy(alpha = THREAD_ROW_SELECTED_ALPHA) else colorScheme.surface
 
@@ -175,9 +189,13 @@ fun resolveThreadRowBackground(colorScheme: ColorScheme, selected: Boolean): Col
  * 帖子列表选中行不透明底色（U26）：
  * 以 `primary @ α`（浅色、深色与纯黑均为 0.14）合成于 `surfaceContainer`，不依赖 `secondaryContainer`。
  */
-fun resolveThreadRowSelectedBackground(colorScheme: ColorScheme, isDark: Boolean): Color =
-    colorScheme.primary.copy(alpha = if (isDark) THREAD_ROW_SELECTED_DARK_ALPHA else THREAD_ROW_SELECTED_LIGHT_ALPHA)
+fun resolveThreadRowSelectedBackground(colorScheme: ColorScheme): Color =
+    colorScheme.primary.copy(alpha = THREAD_ROW_SELECTED_TINT_ALPHA)
         .compositeOver(colorScheme.surfaceContainer)
+
+/** 辅助文字在合成后的行底校准，避免斑马或选中底降低灰字对比度。 */
+internal fun resolveThreadRowSecondaryColor(colorScheme: ColorScheme, rowBackground: Color): Color =
+    TextColorContrastAdjuster.adjustForBackground(colorScheme.onSurfaceVariant, rowBackground)
 
 fun resolveThreadRowZebraBackground(
     colorScheme: ColorScheme,
@@ -191,14 +209,11 @@ fun resolveThreadRowDividerStartIndent(
     availableWidth: Dp,
     allowAvatarLayout: Boolean,
     order: HiThreadListOrder = HiThreadListOrder.TITLE_TOP,
-): Dp = when {
-    availableWidth < THREAD_ROW_ULTRA_COMPACT_WIDTH_THRESHOLD -> 12.dp
-    order == HiThreadListOrder.AUTHOR_TOP -> 16.dp
-    allowAvatarLayout &&
-        layout == HiThreadListLayout.AVATAR &&
-        availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH -> 64.dp
-    else -> 16.dp
-}
+    horizontalPadding: Dp = ThreadRowPadding,
+): Dp = if (
+    order == HiThreadListOrder.TITLE_TOP && allowAvatarLayout &&
+    layout == HiThreadListLayout.AVATAR && availableWidth >= THREAD_ROW_AVATAR_LAYOUT_MIN_WIDTH
+) horizontalPadding + THREAD_ROW_LARGE_AVATAR_SIZE + ThreadAvatarColumnGap else horizontalPadding
 
 internal fun resolveLargeAvatarTopOffset(titleFirstLineHeight: Dp): Dp =
     ((titleFirstLineHeight - THREAD_ROW_LARGE_AVATAR_SIZE) * 0.5f).coerceIn(2.dp, 8.dp)
@@ -291,20 +306,20 @@ private fun ThreadListRowContent(
         useAvatarLayout -> 28.dp
         else -> 20.dp
     }
-    val horizontalPadding = if (isUltraNarrow) 12.dp else 16.dp
+    val horizontalPadding = ThreadRowPadding
     val longClickLabel = if (onLongClick != null) stringResource(onLongClickLabelRes) else null
     val stickyLabel = stringResource(R.string.forum_badge_sticky)
     val summary = item.summary
     val rowBg = if (selected) {
-        if (eInkMode) HiEInkTokens.PaperWhite else resolveThreadRowSelectedBackground(cs, darkTheme)
+        if (eInkMode) HiEInkTokens.PaperWhite else resolveThreadRowSelectedBackground(cs)
     } else {
         resolveThreadRowZebraBackground(cs, rowIndex, pureBlack = themeState.pureBlack || eInkMode, zebraEnabled = themeState.threadListZebra)
     }
     val isNgClassic = themeState.isNgClassic
     val isBlockedAuthor = item.isAuthorBlocked
-    val baseTitleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic, eInkMode) {
+    val baseTitleColor = remember(cs, summary.titleColor, rowBg, item.isVisited, darkTheme, isNgClassic, eInkMode, themeState.eInkBoldText) {
         when {
-            eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
+            eInkMode -> inkThreadColor(item.isVisited, themeState.eInkBoldText)
             summary.titleColor.isNullOrBlank() && isNgClassic && item.isVisited ->
                 TextColorContrastAdjuster.adjustForBackground(HiNgClassicTokens.TextVisited, rowBg)
             else -> resolveHighlightedThreadTitleColor(cs, summary.titleColor, rowBg, item.isVisited, darkTheme)
@@ -312,16 +327,13 @@ private fun ThreadListRowContent(
     }
     val titleColor = if (isBlockedAuthor) baseTitleColor.copy(alpha = 0.56f) else baseTitleColor
     val blockedContentAlpha = if (isBlockedAuthor) 0.58f else 1f
-    val baseTitleStyle = if (item.isVisited) HiTheme.typography.threadTitleRead else HiTheme.typography.threadTitle
-    val titleWeight = resolveThreadTitleFontWeight(item.isVisited, summary.isTitleBold)
-    val titleStyle = remember(baseTitleStyle, titleWeight) {
-        if (baseTitleStyle.fontWeight == titleWeight) baseTitleStyle else baseTitleStyle.copy(fontWeight = titleWeight)
-    }
-    val inlineContent = remember(summary.isSticky, stickyLabel, cs.onSurfaceVariant, cs.primary, isNgClassic) {
+    val titleStyle = rememberThreadTitleStyle(item.isVisited, summary.isTitleBold)
+    val secondary = remember(cs.onSurfaceVariant, rowBg) { resolveThreadRowSecondaryColor(cs, rowBg) }
+    val inlineContent = remember(summary.isSticky, stickyLabel, secondary, cs.primary, isNgClassic) {
         if (!summary.isSticky) emptyMap()
         else mapOf(
             STICKY_PIN_INLINE_ID to InlineTextContent(Placeholder(14.sp, 14.sp, PlaceholderVerticalAlign.TextCenter)) {
-                Icon(StickyPinVectorIcon, contentDescription = stickyLabel, tint = if (isNgClassic) cs.primary else cs.onSurfaceVariant, modifier = Modifier.fillMaxSize())
+                Icon(StickyPinVectorIcon, contentDescription = stickyLabel, tint = if (isNgClassic) cs.primary else secondary, modifier = Modifier.fillMaxSize())
             },
         )
     }
@@ -352,11 +364,10 @@ private fun ThreadListRowContent(
         .then(newMarker)
         .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
         .threadRowClickable(onClick, onLongClickLabel = longClickLabel, onLongClick = onLongClick)
-        .padding(horizontal = horizontalPadding, vertical = 12.dp)
+        .padding(horizontal = horizontalPadding, vertical = if (eInkMode) 8.dp else 10.dp)
 
-    val avatarColumnGap = 12.dp
     val contentWidth = availableWidth - horizontalPadding * 2 -
-        (if (largeAvatarColumn) THREAD_ROW_LARGE_AVATAR_SIZE + avatarColumnGap else 0.dp)
+        (if (largeAvatarColumn) THREAD_ROW_LARGE_AVATAR_SIZE + ThreadAvatarColumnGap else 0.dp)
     val titleAndPreview: @Composable () -> Unit = {
         net.jejer.hipda.feature.common.ThreadTitle(
             tid = item.tid,
@@ -368,7 +379,7 @@ private fun ThreadListRowContent(
             maxLines = 2,
             modifier = if (isAuthorTop) Modifier.fillMaxWidth() else Modifier,
         )
-        if (previewDigest != null && !isBlockedAuthor) ThreadListDigestPreview(previewDigest)
+        if (previewDigest != null && !isBlockedAuthor) ThreadListDigestPreview(previewDigest, secondary)
     }
     val textContent: @Composable ColumnScope.() -> Unit = {
         if (!isAuthorTop) titleAndPreview()
@@ -376,6 +387,7 @@ private fun ThreadListRowContent(
             item = item,
             author = trimmedAuthor,
             rowBg = rowBg,
+            secondary = secondary,
             contentWidth = contentWidth,
             avatarSize = inlineAvatarSize,
             compactLayout = compactLayout,
@@ -390,7 +402,7 @@ private fun ThreadListRowContent(
     if (largeAvatarColumn) {
         Row(
             modifier = rowModifier,
-            horizontalArrangement = Arrangement.spacedBy(avatarColumnGap),
+            horizontalArrangement = Arrangement.spacedBy(ThreadAvatarColumnGap),
             verticalAlignment = Alignment.Top,
         ) {
             Box(Modifier.padding(top = resolveLargeAvatarTopOffset(with(LocalDensity.current) { titleStyle.lineHeight.toDp() })).alpha(blockedContentAlpha)) {
@@ -416,6 +428,7 @@ private fun ThreadRowMetadata(
     item: ThreadListItem,
     author: String,
     rowBg: Color,
+    secondary: Color,
     contentWidth: Dp,
     avatarSize: Dp,
     compactLayout: Boolean,
@@ -448,18 +461,18 @@ private fun ThreadRowMetadata(
             }.joinToString(" · ")
         }
     }
-    val accentAuthor = isAuthorTop || theme.isNgClassic
-    val accentColor = if (eInkMode) HiEInkTokens.InkBlack else cs.contentAccentOn(rowBg)
+    val accentAuthor = !item.isVisited
+    val accentColor = if (item.newReplies > 0) cs.textAccentOn(rowBg) else Color.Unspecified
     val authorColor = when {
-        eInkMode -> if (item.isVisited) HiEInkTokens.InkVisited else HiEInkTokens.InkBlack
-        item.isVisited || !accentAuthor -> cs.onSurfaceVariant
-        else -> accentColor
+        eInkMode -> inkThreadColor(item.isVisited, theme.eInkBoldText)
+        !accentAuthor -> secondary
+        else -> cs.identityAccentOn(rowBg)
     }
-    val authorText = remember(authorMetaText, author, authorColor, accentAuthor) {
+    val authorText = remember(authorMetaText, author, authorColor, accentAuthor, theme.eInkBoldText) {
         buildAnnotatedString {
             append(authorMetaText)
             if (author.isNotEmpty()) {
-                val weight = if (accentAuthor) FontWeight.Medium else null
+                val weight = if (accentAuthor && !theme.eInkBoldText) FontWeight.Medium else null
                 addStyle(SpanStyle(color = authorColor, fontWeight = weight), 0, author.length)
             }
         }
@@ -467,7 +480,7 @@ private fun ThreadRowMetadata(
     val delta = item.newReplies
     val countAction = if (delta > 0 && onNewReplies != null) {
         val haptics = rememberHiHaptics(HapticAction.OPEN_THREAD)
-        Modifier.clickable(onClickLabel = stringResource(R.string.reading_new_count, delta)) {
+        Modifier.clip(HiShapeTokens.Small).clickable(onClickLabel = stringResource(R.string.reading_new_count, delta)) {
             haptics.tap()
             onNewReplies()
         }
@@ -524,7 +537,7 @@ private fun ThreadRowMetadata(
     val extraWidth = (if (isPrefetched) PrefetchedIconSize + metaGap else 0.dp) +
         (if (summary.withPic) PictureIconSize + metaGap else 0.dp)
     val showExtras = !isUltraNarrow && !compactLayout && spareWidth >= bubbleWidth + extraWidth
-    val iconTint = if (eInkMode) HiEInkTokens.InkSecondary else cs.onSurfaceVariant.copy(alpha = 0.80f)
+    val iconTint = if (eInkMode) HiEInkTokens.InkSecondary else secondary
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -534,7 +547,7 @@ private fun ThreadRowMetadata(
                 }
                 if (item.isAuthorBlocked) ThreadBlacklistBadge()
                 if (authorText.isNotEmpty()) {
-                    Text(authorText, style = authorStyle, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).alpha(contentAlpha))
+                    Text(authorText, style = authorStyle, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).alpha(contentAlpha))
                 }
                 if (contentWidth >= 280.dp) RemarkBadge(summary.authorId, author)
             }
@@ -562,14 +575,14 @@ private fun ThreadRowMetadata(
                         if (showBubble) {
                             Icon(ForumVectorIcons.ChatBubble, contentDescription = null, modifier = Modifier.size(ReplyIconSize), tint = iconTint)
                         }
-                        Text(count, style = numericStyle, color = cs.onSurfaceVariant, maxLines = 1, modifier = countAction)
+                        Text(count, style = numericStyle, color = secondary, maxLines = 1, modifier = countAction)
                     }
                 }
-                if (timeText.isNotEmpty() && !timeBelow) Text(timeText, style = numericStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                if (timeText.isNotEmpty() && !timeBelow) Text(timeText, style = numericStyle, color = secondary, maxLines = 1)
             }
         }
-        if (countBelow) Text(count, style = numericStyle, color = cs.onSurfaceVariant, modifier = countAction.alpha(contentAlpha))
-        if (timeBelow) Text(timeText, style = numericStyle, color = cs.onSurfaceVariant, modifier = Modifier.alpha(contentAlpha))
+        if (countBelow) Text(count, style = numericStyle, color = secondary, modifier = countAction.alpha(contentAlpha))
+        if (timeBelow) Text(timeText, style = numericStyle, color = secondary, modifier = Modifier.alpha(contentAlpha))
     }
 }
 
@@ -632,8 +645,7 @@ internal fun ThreadAuthorAvatar(
 }
 
 @Composable
-private fun ThreadListDigestPreview(digest: ThreadPreviewDigest) {
-    val cs = MaterialTheme.colorScheme
+private fun ThreadListDigestPreview(digest: ThreadPreviewDigest, secondary: Color) {
     val eInkMode = HiTheme.state.eInkMode
     val previewImages = rememberPreviewImages(digest.thumbImages)
     if (digest.snippet.isBlank() && previewImages.isEmpty()) return
@@ -646,7 +658,7 @@ private fun ThreadListDigestPreview(digest: ThreadPreviewDigest) {
             Text(
                 text = digest.snippet,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (eInkMode) HiEInkTokens.InkSecondary else cs.onSurfaceVariant,
+                color = if (eInkMode) HiEInkTokens.InkSecondary else secondary,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )

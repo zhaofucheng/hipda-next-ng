@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.compose
 
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarStyle
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -48,7 +49,7 @@ import net.jejer.hipda.ui.designsystem.motion.*
 import net.jejer.hipda.ui.designsystem.state.HiErrorState
 import net.jejer.hipda.ui.designsystem.state.HiLoadingSpinner
 import net.jejer.hipda.ui.designsystem.state.HiStateAction
-import net.jejer.hipda.ui.designsystem.topbar.hiTopBarScrolledDivider
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarDivider
 import net.jejer.hipda.ui.shell.ForumMetadata
 import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 
@@ -173,7 +174,6 @@ internal fun FullEditorScreenContent(
     }
 
     val scrollState = rememberScrollState()
-    val isScrolled by remember { derivedStateOf { scrollState.value > 0 } }
     val cs = MaterialTheme.colorScheme
     val snackbarController = LocalPaneSnackbarController.current
     val snackbarScope = rememberCoroutineScope()
@@ -183,6 +183,16 @@ internal fun FullEditorScreenContent(
     LaunchedEffect(uiState.snackbarResetSeq) { activeRestoreSnackbarJob.value?.cancel(); activeRestoreSnackbarJob.value = null }
     DisposableEffect(Unit) { onDispose { activeRestoreSnackbarJob.value?.cancel() } }
     DraftDecisionDialog(uiState, viewModel)
+    var pendingRemoval by remember(uiState.sessionId) { mutableStateOf<String?>(null) }
+    pendingRemoval?.let { localId ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            title = { Text("删除原图？") },
+            text = { Text("保存后将删除原件及正文中所有引用。如只想移除一处，请点正文图片上的 ×。") },
+            confirmButton = { TextButton({ pendingRemoval = null; viewModel.removeUpload(localId) }) { Text("删除原图") } },
+            dismissButton = { TextButton({ pendingRemoval = null }) { Text("取消") } },
+        )
+    }
     val restoreEvent = uiState.restoreSnackbarEvent
     LaunchedEffect(restoreEvent?.id) {
         val ev = restoreEvent ?: return@LaunchedEffect
@@ -268,7 +278,7 @@ internal fun FullEditorScreenContent(
         val bodyContentDescription = visualBodyPlaceholder ?: titleText
         val editorInterior: @Composable (Modifier) -> Unit = { colModifier ->
             Column(colModifier.semantics { paneTitle = titleText; isTraversalGroup = true }) {
-                FullEditorTopBar(titleText, isScrolled, isModalCard, uiState.isSubmitting, uiState.effectiveCooldownSeconds, uiState.canTapSend, uiState.hasSendableContent, uiState.canRestoreOriginal, closeEditor, viewModel::restoreOriginal, viewModel::submit) { emojiController.close(); keyboardController?.hide(); preview = true }
+                FullEditorTopBar(titleText, isModalCard, uiState.isSubmitting, uiState.effectiveCooldownSeconds, uiState.canTapSend, uiState.hasSendableContent, uiState.canRestoreOriginal, closeEditor, viewModel::restoreOriginal, viewModel::submit) { emojiController.close(); keyboardController?.hide(); preview = true }
                 if (isEditWaitingOriginal) {
                     EditOriginalStatusArea(uiState.isLoadingEditOriginal, uiState.editLoadError, viewModel::retryEditLoad, onOpenLogin, Modifier.weight(1f).fillMaxWidth())
                     return@Column
@@ -288,7 +298,27 @@ internal fun FullEditorScreenContent(
                     } else if (uiState.isEditPost && uiState.showsEditSubjectField) {
                         EditPostMetaSection(uiState.typeOptions, uiState.hasSelectableCategories, uiState.selectedTypeId, uiState.subject, uiState.bodySyncVersion, uiState.validationError, viewModel::selectCategory, viewModel::onSubjectChanged, onInputPress, focusTracker, pendingFocusRestore, fieldKeyboardOptions, isModalCard)
                     }
-                    ImageUploadStrip(previewUploads, uiState.insertedImageIds, uiState.uploadSummaryProgress, viewModel::onInsertUploadedImage, viewModel::retryUpload, viewModel::removeUpload)
+                    ImageUploadStrip(
+                        previewUploads, uiState.insertedImageIds, uiState.uploadSummaryProgress,
+                        viewModel::onInsertUploadedImage, viewModel::retryUpload,
+                        onRemove = { localId ->
+                            val id = uiState.uploads.firstOrNull { it.localId == localId }?.imageIdOrNull
+                            if (id != null && id in uiState.editOriginal?.imageIds.orEmpty() && id in uiState.insertedImageIds) {
+                                pendingRemoval = localId
+                            } else viewModel.removeUpload(localId)
+                        },
+                    )
+                    val form = uiState.prePostInfo
+                    if (uiState.isEditPost && form != null && form.existingAttachments.isNotEmpty()) {
+                        val summary = remember(form) {
+                            val files = form.existingAttachments
+                            val names = files.mapNotNull(form.attachmentNames::get).joinToString("、", limit = 3)
+                            "保留 ${files.size} 个普通附件" + if (names.isBlank()) "" else " · $names"
+                        }
+                        Text(summary, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                     EditorRichBodySection(uiState.body, uiState.bodySyncVersion, uiState.focusRequestVersion, consumedFocusVersionState, uiState.isLoggedIn, shouldFocusSubject, previewUriByImageId, visualBodyPlaceholder, bodyContentDescription, { id, text, start, end ->
                         val block = uiState.body.activeText()
                         paste = if (id == block.id && start == end) suggestPaste(block, text, end) else null
@@ -447,23 +477,16 @@ private fun rememberSyncedTextFieldState(
 
 @Composable
 private fun FullEditorTopBar(
-    title: String, isScrolled: Boolean, isModalCard: Boolean,
+    title: String, isModalCard: Boolean,
     isSubmitting: Boolean, cooldownSeconds: Int, canTapSend: Boolean, hasSendableContent: Boolean, showRestoreOriginal: Boolean,
     onBackClick: () -> Unit, onRestoreOriginalClick: () -> Unit, onSendClick: () -> Unit, onPreview: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val barBg by animateColorAsState(
-        when {
-            isModalCard -> cs.surfaceContainerHigh
-            isScrolled -> cs.surfaceContainer
-            else -> cs.surface
-        },
-        HiMotion.effectsDefault(),
-        label = "FullEditorTopBarColor",
-    )
+    val bar = hiTopBarStyle()
+    val barBg = if (isModalCard) cs.surfaceContainerHigh else bar.background
     val navIcon = if (isModalCard) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack
     val navCd = stringResource(if (isModalCard) R.string.compose_action_close else R.string.common_action_back)
-    Column(Modifier.fillMaxWidth().background(barBg).hiTopBarScrolledDivider(isScrolled)) {
+    Column(Modifier.fillMaxWidth().background(barBg).hiTopBarDivider(bar)) {
         if (!isModalCard) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.hiTopSafeBar))
         HiCappedFontScale {
             Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -737,8 +760,8 @@ private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boo
             }
         }
         val formatLabel = stringResource(R.string.bbs_format)
-        IconButton(onToggleFormat, Modifier.semantics { contentDescription = formatLabel; selected = showFormat }) {
-            Text("Tt", color = if (showFormat) cs.primary else cs.onSurface, style = MaterialTheme.typography.titleMedium)
+        IconButton(onToggleFormat, Modifier.semantics { contentDescription = formatLabel; selected = showFormat }, colors = formatButtonColors(showFormat)) {
+            Text("Tt", style = MaterialTheme.typography.titleMedium)
         }
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
             for (format in listOf(BBCode.Bold, BBCode.Link, BBCode.Quote)) {
@@ -748,8 +771,8 @@ private fun FullEditorBottomToolbar(hasEmojiSlot: Boolean, isEmojiPanelOpen: Boo
                     BBCode.Link -> ComposeVectorIcons.Link to R.string.post_format_link
                 }
                 val interaction = remember { MutableInteractionSource() }
-                IconButton({ onFormat(format) }, Modifier.size(48.dp).semantics { selected = format.tag in activeTags }.hiPressScale(interaction), interactionSource = interaction) {
-                    Icon(icon, stringResource(label), tint = if (format.tag in activeTags) cs.primary else cs.onSurface, modifier = Modifier.size(22.dp))
+                IconButton({ onFormat(format) }, Modifier.size(48.dp).semantics { selected = format.tag in activeTags }.hiPressScale(interaction), interactionSource = interaction, colors = formatButtonColors(format.tag in activeTags)) {
+                    Icon(icon, stringResource(label), modifier = Modifier.size(22.dp))
                 }
             }
         }

@@ -1143,7 +1143,7 @@ class FontSize30SpLayoutTest {
         val collapseBtnBounds = onNodeWithTag(HiShellTestTags.SidebarToggleButton).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("侧栏收起按钮高应 >= 48dp", with(density) { collapseBtnBounds.height.toDp() } >= 48.dp)
         assertNoHorizontalOverlap("侧栏浮层账号行", accountRowBounds, "收起侧栏按钮", collapseBtnBounds)
-        listOf("今日新帖", "Discovery", "Buy & Sell", "Geek Talks").forEach { entryLabel ->
+        listOf("新帖", "热帖", "Discovery", "Buy & Sell").forEach { entryLabel ->
             val entryNode = onNode(
                 hasText(entryLabel) and hasAnyAncestor(hasTestTag(HiShellTestTags.SidebarModalDrawer)),
                 useUnmergedTree = true,
@@ -1178,7 +1178,7 @@ class FontSize30SpLayoutTest {
             assertContainedIn("版块切换「$label」", node.boundsInRoot, rootBounds)
             assertTrue("版块切换「$label」触控高应 >= 48dp", with(density) { node.boundsInRoot.height.toDp() } >= 48.dp)
         }
-        assertNoHorizontalOverlap("标签行", tabsNode.boundsInRoot, "侧边栏", sidebarNode.boundsInRoot)
+        assertNoHorizontalOverlap("侧边栏", sidebarNode.boundsInRoot, "标签行", tabsNode.boundsInRoot)
 
         onNodeWithText("侧边栏").performClick()
         waitForIdle()

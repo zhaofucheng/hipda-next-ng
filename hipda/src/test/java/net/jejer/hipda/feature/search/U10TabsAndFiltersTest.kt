@@ -47,6 +47,7 @@ import net.jejer.hipda.parser.simplelist.MyThreadItem
 import net.jejer.hipda.parser.simplelist.MyThreadsPage
 import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
+import net.jejer.hipda.ui.designsystem.HiLightBackground
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
 import net.jejer.hipda.ui.designsystem.glass.assertGlassSurfaceCountAtMost
@@ -65,7 +66,7 @@ import org.robolectric.annotation.GraphicsMode
  * - 收藏与关注 / 我的帖子 / 用户资料 / 表情面板的 `Role.Tab` 与选中语义、点击切换回调、等分宽与 48dp 触控区；
  * - 表情面板单柔和圆选中底、无主色下划线；
  * - 搜索筛选轻胶囊 `selected` 语义、点击与 48dp 触控区；
- * - 搜索顶部底线静止不可见、滚动后淡入可见、回顶隐藏；
+ * - 搜索顶栏边界在静止、滚动和回顶时均可见；
  * - 宽屏（≥ 840dp）搜索主体最大宽 680dp 居中、749dp 保持全宽；
  * - `hipda/src/main` 源码扫描清零 `PrimaryTabRow` / `MineSegmentedTabs` 与 U10 范围内 `FilterChip`。
  */
@@ -363,7 +364,7 @@ class U10TabsAndFiltersTest {
     }
 
     @Test
-    fun searchTopBarDivider_invisibleAtRestAndVisibleAfterScroll() = withAnimatorDurationScale(0f) {
+    fun searchTopBarDivider_visibleBeforeAndAfterScroll() = withAnimatorDurationScale(0f) {
         var surfaceArgb = 0
         var surfaceContainerArgb = 0
         var outlineVariantArgb = 0
@@ -373,7 +374,7 @@ class U10TabsAndFiltersTest {
         setContent {
             val state = rememberLazyListState()
             listState = state
-            HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
+            HiTheme(themeMode = HiThemeMode.LIGHT, lightBackground = HiLightBackground.STANDARD, seed = HiColorPresets.Brand.toSeed()) {
                 val cs = MaterialTheme.colorScheme
                 surfaceArgb = cs.surface.toArgb()
                 surfaceContainerArgb = cs.surfaceContainer.toArgb()
@@ -387,7 +388,7 @@ class U10TabsAndFiltersTest {
         waitForIdle()
 
         fun blendedDividerArgb(): Int {
-            val a = 0.6f
+            val a = 0.5f
             val r = (AndroidColor.red(outlineVariantArgb) * a + AndroidColor.red(surfaceContainerArgb) * (1f - a)).toInt()
             val g = (AndroidColor.green(outlineVariantArgb) * a + AndroidColor.green(surfaceContainerArgb) * (1f - a)).toInt()
             val b = (AndroidColor.blue(outlineVariantArgb) * a + AndroidColor.blue(surfaceContainerArgb) * (1f - a)).toInt()
@@ -400,12 +401,12 @@ class U10TabsAndFiltersTest {
                 abs(AndroidColor.blue(c1) - AndroidColor.blue(c2))
 
         fun hasDividerLineBetweenFilterAndContent(): Boolean {
-            val authorBottomPx = onNodeWithText("作者").fetchSemanticsNode().boundsInRoot.bottom.toInt()
+            val filterBottomPx = onNodeWithText("筛选").fetchSemanticsNode().boundsInRoot.bottom.toInt()
             val bmp = onRoot().captureToImage().asAndroidBitmap()
             val startX = (bmp.width * 0.60f).toInt()
             val endX = (bmp.width * 0.90f).toInt()
-            val scanStartY = (authorBottomPx - 4).coerceAtLeast(0)
-            val scanEndY = (authorBottomPx + with(density) { 12.dp.roundToPx() }).coerceAtMost(bmp.height - 1)
+            val scanStartY = (filterBottomPx - 4).coerceAtLeast(0)
+            val scanEndY = (filterBottomPx + with(density) { 12.dp.roundToPx() }).coerceAtMost(bmp.height - 1)
             val expectedDivider = blendedDividerArgb()
             for (y in scanStartY..scanEndY) {
                 var matched = 0
@@ -424,19 +425,16 @@ class U10TabsAndFiltersTest {
             return false
         }
 
-        // 1. 静止未滚动：顶栏底线透明不可见
-        assertFalse("搜索页静止态顶部 0.5dp 底线必须不可见", hasDividerLineBetweenFilterAndContent())
+        assertTrue("搜索页静止态顶部 0.5dp 底线必须可见", hasDividerLineBetweenFilterAndContent())
 
-        // 2. 向下滚动后：顶栏底线淡入可见
         val state = requireNotNull(listState)
         runOnIdle { state.requestScrollToItem(8, 24) }
         waitForIdle()
         assertTrue("搜索页滚动后顶部 0.5dp 底线必须可见", hasDividerLineBetweenFilterAndContent())
 
-        // 3. 回到顶部后：底线再次隐去
         runOnIdle { state.requestScrollToItem(0, 0) }
         waitForIdle()
-        assertFalse("搜索页滚回顶部后底线应恢复不可见", hasDividerLineBetweenFilterAndContent())
+        assertTrue("搜索页滚回顶部后底线应保持可见", hasDividerLineBetweenFilterAndContent())
     }
 
     @Test
@@ -485,13 +483,17 @@ class U10TabsAndFiltersTest {
         val primaryTabRowHits = mutableListOf<String>()
         val segmentedTabsHits = mutableListOf<String>()
         val filterChipHitsOutsideU14 = mutableListOf<String>()
+        val settingChips = listOf(
+            "feature/settings/SettingsScreens.kt", "feature/common/OnlineFontLibrarySheet.kt", "feature/common/ReaderButtons.kt",
+        )
 
         for (file in ktFiles) {
             val rel = file.relativeTo(moduleDir).invariantSeparatorsPath
             val text = file.readText()
             if (text.contains("PrimaryTabRow")) primaryTabRowHits += rel
             if (text.contains("MineSegmentedTabs")) segmentedTabsHits += rel
-            if (text.contains("FilterChip") && !rel.endsWith("feature/settings/SettingsScreens.kt")) {
+            // 字体分类和阅读按钮配置是设置项，允许多选筛选器；导航页签仍须使用统一分段。
+            if (text.contains("FilterChip") && settingChips.none(rel::endsWith)) {
                 filterChipHitsOutsideU14 += rel
             }
         }
@@ -555,7 +557,7 @@ class U10TabsAndFiltersTest {
         override val searchHistory: Flow<List<String>> = history
         override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: net.jejer.hipda.data.search.SearchSortOrder, timeRange: net.jejer.hipda.data.search.SearchTimeRange, digestOnly: Boolean) =
             SearchResult.Success(1, fullText, SearchPage("sid", 1, emptyList(), emptyMeta()))
-        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
+        override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int) =
             SearchResult.Success(1, false, SearchPage("sid", 1, emptyList(), emptyMeta()))
         override suspend fun getMyThreads(page: Int, priority: AccessPriority) = MyThreadsResult.Success(page, MyThreadsPage(1, threads, emptyMeta(), true))
         override suspend fun getMyReplies(page: Int, priority: AccessPriority) = MyRepliesResult.Success(page, MyRepliesPage(1, replies, emptyMeta(), true))

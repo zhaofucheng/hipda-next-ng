@@ -230,11 +230,13 @@ class SidebarModeChromeTest {
             waitForIdle()
             assertEquals(ShellSidebarEntry.HotDay, harness.hostViewModel.state.value.selectedSidebarEntry)
             onNodeWithTag(HiShellTestTags.SidebarModalDrawer).assertDoesNotExist()
-            onNodeWithText("D 版热帖").assertIsDisplayed()
+            onNodeWithText("D 版热帖").assertDoesNotExist()
+            onNodeWithText("近一天").assertIsDisplayed()
             assertMenuButton48dpAndClick("展开侧栏")
             onNodeWithTag(HiShellTestTags.sidebarEntry(ShellSidebarEntry.TodayNew)).performClick()
             waitForIdle()
             assertEquals(ShellSidebarEntry.TodayNew, harness.hostViewModel.state.value.selectedSidebarEntry)
+            onNodeWithText("24小时").assertIsDisplayed()
         }
     }
 
@@ -538,7 +540,7 @@ class SidebarModeChromeTest {
             waitForIdle()
 
             val titleRowHeightPx = with(density) { FORUM_TOP_BAR_TITLE_ROW_HEIGHT.toPx() }
-            val initialTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val initialTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
 
             onNode(verticalScrollMatcher()).performTouchInput {
                 down(center)
@@ -550,7 +552,7 @@ class SidebarModeChromeTest {
             }
             waitForIdle()
 
-            val collapsedTabTop = onNodeWithText("今日新帖").fetchSemanticsNode().boundsInRoot.top
+            val collapsedTabTop = onNodeWithText("新帖").fetchSemanticsNode().boundsInRoot.top
             assertEquals("标签行模式下向下滚动仍应收起顶栏上行", initialTabTop - titleRowHeightPx, collapsedTabTop, 2f)
         }
     }
@@ -563,7 +565,7 @@ class SidebarModeChromeTest {
         assertNoBottomPill()
         runOnIdle { harness.settingsRepo.updateSettings { it.copy(forumSwitchStyle = ForumSwitchStyle.TABS) } }
         val pill = onNodeWithTag(HiShellTestTags.BottomPill)
-        val tab = onNodeWithText("今日新帖")
+        val tab = onNodeWithText("新帖")
         val pillY = pill.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
         val tabY = tab.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
         fun assertPinned() {

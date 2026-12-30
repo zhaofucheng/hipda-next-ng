@@ -32,6 +32,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import net.jejer.hipda.data.network.ImageBytes
+import net.jejer.hipda.feature.common.visibleImageProgress
 import net.jejer.hipda.data.settings.HapticAction
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.ImageViewerLaunchArgs
@@ -117,6 +120,8 @@ fun ImageViewerOverlay(
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestResolveBounds by rememberUpdatedState(resolveBoundsForIndex)
     val latestReducedMotion by rememberUpdatedState(reducedMotion)
+    // 下载按页继续，只有当前页订阅字节，翻回时取最新进度。
+    val progressByPage = remember(args) { mutableMapOf<Int, MutableStateFlow<ImageBytes?>>() }
 
     val pageStates = remember(args) {
         mutableStateMapOf<Int, PageViewerState>().apply {
@@ -407,13 +412,21 @@ fun ImageViewerOverlay(
             when (stateOf(page).downloadState) {
                 is OriginalDownloadState.Downloading -> {
                     downloadJobs.remove(page)?.cancel()
+                    progressByPage.remove(page)
                     updatePage(page) { it.copy(downloadState = OriginalDownloadState.Idle, pendingOriginal = null) }
                 }
                 is OriginalDownloadState.Completed -> return
                 else -> {
                     updatePage(page) { it.copy(downloadState = OriginalDownloadState.Downloading(0L, null, null), pendingOriginal = null) }
+                    val progress = MutableStateFlow<ImageBytes?>(null)
+                    progressByPage[page] = progress
                     downloadJobs[page] = motionScope.launch {
                         originalDownloader.download(safeUrl).collect { state ->
+                            if (state is OriginalDownloadState.Downloading) {
+                                progress.value = ImageBytes(state.bytesRead, state.totalBytes)
+                                return@collect
+                            }
+                            progressByPage.remove(page)
                             if (state is OriginalDownloadState.Completed) {
                                 updatePage(page) { it.copy(pendingOriginal = state, isGif = it.isGif || state.mimeType.equals("image/gif", true)) }
                             } else {
@@ -534,7 +547,11 @@ fun ImageViewerOverlay(
         }
         AnimatedVisibility(showChrome, Modifier.align(Alignment.BottomCenter), hiFadeIn(HiMotion.effectsFast()), hiFadeOut(HiMotion.exit(HiMotion.effectsFast()))) {
             ImageViewerBottomBar(
-                currentState.downloadState, currentSafeUrl != null, isSaving, isSharing,
+                progressByPage[currentPage]?.let { stream ->
+                    key(stream) { visibleImageProgress(stream) }?.let {
+                        OriginalDownloadState.Downloading(it.read, it.total, it.fraction)
+                    }
+                } ?: currentState.downloadState, currentSafeUrl != null, isSaving, isSharing,
                 onOriginalClick = { toggleOriginalDownload(currentPage) },
                 url = currentSafeUrl,
                 metadataBytes = args.pageMeta.getOrNull(currentPage)?.fileSizeBytes ?: 0L,

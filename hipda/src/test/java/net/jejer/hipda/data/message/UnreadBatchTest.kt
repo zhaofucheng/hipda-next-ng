@@ -12,6 +12,24 @@ import org.junit.Test
 
 class UnreadBatchTest {
     @Test
+    fun closingLastWaiterDoesNotCancelStartedNoticeReconciliation() = runTest {
+        val cache = UnreadPageCache<String>(Any(), backgroundScope, finishStartedRequest = true) { 0L }
+        val started = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<String>()
+        val sheet = async {
+            cache.load(true) {
+                started.complete(Unit)
+                MessageResult.Success(response.await())
+            }
+        }
+        started.await()
+        sheet.cancelAndJoin()
+        response.complete("unread")
+        assertEquals(MessageResult.Success("unread"), cache.load(true) { error("duplicate GET") })
+        assertTrue(!cache.isLoading())
+    }
+
+    @Test
     fun partialOpenKeepsFailedSectionAndNewArrivalSurvivesStaleCallback() {
         val tracker = UnreadPillTracker()
         tracker.update("A", 1, 2, 1, emptyMap(), emptySet())

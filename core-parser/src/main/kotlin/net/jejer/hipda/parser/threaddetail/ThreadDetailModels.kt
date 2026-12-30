@@ -26,6 +26,14 @@ data class PostFloor(
         get() = blocks.filterIsInstance<ContentBlock.Image>()
 }
 
+/** 首楼作者在帖子页公开展示的资料，帖子数包含回帖。 */
+data class ThreadAuthorStats(
+    val registrationYear: Int?,
+    val postCount: Int?,
+    /** 加载首楼时的站点标记。缺失、隐藏或无法核对时为空。 */
+    val isOnline: Boolean? = null,
+)
+
 /**
  * 帖子详情页（`viewthread.php`）顶层不可变解析结果（对照旧 `DetailListBean`）。
  *
@@ -49,6 +57,8 @@ data class ThreadDetailPage(
     val postsPerPageEstimate: Int?,
     val meta: DiscuzPageMeta,
     val hasPostList: Boolean,
+    val authorStats: ThreadAuthorStats? = null,
+    val forumName: String? = null,
 ) {
     /** 按 `postId` 查找当前页内对应楼层。 */
     fun findFloorByPostId(postId: String): PostFloor? = floors.firstOrNull { it.postId == postId }

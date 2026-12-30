@@ -20,21 +20,16 @@ private const val SWIPE_DISTANCE_FRACTION = 0.25f
 private const val NO_NEIGHBOR_DAMPING = 0.3f
 private const val SWIPE_SNAP_EPSILON_PX = 0.5f
 
-/** 按「今日新帖 + followedForums」顺序取相邻版块：`direction > 0` 下一项（左滑），`< 0` 上一项（右滑），首尾不循环，未关注返回 `null`。 */
-fun adjacentForumSource(current: ForumListSource, followedForums: List<Int>, direction: Int): ForumListSource? {
-    val step = direction.sign
-    if (step == 0) return null
-    val index = when (current) {
-        ForumListSource.TodayNew -> 0
-        ForumListSource.HotDay -> return null
-        is ForumListSource.Forum -> followedForums.indexOf(current.fid).takeIf { it >= 0 }?.plus(1) ?: return null
-    }
-    val target = index + step
-    return when {
-        target == 0 -> ForumListSource.TodayNew
-        target in 1..followedForums.size -> ForumListSource.Forum(followedForums[target - 1])
-        else -> null
-    }
+/** 标签与横滑共用顺序。热帖与 Discovery 的 fid 相同，必须按来源区分。 */
+internal fun forumSources(followedForums: List<Int>): List<ForumListSource> = buildList(followedForums.size + 2) {
+    add(ForumListSource.TodayNew)
+    add(ForumListSource.HotDay)
+    followedForums.forEach { add(ForumListSource.Forum(it)) }
+}
+
+internal fun adjacentForumSource(current: ForumListSource, sources: List<ForumListSource>, direction: Int): ForumListSource? {
+    val index = sources.indexOf(current)
+    return if (index < 0 || direction == 0) null else sources.getOrNull(index + direction.sign)
 }
 
 internal fun resolveForumSwipeStep(offsetPx: Float, velocityPxPerSec: Float, widthPx: Float, flingThresholdPx: Float, nearZeroPx: Float): Int = when {

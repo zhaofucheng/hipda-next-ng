@@ -12,10 +12,12 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,7 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -220,6 +226,75 @@ private fun StateActionButton(action: HiStateAction) {
             }
         }
     }
+}
+
+/** 字体和安装包可能下载较久。墨水屏只在跨过下一成时更新进度条和文字。 */
+@Composable
+internal fun displayDownloadProgress(fraction: Float): Float =
+    if (HiTheme.state.eInkMode) inkDownloadProgress(fraction) else fraction
+
+internal fun inkDownloadProgress(fraction: Float): Float =
+    (fraction.coerceIn(0f, 1f) * 10).toInt() / 10f
+
+/** 复用原生下拉手势。墨水屏只在刷新开始后显示静态提示，不跟随手指移动。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun HiPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    indicatorInset: Dp = 0.dp,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = state,
+        modifier = modifier,
+        indicator = {
+            val position = Modifier.align(Alignment.TopCenter).padding(top = indicatorInset)
+            if (!HiTheme.state.eInkMode) {
+                PullToRefreshDefaults.Indicator(state, isRefreshing, position)
+            } else if (isRefreshing) {
+                val visible by rememberLoadingIndicatorVisible(isLoading = true)
+                if (visible) {
+                    Surface(
+                        shape = HiShapeTokens.Full,
+                        color = HiEInkTokens.PaperWhite,
+                        border = BorderStroke(1.dp, HiEInkTokens.WireframeBorder),
+                        modifier = position.padding(top = 8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.state_loading),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = HiEInkTokens.InkBlack,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        },
+        content = content,
+    )
+}
+
+/** 仅在空页加载期间挂载。短请求不显示文字，正文到达即移除，不等最短展示时长。 */
+@Composable
+internal fun HiEInkPageLoading(modifier: Modifier = Modifier) {
+    val visible by rememberLoadingIndicatorVisible(isLoading = true)
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (visible) HiEInkLoadingLabel()
+    }
+}
+
+@Composable
+internal fun HiEInkLoadingLabel() {
+    Text(
+        text = stringResource(R.string.state_loading),
+        style = MaterialTheme.typography.bodyMedium,
+        color = HiEInkTokens.InkBlack,
+    )
 }
 
 /** 列表尾部连续加载状态。 */

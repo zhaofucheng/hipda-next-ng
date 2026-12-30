@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.compose
 
+import net.jejer.hipda.feature.imageviewer.ViewerTestImageLoader
 import android.app.Application
 import android.net.Uri
 import androidx.activity.OnBackPressedDispatcher
@@ -103,14 +104,27 @@ class FullEditorIntegrationTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private fun MultiPaneTestHarness.editorPosts() = FakePostRepository().apply {
+        prePostHandler = {
+            val account = checkNotNull(authRepo.currentAccount.value)
+            val form = defaultSamplePrePostInfo()
+            PrePostResult.Success(form.copy(
+                uid = account.uid,
+                meta = form.meta.copy(session = form.meta.session.copy(uid = account.uid, username = account.username)),
+            ))
+        }
+    }
+
     @Test
     @Config(qualifiers = "w411dp-h891dp-xhdpi")
     fun quickReplyHandoff_zeroLossTextSelectionQuote_insertImagePicker_zeroAttachImgInUi_andEmojiSlot() {
         val harness = MultiPaneTestHarness()
-        val postRepo = FakePostRepository()
+        val postRepo = harness.editorPosts()
         val uploadRepo = FakeImageUploadRepository()
         val editorVm = FullEditorViewModel(postRepo, uploadRepo, harness.authRepo, harness.settingsRepo) { 10_000L }
         val owner = ownerWithComposeVms(harness, postRepo, editorVm)
+        // 虚拟选择器没有真实 ContentProvider。提供可解码预览，避免命中缩略图失败时独立的重试入口。
+        val loader = ViewerTestImageLoader.solid()
         val pickedUris = listOf(Uri.parse("content://net.jejer.hipda.test/media/pick1.jpg"))
         var pickerLaunchCount = 0
         val fakeRegistryOwner = object : ActivityResultRegistryOwner {
@@ -140,6 +154,7 @@ class FullEditorIntegrationTest {
                         hostViewModel = harness.hostViewModel,
                         forumViewModel = harness.forumViewModel,
                         fullEditorViewModel = editorVm,
+                    imageLoader = loader,
                         emojiPanelSlot = if (bindEmoji) {
                             { host ->
                                 emojiHostSeen = host
@@ -215,8 +230,10 @@ class FullEditorIntegrationTest {
         composeRule.onNodeWithText("未插入").assertIsDisplayed()
 
         // 点击已上传缩略图在正文插入可视化缩略图块，校验全语义树 0 处 `[attachimg]` 源码文本
-        composeRule.onAllNodesWithContentDescription("插入图片")[0].performClick()
+        composeRule.onNodeWithContentDescription("将这张图片插入正文").performClick()
         composeRule.waitForIdle()
+        assertEquals(setOf("1721001"), editorVm.uiState.value.insertedImageIds)
+        assertEquals(beforePickCount + 1, pickerLaunchCount)
         composeRule.onNodeWithContentDescription("已插入图片").assertIsDisplayed()
         val attachTagNodes = composeRule.onAllNodesWithText("[attachimg]", substring = true).fetchSemanticsNodes()
         assertEquals("编辑器 UI 严禁向用户暴露原始 [attachimg] 标签文本", 0, attachTagNodes.size)
@@ -225,10 +242,12 @@ class FullEditorIntegrationTest {
         composeRule.onNodeWithContentDescription("发送").performClick()
         composeRule.waitForIdle()
         assertFalse(editorVm.uiState.value.isOpen)
-        composeRule.mainClock.advanceTimeBy(11_000L)
-        composeRule.waitForIdle()
+        composeRule.onNodeWithText("已保存草稿").assertDoesNotExist()
         composeRule.onNodeWithText("回复已发送").assertIsDisplayed()
         composeRule.onNodeWithText("查看").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(3_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("回复已发送").assertDoesNotExist()
         assertEquals(3, harness.createdDetailVms.single().uiState.value.page)
         assertEquals("1001", harness.hostViewModel.state.value.selectedThread?.tid)
         assertEquals(1, postRepo.submitRequests.size)
@@ -435,7 +454,7 @@ class FullEditorIntegrationTest {
     fun resizeAndProcessRecreation_preservesOpenEditorContentAndInlineImages() {
         val restorationTester = StateRestorationTester(composeRule)
         val harness = MultiPaneTestHarness()
-        val postRepo = FakePostRepository()
+        val postRepo = harness.editorPosts()
         val uploadRepo = FakeImageUploadRepository()
         var currentSize by mutableStateOf(DpSize(1280.dp, 800.dp))
         var activeVm = FullEditorViewModel(postRepo, uploadRepo, harness.authRepo, harness.settingsRepo) { 10_000L }
@@ -508,7 +527,7 @@ class FullEditorIntegrationTest {
     fun probe2b_multiBlockInlineImageCursor_preservedAcrossStateRestoration() {
         val restorationTester = StateRestorationTester(composeRule)
         val harness = MultiPaneTestHarness()
-        val postRepo = FakePostRepository()
+        val postRepo = harness.editorPosts()
         val uploadRepo = FakeImageUploadRepository()
         val createdEditorVms = mutableListOf<FullEditorViewModel>()
 
@@ -602,7 +621,7 @@ class FullEditorIntegrationTest {
     fun probe4b_modalEditorAboveDrawer_backPriorityPreservedAcrossStateRestoration() {
         val restorationTester = StateRestorationTester(composeRule)
         val harness = MultiPaneTestHarness()
-        val postRepo = FakePostRepository()
+        val postRepo = harness.editorPosts()
         val uploadRepo = FakeImageUploadRepository()
         val editorVm = FullEditorViewModel(postRepo, uploadRepo, harness.authRepo, harness.settingsRepo) { 10_000L }
         val requestBus = FullEditorRequestBus()

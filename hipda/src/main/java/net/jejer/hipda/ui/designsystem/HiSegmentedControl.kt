@@ -1,5 +1,10 @@
 package net.jejer.hipda.ui.designsystem
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import net.jejer.hipda.ui.designsystem.feedback.hiListItemPressIndication
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +25,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,11 +50,7 @@ internal fun HiSegmentedControl(
     val colors = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
     val trackColor = if (eInkMode) HiEInkTokens.PaperWhite else colors.surfaceContainer
-    val thumbColor = when {
-        eInkMode -> HiEInkTokens.InkBlack
-        HiTheme.state.darkTheme -> colors.surfaceContainerHighest
-        else -> colors.surfaceContainerLowest
-    }
+    val selection = hiSelectionColors(colors.hiAccent(), trackColor)
     val selectedPosition = if (HiTheme.isReducedMotion) {
         null
     } else {
@@ -64,26 +67,28 @@ internal fun HiSegmentedControl(
                     val width = size.width / labels.size
                     val position = selectedPosition?.value ?: clampedIndex.toFloat()
                     val index = if (layoutDirection == LayoutDirection.Ltr) position else labels.lastIndex - position
-                    drawRoundRect(
-                        thumbColor,
-                        topLeft = Offset(index * width, 0f),
-                        size = Size(width, size.height),
-                        cornerRadius = CornerRadius(size.height / 2f),
-                    )
+                    val origin = Offset(index * width, 0f)
+                    val bounds = Size(width, size.height)
+                    val radius = CornerRadius(size.height / 2f)
+                    drawRoundRect(selection.fill, origin, bounds, radius)
+                    if (selection.boundary != Color.Transparent) {
+                        drawRoundRect(selection.boundary, origin, bounds, radius, style = Stroke(1.dp.toPx()))
+                    }
                 },
         ) {
             labels.forEachIndexed { index, label ->
                 val selected = index == clampedIndex
                 val textColor = when {
-                    eInkMode && selected -> HiEInkTokens.PaperWhite
+                    selected -> selection.content
                     eInkMode -> HiEInkTokens.InkBlack
-                    selected && HiTheme.state.isNgClassic -> colors.onPrimaryContainer
-                    selected -> colors.primary
                     else -> colors.onSurfaceVariant
                 }
+                val interaction = remember { MutableInteractionSource() }
+                val focused by interaction.collectIsFocusedAsState()
                 Box(
                     Modifier.weight(1f).heightIn(min = 48.dp).clip(HiShapeTokens.Full)
-                        .selectable(selected, role = Role.RadioButton) {
+                        .then(if (focused) Modifier.border(1.dp, textColor, HiShapeTokens.Full) else Modifier)
+                        .selectable(selected, interaction, hiListItemPressIndication(), role = Role.RadioButton) {
                             if (hapticOnSelect && index != clampedIndex) haptics.tap()
                             onSelect(index)
                         }

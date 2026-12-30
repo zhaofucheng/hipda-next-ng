@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -29,6 +30,7 @@ import net.jejer.hipda.data.settings.LightBackground
 import net.jejer.hipda.data.settings.StartupSettingsSnapshotStore
 import net.jejer.hipda.data.settings.ThemeMode
 import net.jejer.hipda.data.settings.WarmSettingsRepository
+import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.shell.HiShellTestTags
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,15 +51,15 @@ class SidebarPreferencesTest {
     fun quickToggles_restoreCollapsedStateAndWriteThroughHost() {
         val harness = MultiPaneTestHarness(AppSettings(sidebarQuickTogglesExpanded = false))
         composeRule.setContent { harness.RenderRoot() }
-        composeRule.onNodeWithText("虚拟刷新").assertDoesNotExist()
+        composeRule.onNodeWithText("悬浮刷新").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("墨水屏模式").assertDoesNotExist()
         composeRule.onNodeWithText("快捷开关").performClick()
-        composeRule.onNodeWithText("虚拟刷新").assertIsDisplayed()
+        composeRule.onNodeWithText("悬浮刷新").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("墨水屏模式").assertIsDisplayed()
         assertTrue(harness.settingsRepo.settingsFlow.value.sidebarQuickTogglesExpanded)
         composeRule.onNodeWithText("快捷开关").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("虚拟刷新").assertDoesNotExist()
+        composeRule.onNodeWithText("悬浮刷新").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("墨水屏模式").assertDoesNotExist()
         assertFalse(harness.settingsRepo.settingsFlow.value.sidebarQuickTogglesExpanded)
     }
@@ -82,6 +84,7 @@ class SidebarPreferencesTest {
         toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertIsOff().performClick()
         toggle.assertIsOn()
         composeRule.onNodeWithText("已开启墨水屏模式", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("墨水屏模式已开启").assertDoesNotExist()
         assertEquals(initial.copy(eInkModeEnabled = true), harness.settingsRepo.settingsFlow.value)
 
         toggle.performClick()
@@ -137,10 +140,27 @@ class SidebarPreferencesTest {
         composeRule.onNodeWithContentDescription("深灰").performClick()
         composeRule.onNodeWithContentDescription("深灰").assertIsSelected()
         assertEquals(DarkBackground.GRAY, harness.settingsRepo.settingsFlow.value.darkBackground)
+        composeRule.onNodeWithText("跟随壁纸").performClick()
+        composeRule.onNodeWithText("跟随壁纸").assertIsSelected().performClick()
+        composeRule.onNodeWithContentDescription(HiColorPresets.Brand.label).assertIsNotSelected()
+        composeRule.onNodeWithContentDescription(HiColorPresets.Red.label).performClick()
+        composeRule.onNodeWithContentDescription(HiColorPresets.Red.label).assertIsSelected()
+        composeRule.onNodeWithText("跟随壁纸").assertIsNotSelected()
+        composeRule.onNodeWithText("系统栏着色").performClick()
+        composeRule.onNodeWithText("系统栏着色").assertIsOn()
         composeRule.onNodeWithText("墨水屏模式").performClick()
         composeRule.onNodeWithContentDescription("纯黑").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("暖纸").assertDoesNotExist()
+        composeRule.onNodeWithText("跟随系统").assertDoesNotExist()
+        composeRule.onNodeWithText("跟随壁纸").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(HiColorPresets.Red.label).assertDoesNotExist()
+        composeRule.onNodeWithText("系统栏着色").assertDoesNotExist()
+        composeRule.onNodeWithText("完成").assertIsDisplayed()
         composeRule.onNodeWithText("墨水屏模式").performClick()
+        composeRule.onNodeWithText("深色").assertIsSelected()
+        composeRule.onNodeWithContentDescription("深灰").assertIsSelected()
+        composeRule.onNodeWithContentDescription(HiColorPresets.Red.label).assertIsSelected()
+        composeRule.onNodeWithText("系统栏着色").assertIsOn()
         composeRule.onNodeWithText("浅色").performClick()
         composeRule.onNodeWithContentDescription("暖纸").assertIsSelected()
     }

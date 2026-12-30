@@ -1,5 +1,8 @@
 package net.jejer.hipda.feature.threaddetail.export
 
+import net.jejer.hipda.ui.designsystem.hiSheetBorder
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.ui.graphics.Color
 import android.content.ClipData
 import android.content.Intent
 import androidx.core.content.FileProvider
@@ -207,7 +210,9 @@ internal fun ThreadExportSheet(
             onDismiss()
         },
         sheetState = sheetState,
-        shape = HiShapeTokens.Large,
+        modifier = Modifier.hiSheetBorder(),
+        shape = HiShapeTokens.Sheet,
+        scrimColor = if (HiTheme.state.eInkMode) Color.Transparent else BottomSheetDefaults.ScrimColor,
         containerColor = cs.surfaceContainerHigh,
     ) {
         HiCappedFontScale {

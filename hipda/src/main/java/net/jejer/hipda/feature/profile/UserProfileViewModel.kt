@@ -26,6 +26,7 @@ data class UserProfileUiState(
     val avatarUrl: String? = null,
     val isOnline: Boolean = false,
     val headerStats: List<String> = emptyList(),
+    val managementRole: String? = null,
     val selectedTab: UserProfileTab = UserProfileTab.Info,
     val profileLoadState: HiLoadState<ParsedProfileDetails> = HiLoadState.Loading,
     val profileError: UiError? = null,
@@ -44,7 +45,7 @@ data class UserProfileUiState(
 
 /** 用户资料页 ViewModel：`资料` 与 `TA 的帖子` 各自维护独立加载/空/错态，黑名单操作 0ms 原地进度圈并按令牌撤销。 */
 class UserProfileViewModel(
-    private val uid: String,
+    uid: String,
     initialUsername: String,
     private val userRepository: UserRepository,
     private val blacklistRepository: BlacklistRepository,
@@ -62,7 +63,7 @@ class UserProfileViewModel(
 
     private val initialName = initialUsername.trim()
     private val _uiState = MutableStateFlow(
-        UserProfileUiState(uid, initialName, selectedTab = initialTab, isBlocked = initialName.isNotEmpty() && blacklistRepository.isBlocked(initialName)),
+        UserProfileUiState(resolvedUid, initialName, selectedTab = initialTab, isBlocked = initialName.isNotEmpty() && blacklistRepository.isBlocked(initialName)),
     )
     val uiState: StateFlow<UserProfileUiState> = _uiState.asStateFlow()
     private val _refreshErrors = MutableSharedFlow<UiError>(extraBufferCapacity = 1)
@@ -75,12 +76,12 @@ class UserProfileViewModel(
             }
         }
         loadProfile()
-        if (initialTab == UserProfileTab.Threads) loadThreadsFirstPage()
+        if (initialTab == UserProfileTab.Threads && uid.isNotBlank()) loadThreadsFirstPage()
     }
 
     fun selectTab(tab: UserProfileTab) {
         _uiState.update { it.copy(selectedTab = tab) }
-        if (tab == UserProfileTab.Threads && !_uiState.value.hasLoadedThreads && !loadingThreads) loadThreadsFirstPage()
+        if (tab == UserProfileTab.Threads && resolvedUid.isNotEmpty() && !_uiState.value.hasLoadedThreads) loadThreadsFirstPage()
     }
 
     fun loadProfile(priority: AccessPriority = AccessPriority.UserBlocking) {
@@ -89,7 +90,10 @@ class UserProfileViewModel(
         val refreshing = _uiState.value.profileLoadState.let { it is HiLoadState.Content || it == HiLoadState.Empty }
         _uiState.update {
             if (refreshing) it.copy(isRefreshingProfile = true)
-            else it.copy(profileLoadState = HiLoadState.Loading, profileError = null)
+            else if (resolvedUid.isEmpty()) it.copy(
+                profileLoadState = HiLoadState.Loading, profileError = null,
+                threadsLoadState = HiLoadState.Loading, threadsError = null,
+            ) else it.copy(profileLoadState = HiLoadState.Loading, profileError = null)
         }
         viewModelScope.launch {
             val res = runUserCall {
@@ -111,7 +115,7 @@ class UserProfileViewModel(
                         it.copy(
                             uid = resolvedUid,
                             displayUsername = name, avatarUrl = ProfileUrlSanitizer.sanitizeProfileImageUrl(p.avatarUrl),
-                            isOnline = p.isOnline, headerStats = parsed.headerStats,
+                            isOnline = p.isOnline, headerStats = parsed.headerStats, managementRole = p.managementRole,
                             isRefreshingProfile = false,
                             profileLoadState = if (parsed.sections.isEmpty()) HiLoadState.Empty else HiLoadState.Content(parsed),
                             profileError = null, isBlocked = name.isNotEmpty() && name in blacklistRepository.blockedUsernames.value,
@@ -132,7 +136,12 @@ class UserProfileViewModel(
                         _uiState.update { it.copy(isRefreshingProfile = false) }
                         _refreshErrors.tryEmit(mapped)
                     } else {
-                        _uiState.update { it.copy(profileLoadState = HiLoadState.Error("", mapped.details), profileError = mapped) }
+                        val error = HiLoadState.Error("", mapped.details)
+                        _uiState.update {
+                            if (resolvedUid.isEmpty()) it.copy(
+                                profileLoadState = error, profileError = mapped, threadsLoadState = error, threadsError = mapped,
+                            ) else it.copy(profileLoadState = error, profileError = mapped)
+                        }
                     }
                 }
             }
@@ -142,7 +151,7 @@ class UserProfileViewModel(
     fun loadThreadsFirstPage(priority: AccessPriority = AccessPriority.UserBlocking) {
         if (loadingThreads) return
         val targetUid = resolvedUid
-        if (targetUid.isEmpty()) return
+        if (targetUid.isEmpty()) return loadProfile(priority)
         loadingThreads = true
         // 刷新成功后再替换分页游标，失败时已有列表仍可继续翻页。
         val refreshing = _uiState.value.threadsLoadState.let { it is HiLoadState.Content || it == HiLoadState.Empty }
@@ -156,9 +165,10 @@ class UserProfileViewModel(
                 is UserThreadsResult.Success -> {
                     threadsSearchId = res.searchId
                     threadsPage = res.page
+                    val items = res.items.distinctBy { it.tid }
                     _uiState.update {
                         it.copy(
-                            threadsLoadState = if (res.items.isEmpty()) HiLoadState.Empty else HiLoadState.Content(res.items),
+                            threadsLoadState = if (items.isEmpty()) HiLoadState.Empty else HiLoadState.Content(items),
                             threadsError = null, hasLoadedThreads = true, hasNextThreadsPage = res.hasNextPage,
                             isRefreshingThreads = false, nextThreadsPageFailed = false, autoLoadMoreThreadsPaused = false,
                         )
@@ -192,8 +202,8 @@ class UserProfileViewModel(
             when (res) {
                 is UserThreadsResult.Success -> {
                     threadsSearchId = res.searchId ?: threadsSearchId; threadsPage = res.page
-                    val keys = existing.map { "${it.tid}:${it.pid}" }.toHashSet()
-                    val added = res.items.filter { keys.add("${it.tid}:${it.pid}") }
+                    val keys = existing.mapTo(hashSetOf()) { it.tid }
+                    val added = res.items.filter { keys.add(it.tid) }
                     _uiState.update { it.copy(threadsLoadState = HiLoadState.Content(existing + added), hasNextThreadsPage = res.hasNextPage, isLoadingNextThreadsPage = false, autoLoadMoreThreadsPaused = res.hasNextPage && added.isEmpty()) }
                 }
                 is UserError -> _uiState.update { it.copy(isLoadingNextThreadsPage = false, nextThreadsPageFailed = true, autoLoadMoreThreadsPaused = false) }

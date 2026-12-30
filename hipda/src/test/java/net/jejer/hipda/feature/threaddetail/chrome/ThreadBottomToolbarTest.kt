@@ -101,6 +101,9 @@ import androidx.compose.ui.Alignment
 import net.jejer.hipda.feature.app.auditGlassModifiers
 import net.jejer.hipda.feature.common.DetailChromeSpec
 import net.jejer.hipda.feature.common.FullScreenToggle
+import net.jejer.hipda.feature.common.LocalReadingTypographyController
+import net.jejer.hipda.feature.common.ReaderButtons
+import net.jejer.hipda.feature.common.ReadingTypographyController
 import net.jejer.hipda.feature.common.LocalPaneSnackbarController
 import net.jejer.hipda.feature.common.LocalPostLinkDispatcher
 import net.jejer.hipda.feature.common.PaneSnackbarController
@@ -130,6 +133,7 @@ import net.jejer.hipda.testing.withAnimatorDurationScale
 import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
+import net.jejer.hipda.ui.designsystem.HiThemeState
 import net.jejer.hipda.ui.designsystem.feedback.HiCountBadge
 import net.jejer.hipda.ui.designsystem.feedback.HiRollingNumber
 import net.jejer.hipda.ui.designsystem.feedback.hiPressScale
@@ -219,26 +223,31 @@ class ThreadBottomToolbarTest {
         assertFalse(glassState.hasSourceDemand)
     }
 
-    /** R-E4 S2 ② 回归：`suppressBottomGlass` 切换时 `LazyColumn` 底部留白保持恒定（`ThreadBottomToolbarClearance`），帖尾零跳动。 */
+    /** R-E4 S2 ② 回归：`suppressBottomGlass` 切换时 `LazyColumn` 底部留白保持恒定，帖尾零跳动。 */
     @Test
     fun suppressBottomGlass_keepsFixedBottomClearance_noScrollJumpAtThreadTail() {
         var suppress by mutableStateOf(false)
         val gateway = SiteAccessGateway(OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled })
         val vm = ThreadDetailViewModel(SimpleDetailRepository(floorCount = 18), gateway)
         lateinit var listState: androidx.compose.foundation.lazy.LazyListState
+        val style = ReaderButtons(scalePercent = 120, toolbarGapDp = 40)
 
         composeRule.setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 ProvideGlassEnvironment(state = GlassEnvironmentState.RefractionAndBlur) {
-                    listState = androidx.compose.foundation.lazy.rememberLazyListState()
-                    ThreadDetailPane(
-                        args = ThreadNavArgs(tid = "2602999", title = "底部留白固定测试"),
-                        chromeSpec = DetailChromeSpec(showBack = true, suppressBottomGlass = suppress),
-                        onBack = {},
-                        onOpenLogin = {},
-                        listState = listState,
-                        viewModel = vm,
-                    )
+                    CompositionLocalProvider(
+                        LocalReadingTypographyController provides ReadingTypographyController(floatingStyle = style),
+                    ) {
+                        listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                        ThreadDetailPane(
+                            args = ThreadNavArgs(tid = "2602999", title = "底部留白固定测试"),
+                            chromeSpec = DetailChromeSpec(showBack = true, suppressBottomGlass = suppress),
+                            onBack = {},
+                            onOpenLogin = {},
+                            listState = listState,
+                            viewModel = vm,
+                        )
+                    }
                 }
             }
         }
@@ -250,7 +259,7 @@ class ThreadBottomToolbarTest {
         val paddingBefore = listState.layoutInfo.afterContentPadding
         val indexBefore = listState.firstVisibleItemIndex
         val offsetBefore = listState.firstVisibleItemScrollOffset
-        assertTrue("正常态底部留白应至少为 ThreadBottomToolbarClearance", paddingBefore >= with(composeRule.density) { ThreadBottomToolbarClearance.roundToPx() })
+        assertTrue("正常态底部留白应覆盖工具栏及间距", paddingBefore >= with(composeRule.density) { (ThreadBottomToolbarHeight * 1.2f + 40.dp + ThreadBottomToolbarContentGap).roundToPx() })
 
         // 开启 suppressBottomGlass=true：卸载底部工具条但固定底部留白不得收缩，帖尾滚位严格 0 跳动
         suppress = true
@@ -423,10 +432,16 @@ class ThreadBottomToolbarTest {
                     assertWcagContrastAtLeast(4.5f, bg, cs.primary, "${preset.id}/$modeName opBadge(primary)")
                 }
                 val degradedSpec = resolveHiGlassStyleSpec(cs, darkTheme, GlassRenderTier.SOLID_DEGRADED, style = HiGlassStyle.Toolbar)
-                val buttonColor = replyButtonBackground(cs, darkTheme, pureBlack)
                 for (backdrop in listOf(Color.Black, Color.White)) {
                     val glassSurface = degradedSpec.degradedSurfaceColor.compositeOver(backdrop)
                     assertWcagContrastAtLeast(4.5f, glassSurface, cs.onSurfaceVariant, "${preset.id}/$modeName/ToolbarDegraded/onSurfaceVariant")
+                }
+                val theme = HiThemeState(
+                    themeMode = if (darkTheme) HiThemeMode.DARK else HiThemeMode.LIGHT,
+                    darkTheme = darkTheme, pureBlack = pureBlack, seed = preset.toSeed(),
+                )
+                val buttonColor = ReaderButtons().surfaceColor(cs, theme, active = false)
+                for (backdrop in listOf(cs.background, cs.surface, cs.surfaceContainer)) {
                     val replySurface = buttonColor.compositeOver(backdrop)
                     val icon = cs.onSurface.copy(alpha = 0.88f).compositeOver(replySurface)
                     assertWcagContrastAtLeast(4.5f, replySurface, icon, "${preset.id}/$modeName/replyButton")
@@ -616,6 +631,37 @@ class ThreadBottomToolbarTest {
     }
 
     @Test
+    fun pageButtons_reverseTapsFollowPageOrder_longPressFollowsScreenDirection() {
+        val jumps = mutableListOf<String>()
+        var page by mutableIntStateOf(2)
+        composeRule.setContent {
+            HiTheme {
+                ThreadBottomToolbar(
+                    page = page, lastPage = 3, latestFirst = true,
+                    glassState = rememberHiGlassState(), suppressBottomGlass = false,
+                    isJumpBarExpanded = false, onExpandedChange = {}, onReplyClick = {},
+                    onJumpToPage = { jumps += "page $it" },
+                    onJumpToFirstFloor = { jumps += "top" },
+                    onJumpToLatestReply = { error("倒序下箭头不能回到最新回复") },
+                    onJumpToReadingEnd = { jumps += "bottom" },
+                    isAtTop = false, isAtBottom = false,
+                )
+            }
+        }
+        val up = composeRule.onNodeWithContentDescription("上一页，更新的回复")
+        val down = composeRule.onNodeWithContentDescription("下一页，更早的回复")
+        up.performClick()
+        down.performClick()
+        up.performTouchInput { longClick() }
+        down.performTouchInput { longClick() }
+        composeRule.runOnIdle { page = 1 }
+        composeRule.onNodeWithContentDescription("阅读底部").performClick()
+        composeRule.runOnIdle { page = 3 }
+        composeRule.onNodeWithContentDescription("顶楼").performClick()
+        composeRule.runOnIdle { assertEquals(listOf("page 3", "page 1", "top", "bottom", "bottom", "top"), jumps) }
+    }
+
+    @Test
     fun pageLoading_delaysIndicatorWithoutMovingButtons() {
         var loading by mutableStateOf(false)
         composeRule.setContent {
@@ -685,7 +731,11 @@ class ThreadBottomToolbarTest {
         composeRule.waitForIdle()
         assertEquals(listOf("first", "page 2"), jumps)
 
+        // 两个短页都在一屏内时，首个可见楼层仍在第一页，但已没有可向下阅读的内容。
+        composeRule.runOnIdle { atBottom = true }
+        composeRule.onNodeWithContentDescription("最新回复").assertIsNotEnabled()
         composeRule.runOnIdle {
+            atBottom = false
             page = 2
             atTop = false
         }

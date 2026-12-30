@@ -41,6 +41,7 @@ import net.jejer.hipda.data.local.ReadingFilterMode
 import net.jejer.hipda.data.local.ReadingPositionDao
 import net.jejer.hipda.data.local.ReadingPositionEntity
 import net.jejer.hipda.data.message.NotifyRepository
+import net.jejer.hipda.data.message.UnreadRevision
 import net.jejer.hipda.data.network.access.AccessPriority
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.SettingsRepository
@@ -138,8 +139,8 @@ class DefaultThreadDetailRepository internal constructor(
     }
 
     private fun isFingerprintCompatible(cachedFingerprint: String?, expectedFingerprint: String?): Boolean {
-        if (expectedFingerprint.isNullOrBlank() || cachedFingerprint.isNullOrBlank()) return true
-        return cachedFingerprint == expectedFingerprint
+        // 收藏等入口的首页没有列表快照，不能据它确认新列表中的回复数。
+        return expectedFingerprint.isNullOrBlank() || cachedFingerprint == expectedFingerprint
     }
 
     private fun putPage1CacheEntryLocked(
@@ -184,7 +185,7 @@ class DefaultThreadDetailRepository internal constructor(
     }
 
     override fun scheduleRecordBrowseHistory(result: ThreadDetailLoadResult.Success, forumName: String?, replyCountAtOpen: Int?) {
-        val resolvedForumName = forumName?.trim().orEmpty().ifEmpty { result.forumName.orEmpty() }
+        val resolvedForumName = result.forumName.orEmpty().ifEmpty { forumName?.trim().orEmpty() }
         scheduleBrowseHistoryRecord(
             parsed = result.page,
             filter = result.filter,
@@ -303,7 +304,7 @@ class DefaultThreadDetailRepository internal constructor(
             // loadPage 仅消费尚未打开过的预取结果（消费后保留在缓存供 bindArgs 秒开与预取去重，但后续直接调用 loadPage 会走权威网络）
             val unconsumedPrefetch = consumePrefetch(pageKey, expectedFingerprint)
             if (unconsumedPrefetch != null) {
-                val resolvedForumName = forumName?.trim().orEmpty().ifEmpty { unconsumedPrefetch.forumName.orEmpty() }
+                val resolvedForumName = unconsumedPrefetch.forumName.orEmpty().ifEmpty { forumName?.trim().orEmpty() }
                 if (recordHistory) {
                     scheduleBrowseHistoryRecord(
                         parsed = unconsumedPrefetch.page,
@@ -493,9 +494,9 @@ class DefaultThreadDetailRepository internal constructor(
         @Volatile var invalidated = false
 
         fun tryJoinLocked(fingerprint: String?): Boolean {
-            if (invalidated || !isFingerprintCompatible(listFingerprint, fingerprint)) return false
+            if (invalidated) return false
             if (listFingerprint.isNullOrBlank()) listFingerprint = fingerprint
-            return true
+            return isFingerprintCompatible(listFingerprint, fingerprint)
         }
 
         private val requireAuthAtStart = isSignedIn()
@@ -920,6 +921,7 @@ class DefaultThreadDetailRepository internal constructor(
             }
         }
         val forumServer = settingsRepository.settings.first().forumServer
+        val unreadRevision = notifyRepository.unreadRevision()
         // AJAX 成功响应常缺少登录导航，不能触发自动重登后重放 POST。
         val outcome = try {
             forumHttpClient.postFormOnce(
@@ -941,7 +943,7 @@ class DefaultThreadDetailRepository internal constructor(
                                 page.meta.session.uid?.let { it == session.uid } != false
                             ) {
                                 invalidatePrefetchCache(normalizedTid)
-                                syncUnreadFromPageMeta(session.uid, page.meta)
+                                syncUnreadFromPageMeta(session.uid, page.meta, unreadRevision)
                                 return@withContext PollVotePostOutcome.Landed(page)
                             }
                         }
@@ -1033,6 +1035,7 @@ class DefaultThreadDetailRepository internal constructor(
         val forumServer = settingsRepository.settings.first().forumServer
         val accountUidAtStart = authRepository.currentAccount.value?.uid
         val startedAt = clock()
+        val unreadRevision = notifyRepository.unreadRevision()
         val response = try {
             forumHttpClient.getHtml(
                 relativePath = relativePath,
@@ -1063,7 +1066,7 @@ class DefaultThreadDetailRepository internal constructor(
                 requireAuth = requireAuth,
             )
             val navForumName = if (pageFailure == null) {
-                forumName?.trim()?.takeIf { it.isNotEmpty() } ?: extractForumNameFromNav(doc)
+                parsedPage.forumName ?: forumName?.trim()?.takeIf { it.isNotEmpty() }
             } else {
                 null
             }
@@ -1072,7 +1075,7 @@ class DefaultThreadDetailRepository internal constructor(
         if (failure != null) {
             return failure
         }
-        syncUnreadFromPageMeta(accountUidAtStart, parsed.meta)
+        syncUnreadFromPageMeta(accountUidAtStart, parsed.meta, unreadRevision)
 
         val resolvedThreadAuthorId = knownThreadAuthorId
             ?: parsed.floors.firstOrNull { it.floor == 1 }?.uid?.let(::validatePositiveId)
@@ -1317,10 +1320,10 @@ class DefaultThreadDetailRepository internal constructor(
         PollVotePostOutcome.Failed(ThreadDetailError.SiteError(message))
     }
 
-    private fun syncUnreadFromPageMeta(accountUidAtStart: String?, meta: DiscuzPageMeta) {
+    private fun syncUnreadFromPageMeta(accountUidAtStart: String?, meta: DiscuzPageMeta, revision: UnreadRevision?) {
         if (accountUidAtStart != null && authRepository.currentAccount.value?.uid == accountUidAtStart &&
             meta.session.isLoggedIn && (meta.session.uid == null || meta.session.uid == accountUidAtStart)
-        ) notifyRepository.updateFromPageMeta(meta.promptCounts)
+        ) notifyRepository.updateFromPageMeta(meta.promptCounts, revision, meta.hasCompleteNotifyCounts)
     }
 
     private fun isSignedIn(): Boolean = authRepository.currentAccount.value != null
@@ -1454,18 +1457,6 @@ class DefaultThreadDetailRepository internal constructor(
                 val match = HEAD_SCRIPT_TID_REGEX.find(data) ?: continue
                 val candidate = validatePositiveId(match.groupValues[1])
                 if (candidate != null) return candidate
-            }
-            return null
-        }
-
-        private fun extractForumNameFromNav(doc: Document): String? {
-            val navEl = doc.firstMatch("div#nav") ?: return null
-            for (link in navEl.select("a")) {
-                val href = link.attr("href")
-                if (href.indexOf("fid=") > 0) {
-                    val text = DiscuzTextDecoder.decodeDoubleEscapedEntities(link.text()).trim()
-                    if (text.isNotEmpty()) return text
-                }
             }
             return null
         }

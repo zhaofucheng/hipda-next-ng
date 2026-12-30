@@ -1,13 +1,16 @@
 package net.jejer.hipda.ui.shell
 
+import net.jejer.hipda.data.settings.AppSettings
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Create
 import androidx.compose.material.icons.rounded.Face
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.ShoppingCart
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -18,9 +21,7 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-/**
- * HiPDA 版块静态元数据（对应旧版 `HiUtils.java:84-106` 的 21 个内置版块，不依赖 FontAwesome）。
- */
+/** HiPDA 内置版块信息。 */
 @Immutable
 data class ForumMetadata(
     val fid: Int,
@@ -28,6 +29,7 @@ data class ForumMetadata(
     val shortLabel: String,
     val icon: ImageVector?,
     val topBarTitle: String = fullName,
+    val restricted: Boolean = false,
 ) {
     /** 圆角首字/短标徽标文本（最多 2 个拉丁字母/数字或 1 个汉字）。 */
     val badgeMonogram: String
@@ -93,21 +95,19 @@ fun normalizeForumMonogram(raw: String): String {
 private fun Char.isAsciiAlphaNum(): Boolean =
     this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
 
-/** 21 个内置版块静态元数据注册表，供侧栏、预览页与论坛页共用。 */
+/** 内置版块注册表，供侧栏、预览页与论坛页共用。 */
 object ForumMetadataRegistry {
     /** 默认关注的版块（Discovery、Buy & Sell，与 `AppSettings.DEFAULT_FOLLOWED_FORUMS` 一致）。 */
     val DefaultFollowedForumIds: List<Int> = listOf(2, 6)
 
-    val BuiltInForums: List<ForumMetadata> = listOf(
+    val AllForums: List<ForumMetadata> = listOf(
         ForumMetadata(fid = 2, fullName = "Discovery", shortLabel = "D", icon = ForumVectorIcons.Compass, topBarTitle = "D版"),
         ForumMetadata(fid = 6, fullName = "Buy & Sell", shortLabel = "BS", icon = Icons.Rounded.ShoppingCart, topBarTitle = "BS"),
         ForumMetadata(fid = 7, fullName = "Geek Talks", shortLabel = "极", icon = ForumVectorIcons.Code),
-        ForumMetadata(fid = 59, fullName = "E-INK", shortLabel = "墨", icon = ForumVectorIcons.Book),
         ForumMetadata(fid = 12, fullName = "PalmOS", shortLabel = "P", icon = ForumVectorIcons.Pda),
-        ForumMetadata(fid = 57, fullName = "疑似机器人", shortLabel = "机", icon = ForumVectorIcons.Robot),
+        ForumMetadata(fid = 40, fullName = "Palm芝麻宝典", shortLabel = "芝", icon = ForumVectorIcons.Book),
         ForumMetadata(fid = 63, fullName = "已完成交易", shortLabel = "已", icon = Icons.Rounded.CheckCircle),
         ForumMetadata(fid = 62, fullName = "Joggler", shortLabel = "J", icon = ForumVectorIcons.SmartDisplay),
-        ForumMetadata(fid = 5, fullName = "站务与公告", shortLabel = "站", icon = Icons.Rounded.Info),
         ForumMetadata(fid = 9, fullName = "Smartphone", shortLabel = "SP", icon = Icons.Rounded.Phone),
         ForumMetadata(fid = 56, fullName = "iPhone, iPod Touch，iPad", shortLabel = "果", icon = ForumVectorIcons.Tablet),
         ForumMetadata(fid = 60, fullName = "Android, Chrome, & Google", shortLabel = "安", icon = ForumVectorIcons.Droid),
@@ -118,12 +118,30 @@ object ForumMetadataRegistry {
         ForumMetadata(fid = 23, fullName = "随笔与个人文集", shortLabel = "文", icon = Icons.Rounded.Create),
         ForumMetadata(fid = 25, fullName = "吃喝玩乐", shortLabel = "玩", icon = ForumVectorIcons.Dining),
         ForumMetadata(fid = 51, fullName = "La Femme", shortLabel = "LF", icon = Icons.Rounded.Face),
-        ForumMetadata(fid = 65, fullName = "改版建议", shortLabel = "议", icon = Icons.Rounded.ThumbUp),
         ForumMetadata(fid = 64, fullName = "只讨论2.0", shortLabel = "讨", icon = ForumVectorIcons.ChatBubble),
         ForumMetadata(fid = 70, fullName = "俄乌战争", shortLabel = "乌", icon = ForumVectorIcons.Globe),
+        ForumMetadata(5, "4D4Y站务与公告", "站", Icons.Rounded.Info, restricted = true),
+        ForumMetadata(57, "疑似机器人", "疑", Icons.Rounded.Warning, restricted = true),
+        ForumMetadata(59, "E-INK", "墨", Icons.AutoMirrored.Rounded.List, restricted = true),
+        ForumMetadata(65, "临时回收站", "收", Icons.Rounded.Delete, restricted = true),
     )
 
-    private val byFid: Map<Int, ForumMetadata> = BuiltInForums.associateBy { it.fid }
+    val BuiltInForums = AllForums.filterNot { it.restricted }
+    private val byFid: Map<Int, ForumMetadata> = AllForums.associateBy { it.fid }
+
+    /** 已通过站点校验的受限版块只在对应账号的顺序里插入。 */
+    fun followed(settings: AppSettings, uid: String?): List<Int> {
+        val shared = settings.followedForums.filterNot { byFid[it]?.restricted == true }
+        val positions = uid?.let { settings.restrictedForumPositions[it] } ?: return shared
+        return shared.toMutableList().apply {
+            positions.entries.sortedBy { it.value }.forEach { (fid, index) ->
+                if (byFid[fid]?.restricted == true) add(index.coerceIn(0, size), fid)
+            }
+        }
+    }
+
+    fun orderedChoices(followed: List<Int>): List<ForumMetadata> =
+        resolveAll(followed) + BuiltInForums.filterNot { it.fid in followed }
 
     /** 查找内置版块；未命中时返回 `icon = null` 的动态回退元数据（自动使用圆角首字徽标）。 */
     fun resolve(fid: Int, fallbackName: String? = null): ForumMetadata {
@@ -226,22 +244,6 @@ internal object ForumVectorIcons {
         horizontalLineTo(17f)
         moveTo(11f, 18f)
         horizontalLineTo(13f)
-    }
-
-    val Robot: ImageVector = stroked("Robot") {
-        moveTo(12f, 3f)
-        verticalLineTo(7f)
-        moveTo(5f, 7f)
-        horizontalLineTo(19f)
-        verticalLineTo(18f)
-        horizontalLineTo(5f)
-        close()
-        moveTo(9f, 12f)
-        horizontalLineTo(9.01f)
-        moveTo(15f, 12f)
-        horizontalLineTo(15.01f)
-        moveTo(9f, 15.5f)
-        horizontalLineTo(15f)
     }
 
     val SmartDisplay: ImageVector = stroked("SmartDisplay") {

@@ -23,4 +23,7 @@ data class DiscuzPageMeta(
     val formhash: String?,
     val errorMessage: String?,
     val promptCounts: PromptCounts,
+    /** Missing or malformed counters cannot confirm a decrease. */
+    val hasCompleteNotifyCounts: Boolean = true,
+    val hasPmCount: Boolean = true,
 )

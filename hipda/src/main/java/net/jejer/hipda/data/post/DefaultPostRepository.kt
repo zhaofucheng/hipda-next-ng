@@ -127,7 +127,11 @@ class DefaultPostRepository internal constructor(
             return PrePostResult.RealNameBindRequired
         }
 
-        return when (val parsed = response.parseDocument { doc, meta -> PrePostParser.parse(doc, request.mode, meta) }) {
+        val edit = request as? PrePostRequest.EditPost
+        val parsed = response.parseDocument { doc, meta ->
+            PrePostParser.parse(doc, request.mode, meta, edit?.tid, edit?.pid)
+        }
+        return when (parsed) {
             is PrePostParseResult.Success -> {
                 val base = response.url.toHttpUrlOrNull()
                 val decoded = decodePrePostInfoForEditor(parsed.info).copy(
@@ -176,14 +180,11 @@ class DefaultPostRepository internal constructor(
             return PostSubmitResult.InvalidInput(errorMessage)
         }
 
-        // Creating a thread or a reply is never replayable, even outside the UI queue.
-        val session = when (request) {
-            is PostSubmitRequest.EditPost, is PostSubmitRequest.DeletePost -> null
-            else -> queuedSession ?: PostSendSession.capture(authRepository)
-                ?: return PostSubmitResult.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
-        }
+        // Even edits and deletions must not be replayed after an ambiguous response.
+        val session = queuedSession ?: PostSendSession.capture(authRepository)
+            ?: return PostSubmitResult.AuthRequired(AuthRequiredReason.NOT_LOGGED_IN)
         return submitMutex.withLock {
-            if (session != null && !session.isCurrent(authRepository)) return@withLock sessionChanged()
+            if (!session.isCurrent(authRepository)) return@withLock sessionChanged()
             val activeUidAtStart = authRepository.currentAccount.value?.uid
             val previousDraft = request.draftKey?.let { observeDraft(it).first() }
             resetCooldownIfAccountChanged(activeUidAtStart)
@@ -208,41 +209,37 @@ class DefaultPostRepository internal constructor(
                 }
 
             val settings = settingsRepository.settings.first()
-            if (request is PostSubmitRequest.EditPost &&
-                (activeUidAtStart != authRepository.currentAccount.value?.uid ||
-                    prePostInfo.meta.session.uid?.takeIf { it.isNotBlank() }?.let { it != activeUidAtStart } == true)
-            ) return@withLock sessionChanged()
+            if (!session.isCurrent(authRepository)) return@withLock sessionChanged()
+            val formOwner = prePostInfo.meta.session.uid
+            if (!formOwner.isNullOrBlank() && formOwner != session.uid) return@withLock sessionChanged()
             val message = buildFinalMessage(request, prePostInfo, cleanedNewAttachments, settings)
             val postPath = buildSubmitPath(request, prePostInfo)
             val fields = buildSubmitFields(request, prePostInfo, message, cleanedNewAttachments, cleanedDeletedAttachments, nowMs())
             val submitResult = try {
-                if (session != null) {
-                    if (!session.isCurrent(authRepository)) return@withLock sessionChanged()
-                    val formOwner = prePostInfo.meta.session.uid
-                    if (!formOwner.isNullOrBlank() && formOwner != session.uid) return@withLock sessionChanged()
-                    val body = session.bodyFor(authRepository, gbkFormBody(fields))
-                    forumHttpClient.postFormOnce(postPath, body, priority, PostSendSession.TIMEOUT).use { response ->
-                        if (response.isRedirect) {
-                            evaluatePostRedirect(response.request.url, response.code, response.header("Location"))
-                        } else {
-                            evaluatePostHtml(response.request.url, response.readForumHtml())
-                        }
+                val body = session.bodyFor(authRepository, gbkFormBody(fields))
+                forumHttpClient.postFormOnce(postPath, body, priority, PostSendSession.TIMEOUT).use { response ->
+                    val source = response.request.url
+                    if (!response.isRedirect) {
+                        evaluatePostHtml(source, response.readForumHtml())
+                    } else {
+                        val location = response.header("Location")
+                        val receipt = evaluatePostRedirect(source, response.code, location, request is PostSubmitRequest.DeletePost)
+                        if (receipt is PostSubmitResult.Success &&
+                            (request is PostSubmitRequest.EditPost || request is PostSubmitRequest.DeletePost)
+                        ) {
+                            // Follow only a verified same-forum receipt. Reuse this read for the detail view.
+                            val target = checkNotNull(source.forumTarget(location))
+                            val path = target.pathSegments.last() + "?" + target.encodedQuery
+                            val page = forumHttpClient.getHtml(path, priority)
+                            evaluateEditResponse(receipt, page, settings.forumServer, request is PostSubmitRequest.DeletePost)
+                        } else receipt
                     }
-                } else {
-                    val response = forumHttpClient.postGbkForm(
-                        relativePath = postPath,
-                        fields = fields,
-                        priority = priority,
-                        requireAuth = true,
-                        isUnauthenticated = ::isPostResponseUnauthenticated,
-                    )
-                    evaluateEditResponse(request, response, settings.forumServer)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val failure = mapExceptionToSubmitResult(e)
-                if (session?.writeStarted == true && failure is PostSubmitResult.NetworkError &&
+                if (session.writeStarted && failure is PostSubmitResult.NetworkError &&
                     !(e is ForumHttpException && e.statusCode in 400..499 && e.statusCode != 408)
                 ) PostSubmitResult.Unconfirmed else failure
             }
@@ -368,45 +365,29 @@ class DefaultPostRepository internal constructor(
     }
 
     private suspend fun evaluateEditResponse(
-        request: PostSubmitRequest,
+        receipt: PostSubmitResult.Success,
         response: ForumHtmlResponse,
         forumServer: String,
+        deletion: Boolean,
     ): PostSubmitResult {
-        if (isRealNameBindUrl(response.url)) {
-            return PostSubmitResult.RealNameBindRequired
+        if (isRealNameBindUrl(response.url)) return PostSubmitResult.RealNameBindRequired
+        if (response.isLoginRedirectOrFormPage()) return sessionChanged()
+        response.siteAlertMessage()?.let { return PostSubmitResult.SiteError(it) }
+        val target = response.url.toHttpUrlOrNull() ?: return PostSubmitResult.Unconfirmed
+        if (receipt.threadDeleted && target.pathSegments.last() == "forumdisplay.php") return receipt
+        val tid = receipt.tid
+        if (target.pathSegments.last() != "viewthread.php" || target.queryParameterValues("tid") != listOf(tid)) {
+            return PostSubmitResult.Unconfirmed
         }
-
-        if (request is PostSubmitRequest.DeletePost &&
-            response.url.contains("forumdisplay.php", ignoreCase = true)
+        val parsed = parseRedirectedThreadPage(response, tid, forumServer)
+        // A deleted reply no longer has a floor to parse. Its verified POST redirect,
+        // matching thread and authenticated, error-free landing page are the receipt.
+        if (parsed == null && !(deletion && response.meta.session.isLoggedIn) &&
+            !response.parseDocument { doc, _ -> doc.selectFirst("div.alert_right") != null }
         ) {
-            return PostSubmitResult.Success(
-                tid = request.tid.trim(),
-                threadDeleted = true,
-                redirectedPage = null,
-            )
+            return PostSubmitResult.Unconfirmed
         }
-
-        val isThreadRedirect = response.url.contains("viewthread.php", ignoreCase = true) ||
-            response.url.contains("redirect.php", ignoreCase = true)
-        val resolvedTid = DiscuzUrlHelper.extractQueryParam(response.url, "tid")
-            ?: DiscuzUrlHelper.extractQueryParam(response.url, "ptid")
-
-        if (isThreadRedirect && resolvedTid != null && DiscuzUrlHelper.isValidId(resolvedTid)) {
-            val tid = resolvedTid.trim()
-            val parsedPage = parseRedirectedThreadPage(
-                response = response,
-                tid = tid,
-                forumServer = forumServer,
-            )
-            return PostSubmitResult.Success(
-                tid = tid,
-                threadDeleted = false,
-                redirectedPage = parsedPage,
-            )
-        }
-
-        val message = response.siteAlertMessage() ?: if (request is PostSubmitRequest.DeletePost) "删除失败" else "编辑失败"
-        return PostSubmitResult.SiteError(message)
+        return PostSubmitResult.Success(tid = tid, redirectedPage = parsed)
     }
 
     private suspend fun parseRedirectedThreadPage(
@@ -848,7 +829,7 @@ class DefaultPostRepository internal constructor(
             add("formhash" to prePostInfo.formhash)
             add("posttime" to (prePostInfo.postTimeSeconds ?: (postTimeMs / 1_000L)).toString())
             add("wysiwyg" to "0")
-            add("usesig" to "1")
+            if (request !is PostSubmitRequest.EditPost || prePostInfo.useSignature != false) add("usesig" to "1")
             add("message" to finalMessage)
 
             if (request is PostSubmitRequest.DeletePost) {

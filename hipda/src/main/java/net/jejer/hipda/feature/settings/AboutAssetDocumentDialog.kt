@@ -5,16 +5,24 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,10 +38,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -41,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jejer.hipda.R
 import net.jejer.hipda.feature.common.contentAccentOn
+import net.jejer.hipda.feature.threaddetail.chrome.ToolbarVectorIcons
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
@@ -128,6 +140,7 @@ fun AboutAssetDocumentDialog(
                         ) {
                             Text(
                                 text = if (document == AboutAssetDocument.Help) helpText(cur.text, accent) else AnnotatedString(cur.text),
+                                inlineContent = if (document == AboutAssetDocument.Help) helpArrowPairs else emptyMap(),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -150,6 +163,22 @@ fun AboutAssetDocumentDialog(
     )
 }
 
+// 纯文本保留箭头作后备，在帮助里直接展示实际按钮的图标。
+private val helpArrowPairs by lazy {
+    mapOf(
+        "⌃⌄" to (Icons.Rounded.KeyboardArrowUp to Icons.Rounded.KeyboardArrowDown),
+        "︽︾" to (ToolbarVectorIcons.PageUp to ToolbarVectorIcons.PageDown),
+        "⤒⤓" to (ToolbarVectorIcons.QuickJumpToTop to ToolbarVectorIcons.QuickJumpToBottom),
+    ).mapValues { (_, icons) ->
+        InlineTextContent(Placeholder(2.6.em, 1.3.em, PlaceholderVerticalAlign.TextCenter)) {
+            Row(Modifier.fillMaxSize()) {
+                Icon(icons.first, null, Modifier.weight(1f), tint = MaterialTheme.colorScheme.onSurface)
+                Icon(icons.second, null, Modifier.weight(1f), tint = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
 /** 帮助各节以空行分隔，每节首行为小标题。 */
 @Composable
 private fun helpText(text: String, accent: Color): AnnotatedString {
@@ -159,7 +188,15 @@ private fun helpText(text: String, accent: Color): AnnotatedString {
             var sectionStart = true
             text.trimEnd().lineSequence().forEachIndexed { index, line ->
                 if (index > 0) append('\n')
-                if (sectionStart) withStyle(heading) { append(line) } else append(line)
+                val prefix = line.take(2)
+                when {
+                    sectionStart -> withStyle(heading) { append(line) }
+                    prefix in helpArrowPairs -> {
+                        appendInlineContent(prefix, prefix)
+                        append(line.drop(prefix.length))
+                    }
+                    else -> append(line)
+                }
                 sectionStart = line.isBlank()
             }
         }

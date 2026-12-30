@@ -96,7 +96,8 @@ class ProfileUrlSanitizerTest {
 
             论坛统计
 
-            帖子: 42
+            帖子: 42 篇(占全部帖子的 %)
+            精华: 2 篇
 
             末尾空标题
         """.trimIndent()
@@ -104,5 +105,7 @@ class ProfileUrlSanitizerTest {
         val parsed = parseProfileDetails(raw)
         assertEquals(listOf("基本资料", "论坛统计"), parsed.sections.map { it.title })
         assertTrue(parsed.sections.all { it.lines.isNotEmpty() })
+        assertEquals(listOf("帖子 42", "积分 120"), parsed.headerStats)
+        assertEquals(listOf("用户组: 正式会员", "精华: 2 篇"), parsed.sections.flatMap { it.lines })
     }
 }

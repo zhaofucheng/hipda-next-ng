@@ -93,6 +93,7 @@ class MessagesListViewModel internal constructor(
     private var composeSendJob: Job? = null
     private var smsRequestedInGen = false
     private var notifyRequestedInGen = false
+    internal val unreadBatch get() = notifyRepository.unreadPillBatch
     private var requestedSmsBatch: Long? = null
     private var requestedNotifyBatch: Long? = null
     private var syncedSmsUnread = 0
@@ -100,7 +101,7 @@ class MessagesListViewModel internal constructor(
     private var smsNeedsRefreshOnEntry = false
     private var notifyNeedsRefreshOnEntry = false
     private val previewSlots = Semaphore(2)
-    // Keep server eligibility separate from optimistic local read markers.
+    // Keep preview eligibility separate from row rendering.
     private val previewCandidates = MutableStateFlow<Map<String, SmsConversationItem>>(emptyMap())
 
     private val isSignedIn: Boolean get() = authRepository.currentAccount.value != null
@@ -109,6 +110,18 @@ class MessagesListViewModel internal constructor(
     private val composeState = MutableStateFlow(NewSmsComposeUiState(cooldownSeconds = smsRepository.getRemainingCooldownSeconds().coerceAtLeast(0)))
     private val _events = MutableSharedFlow<MessagesListEvent>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: SharedFlow<MessagesListEvent> = _events.asSharedFlow()
+
+    private fun SmsTabUiState.withUnreadPeers(peers: UnreadSmsPeers?): SmsTabUiState {
+        if (peers == null || ownerUid == null || ownerUid != peers.ownerUid) return this
+        return copy(items = items.map { row ->
+            val summary = peers.summaries[row.uid]
+            when {
+                summary != null -> row.copy(isNew = true, summary = summary.ifBlank { row.summary })
+                row.isNew && peers.count == peers.summaries.size -> row.copy(isNew = false)
+                else -> row
+            }
+        })
+    }
 
     val uiState: StateFlow<MessagesListUiState> = combine(
         authRepository.currentAccount, notifyRepository.smsUnreadCount, notifyRepository.notifyUnreadCount,
@@ -140,6 +153,11 @@ class MessagesListViewModel internal constructor(
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { notifyRepository.smsUnreadCount.collect { syncUnreadWatermark(false, it) } }
+        notifyRepository.unreadSmsPeers?.let { peers ->
+            viewModelScope.launch {
+                peers.collect { unread -> smsState.update { it.withUnreadPeers(unread) } }
+            }
+        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { notifyRepository.notifyUnreadCount.collect { syncUnreadWatermark(true, it) } }
         viewModelScope.observeMessageAuthChanges(
             authRepository, { smsState.value.error?.action == UiErrorAction.Login || notifyState.value.error?.action == UiErrorAction.Login || composeState.value.sendError?.requiresLogin == true },
@@ -263,10 +281,10 @@ class MessagesListViewModel internal constructor(
         syncUnreadWatermark(isNotify, if (isNotify) notifyRepository.notifyUnreadCount.value else notifyRepository.smsUnreadCount.value)
         val batch = notifyRepository.unreadPillBatch?.value
         val shouldRefresh = if (isNotify) {
-            val newBatch = batch != null && batch.notifyUnreadCount > 0 && batch.id != requestedNotifyBatch
+            val newBatch = batch != null && batch.notifyUnreadCount > 0 && batch.notifyRevision != requestedNotifyBatch
             (newBatch || notifyNeedsRefreshOnEntry) && notifyLoadJob?.isActive != true
         } else {
-            val newBatch = batch != null && batch.smsUnreadCount > 0 && batch.id != requestedSmsBatch
+            val newBatch = batch != null && batch.smsUnreadCount > 0 && batch.smsRevision != requestedSmsBatch
             (newBatch || smsNeedsRefreshOnEntry) && smsLoadJob?.isActive != true
         }
         if (!shouldRefresh) return
@@ -277,15 +295,16 @@ class MessagesListViewModel internal constructor(
     fun refresh(entry: ShellSidebarEntry, priority: AccessPriority = AccessPriority.UserBlocking, forceFullLoad: Boolean = false) {
         activeTab = normalizeMessageEntry(entry)
         if (!isSignedIn) { applySignedOutState(); return }
+        val pending = if (activeTab == ShellSidebarEntry.Notify) notifyLoadJob else smsLoadJob
+        if (!forceFullLoad && pending?.isActive == true) return
         val hasItems = !forceFullLoad && if (activeTab == ShellSidebarEntry.Notify) uiState.value.notify.entries.isNotEmpty() else smsState.value.items.isNotEmpty()
         loadTab(activeTab, hasItems, priority)
     }
 
-    fun markConversationLocallyRead(uid: String) {
+    fun onConversationOpening(uid: String) {
         val trimmed = uid.trim().ifEmpty { return }
         previewCandidates.update { it - trimmed }
         smsNeedsRefreshOnEntry = true
-        smsState.update { cur -> cur.copy(items = cur.items.map { if (it.uid == trimmed && it.isNew) it.copy(isNew = false) else it }) }
     }
 
     fun clearConversation(uid: String) {
@@ -302,15 +321,21 @@ class MessagesListViewModel internal constructor(
         }
     }
 
+    internal fun notificationTarget(entry: NotifyEntry, open: (ThreadNavArgs) -> Unit) =
+        notifyRepository.notificationTarget(entry, open)
+
+    internal fun expandedNotice(entry: NotifyEntry) = ExpandedNotice(entry, notifyRepository.readConfirmation(entry))
+
     fun onNotificationOpened(entry: NotifyEntry) {
+        val confirm = notifyRepository.readConfirmation(entry) ?: return
         val gen = authGeneration
-        viewModelScope.launch { if (authGeneration == gen) notifyRepository.markNotificationRead(entry.key) }
+        viewModelScope.launch { if (authGeneration == gen) confirm() }
     }
 
-    fun markAllNotificationsRead() {
+    fun markAllNotificationsRead(displayed: List<NotifyEntry> = uiState.value.notify.entries) {
         if (notifyState.value.isMarkingAllRead || !isSignedIn) return
         val gen = authGeneration
-        val batch = notifyRepository.unreadBatchForMarking()
+        val batch = notifyRepository.visibleBatch(displayed, allowPartial = true) ?: return
         notifyState.update { it.copy(isMarkingAllRead = true) }
         viewModelScope.launch {
             val complete = try {
@@ -322,18 +347,33 @@ class MessagesListViewModel internal constructor(
             }
             if (authGeneration != gen) return@launch
             notifyState.update { it.copy(isMarkingAllRead = false) }
-            _events.tryEmit(if (complete) MessagesListEvent.AllNotificationsMarkedRead
-            else MessagesListEvent.ShowError(UiError(R.string.messages_mark_all_incomplete)))
+            when {
+                !complete -> _events.tryEmit(MessagesListEvent.ShowError(UiError(R.string.messages_mark_all_incomplete)))
+                !batch.partial -> _events.tryEmit(MessagesListEvent.AllNotificationsMarkedRead)
+            }
         }
     }
 
-    internal fun onTabDisplayed(entry: ShellSidebarEntry, batchId: Long) {
-        notifyRepository.onUnreadBatchOpened(batchId, sms = entry == ShellSidebarEntry.Sms, notify = entry == ShellSidebarEntry.Notify)
+    internal fun onTabDisplayed(entry: ShellSidebarEntry, revision: Long) {
+        val batch = unreadBatch?.value ?: return
+        if (batch.accountUid != authRepository.currentAccount.value?.uid) return
+        val sms = entry == ShellSidebarEntry.Sms
+        if (sms) {
+            if (revision != batch.smsRevision || batch.smsUnreadCount == 0) return
+            val peers = uiState.value.sms.items.unreadPeers()
+            if (peers.size != batch.smsUnreadCount || notifyRepository.unreadSmsPeers?.value?.let {
+                    !peers.containsAll(it.summaries.keys)
+                } == true) return
+        } else if (revision != batch.notifyRevision || batch.notifyUnreadCount == 0 ||
+            notifyRepository.visibleBatch(uiState.value.notify.entries) == null
+        ) return
+        notifyRepository.onUnreadBatchOpened(batch.id, sms = sms, notify = !sms)
     }
 
     private fun loadTab(entry: ShellSidebarEntry, isRefresh: Boolean, priority: AccessPriority) {
-        val batchId = notifyRepository.unreadPillBatch?.value?.id
+        val batch = unreadBatch?.value
         if (entry == ShellSidebarEntry.Sms) {
+            val batchId = batch?.takeIf { it.smsUnreadCount > 0 }?.smsRevision
             requestedSmsBatch = batchId
             val owner = authRepository.currentAccount.value?.uid
             previewCandidates.value = emptyMap()
@@ -348,13 +388,14 @@ class MessagesListViewModel internal constructor(
                 { page ->
                     if (owner == null || owner != authRepository.currentAccount.value?.uid) return@launchTabFetch
                     smsNeedsRefreshOnEntry = false; syncedSmsUnread = notifyRepository.smsUnreadCount.value
-                    val displayed = batchId ?: notifyRepository.unreadPillBatch?.value?.id
+                    val displayed = batchId ?: unreadBatch?.value?.takeIf { it.smsUnreadCount > 0 }?.smsRevision
+                    requestedSmsBatch = displayed
                     smsState.update {
                         it.copy(
                             ownerUid = owner, items = page.items, hasLoadedOnce = true, isLoading = false,
                             isRefreshing = false, error = null, challengeFailure = null,
-                            loadedBatchId = displayed?.takeIf { page.items.any { row -> row.isNew } },
-                        )
+                            loadedBatchId = displayed,
+                        ).withUnreadPeers(notifyRepository.unreadSmsPeers?.value)
                     }
                     // Ambiguous duplicate UIDs can include an unread row. Never request them by UID.
                     previewCandidates.value = page.items.groupBy { it.uid }.mapNotNull { (uid, rows) ->
@@ -371,6 +412,7 @@ class MessagesListViewModel internal constructor(
                 },
             )
         } else {
+            val batchId = batch?.takeIf { it.notifyUnreadCount > 0 }?.notifyRevision
             requestedNotifyBatch = batchId
             notifyRequestedInGen = true
             notifyNeedsRefreshOnEntry = false
@@ -378,14 +420,18 @@ class MessagesListViewModel internal constructor(
             notifyLoadJob?.cancel()
             val had = uiState.value.notify.entries.isNotEmpty()
             notifyState.update { it.copy(isLoading = !isRefresh && !had, isRefreshing = isRefresh && had, error = if (had) it.error else null, challengeFailure = if (had) it.challengeFailure else null) }
-            notifyLoadJob = launchTabFetch({ notifyRepository.getNotifications(priority) }, { uiState.value.notify.entries.isNotEmpty() },
-                { feed ->
+            notifyLoadJob = launchTabFetch({
+                if (batchId == null || priority == AccessPriority.UserExplicit) notifyRepository.getNotifications(priority)
+                else notifyRepository.getUnreadNotifications(priority)
+            }, { uiState.value.notify.entries.isNotEmpty() },
+                { _ ->
                     notifyNeedsRefreshOnEntry = false; syncedNotifyUnread = notifyRepository.notifyUnreadCount.value
-                    val displayed = batchId ?: notifyRepository.unreadPillBatch?.value?.id
+                    val displayed = batchId ?: unreadBatch?.value?.takeIf { it.notifyUnreadCount > 0 }?.notifyRevision
+                    requestedNotifyBatch = displayed
                     notifyState.update {
                         it.copy(
                             hasLoadedOnce = true, isLoading = false, isRefreshing = false, error = null, challengeFailure = null,
-                            loadedBatchId = displayed?.takeIf { feed.entries.any { row -> !row.isRead } },
+                            loadedBatchId = displayed,
                         )
                     }
                 },

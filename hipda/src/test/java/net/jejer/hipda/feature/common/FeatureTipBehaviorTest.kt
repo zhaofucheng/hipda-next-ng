@@ -46,6 +46,7 @@ import net.jejer.hipda.parser.search.SearchPage
 import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.data.settings.FakeSettingsRepository
 import net.jejer.hipda.data.settings.ThreadLongPressAction
+import net.jejer.hipda.data.settings.ThreadTopBarAction
 import net.jejer.hipda.data.threaddetail.PollVoteResult
 import net.jejer.hipda.data.threaddetail.ThreadDetailFilter
 import net.jejer.hipda.data.threaddetail.ThreadDetailFloorItem
@@ -109,7 +110,7 @@ class FeatureTipBehaviorTest {
         var seen by mutableStateOf(emptySet<FeatureTip>())
         var showForumTabs by mutableStateOf(false)
         var longPressAction by mutableStateOf(ThreadLongPressAction.PREVIEW)
-        val vmWithSticky = buildForumViewModel(stickyCount = 1)
+        val vmWithSticky = buildForumViewModel(stickyCount = 1, newRepliesAt = 40)
         val vmNoSticky = buildForumViewModel(stickyCount = 0)
         var useSticky by mutableStateOf(true)
         var previewed = false
@@ -122,7 +123,7 @@ class FeatureTipBehaviorTest {
                 ) {
                     ForumPane(
                         source = ForumListSource.Forum(2),
-                        chromeSpec = ForumChromeSpec(showForumTabs = showForumTabs, useGlassTopBar = false),
+                        chromeSpec = ForumChromeSpec(showForumTabs = showForumTabs, useGlassTopBar = false, onOpenSidebar = {}),
                         selectedTid = null,
                         onSelectSource = {},
                         onOpenThread = {},
@@ -135,7 +136,7 @@ class FeatureTipBehaviorTest {
         }
         compose.waitForIdle()
 
-        // 默认：速览 + 侧边栏 + 有置顶帖 -> 合并提示置顶可收起
+        // 屏外的新增数不抢占提示。
         compose.onNodeWithText("小技巧：长按帖子可速览首楼、看图或待读；右滑屏幕可拉出侧边栏，点「置顶帖」可收起").assertIsDisplayed()
 
         // 切换标签行 + 无置顶帖
@@ -153,6 +154,62 @@ class FeatureTipBehaviorTest {
         assertTrue(previewed)
         assertTrue(FeatureTip.FORUM_LIST in seen)
         compose.onNodeWithText("小技巧：", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun forumPane_periodTipTakesPrecedenceAndOnlyChangingRangeMarksItSeen() {
+        var seen by mutableStateOf(emptySet<FeatureTip>())
+        val vm = buildForumViewModel(stickyCount = 0, newRepliesAt = 1)
+        compose.setContent {
+            HiTheme {
+                CompositionLocalProvider(LocalFeatureTipController provides FeatureTipController(seen) { seen = seen + it }) {
+                    ForumPane(
+                        source = ForumListSource.HotDay,
+                        chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = false),
+                        selectedTid = null, onSelectSource = {}, onOpenThread = {}, onOpenLogin = {}, viewModel = vm,
+                    )
+                }
+            }
+        }
+        val tip = compose.onNodeWithText("点顶部时间，切换查看范围。")
+        tip.assertIsDisplayed()
+        compose.onNodeWithText("测试帖子 1").performTouchInput { longClick() }
+        tip.assertIsDisplayed()
+        compose.onNodeWithText("近一天").performClick()
+        compose.onNodeWithText("近两天").performClick()
+        compose.waitForIdle()
+        assertTrue(FeatureTip.FORUM_LIST in seen)
+        tip.assertDoesNotExist()
+        compose.onNodeWithContentDescription("知道了，关闭提示").assertDoesNotExist()
+    }
+
+    @Test
+    fun forumPane_visibleNewRepliesTipDismissesOnCountTapOnly() {
+        var seen by mutableStateOf(emptySet<FeatureTip>())
+        var openNewReplies = false
+        val vm = buildForumViewModel(stickyCount = 0, newRepliesAt = 1)
+        compose.setContent {
+            HiTheme {
+                CompositionLocalProvider(LocalFeatureTipController provides FeatureTipController(seen) { seen = seen + it }) {
+                    ForumPane(
+                        source = ForumListSource.Forum(2),
+                        chromeSpec = ForumChromeSpec(showForumTabs = true, useGlassTopBar = false),
+                        selectedTid = null, onSelectSource = {}, onOpenThread = { openNewReplies = it.openNewReplies },
+                        onOpenLogin = {}, viewModel = vm,
+                    )
+                }
+            }
+        }
+        val tip = compose.onNodeWithText("点标题接着读，点 +N 看新增回复。")
+        tip.assertIsDisplayed()
+        compose.onNodeWithText("测试帖子 1").performClick()
+        tip.assertIsDisplayed()
+        compose.onNodeWithText("+2", substring = true).performClick()
+        compose.waitForIdle()
+        assertTrue(openNewReplies)
+        assertTrue(FeatureTip.FORUM_LIST in seen)
+        tip.assertDoesNotExist()
+        compose.onNodeWithContentDescription("知道了，关闭提示").assertDoesNotExist()
     }
 
     @Test
@@ -194,14 +251,16 @@ class FeatureTipBehaviorTest {
     }
 
     @Test
-    fun threadDetailPane_tipShowsBelowTitle_dismissesOnCloseOrFloorMenuOrLongPressArrow() {
+    fun threadDetailPane_tipFollowsTypographyEntry_andOnlyDismissesOnCloseOrOpeningTypography() {
         var seen by mutableStateOf(emptySet<FeatureTip>())
+        var typography by mutableStateOf<ReadingTypographyController?>(null)
         val vm = ThreadDetailViewModel(FakeDetailRepo(totalPages = 2), idleGateway())
 
         compose.setContent {
             HiTheme {
                 CompositionLocalProvider(
                     LocalFeatureTipController provides FeatureTipController(seen) { tip -> seen = seen + tip },
+                    LocalReadingTypographyController provides typography,
                 ) {
                     ThreadDetailPane(
                         args = ThreadNavArgs(tid = "5001", title = "实用提示测试帖标题", fid = 2),
@@ -216,8 +275,9 @@ class FeatureTipBehaviorTest {
         }
         compose.waitForIdle()
 
-        // 显示在正文顶部标题下方
-        val tipText = "小技巧：点楼号或长按正文可引用、只看和备注；长按底部翻页 ↑/↓ 箭头可到顶或到底；点顶栏标题看全文、长按回顶；点右上角「Aa」可添加喜欢的字体、调节字号与悬浮按钮"
+        val tipText = "底部按钮太低？点 Aa → 悬浮按钮，调高翻页和回复按钮。"
+        compose.onNodeWithContentDescription("知道了，关闭提示").assertDoesNotExist()
+        typography = ReadingTypographyController()
         compose.onNodeWithText(tipText).assertIsDisplayed()
         compose.onNodeWithText("实用提示测试帖标题").assertIsDisplayed()
 
@@ -227,29 +287,31 @@ class FeatureTipBehaviorTest {
         assertTrue(FeatureTip.THREAD_DETAIL in seen)
         compose.onNodeWithText(tipText).assertDoesNotExist()
 
-        // 重置后通过点楼层号打开菜单触发自动消失
+        // 楼层菜单与排版提示无关。
         seen = emptySet()
         compose.waitForIdle()
         compose.onNodeWithText(tipText).assertIsDisplayed()
         compose.onNodeWithText("1楼").performClick()
         compose.waitForIdle()
-        assertTrue(FeatureTip.THREAD_DETAIL in seen)
+        assertTrue(FeatureTip.THREAD_DETAIL !in seen)
         compose.onNodeWithText("引用回复").assertIsDisplayed()
         compose.onNodeWithText("复制").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(tipText).assertDoesNotExist()
-
-        // 重置后通过长按底部下一页箭头直达末页触发自动消失
-        seen = emptySet()
-        compose.waitForIdle()
         compose.onNodeWithText(tipText).assertIsDisplayed()
-        compose.onNodeWithContentDescription("下一页").performTouchInput { longClick() }
+
+        compose.runOnIdle { vm.toggleThreadTopBarPinnedAction(ThreadTopBarAction.TYPOGRAPHY) }
+        val moreTip = "从「更多 → 字号与排版 → 悬浮按钮」调节底部间距。"
+        compose.onNodeWithText(tipText).assertDoesNotExist()
+        compose.onNodeWithText(moreTip).assertIsDisplayed()
+        compose.onNodeWithContentDescription("更多").performClick()
+        compose.onNodeWithText("字号与排版").performClick()
         compose.waitForIdle()
         assertTrue(FeatureTip.THREAD_DETAIL in seen)
+        compose.onNodeWithText(moreTip).assertDoesNotExist()
     }
 
-    private fun buildForumViewModel(stickyCount: Int): ForumViewModel {
-        val raw = (1..4).map { idx ->
+    private fun buildForumViewModel(stickyCount: Int, newRepliesAt: Int? = null): ForumViewModel {
+        val raw = (1..maxOf(4, newRepliesAt ?: 0)).map { idx ->
             ThreadSummary(
                 tid = (1000 + idx).toString(),
                 title = "测试帖子 $idx",
@@ -275,7 +337,10 @@ class FeatureTipBehaviorTest {
             override suspend fun loadPage(query: ThreadListQuery, startPage: Int, existingTids: Set<String>, minVisibleItems: Int, maxAutoBackfillPages: Int, priority: AccessPriority) =
                 refresh(query, minVisibleItems, maxAutoBackfillPages, priority)
             override suspend fun refresh(query: ThreadListQuery, minVisibleItems: Int, maxAutoBackfillPages: Int, priority: AccessPriority): ThreadListLoadResult {
-                val items = raw.map { ThreadListItem(it, false) }
+                val items = raw.mapIndexed { index, thread ->
+                    if (index + 1 == newRepliesAt) ThreadListItem(thread, true, lastReadReplies = 3)
+                    else ThreadListItem(thread, false)
+                }
                 states.getOrPut(query) { MutableStateFlow(ThreadListLoadState(query = query)) }.value =
                     ThreadListLoadState(query, items, 1, 1, false, 1, emptyMeta(), false, stopReason = ThreadListBackfillStopReason.REACHED_LAST_PAGE)
                 return ThreadListBatchResult(query, false, raw, items, 1, 1, false, 1, emptyMeta(), stopReason = ThreadListBackfillStopReason.REACHED_LAST_PAGE)
@@ -291,7 +356,7 @@ class FeatureTipBehaviorTest {
             override val searchHistory: Flow<List<String>> = MutableStateFlow(emptyList())
             override suspend fun search(query: String, author: String, forumId: Int?, fullText: Boolean, page: Int, searchId: String?, priority: AccessPriority, recordHistory: Boolean, sortOrder: SearchSortOrder, timeRange: SearchTimeRange, digestOnly: Boolean) =
                 getNewPosts(page, searchId, priority)
-            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority) =
+            override suspend fun getNewPosts(page: Int, searchId: String?, priority: AccessPriority, hours: Int) =
                 SearchResult.Success(page, false, SearchPage("sid", 1, emptyList(), emptyMeta()))
             override suspend fun getMyThreads(page: Int, priority: AccessPriority): MyThreadsResult = throw UnsupportedOperationException()
             override suspend fun getMyReplies(page: Int, priority: AccessPriority): MyRepliesResult = throw UnsupportedOperationException()

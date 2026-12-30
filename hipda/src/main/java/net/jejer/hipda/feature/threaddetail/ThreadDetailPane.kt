@@ -9,19 +9,23 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -31,6 +35,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -53,12 +59,14 @@ import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import net.jejer.hipda.R
 import net.jejer.hipda.data.favorite.FavoriteKind
 import net.jejer.hipda.data.network.access.ChallengeState
 import net.jejer.hipda.data.readlater.ReadLaterEntry
 import net.jejer.hipda.data.readlater.ReadLaterStore
+import net.jejer.hipda.data.settings.ThreadTopBarAction
 import net.jejer.hipda.feature.app.FeatureTip
 import net.jejer.hipda.feature.app.LocalReadLater
 import net.jejer.hipda.feature.app.ReadLaterFinishPromptCard
@@ -93,9 +101,9 @@ import net.jejer.hipda.ui.challenge.ChallengeStatusView
 import net.jejer.hipda.ui.designsystem.HiEInkTokens
 import net.jejer.hipda.ui.designsystem.HiShapeTokens
 import net.jejer.hipda.ui.designsystem.HiTheme
+import net.jejer.hipda.ui.designsystem.copyPlainTextToClipboard
+import net.jejer.hipda.ui.designsystem.findComponentActivity
 import net.jejer.hipda.ui.designsystem.hiFloatingBorderColor
-import net.jejer.hipda.ui.designsystem.hiListDividerColor
-import net.jejer.hipda.ui.designsystem.hiListDividerThickness
 import net.jejer.hipda.ui.designsystem.hiTopSafeBar
 import net.jejer.hipda.ui.designsystem.glass.hiGlassSource
 import net.jejer.hipda.ui.designsystem.glass.rememberHiGlassState
@@ -115,10 +123,47 @@ private const val FLOOR_KEY_PREFIX = "floor:"
 private const val KEY_PREPEND_HEADER = "thread_prepend_header"
 private const val KEY_TITLE_HEADER = "thread_title_header"
 private const val KEY_THREAD_TIP = "thread_feature_tip"
-private val TitleBottomPadding = 12.dp
+private val TitleBottomPadding = 6.dp
 private const val KEY_APPEND_FOOTER = "thread_append_footer"
 private const val PREFETCH_FLOOR_THRESHOLD = 5
 private const val LANDING_ANCHOR_WINDOW_MS = 5_000L
+
+@Composable
+private fun ThreadTitleDialog(title: String, onDismiss: () -> Unit, onCopied: () -> Unit) {
+    val context = LocalContext.current
+    val copyLabel = stringResource(R.string.later_copy_title)
+    var copyFailed by remember(title) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    stringResource(R.string.thread_detail_title_tip),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (copyFailed) {
+                    Text(stringResource(R.string.thread_detail_title_copy_failed), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.thread_detail_action_close)) } },
+        confirmButton = {
+            TextButton(onClick = {
+                if (copyPlainTextToClipboard(context, copyLabel, title)) {
+                    onDismiss()
+                    onCopied()
+                } else copyFailed = true
+            }) { Text(copyLabel) }
+        },
+    )
+}
 
 private fun hasTitleHeader(uiState: ThreadDetailUiState, resolvedTitle: String): Boolean =
     !uiState.showPrependHeader &&
@@ -137,6 +182,12 @@ private fun firstVisibleFloor(listState: LazyListState): LazyListItemInfo? {
     return visible.firstOrNull { it.offset + it.size > 0 && (it.key as? String)?.startsWith(FLOOR_KEY_PREFIX) == true }
         ?: visible.firstOrNull { (it.key as? String)?.startsWith(FLOOR_KEY_PREFIX) == true }
 }
+
+/** 只在本次追更页面保留分界所需的行距和末屏实际欠缺的高度。 */
+private data class ReplySpacing(val postId: String, val tail: Dp)
+
+private fun LazyListItemInfo.inReadingArea(layout: LazyListLayoutInfo): Boolean =
+    offset + size > 0 && offset < layout.viewportEndOffset - layout.afterContentPadding
 
 /**
  * 详情列表同帧单一滚动权威控制器（闭合 `R-BATCH5 B4-E2a ①`、`V-E2b`、`R-E2b S3`、`R-E2d S2-R2` 与 `V-E2c F1/F2/F3`）：
@@ -244,7 +295,8 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         resolvedTitle: String,
         listState: LazyListState,
         onConsumePendingScroll: (Long) -> Unit,
-        hasTipBanner: Boolean = false,
+        hasTipBanner: Boolean,
+        readingHeight: Int,
     ) {
         val layoutInfo = listState.layoutInfo
         ensureLayoutEpoch(layoutInfo)
@@ -269,7 +321,7 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
             clearPending()
             clearFrameAuthorityState()
             if (pending.alignToEnd) {
-                // 定位到末楼下方的检查回复行。末楼超过一屏时也能真正到底。
+                // 对齐末楼下方的页脚，即使末楼超过一屏也能看到结尾。
                 clearLandingAnchor()
                 listState.requestScrollToItem(leadingCount + uiState.floors.size)
                 onConsumePendingScroll(pending.id)
@@ -284,9 +336,13 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
             val matched = pending.postId == null || uiState.floors.getOrNull(idx)?.postId == pending.postId
             val resolvedOffset = if (matched) pending.scrollOffset.coerceAtLeast(0) else 0
             val landOnTitleHeader = hasTitleHeader(uiState, resolvedTitle) &&
-                (pending.postId == null || (idx == 0 && resolvedOffset == 0 && pending.highlightPostId == null))
+                idx == 0 && resolvedOffset == 0 && pending.highlightPostId == null
             val targetIndex = if (landOnTitleHeader) 0 else leadingCount + idx
-            val targetOffset = if (landOnTitleHeader) 0 else resolvedOffset
+            val targetOffset = when {
+                landOnTitleHeader -> 0
+                matched && pending.postId != null && pending.postId == uiState.landingPid -> -readingHeight / 2
+                else -> resolvedOffset
+            }
             if (pending.highlightPostId != null && matched) {
                 armLandingAnchor("$FLOOR_KEY_PREFIX${pending.highlightPostId}")
             } else {
@@ -503,9 +559,10 @@ private class PrependAnchorController(initialGeneration: Long, initialLeadingCou
         val targetItem = targetPostId?.let { pid -> visibleFloors.firstOrNull { it.key == "$FLOOR_KEY_PREFIX$pid" } }
             ?: firstVisibleFloor(listState)
             ?: return
-        val itemBottom = (targetItem.offset + targetItem.size).toFloat()
+        val itemTop = (layoutInfo.beforeContentPadding + targetItem.offset).toFloat()
+        val itemBottom = itemTop + targetItem.size
         if (itemBottom <= safeBottom) return
-        val maxLiftKeepingTopVisible = (targetItem.offset - topClearancePx).coerceAtLeast(0f)
+        val maxLiftKeepingTopVisible = (itemTop - topClearancePx).coerceAtLeast(0f)
         val delta = minOf(itemBottom - safeBottom, maxLiftKeepingTopVisible)
         if (delta <= 1f || !listState.canScrollForward) return
         clearLandingAnchor()
@@ -563,7 +620,7 @@ fun ThreadDetailPane(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val latestUiState by rememberUpdatedState(uiState)
-    val resolvedTitle = uiState.title.ifBlank { args.title }
+    val resolvedTitle = if (uiState.tid == args.tid) uiState.title.ifBlank { args.title } else args.title
     val latestResolvedTitle by rememberUpdatedState(resolvedTitle)
     LaunchedEffect(args.tid, args.targetPid, args.openLastPage, args.navSeq) {
         viewModel.bindArgs(args)
@@ -614,12 +671,13 @@ fun ThreadDetailPane(
     var quickReplyOccupiedBottomDp by remember(args.tid) { mutableStateOf(0.dp) }
     var shouldLiftListForQuickReply by remember(args.tid) { mutableStateOf(false) }
     var showTypographySheet by remember(args.tid) { mutableStateOf(false) }
+    var showFullTitle by remember(args.tid) { mutableStateOf(false) }
     val search = remember(args.tid, uiState.currentUserUid, uiState.forumServer) { ThreadSearch() }
     var showExportSheet by remember(args.tid) { mutableStateOf(false) }
     val inlineVideoController = remember(args.tid) { ActiveInlineVideoController() }
     val readingTypographyController = LocalReadingTypographyController.current
     val isQuickReplyOpen = activeReplyTarget != null
-    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || showExportSheet || search.open ||
+    val hasInlineOverlay = isQuickReplyOpen || isJumpBarExpanded || showTypographySheet || showFullTitle || showExportSheet || search.open ||
         activeMenuFloor != null || activeSelectionFloor != null || activeWarningFloor != null || uiState.deleteDialog != null
     DisposableEffect(onInlineOverlayStateChanged, args.tid, hasInlineOverlay) {
         onInlineOverlayStateChanged?.invoke(args.tid, hasInlineOverlay)
@@ -630,7 +688,7 @@ fun ThreadDetailPane(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, viewModel, args.tid) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            viewModel.prefetchWhileReading(args.tid)
+            viewModel.prefetchWhileReading(args.tid) { context.findComponentActivity()?.isChangingConfigurations == true }
         }
     }
     DisposableEffect(args.tid, viewModel) {
@@ -641,8 +699,9 @@ fun ThreadDetailPane(
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }
     }
     val tipController = LocalFeatureTipController.current
-    val latestTipController by rememberUpdatedState(tipController)
-    val showThreadTip = tipController?.shouldShow(FeatureTip.THREAD_DETAIL) == true && hasTitleHeader(uiState, resolvedTitle)
+    val pinnedTopBarActions by viewModel.threadTopBarPinnedActions.collectAsStateWithLifecycle()
+    val showThreadTip = tipController?.shouldShow(FeatureTip.THREAD_DETAIL) == true &&
+        chromeSpec.showTypographyAction && readingTypographyController != null && hasTitleHeader(uiState, resolvedTitle)
     val latestShowThreadTip by rememberUpdatedState(showThreadTip)
     val titlePaddingPx = with(density) { TitleBottomPadding.roundToPx() }
     val topBarTitleVisibleState = remember(listState, topBarScrollController, autoHideTopBar, titlePaddingPx) {
@@ -690,12 +749,16 @@ fun ThreadDetailPane(
     }
     val onOpenFloorMenu = remember(activeMenuFloorState) {
         { floor: PostFloor ->
-            latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
             activeMenuFloorState.value = floor
         }
     }
     val onOpenFloorWarning = remember(activeWarningFloorState) { { floor: PostFloor -> activeWarningFloorState.value = floor } }
     val isAuthorOnly = uiState.filter is ThreadDetailFilterUi.AuthorOnly
+    val hasFloors = uiState.floors.isNotEmpty()
+    // 切最新会恢复全帖，不能伪装成只看某位用户时的排序。列表的 0 回复也可能已被新楼层更新。
+    val canChooseOrder = hasFloors && uiState.filter !is ThreadDetailFilterUi.UserOnly &&
+        (uiState.replyTotal != 0 || uiState.lastPage > 1 || uiState.floors.size > 1)
+    val showAuthorOnlyAction = canChooseOrder || isAuthorOnly
     // 两个入口都以首个可见楼层为锚点，点下方的楼主回帖也能回到原来的阅读位置。
     val onToggleAuthorOnly = remember(viewModel, listState) {
         {
@@ -709,18 +772,26 @@ fun ThreadDetailPane(
             viewModel.switchOrder(order, anchor)
         }
     }
-    val onTopBarScrollToTop = rememberHiScrollToTopAction(listState) {
-        latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
+    val scrollToTop = rememberHiScrollToTopAction(listState) {
+        if (listState.canScrollBackward) viewModel.finishReplyBoundary()
         anchorController.clearLandingAnchor()
         toolbarScrollController.show()
     }
     val floorPositionedModifier = remember(anchorController, listState) {
         Modifier.onGloballyPositioned { anchorController.onFloorLayoutPositioned(latestUiState, latestResolvedTitle, listState, latestShowThreadTip) }
     }
-    val pagingNestedScroll = remember(viewModel, anchorController) {
+    val pagingNestedScroll = remember(viewModel, anchorController, listState) {
         object : NestedScrollConnection {
+            private var boundaryToken: Long? = null
+            private var beforeIndex = 0
+            private var beforeOffset = 0
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    boundaryToken = latestUiState.highlightedFloor?.takeIf { it.isNewReplyBoundary }?.tokenId
+                    if (boundaryToken != null) {
+                        beforeIndex = listState.firstVisibleItemIndex
+                        beforeOffset = listState.firstVisibleItemScrollOffset
+                    }
                     anchorController.clearLandingAnchor()
                 }
                 return Offset.Zero
@@ -728,6 +799,11 @@ fun ThreadDetailPane(
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 val s = latestUiState
+                val token = boundaryToken
+                boundaryToken = null
+                if (token != null && source == NestedScrollSource.UserInput && consumed.y != 0f &&
+                    (beforeIndex != listState.firstVisibleItemIndex || beforeOffset != listState.firstVisibleItemScrollOffset)
+                ) viewModel.onHighlightFinished(token)
                 if (!s.isLoading && s.pendingScroll == null && s.floors.isNotEmpty()) {
                     if (available.y > 0f && s.hasPreviousPage) viewModel.loadPreviousPage()
                     else if (available.y < 0f && s.hasNextPage) viewModel.loadNextPage()
@@ -748,20 +824,22 @@ fun ThreadDetailPane(
         snapshotFlow {
             val s = latestUiState
             val hl = s.highlightedFloor
-            if (hl == null || s.isLoading || s.pendingScroll != null) {
-                Triple(-1L, false, false)
-            } else {
-                val visible = listState.layoutInfo.visibleItemsInfo.any { it.key == "$FLOOR_KEY_PREFIX${hl.postId}" }
-                Triple(hl.tokenId, visible, true)
+            if (hl == null || hl.isNewReplyBoundary || s.isLoading || s.pendingScroll != null) return@snapshotFlow null
+            val layout = listState.layoutInfo
+            val visible = layout.visibleItemsInfo.any {
+                it.key == "$FLOOR_KEY_PREFIX${hl.postId}"
             }
-        }.collect { (token, visible, active) ->
-            if (!active) {
+            hl to visible
+        }.collect { result ->
+            if (result == null) {
                 seenHighlightToken = -1L
-            } else if (visible) {
-                seenHighlightToken = token
-            } else if (seenHighlightToken == token) {
+                return@collect
+            }
+            val (highlight, visible) = result
+            if (visible) seenHighlightToken = highlight.tokenId
+            else if (seenHighlightToken == highlight.tokenId) {
                 seenHighlightToken = -1L
-                viewModel.onHighlightFinished(token)
+                viewModel.onHighlightFinished(highlight.tokenId)
             }
         }
     }
@@ -772,18 +850,39 @@ fun ThreadDetailPane(
         }
     }
 
+    val refreshCurrentPageAnchored: () -> Unit = {
+        viewModel.refreshCurrentPage(
+            resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true, hasTipBanner = latestShowThreadTip),
+        )
+    }
+
     val activeNotice = uiState.notice
+    val retryLabel = stringResource(R.string.common_action_retry)
     val activeNoticeMessage = activeNotice?.let { stringResource(it.error.messageRes) }
     val loginActionLabel = stringResource(R.string.common_action_login)
     LaunchedEffect(activeNotice?.id) {
         if (activeNotice == null || activeNoticeMessage == null) return@LaunchedEffect
         val isLoginAction = activeNotice.error.action == UiErrorAction.Login
+        val failedOrder = uiState.failedOrder
+        val canRetry = failedOrder != null || activeNotice.retryRefresh
         try {
             snackbarController.show(
                 message = activeNoticeMessage,
                 target = PaneSnackbarTarget.DetailPane,
-                actionLabel = if (isLoginAction) loginActionLabel else null,
-                onAction = if (isLoginAction) onOpenLogin else null,
+                actionLabel = when {
+                    isLoginAction -> loginActionLabel
+                    canRetry -> retryLabel
+                    else -> null
+                },
+                onAction = when {
+                    isLoginAction -> onOpenLogin
+                    canRetry -> ({
+                        if (latestUiState.notice?.id == activeNotice.id) {
+                            if (failedOrder != null) selectOrder(failedOrder) else refreshCurrentPageAnchored()
+                        }
+                    })
+                    else -> null
+                },
             )
         } finally {
             viewModel.consumeNotice(activeNotice.id)
@@ -864,6 +963,10 @@ fun ThreadDetailPane(
             val prev = prevPos; prevPos = curPos
             val movedDown = prev != null && (curPos.first > prev.first || (curPos.first == prev.first && curPos.second > prev.second))
             val movedUp = prev != null && (curPos.first < prev.first || (curPos.first == prev.first && curPos.second < prev.second))
+            // 键盘与无障碍翻屏可绕过触摸嵌套滚动。仅在真实滚动期间消费分界，排除重排和定位。
+            if ((movedDown || movedUp) && listState.isScrollInProgress) {
+                latestUiState.highlightedFloor?.takeIf { it.isNewReplyBoundary }?.let { viewModel.onHighlightFinished(it.tokenId) }
+            }
             if (movedDown && w.hasNext && w.lastFloorIndex >= 0) {
                 when (w.totalFloors - 1 - w.lastFloorIndex) {
                     0 -> viewModel.loadNextPage()
@@ -890,6 +993,18 @@ fun ThreadDetailPane(
     }
     val copiedLabel = stringResource(R.string.thread_detail_menu_copy)
     val copiedSnackbarMessage = stringResource(R.string.thread_detail_snackbar_copied)
+    val showCopied: () -> Unit = {
+        coroutineScope.launch { snackbarController.show(copiedSnackbarMessage, target = PaneSnackbarTarget.DetailPane) }
+    }
+    val titleActions = if (resolvedTitle.isBlank()) Modifier else Modifier.combinedClickable(
+        onClickLabel = stringResource(R.string.later_full_title),
+        onClick = { showFullTitle = true },
+        onLongClickLabel = stringResource(R.string.later_scroll_top),
+        onLongClick = { if (bodySlot == DetailBodySlot.CONTENT && isScrolledState.value) scrollToTop() },
+    )
+    if (showFullTitle && resolvedTitle.isNotBlank()) {
+        ThreadTitleDialog(resolvedTitle, onDismiss = { showFullTitle = false }, onCopied = showCopied)
+    }
     val copyLinkLabel = stringResource(R.string.thread_detail_more_copy_link)
     val linkCopiedSnackbarMessage = stringResource(R.string.thread_detail_snackbar_link_copied)
     val noBrowserSnackbarMessage = stringResource(R.string.routing_error_no_browser)
@@ -915,8 +1030,8 @@ fun ThreadDetailPane(
     val shareReplyPrefix = stringResource(R.string.thread_detail_share_reply_prefix)
     val bottomInset = contentPadding.calculateBottomPadding()
     val buttons = readingTypographyController?.floatingStyle ?: ReaderButtons()
-    val buttonHeight = ThreadBottomToolbarHeight * buttons.scale
-    val fixedBottomClearance = bottomInset + ThreadBottomToolbarClearance + (buttonHeight - ThreadBottomToolbarHeight)
+    val toolbarExtent = buttons.toolbarExtent
+    val fixedBottomClearance = bottomInset + toolbarExtent + ThreadBottomToolbarContentGap
     val effectiveListBottomClearance = if (isQuickReplyOpen && shouldLiftListForQuickReply) {
         maxOf(fixedBottomClearance, quickReplyOccupiedBottomDp)
     } else {
@@ -927,7 +1042,7 @@ fun ThreadDetailPane(
     val floatingShadowElevation = HiTheme.glass.floatingShadowElevation
     SideEffect {
         toolbarScrollController.syncMaxOffset(
-            if (toolbarMounted && !eInkMode) with(density) { (buttonHeight + ThreadBottomToolbarBottomGap + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
+            if (toolbarMounted && !eInkMode) with(density) { (toolbarExtent + bottomInset + floatingShadowElevation).roundToPx().toFloat() } else 0f,
         )
     }
     LaunchedEffect(toolbarScrollController, toolbarForceVisibleState, eInkMode) {
@@ -949,13 +1064,19 @@ fun ThreadDetailPane(
         }
         snapshotFlow { topBarForceVisibleState.value }.distinctUntilChanged().collect { if (it) topBarScrollController.show() }
     }
-    LaunchedEffect(topBarScrollController, args.tid, args.navSeq, uiState.filter, uiState.resetEpoch) {
+    LaunchedEffect(topBarScrollController, chromeSpec.showBack, args.tid, args.navSeq, uiState.filter, uiState.resetEpoch) {
         topBarScrollController.show()
     }
     val latestDensity by rememberUpdatedState(density)
-    DisposableEffect(onToolbarClearanceProviderChanged, args.tid, toolbarScrollController, buttonHeight) {
+    val latestBottomInset by rememberUpdatedState(bottomInset)
+    DisposableEffect(onToolbarClearanceProviderChanged, args.tid, toolbarScrollController, toolbarExtent) {
         onToolbarClearanceProviderChanged?.invoke(args.tid) {
-            toolbarScrollController.visibleToolbarClearanceDp(latestDensity, buttonHeight)
+            if (quickReplyOccupiedBottomDp > 0.dp) {
+                // 提示层另计系统底边，回复区上报值已包含键盘和系统底边。
+                (quickReplyOccupiedBottomDp - latestBottomInset).coerceAtLeast(0.dp)
+            } else {
+                toolbarScrollController.visibleToolbarClearanceDp(latestDensity, toolbarExtent)
+            }
         }
         onDispose { onToolbarClearanceProviderChanged?.invoke(args.tid, null) }
     }
@@ -966,14 +1087,30 @@ fun ThreadDetailPane(
     }
 
     val floatingConfig = LocalFloatingRefreshConfig.current
+    // 最近回复分界会随首次翻屏一起收起，保留同一接读标记，避免第一屏漏画。
+    val highlightingFloor = uiState.highlightedFloor?.let { !it.isNewReplyBoundary } == true
+    val readingGuide = rememberInkReadingGuide(
+        listState,
+        enabled = eInkMode && floatingConfig.eInkReadingGuide && bodySlot == DetailBodySlot.CONTENT &&
+            uiState.pendingScroll == null && !highlightingFloor,
+        tid = args.tid,
+        epoch = uiState.resetEpoch,
+    )
     val latestInstantPaging by rememberUpdatedState(reducedMotion)
-    fun pageByScreen(down: Boolean) {
+    fun pageByScreen(down: Boolean, instant: Boolean = latestInstantPaging) {
         anchorController.clearLandingAnchor()
+        readingGuide?.clear()
         val state = latestUiState
         when {
             down && !listState.canScrollForward && state.hasNextPage -> viewModel.loadNextPage()
             !down && !listState.canScrollBackward && state.hasPreviousPage -> viewModel.loadPreviousPage()
-            else -> coroutineScope.launch { listState.pageByViewport(down = down, instant = latestInstantPaging) }
+            else -> coroutineScope.launch {
+                val moved = listState.pageByViewport(down = down, instant = instant)
+                if (moved != 0f) state.highlightedFloor?.takeIf { it.isNewReplyBoundary }?.let {
+                    viewModel.onHighlightFinished(it.tokenId)
+                }
+                readingGuide?.show(listState.layoutInfo, moved)
+            }
         }
     }
     val swipePagingActive = floatingConfig.isSwipePagingActive(eInkMode) &&
@@ -1077,14 +1214,32 @@ fun ThreadDetailPane(
             ReplyRequest(tid = snap.tid, quotePid = null, quoteAuthor = floor.author, quoteFloor = floor.floor),
         )
     }
-    val refreshCurrentPageAnchored: () -> Unit = {
-        viewModel.refreshCurrentPage(
-            resolveViewportAnchor(latestUiState, latestResolvedTitle, listState, fallbackToFirst = true, hasTipBanner = latestShowThreadTip),
-        )
-    }
-
     Surface(modifier = modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        var paneHeight by remember { mutableIntStateOf(0) }
+        Box(modifier = Modifier.fillMaxSize().onSizeChanged { paneHeight = it.height }) {
+            // 仅追更时读取宿主尺寸。首个数据帧可能早于 LazyColumn 的第一次测量。
+            val readingHeight = if (uiState.landingPid == null) 0 else with(density) {
+                val height = paneHeight.takeIf { it > 0 } ?: LocalWindowInfo.current.containerSize.height
+                (height - topClearance.roundToPx() - effectiveListBottomClearance.roundToPx()).coerceAtLeast(0)
+            }
+            var replySpacing by remember(listState, currentTid) { mutableStateOf<ReplySpacing?>(null) }
+            val boundary = uiState.highlightedFloor?.takeIf { it.isNewReplyBoundary }
+            val replyStart = uiState.landingPid ?: boundary?.postId ?: replySpacing?.postId
+            // 只在分界收起后等楼层离屏再撤掉占位，避免正文突然跳动。
+            LaunchedEffect(replySpacing, boundary, uiState.landingPid, uiState.pendingScroll?.id) {
+                val spacing = replySpacing ?: return@LaunchedEffect
+                if (uiState.landingPid != null || uiState.pendingScroll != null) {
+                    replySpacing = null
+                } else if (boundary == null) {
+                    snapshotFlow {
+                        listState.layoutInfo.visibleItemsInfo.none { it.key == "$FLOOR_KEY_PREFIX${spacing.postId}" }
+                    }.first { it }
+                    replySpacing = null
+                }
+            }
+            // 首次落位预留半屏，测得真实的末楼、待读卡和页脚后只留下不足的部分。
+            val replyTail = if (uiState.landingPid != null) with(density) { (readingHeight / 2).toDp() }
+                else replySpacing?.tail ?: 0.dp
             // 严格兄弟节点 1：正文内容区（仅 LazyColumn 挂载 detailGlassState，底部固定预留工具条高度不随展开/IME 跳动）
             HiAnimatedContent(
                 targetState = bodySlot,
@@ -1123,7 +1278,7 @@ fun ThreadDetailPane(
                         )
                     }
                     DetailBodySlot.CONTENT -> {
-                        SideEffect { anchorController.syncBeforeMeasure(uiState, resolvedTitle, listState, viewModel::consumePendingScroll, showThreadTip) }
+                        SideEffect { anchorController.syncBeforeMeasure(uiState, resolvedTitle, listState, viewModel::consumePendingScroll, showThreadTip, readingHeight) }
                         val threadImageGallery = remember(uiState.floors) { extractThreadGalleryItems(uiState.floors) }
                         val imageRequests = rememberThreadImageRequests(args.tid, listState, uiState.floors, threadImageGallery)
                         val jumpToImageFloor = remember(viewModel) { viewModel::jumpToFloorNumber }
@@ -1141,9 +1296,11 @@ fun ThreadDetailPane(
                         ) {
                             val swipePagingModifier = Modifier.hiSwipePaging(
                                 enabled = swipePagingActive,
+                                listState = listState,
+                                pagingConnection = pagingNestedScroll,
                                 canScrollBackward = { listState.canScrollBackward || latestUiState.hasPreviousPage },
-                                onPageUp = { pageByScreen(down = false) },
-                                onPageDown = { pageByScreen(down = true) },
+                                onPageUp = { pageByScreen(down = false, instant = true) },
+                                onPageDown = { pageByScreen(down = true, instant = true) },
                                 onPullRefresh = refreshCurrentPageAnchored,
                             )
                             LazyColumn(
@@ -1153,7 +1310,8 @@ fun ThreadDetailPane(
                                     .then(swipePagingModifier)
                                     .nestedScroll(toolbarScrollController.nestedScrollConnection)
                                     .nestedScroll(topBarScrollController.nestedScrollConnection)
-                                    .nestedScroll(pagingNestedScroll).hiGlassSource(detailGlassState).background(cs.background),
+                                    .nestedScroll(pagingNestedScroll).hiGlassSource(detailGlassState).background(cs.background)
+                                    .then(readingGuide?.modifier ?: Modifier),
                                 contentPadding = PaddingValues(top = topClearance, bottom = effectiveListBottomClearance),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
@@ -1164,31 +1322,34 @@ fun ThreadDetailPane(
                                     }
                                 } else if (hasTitleHeader(uiState, resolvedTitle)) {
                                     item(key = KEY_TITLE_HEADER) {
-                                        val titleSemantics = if (topBarTitleVisibleState.value) {
+                                        val headerActions = if (topBarTitleVisibleState.value) {
                                             Modifier.clearAndSetSemantics {}
                                         } else {
-                                            Modifier.semantics { heading() }
+                                            titleActions.semantics { heading() }
                                         }
                                         Text(
                                             text = resolvedTitle,
                                             style = HiTheme.typography.threadTitle,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = if (HiTheme.state.eInkBoldText) FontWeight.Bold else FontWeight.SemiBold,
                                             color = rememberThreadDetailTitleColor(args.titleColor, cs.background),
                                             modifier = Modifier
                                                 .widthIn(max = PostMaxContentWidth)
                                                 .fillMaxWidth()
-                                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = TitleBottomPadding)
-                                                .then(titleSemantics),
+                                                .padding(start = PostHorizontalPadding, end = PostHorizontalPadding, top = 4.dp, bottom = TitleBottomPadding)
+                                                .then(headerActions),
                                         )
                                     }
                                     if (showThreadTip) {
                                         item(key = KEY_THREAD_TIP, contentType = "feature_tip") {
                                             FeatureTipBanner(
-                                                text = stringResource(R.string.thread_detail_feature_tip),
+                                                text = stringResource(
+                                                    if (ThreadTopBarAction.TYPOGRAPHY in pinnedTopBarActions) R.string.thread_detail_feature_tip
+                                                    else R.string.thread_detail_feature_tip_more,
+                                                ),
                                                 onDismiss = { tipController.markSeen(FeatureTip.THREAD_DETAIL) },
                                                 modifier = Modifier
                                                     .widthIn(max = PostMaxContentWidth)
-                                                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                                                    .padding(start = PostHorizontalPadding, end = PostHorizontalPadding, bottom = 8.dp),
                                             )
                                         }
                                     }
@@ -1200,7 +1361,7 @@ fun ThreadDetailPane(
                                 ) { item ->
                                     val isOp = item.floor.floor == 1 ||
                                         (item.floor.uid == uiState.threadAuthorId && DiscuzUrlHelper.isValidId(item.floor.uid))
-                                    val highlightToken = uiState.highlightedFloor?.takeIf { it.postId == item.postId }?.tokenId
+                                    val highlight = uiState.highlightedFloor?.takeIf { it.postId == item.postId }
                                     val floorPollSlot: (@Composable (net.jejer.hipda.parser.threaddetail.ThreadPoll) -> Unit)? =
                                         if (item.floor.floor == 1 && item.floor.poll != null) {
                                             { poll ->
@@ -1228,25 +1389,23 @@ fun ThreadDetailPane(
                                         onReplyClick = openReplyForFloor,
                                         onOpenMenu = onOpenFloorMenu,
                                         isAuthorOnly = isAuthorOnly,
-                                        onToggleAuthorOnly = onToggleAuthorOnly,
-                                        highlightToken = highlightToken,
+                                        onToggleAuthorOnly = onToggleAuthorOnly.takeIf { showAuthorOnlyAction },
+                                        highlight = highlight,
+                                        reserveReplyBoundary = item.postId == replyStart,
                                         onHighlightFinished = viewModel::onHighlightFinished,
                                         pollSlot = floorPollSlot,
                                         blacklistDisplayMode = uiState.blacklistDisplayMode,
                                         isNewReply = item.postId in uiState.newReplyPostIds,
                                     )
                                     val themeState = HiTheme.state
-                                    if (item.floor.floor == 1 && uiState.replyTotal != 0 && uiState.filter !is ThreadDetailFilterUi.UserOnly) {
+                                    if (item.floor.floor == 1 && canChooseOrder) {
                                         ReadingOrderBar(
                                             uiState, Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth(),
                                             selectOrder, viewModel::openNewReplies,
                                         )
-                                    } else HorizontalDivider(
-                                        modifier = if (themeState.eInkMode) Modifier.fillMaxWidth() else
-                                            Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth()
-                                                .padding(horizontal = if (themeState.isNgClassic) 0.dp else 16.dp),
-                                        thickness = if (themeState.eInkMode) 1.5.dp else hiListDividerThickness(themeState),
-                                        color = if (themeState.eInkMode) HiEInkTokens.InkBlack else hiListDividerColor(cs, themeState),
+                                    } else ReadingDivider(
+                                        modifier = Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth()
+                                            .padding(horizontal = if (themeState.isNgClassic) 0.dp else PostHorizontalPadding),
                                     )
                                 }
                                 val tailFooter = when {
@@ -1256,6 +1415,9 @@ fun ThreadDetailPane(
                                 }
                                 if (tailFooter != null) {
                                     item(key = KEY_APPEND_FOOTER, contentType = "footer") { HiListFooter(tailFooter, modifier = Modifier.widthIn(max = PostMaxContentWidth)) }
+                                } else if (uiState.latestFirst && uiState.firstLoadedPage == 1) {
+                                    // 倒序没有检查回复行，保留零高度的列表末端定位点。
+                                    item(key = KEY_APPEND_FOOTER, contentType = "footer") { Spacer(Modifier.height(0.dp)) }
                                 } else if (!uiState.latestFirst && uiState.lastLoadedPage == uiState.lastPage && !uiState.isLoading &&
                                     !uiState.showPrependHeader && uiState.error == null && uiState.floors.isNotEmpty()
                                 ) {
@@ -1271,7 +1433,7 @@ fun ThreadDetailPane(
                                                 ReadLaterFinishPromptCard(
                                                     onRemove = {
                                                         dismissedReadLaterTailKey = readLaterTailKey
-                                                        later.remove(currentTid)
+                                                        later.remove(currentTid, region = PaneSnackbarTarget.DetailPane)
                                                     },
                                                     onKeep = {
                                                         dismissedReadLaterTailKey = readLaterTailKey
@@ -1279,6 +1441,7 @@ fun ThreadDetailPane(
                                                 )
                                             }
                                             CheckRepliesFooter(uiState.replyCheck, viewModel::checkNewReplies)
+                                        if (replyTail > 0.dp) Spacer(Modifier.height(replyTail))
                                         }
                                     }
                                 }
@@ -1289,7 +1452,10 @@ fun ThreadDetailPane(
             }
 
             val isAtTop by remember(listState) {
-                derivedStateOf { !latestUiState.hasPreviousPage && !isScrolledState.value }
+                derivedStateOf {
+                    val state = latestUiState
+                    !isScrolledState.value && (!state.hasPreviousPage || (state.latestFirst && state.floors.firstOrNull()?.floor?.floor == 1))
+                }
             }
             val isAtBottom by remember(listState) {
                 derivedStateOf {
@@ -1297,39 +1463,67 @@ fun ThreadDetailPane(
                     !s.hasNextPage && !listState.canScrollForward
                 }
             }
-            if (argsBound && uiState.awaitingContent && uiState.pendingScroll == null && bodySlot == DetailBodySlot.CONTENT) {
-                LaunchedEffect(currentTid, uiState.resetEpoch, lifecycle) {
+            var noticePending by remember(args.navSeq) { mutableStateOf(args.onNoticeDisplayed != null) }
+            if (argsBound && (uiState.awaitingContent || noticePending) && uiState.pendingScroll == null && bodySlot == DetailBodySlot.CONTENT) {
+                LaunchedEffect(currentTid, args.navSeq, uiState.resetEpoch, lifecycle) {
                     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                         snapshotFlow {
                             val layout = listState.layoutInfo
-                            layout.visibleItemsInfo.mapNotNull { item ->
+                            val current = latestUiState
+                            if (current.isLoading || current.pendingScroll != null) return@snapshotFlow null
+                            val landing = current.landingPid
+                            if (landing != null && current.floors.none { it.postId == landing && !it.isAuthorBlocked }) {
+                                return@snapshotFlow null
+                            }
+                            var topVisible = false
+                            val visible = layout.visibleItemsInfo.mapNotNull { item ->
                                 val key = item.key as? String
-                                if (key != null && key.startsWith(FLOOR_KEY_PREFIX) && item.offset + item.size > 0 &&
-                                    item.offset < layout.viewportEndOffset - layout.afterContentPadding
-                                ) key.removePrefix(FLOOR_KEY_PREFIX) else null
+                                if (key == null || !key.startsWith(FLOOR_KEY_PREFIX) || !item.inReadingArea(layout)) return@mapNotNull null
+                                val pid = key.removePrefix(FLOOR_KEY_PREFIX)
+                                if (pid == landing) topVisible = item.offset >= -topBarCollapseOffsetPx()
+                                pid
                             }.toSet()
-                        }.collect { visible -> viewModel.confirmVisible(currentTid, uiState.resetEpoch, visible) }
+                            visible to topVisible
+                        }.collect { result ->
+                            if (result == null) return@collect
+                            val landing = latestUiState.landingPid
+                            if (landing != null && landing in result.first && replySpacing == null) {
+                                val layout = listState.layoutInfo
+                                val footer = layout.visibleItemsInfo.lastOrNull { it.key == KEY_APPEND_FOOTER }
+                                val missing = if (footer == null) 0 else {
+                                    val height = layout.viewportEndOffset - layout.afterContentPadding
+                                    (height - footer.offset - footer.size + height / 2).coerceIn(0, height / 2)
+                                }
+                                replySpacing = ReplySpacing(landing, with(density) { missing.toDp() })
+                            }
+                            viewModel.confirmVisible(currentTid, uiState.resetEpoch, result.first, result.second)
+                            if (noticePending && !latestUiState.isLoading && latestUiState.pendingScroll == null &&
+                                latestUiState.floors.any { floor ->
+                                    !floor.isAuthorBlocked && floor.postId in result.first &&
+                                        (args.targetPid == null || args.targetPid == floor.postId)
+                                }
+                            ) {
+                                args.onNoticeDisplayed?.invoke()
+                                noticePending = false
+                            }
+                        }
                     }
                 }
             }
             val resolvedFid = uiState.fid.takeIf { it > 0 } ?: args.fid
-            val resolvedForumName = args.forumName?.takeIf { it.isNotBlank() }
+            val resolvedForumName = uiState.forumName?.takeIf { it.isNotBlank() }
+                ?: args.forumName?.takeIf { it.isNotBlank() && (args.fid <= 0 || args.fid == resolvedFid) }
                 ?: resolvedFid.takeIf { it > 0 }?.let { ForumMetadataRegistry.resolve(it).fullName }
             val entry = ReadLaterEntry(currentTid, resolvedTitle, resolvedFid, resolvedForumName, uiState.threadAuthorName ?: args.author)
 
             val latestVisiblePage by rememberUpdatedState(visiblePage)
-            val pinnedTopBarActions by viewModel.threadTopBarPinnedActions.collectAsStateWithLifecycle()
-            val hasFloors = uiState.floors.isNotEmpty()
-            val showAuthorOnlyAction = hasFloors || isAuthorOnly
             val readingActions = buildList<Pair<String, () -> Unit>> {
-                if (hasFloors && uiState.replyTotal != 0) {
-                    if (uiState.latestFirst) {
-                        add(stringResource(R.string.reading_order_default) to { selectOrder(ReadingOrder.Default) })
-                    } else {
-                        add(stringResource(R.string.reading_order_latest) to { selectOrder(ReadingOrder.Latest) })
-                    }
+                if (uiState.latestFirst) {
+                    add(stringResource(R.string.reading_order_default) to { selectOrder(ReadingOrder.Default) })
+                } else if (canChooseOrder) {
+                    add(stringResource(uiState.latestOrderLabel) to { selectOrder(ReadingOrder.Latest) })
                 }
-                if (uiState.replyDelta > 0) add(stringResource(R.string.reading_new_count, uiState.replyDelta) to viewModel::openNewReplies)
+                if (uiState.canOpenNewReplies) add(stringResource(R.string.reading_new_count, uiState.replyDelta) to viewModel::openNewReplies)
                 if (uiState.canReturn) add(stringResource(R.string.reading_previous) to viewModel::returnToPreviousReading)
             }
             val topBarMenu = remember(
@@ -1339,13 +1533,13 @@ fun ThreadDetailPane(
                 showAuthorOnlyAction,
                 uiState.isFavorited,
                 uiState.isAttention,
-                uiState.isLoading,
+                uiState.isLoading, uiState.modeLoading,
                 later, entry, saved, search,
                 readingTypographyController,
                 currentTid,
                 resolvedTitle,
-                args.fid,
-                args.forumName,
+                resolvedFid,
+                resolvedForumName,
                 args.author,
                 viewModel,
                 listState,
@@ -1361,14 +1555,15 @@ fun ThreadDetailPane(
                     isFavorited = uiState.isFavorited,
                     isAttention = uiState.isAttention,
                     inReadLater = saved,
-                    isRefreshing = uiState.isLoading,
+                    isRefreshing = uiState.isLoading && !uiState.modeLoading,
+                    refreshEnabled = !uiState.isLoading,
                     onToggleAuthorOnly = onToggleAuthorOnly,
                     onToggleFavorite = viewModel::toggleFavorite,
                     onSaveAndExit = later?.takeIf { hasFloors || saved }?.let { actions ->
                         {
                             if (saved) {
-                                actions.remove(currentTid)
-                            } else if (actions.save(entry)) {
+                                actions.remove(currentTid, region = PaneSnackbarTarget.DetailPane)
+                            } else if (actions.save(entry, failureTarget = PaneSnackbarTarget.DetailPane)) {
                                 viewModel.flushReadingPosition()
                                 latestOnBack()
                             }
@@ -1415,11 +1610,11 @@ fun ThreadDetailPane(
                     isScrolledState = isScrolledState,
                     glassState = detailGlassState,
                     onBack = onBack,
-                    onScrollToTop = if (bodySlot == DetailBodySlot.CONTENT) onTopBarScrollToTop else null,
+                    titleActions = titleActions,
                     titleVisible = { topBarTitleVisibleState.value },
                     onOpenTypography = readingTypographyController?.let {
                         {
-                            latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
+                            tipController?.markSeen(FeatureTip.THREAD_DETAIL)
                             isJumpBarExpanded = false
                             showTypographySheet = true
                         }
@@ -1438,7 +1633,7 @@ fun ThreadDetailPane(
                             onJumpToLatest = {
                                 val firstNewPid = uiState.refreshFeedback?.firstNewReplyPostId
                                 viewModel.dismissRefreshFeedback()
-                                if (firstNewPid != null) {
+                                if (firstNewPid != null && !uiState.latestFirst) {
                                     viewModel.jumpToFloor(firstNewPid, uiState.tid)
                                 } else {
                                     viewModel.jumpToLastPage()
@@ -1478,14 +1673,9 @@ fun ThreadDetailPane(
                     pageLoading = uiState.lastPage > 1 && (uiState.isLoading || uiState.isAppending || uiState.isPrepending),
                     isAtTop = isAtTop,
                     isAtBottom = isAtBottom,
-                    onJumpToFirstFloor = {
-                        latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
-                        viewModel.jumpToFirstFloor()
-                    },
-                    onJumpToLatestReply = {
-                        latestTipController?.markSeen(FeatureTip.THREAD_DETAIL)
-                        viewModel.jumpToLastPage()
-                    },
+                    onJumpToFirstFloor = viewModel::jumpToFirstFloor,
+                    onJumpToLatestReply = viewModel::jumpToLastPage,
+                    onJumpToReadingEnd = viewModel::jumpToReadingEnd,
                     scrollController = if (eInkMode) null else toolbarScrollController,
                 )
             }
@@ -1496,7 +1686,9 @@ fun ThreadDetailPane(
             }
             HiFloatingRefreshButton(
                 buttons = buttons,
-                isRefreshing = uiState.isLoading,
+                bottomInset = fixedBottomClearance,
+                isRefreshing = uiState.isLoading && !uiState.modeLoading,
+                refreshEnabled = !uiState.isLoading,
                 onRefresh = refreshCurrentPageAnchored,
                 visible = !autoHideRefresh || refreshVisible,
                 suppressForOverlay = bodySlot != DetailBodySlot.CONTENT || hasInlineOverlay,
@@ -1528,17 +1720,13 @@ fun ThreadDetailPane(
                 },
                 onReply = openReplyForFloor,
                 onViewWarning = onOpenFloorWarning,
-                onFilterByUser = { floor ->
+                onFilterByUser = if (!canChooseOrder || isAuthorOnly) null else { floor ->
                     val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "$FLOOR_KEY_PREFIX${floor.postId}" }
                     val anchorOffset = itemInfo?.let { (-it.offset).coerceAtLeast(0) } ?: 0
                     viewModel.filterByUser(floor.uid, floor.author, anchorPostId = floor.postId, anchorScrollOffset = anchorOffset)
                 },
                 onCopy = { floor ->
-                    if (copyFloorPlainTextToClipboard(context, copiedLabel, floor)) {
-                        coroutineScope.launch {
-                            snackbarController.show(copiedSnackbarMessage, target = PaneSnackbarTarget.DetailPane)
-                        }
-                    }
+                    if (copyFloorPlainTextToClipboard(context, copiedLabel, floor)) showCopied()
                 },
                 onSelectText = { floor -> activeSelectionFloor = floor },
                 onShare = { floor ->
@@ -1632,7 +1820,7 @@ fun ThreadDetailPane(
                     onDismiss = { showTypographySheet = false },
                 )
             }
-            ThreadSearchOverlay(search, viewModel, bottomInset, hasInlineOverlay && !search.open)
+            ThreadSearchOverlay(search, viewModel, maxOf(bottomInset + 76.dp, fixedBottomClearance), hasInlineOverlay && !search.open)
             if (showExportSheet) {
                 val loadedRawFloors = remember(uiState.floors, uiState.latestFirst) {
                     val displayed = uiState.floors.map { it.floor }
@@ -1697,10 +1885,11 @@ private fun resolveViewportAnchor(
 
 @Composable
 private fun ThreadDetailSkeleton(topPadding: Dp) {
+    if (HiTheme.state.eInkMode) return HiEInkPageLoading(Modifier.padding(top = topPadding))
     val pulse = rememberSkeletonAlpha()
     val loading = stringResource(R.string.state_loading)
     Box(Modifier.fillMaxSize().padding(top = topPadding).semantics { contentDescription = loading }, Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        Column(Modifier.widthIn(max = PostMaxContentWidth).fillMaxWidth().padding(horizontal = PostHorizontalPadding, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             repeat(4) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1735,7 +1924,7 @@ private fun CheckRepliesFooter(state: ReplyCheckState, onCheck: () -> Unit) {
         Text(
             text = stringResource(if (checking) R.string.thread_detail_checking_replies else R.string.thread_detail_check_replies),
             style = MaterialTheme.typography.labelLarge,
-            color = if (state == ReplyCheckState.Idle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.run { if (state == ReplyCheckState.Idle) textAccentOn(background) else onSurfaceVariant },
         )
     }
 }
@@ -1765,6 +1954,7 @@ private fun ThreadRefreshFeedbackPill(
         val cs = MaterialTheme.colorScheme
         val darkTheme = HiTheme.state.darkTheme
         val label = when {
+            !current.countKnown -> stringResource(R.string.reading_refreshed)
             current.newRepliesCount > 0 -> stringResource(R.string.thread_detail_refresh_new_replies, current.newRepliesCount)
             current.hasLaterPages -> stringResource(R.string.thread_detail_refresh_has_later_pages)
             else -> stringResource(R.string.thread_detail_refresh_no_new_replies)

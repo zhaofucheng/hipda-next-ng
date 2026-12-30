@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -18,18 +19,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,6 +39,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import net.jejer.hipda.R
 import net.jejer.hipda.data.readlater.ReadLaterStore
+import net.jejer.hipda.data.settings.DefaultThreadToolbarGapDp
+import net.jejer.hipda.data.settings.ThreadToolbarGapRange
 import net.jejer.hipda.feature.threaddetail.body.TextColorContrastAdjuster
 import net.jejer.hipda.feature.threaddetail.chrome.ThreadBottomToolbar
 import net.jejer.hipda.ui.designsystem.HiColorPresets
@@ -79,7 +83,12 @@ internal fun resolveReadLaterAccentColor(
 }
 
 @Immutable
-data class ReaderButtons(val scalePercent: Int = 100, val transparency: Int = 50) {
+data class ReaderButtons(
+    val scalePercent: Int = 100,
+    val transparency: Int = 50,
+    val toolbarGapDp: Int = DefaultThreadToolbarGapDp,
+) {
+    val toolbarGap get() = toolbarGapDp.coerceIn(ThreadToolbarGapRange).dp
     val scale get() = scalePercent.coerceIn(80, 120) / 100f
     fun opacity(active: Boolean) = 1f - transparency.coerceIn(0, 80) / 100f * if (active) 0.2f else 1f
 
@@ -178,7 +187,7 @@ internal fun ReadLaterFloatingPill(
             .followPress { pressed = it }
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(enabled = !dragging, role = Role.Button, onClick = onClick)
+                    Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = !dragging, role = Role.Button, onClick = onClick)
                 } else Modifier,
             )
             .semantics(mergeDescendants = true) { contentDescription = "$label $count" },
@@ -241,7 +250,7 @@ internal fun ReaderButtonPanel(
     val readLaterColorId by ReadLaterStore.iconColorId.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
     val eInkMode = HiTheme.state.eInkMode
-    fun commit() = controller.onSetFloatingControls(style.scalePercent, style.transparency)
+    fun commit() = controller.onSetFloatingControls(style.scalePercent, style.transparency, style.toolbarGapDp)
     Column(
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp),
@@ -249,243 +258,210 @@ internal fun ReaderButtonPanel(
         if (!compact) Text(stringResource(R.string.reader_buttons), style = MaterialTheme.typography.titleMedium)
         val glass = rememberHiGlassState()
         BoxWithConstraints(
-            Modifier
-                .fillMaxWidth()
+            Modifier.fillMaxWidth().height(if (short) 128.dp else 156.dp)
                 .clip(HiShapeTokens.Medium)
                 .border(
-                    width = if (eInkMode) 1.dp else 0.75.dp,
-                    color = if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant.copy(alpha = 0.75f),
-                    shape = HiShapeTokens.Medium,
+                    if (eInkMode) 1.dp else 0.75.dp,
+                    if (eInkMode) HiEInkTokens.WireframeBorder else cs.outlineVariant,
+                    HiShapeTokens.Medium,
                 ),
         ) {
-            val previewHeight = if (short && maxWidth >= 350.dp) 196.dp else 228.dp
-            Box(Modifier.fillMaxWidth().height(previewHeight)) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .hiGlassSource(glass)
-                        .background(cs.surface)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .background(if (eInkMode) HiEInkTokens.InkBlack else cs.primary, CircleShape),
-                        )
-                        Text(
-                            text = "1楼 · 山海之间 · 刚刚",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    // 高对比度真实正文穿过待读与翻屏胶囊下方，让透明度变化在浅色和纯黑主题下都一眼可见。
-                    Text(
-                        text = stringResource(R.string.reader_preview_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurface,
-                        maxLines = if (short) 2 else 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    // 底部高对比双色样张条置于底部工具栏后方，0% 实色、50% 磨砂、80% 高透一目了然。
+            // 使用示意行显示透明度，避免触控区域盖住可读文字。
+            Column(
+                Modifier.fillMaxSize().hiGlassSource(glass).background(cs.surface).padding(14.dp),
+                verticalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                repeat(if (short) 4 else 7) { index ->
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(HiShapeTokens.Small)
-                            .then(
-                                if (eInkMode) {
-                                    Modifier
-                                        .background(HiEInkTokens.PaperWhite)
-                                        .border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Small)
-                                } else {
-                                    Modifier.background(
-                                        Brush.linearGradient(
-                                            listOf(cs.primaryContainer, cs.tertiaryContainer),
-                                        ),
-                                    )
-                                },
-                            ),
-                    ) {
-                        if (!eInkMode) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .align(Alignment.TopCenter)
-                                    .background(cs.primary.copy(alpha = 0.32f)),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.reader_example),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = if (eInkMode) HiEInkTokens.InkBlack else cs.onPrimaryContainer,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "回复 · 引用 · 翻页透明效果对比",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (eInkMode) HiEInkTokens.InkBlack else cs.onPrimaryContainer.copy(alpha = 0.9f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                        Modifier.fillMaxWidth(if (index % 3 == 2) 0.65f else 1f)
+                            .height(if (eInkMode) 1.dp else 5.dp)
+                            .background(cs.onSurface.copy(alpha = if (eInkMode) 0.18f else 0.10f), CircleShape),
+                    )
                 }
+            }
+            // 仅预览区域等比缩放。给最大尺寸的翻屏组留足空间，切换开关时底栏不会变焦。
+            val density = LocalDensity.current
+            val zoom = minOf(1f, maxWidth / 336.dp, maxHeight / 156.dp)
+            val previewDensity = remember(density, zoom) { Density(density.density * zoom, density.fontScale) }
+            CompositionLocalProvider(LocalDensity provides previewDensity) {
+                val pagingPreview = controller.floatingPagingEnabled == true
                 ReadLaterFloatingPill(
-                    count = 3,
-                    buttons = style,
-                    iconColorId = readLaterColorId,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 10.dp, bottom = 22.dp),
+                    count = 3, buttons = style, iconColorId = readLaterColorId,
+                    modifier = Modifier.padding(start = 8.dp, top = 8.dp),
                 )
-                CompositionLocalProvider(LocalFloatingRefreshConfig provides FloatingRefreshConfig(enabled = true, pagingEnabled = true, xRatio = 1f, yRatio = 0.06f)) {
+                val dock = FloatingRefreshConfig(
+                    enabled = controller.floatingRefreshEnabled != false,
+                    pagingEnabled = pagingPreview,
+                    xRatio = 1f,
+                    yRatio = if (pagingPreview) 0.5f else 0.06f,
+                )
+                CompositionLocalProvider(LocalFloatingRefreshConfig provides dock) {
                     HiFloatingRefreshButton(false, {}, onPageUp = {}, onPageDown = {}, buttons = style, preview = true)
                 }
-                ThreadBottomToolbar(3, 12, glass, false, false, {}, {}, {}, buttons = style, preview = true)
-            }
-        }
-        if (controller.onToggleFloatingRefresh != null || controller.onToggleFloatingPaging != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                controller.onToggleFloatingRefresh?.let { onToggle ->
-                    val enabled = controller.floatingRefreshEnabled == true
-                    val chipBorder = if (eInkMode) {
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = enabled,
-                            borderColor = HiEInkTokens.WireframeBorder,
-                            selectedBorderColor = HiEInkTokens.InkBlack,
-                            selectedBorderWidth = 1.5.dp,
-                        )
-                    } else FilterChipDefaults.filterChipBorder(enabled = true, selected = enabled)
-                    FilterChip(
-                        selected = enabled,
-                        onClick = { onToggle(!enabled) },
-                        border = chipBorder,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (enabled) Icons.Rounded.Check else Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        label = { Text(stringResource(R.string.reader_toggle_floating_refresh), maxLines = 1) },
-                    )
-                }
-                controller.onToggleFloatingPaging?.let { onToggle ->
-                    val enabled = controller.floatingPagingEnabled == true
-                    val chipBorder = if (eInkMode) {
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = enabled,
-                            borderColor = HiEInkTokens.WireframeBorder,
-                            selectedBorderColor = HiEInkTokens.InkBlack,
-                            selectedBorderWidth = 1.5.dp,
-                        )
-                    } else FilterChipDefaults.filterChipBorder(enabled = true, selected = enabled)
-                    FilterChip(
-                        selected = enabled,
-                        onClick = { onToggle(!enabled) },
-                        border = chipBorder,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (enabled) Icons.Rounded.Check else Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        label = { Text(stringResource(R.string.reader_toggle_floating_paging), maxLines = 1) },
-                    )
-                }
-            }
-        }
-        PercentControl(
-            stringResource(R.string.reader_size), style.scalePercent, 80..120,
-            change = { style = style.copy(scalePercent = it) }, commit = ::commit,
-        )
-        PercentControl(
-            stringResource(R.string.reader_alpha), style.transparency, 0..80, !eInkMode,
-            change = { style = style.copy(transparency = it) }, commit = ::commit,
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(stringResource(R.string.reader_clear), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-            Text(stringResource(R.string.reader_transparent), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(if (eInkMode) R.string.reader_ink_hint else R.string.reader_button_hint),
-                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            )
-            TextButton(onClick = { style = ReaderButtons(); commit() }) {
-                Text(stringResource(if (compact) R.string.typography_reset_defaults else R.string.reader_reset))
+                ThreadBottomToolbar(
+                    3, 12, glass, false, false, {}, {}, {},
+                    modifier = if (pagingPreview) Modifier.padding(end = 60.dp) else Modifier,
+                    buttons = style, preview = true,
+                )
             }
         }
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(HiShapeTokens.Medium)
-                .background(if (eInkMode) HiEInkTokens.PaperWhite else cs.surfaceContainerLow)
-                .then(
-                    if (eInkMode) Modifier.border(1.dp, HiEInkTokens.WireframeBorder, HiShapeTokens.Medium)
-                    else Modifier,
-                )
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().readerControlGroup(compact),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp),
         ) {
-            Text(
-                text = "• ${stringResource(R.string.reader_tips_page_arrows)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
+            ReaderStepSlider(
+                stringResource(if (compact) R.string.reader_toolbar_gap_short else R.string.reader_toolbar_gap),
+                style.toolbarGapDp, ThreadToolbarGapRange, accessibleLabel = stringResource(R.string.reader_toolbar_gap),
+                step = 2, display = "${style.toolbarGapDp} dp", change = { style = style.copy(toolbarGapDp = it) }, commit = ::commit,
             )
-            Text(
-                text = "• ${stringResource(R.string.reader_tips_floating_dock)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
+            ReaderStepSlider(
+                stringResource(R.string.reader_size), style.scalePercent, 80..120,
+                change = { style = style.copy(scalePercent = it) }, commit = ::commit,
             )
+            if (eInkMode) {
+                Text(stringResource(R.string.reader_ink_hint), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            } else {
+                ReaderStepSlider(
+                    stringResource(R.string.reader_alpha), style.transparency, 0..80,
+                    change = { style = style.copy(transparency = it) }, commit = ::commit,
+                )
+            }
         }
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            controller.onToggleFloatingRefresh?.let {
+                FloatingToggle(R.string.reader_toggle_floating_refresh, Icons.Rounded.Refresh, controller.floatingRefreshEnabled == true, it)
+            }
+            controller.onToggleFloatingPaging?.let {
+                FloatingToggle(R.string.reader_toggle_floating_paging, Icons.Rounded.KeyboardArrowUp, controller.floatingPagingEnabled == true, it)
+            }
+            TextButton(onClick = {
+                val defaults = if (eInkMode) ReaderButtons(transparency = style.transparency) else ReaderButtons()
+                if (style != defaults) {
+                    style = defaults
+                    commit()
+                }
+            }) {
+                Text(stringResource(R.string.reader_reset), color = cs.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Modifier.readerControlGroup(compact: Boolean): Modifier {
+    if (!compact || HiTheme.state.eInkMode) return this
+    val cs = MaterialTheme.colorScheme
+    return background(
+        if (HiTheme.state.darkTheme) cs.surfaceContainer else cs.surfaceContainerLow,
+        HiShapeTokens.Medium,
+    ).padding(horizontal = 8.dp, vertical = 4.dp)
+}
+
+@Composable
+private fun FloatingToggle(@StringRes label: Int, icon: ImageVector, selected: Boolean, onToggle: (Boolean) -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = { onToggle(!selected) },
+        border = if (HiTheme.state.eInkMode) FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = HiEInkTokens.WireframeBorder,
+            selectedBorderColor = HiEInkTokens.InkBlack,
+            selectedBorderWidth = 1.5.dp,
+        ) else FilterChipDefaults.filterChipBorder(enabled = true, selected = selected),
+        leadingIcon = { Icon(if (selected) Icons.Rounded.Check else icon, null, Modifier.size(18.dp)) },
+        label = { Text(stringResource(label)) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ReaderSlider(
+    state: SliderState,
+    label: String,
+    display: String,
+    modifier: Modifier,
+    showTicks: Boolean = false,
+    onPreview: (Float) -> Unit = {},
+    commit: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    Slider(
+        state = state,
+        interactionSource = interaction,
+        thumb = {
+            Box(Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+                SliderDefaults.Thumb(interactionSource = interaction)
+            }
+        },
+        onValueChange = {
+            state.value = it
+            onPreview(it)
+        },
+        onValueChangeFinished = commit,
+        colors = SliderDefaults.colors(
+            activeTickColor = if (showTicks) cs.onPrimary else Color.Transparent,
+            inactiveTickColor = if (showTicks) cs.primary else Color.Transparent,
+            inactiveTrackColor = if (HiTheme.state.eInkMode) HiEInkTokens.InactiveTrack else cs.surfaceContainerHighest,
+        ),
+        // Material 滑块的触控区向两侧延伸，保留与加减键之间的间隔。
+        modifier = modifier.padding(horizontal = 12.dp)
+            .semantics { contentDescription = label; stateDescription = display },
+    )
+}
+
+@Composable
+internal fun ReaderControlLabel(label: String, display: String, sample: (@Composable () -> Unit)? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        sample?.invoke()
+        Text(
+            display,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PercentControl(label: String, value: Int, range: IntRange, enabled: Boolean = true, change: (Int) -> Unit, commit: () -> Unit) {
-    val state = remember(range) { SliderState(value.toFloat(), (range.last - range.first) / 5 - 1, range.first.toFloat()..range.last.toFloat()) }
-    if (!state.isDragging && state.value != value.toFloat()) state.value = value.toFloat()
-    val less = stringResource(R.string.reader_less, label)
-    val more = stringResource(R.string.reader_more, label)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text("$value%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+internal fun ReaderStepSlider(
+    label: String,
+    value: Int,
+    range: IntRange,
+    step: Int = 5,
+    display: String = "$value%",
+    sample: (@Composable () -> Unit)? = null,
+    accessibleLabel: String = label,
+    fontSize: Boolean = false,
+    change: (Int) -> Unit,
+    commit: () -> Unit,
+) {
+    val state = remember(range, step) {
+        SliderState(value.toFloat(), (range.last - range.first) / step - 1, range.first.toFloat()..range.last.toFloat())
     }
+    if (!state.isDragging && state.value != value.toFloat()) state.value = value.toFloat()
+    val less = stringResource(R.string.reader_less, accessibleLabel)
+    val more = stringResource(R.string.reader_more, accessibleLabel)
+    ReaderControlLabel(label, display, sample)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ change(value - 5); commit() }, Modifier.semantics { contentDescription = less }, enabled && value > range.first) { Text("−") }
-        val eInkMode = HiTheme.state.eInkMode
-        Slider(
-            state = state, enabled = enabled,
-            onValueChange = { state.value = it; change(((it / 5).roundToInt() * 5).coerceIn(range)) },
-            onValueChangeFinished = commit,
-            colors = if (eInkMode) SliderDefaults.colors(inactiveTrackColor = HiEInkTokens.SubtleDivider) else SliderDefaults.colors(),
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp).heightIn(min = 48.dp)
-                .semantics { contentDescription = label; stateDescription = "$value%" },
+        IconButton(
+            { change((value - step).coerceIn(range)); commit() },
+            Modifier.size(48.dp).semantics { contentDescription = less }, enabled = value > range.first,
+        ) { Text(if (fontSize) "A−" else "−", style = MaterialTheme.typography.titleMedium) }
+        ReaderSlider(
+            state, accessibleLabel, display, Modifier.weight(1f),
+            showTicks = (range.last - range.first) / step <= 4,
+            onPreview = { change((range.first + ((it - range.first) / step).roundToInt() * step).coerceIn(range)) },
+            commit = commit,
         )
-        IconButton({ change(value + 5); commit() }, Modifier.semantics { contentDescription = more }, enabled && value < range.last) { Text("＋") }
+        IconButton(
+            { change((value + step).coerceIn(range)); commit() },
+            Modifier.size(48.dp).semantics { contentDescription = more }, enabled = value < range.last,
+        ) { Text(if (fontSize) "A+" else "＋", style = MaterialTheme.typography.titleMedium) }
     }
 }

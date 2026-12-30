@@ -125,6 +125,7 @@ internal fun EditorFormatDrawer(
                         else onFormat(format)
                     },
                     modifier = Modifier.weight(1f).semantics { selected = isActive },
+                    border = if (isActive && HiTheme.state.eInkMode) BorderStroke(1.dp, HiEInkTokens.InkBlack) else null,
                     contentPadding = PaddingValues(2.dp),
                     colors = ButtonDefaults.textButtonColors(
                         containerColor = if (isActive) cs.primaryContainer else Color.Transparent,
@@ -186,6 +187,7 @@ internal fun EditorFormatDrawer(
                 TextButton(
                     onClick = { onApplyTag("size", size.toString(), null, size == 3) },
                     modifier = Modifier.weight(1f).semantics { selected = isSelected },
+                    border = if (isSelected && HiTheme.state.eInkMode) BorderStroke(1.dp, HiEInkTokens.InkBlack) else null,
                     contentPadding = PaddingValues(2.dp),
                     colors = ButtonDefaults.textButtonColors(
                         containerColor = if (isSelected) cs.primaryContainer else Color.Transparent,
@@ -293,4 +295,18 @@ internal fun EditorTextPreviewSheet(
         }
         TextButton(dismiss, Modifier.fillMaxWidth().navigationBarsPadding()) { Text(stringResource(R.string.bbs_preview_back)) }
     }
+}
+
+@Composable
+internal fun formatButtonColors(selected: Boolean): androidx.compose.material3.IconButtonColors {
+    val cs = MaterialTheme.colorScheme
+    val invert = selected && HiTheme.state.eInkMode
+    return IconButtonDefaults.iconButtonColors(
+        containerColor = if (invert) HiEInkTokens.InkBlack else Color.Transparent,
+        contentColor = when {
+            invert -> HiEInkTokens.PaperWhite
+            selected -> cs.primary
+            else -> cs.onSurface
+        },
+    )
 }

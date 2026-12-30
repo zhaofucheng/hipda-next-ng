@@ -9,7 +9,6 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -336,6 +335,34 @@ class HiThemeTokensTest {
     }
 
     @Test
+    fun inkTextDefaultsToStrongerWeightsAndRestoresWithoutChangingMetrics() {
+        val ink = androidx.compose.runtime.mutableStateOf(true)
+        val bold = androidx.compose.runtime.mutableStateOf(true)
+        lateinit var tokens: HiTypographyTokens
+        lateinit var scheme: ColorScheme
+        composeRule.setContent {
+            HiTheme(eInkMode = ink.value, eInkBoldText = bold.value) {
+                tokens = HiTheme.typography
+                scheme = MaterialTheme.colorScheme
+            }
+        }
+        composeRule.waitForIdle()
+        val body = tokens.postBody
+        assertEquals(FontWeight.SemiBold, body.fontWeight)
+        assertEquals(FontWeight.SemiBold, tokens.threadTitleRead.fontWeight)
+        assertEquals(FontWeight.Bold, tokens.threadTitle.fontWeight)
+        assertEquals(HiEInkTokens.InkStrongSecondary, scheme.onSurfaceVariant)
+        bold.value = false
+        composeRule.waitForIdle()
+        assertEquals(body.copy(fontWeight = FontWeight.Normal), tokens.postBody)
+        assertEquals(HiEInkTokens.InkSecondary, scheme.onSurfaceVariant)
+        ink.value = false
+        bold.value = true
+        composeRule.waitForIdle()
+        assertEquals(hiTypographyTokens(), tokens)
+    }
+
+    @Test
     fun hotDayIcon_usesNeutralGrayInEveryThemeAndSharesNavigationSizing() {
         assertEquals(22.dp, SidebarNavigationIconSize)
         assertEquals(24f, SidebarHotDayVectorIcon.viewportWidth, 0f)
@@ -377,13 +404,11 @@ class HiThemeTokensTest {
             HiTheme(themeMode = HiThemeMode.LIGHT, navBarTinted = true, seed = HiThemeSeed.Wallpaper) { record("wallpaper") }
             HiTheme(eInkMode = true, navBarTinted = true) { record("ink") }
         }
-        for (key in listOf("warm", "wallpaper")) {
-            val (bar, scheme) = observed.getValue(key)
-            assertEquals(key, scheme.primary, bar)
-        }
+        val (bar, scheme) = observed.getValue("wallpaper")
+        assertEquals(scheme.primary, bar)
+        assertEquals(HiColorPresets.Brand.color, observed.getValue("warm").first)
         HiDarkBackground.entries.forEach { bg ->
-            val (bar, scheme) = observed.getValue(bg.name)
-            assertEquals(bg.name, scheme.primary.copy(alpha = 0.24f).compositeOver(scheme.surfaceContainer), bar)
+            assertEquals(bg.name, HiColorPresets.Brand.color, observed.getValue(bg.name).first)
         }
         assertEquals(null, observed.getValue("ink").first)
         assertEquals(Color.Black, observed.getValue("ink").second.primary)

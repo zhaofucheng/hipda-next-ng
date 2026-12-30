@@ -40,6 +40,33 @@ class StartupSettingsSnapshotTest {
     }
 
     @Test
+    fun inkBoldDefaultsOnAndSurvivesModeChangesAndColdStart() = runTest {
+        val store = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            context.filesDir.resolve("ink.preferences_pb")
+        }
+        val snapshot = StartupSettingsSnapshotStore(context)
+        val repo = WarmSettingsRepository(DataStoreSettingsRepository(store), snapshot, backgroundScope)
+        assertTrue(repo.settings.value.eInkBoldText)
+        assertTrue(repo.settings.value.eInkReadingGuide)
+        assertEquals(SwipePagingMode.OFF, repo.settings.value.swipePagingMode)
+        assertFalse(repo.settings.value.reverseVolumePaging)
+        repo.setEInkReadingGuide(false)
+        repo.setReverseVolumePaging(true)
+        repo.setEInkModeEnabled(true)
+        repo.setEInkBoldText(false)
+        repo.setEInkModeEnabled(false)
+        repo.setEInkModeEnabled(true)
+        assertFalse(repo.settings.value.eInkBoldText)
+        assertFalse(snapshot.read().eInkBoldText)
+        repo.setEInkBoldText(true)
+        assertTrue(snapshot.read().eInkBoldText)
+        val restored = StartupSettingsSnapshotStore(context).read()
+        assertFalse(restored.eInkReadingGuide)
+        assertEquals(SwipePagingMode.OFF, restored.swipePagingMode)
+        assertTrue(restored.reverseVolumePaging)
+    }
+
+    @Test
     fun feedbackPreferences_surviveRapidChangesMasterAndColdStart() = runTest {
         val store = PreferenceDataStoreFactory.create(scope = backgroundScope) {
             context.filesDir.resolve("feedback.preferences_pb")

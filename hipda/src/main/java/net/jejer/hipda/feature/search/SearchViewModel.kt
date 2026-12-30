@@ -1,5 +1,6 @@
 package net.jejer.hipda.feature.search
 
+import net.jejer.hipda.ui.shell.ForumMetadataRegistry
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -48,6 +49,7 @@ data class SearchUiState(
     val challengeState: ChallengeState = ChallengeState.Idle,
     val blockedUsernames: Set<String> = emptySet(),
     val blacklistDisplayMode: BlacklistDisplayMode = BlacklistDisplayMode.MARK,
+    val sessionGeneration: Long = 0,
 ) {
     val activeAdvancedFilterCount: Int
         get() {
@@ -75,7 +77,7 @@ sealed interface SearchSnackbarEvent {
 class SearchViewModel(
     private val searchRepository: SearchRepository,
     settingsRepository: SettingsRepository,
-    authRepository: AuthRepository,
+    private val authRepository: AuthRepository,
     siteAccessGateway: SiteAccessGateway,
     blacklistRepository: BlacklistRepository? = null,
 ) : ViewModel() {
@@ -88,6 +90,7 @@ class SearchViewModel(
     private var latestHistory: List<String> = emptyList()
     private var activeJob: Job? = null
     private var requestGen = 0L
+    private var sessionUid = authRepository.currentAccount.value?.uid
 
     val snackbarEvents: SharedFlow<SearchSnackbarEvent> = _snackbarEvents.asSharedFlow()
 
@@ -107,18 +110,25 @@ class SearchViewModel(
         s.copy(
             resolvedLink = resolveAllowedForumLink(s.query, settings.forumServer),
             forumServer = settings.forumServer,
-            followedForums = settings.followedForums,
+            followedForums = ForumMetadataRegistry.followed(settings, authRepository.currentAccount.value?.uid),
             recentHistory = history,
             challengeState = challenge,
             results = filteredResults,
             blockedUsernames = blocked,
             blacklistDisplayMode = settings.blacklistDisplayMode,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), SearchUiState())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L, replayExpirationMillis = 0), SearchUiState())
 
     init {
-        viewModelScope.observeAuthSession(authRepository, skipInitial = true) { uid ->
-            if (uid != null && state.value.hasSubmitted && state.value.results.error?.action == UiErrorAction.Login) retry()
+        viewModelScope.observeAuthSession(authRepository) { uid ->
+            val previous = sessionUid
+            sessionUid = uid
+            val retryLogin = uid != null && (previous == null || previous == uid) &&
+                state.value.hasSubmitted && state.value.results.error?.action == UiErrorAction.Login
+            when {
+                retryLogin -> executeRequest(1, append = false, isRefresh = false, priority = AccessPriority.UserBlocking)
+                previous != uid -> resetToInitialState(clearInput = true)
+            }
         }
     }
 
@@ -203,7 +213,10 @@ class SearchViewModel(
     }
 
     fun retry(priority: AccessPriority = AccessPriority.UserBlocking) {
-        if (state.value.hasSubmitted) executeRequest(1, append = false, isRefresh = false, priority = priority)
+        val s = state.value
+        if (!s.hasSubmitted) return
+        if (s.results.error != null && s.results.hasMore) loadMore(priority)
+        else executeRequest(1, append = false, isRefresh = false, priority = priority)
     }
 
     fun clearAdvancedFilters() {
@@ -293,10 +306,11 @@ class SearchViewModel(
         }
     }
 
-    private fun resetToInitialState() {
+    private fun resetToInitialState(clearInput: Boolean = false) {
         activeJob?.cancel()
         requestGen++
         state.update {
+            if (clearInput) return@update SearchUiState(sessionGeneration = it.sessionGeneration + 1)
             it.copy(
                 hasSubmitted = false,
                 submittedQuery = null,
@@ -315,6 +329,8 @@ class SearchViewModel(
         val query = s.submittedQuery.orEmpty()
         val author = s.submittedAuthor.orEmpty()
         val reqSearchId = if (append) s.searchId else null
+        val owner = authRepository.currentAccount.value?.uid
+        if (owner != sessionUid) return
         activeJob?.cancel()
         val gen = ++requestGen
         state.update { cur ->
@@ -339,7 +355,7 @@ class SearchViewModel(
                 timeRange = s.timeRange,
                 digestOnly = s.digestOnly,
             )
-            if (gen != requestGen) return@launch
+            if (gen != requestGen || owner != authRepository.currentAccount.value?.uid) return@launch
             when (res) {
                 is SearchResult.Success -> state.update { cur ->
                     val merged = (if (append) cur.results.items + res.items else res.items)

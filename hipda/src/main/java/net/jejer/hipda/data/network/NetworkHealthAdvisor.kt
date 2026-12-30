@@ -174,19 +174,6 @@ internal class NetworkHealthAdvisor(
         }
     }
 
-    internal fun resetAllForTest() {
-        synchronized(lock) {
-            nextId = 1L
-            consecutiveNetErrors = 0
-            lastNetErrorMs = Long.MIN_VALUE
-            lastSlowAdviceMs = Long.MIN_VALUE
-            slowMutedUntilMs = Long.MIN_VALUE
-            lastErrorAdviceMs = Long.MIN_VALUE
-            lastAuthAdviceMs = Long.MIN_VALUE
-            _advisory.value = null
-        }
-    }
-
     private fun maybeEmitSlowLocked(medianMs: Long, isFailed: Boolean) {
         if (_advisory.value is NetworkAdvisory.ExcessiveNetworkErrors || _advisory.value is NetworkAdvisory.RepeatedAuthFailure) return
         val now = nowMs()

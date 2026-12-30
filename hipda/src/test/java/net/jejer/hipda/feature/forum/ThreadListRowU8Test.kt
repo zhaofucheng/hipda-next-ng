@@ -255,8 +255,8 @@ class ThreadListRowU8Test {
         val centerYDiffDp = with(density) { abs(avatarBounds.center.y - authorBounds.center.y).toDp().value }
         val avatarToAuthorGapDp = with(density) { (authorBounds.left - avatarBounds.right).toDp().value }
 
-        assertEquals("$label：标题左缘应等于行容器左缘 + 16dp", 16f, titleLeftOffsetDp, 0.5f)
-        assertEquals("$label：头像左缘应等于标题左缘 16dp", titleLeftOffsetDp, avatarLeftOffsetDp, 0.5f)
+        assertEquals("$label：标题左缘应距行容器左缘 12dp", 12f, titleLeftOffsetDp, 0.5f)
+        assertEquals("$label：头像左缘应与标题左缘对齐", titleLeftOffsetDp, avatarLeftOffsetDp, 0.5f)
         assertEquals("$label：头像宽度应为 18dp", 18f, avatarWidthDp, 0.5f)
         assertEquals("$label：头像高度应为 18dp", 18f, avatarHeightDp, 0.5f)
         assertTrue(

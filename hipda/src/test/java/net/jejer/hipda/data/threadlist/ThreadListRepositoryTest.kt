@@ -776,7 +776,7 @@ class ThreadListRepositoryTest {
     fun hotDay_keepsServerOrderAndDoesNotReplaceCacheWithDefaultForum() = runBlocking {
         val repo = createRepository()
         val ordinary = ThreadListQuery(2, sortByPostTime = false)
-        val hot = ordinary.copy(hotDay = true)
+        val hot = ordinary.copy(hotPeriod = HotPeriod.DAY)
         fun page(number: Int, ids: List<Int>, ranked: Boolean): String {
             val html = syntheticForumHtml(
                 rows = ids.map { syntheticRowHtml(rawHref = "viewthread.php?tid=$it", title = "主题$it") },
@@ -801,6 +801,46 @@ class ThreadListRepositoryTest {
         assertEquals(path, server.takeRequest().target)
         assertEquals("$path&page=2", server.takeRequest().target)
         assertEquals(path, server.takeRequest().target)
+
+        val twoDays = hot.copy(hotPeriod = HotPeriod.TWO_DAYS)
+        val week = hot.copy(hotPeriod = HotPeriod.WEEK)
+        val twoDayPage = page(1, listOf(960), ranked = true).replace("一天", "两天")
+        server.enqueue(gbkHtmlResponse(twoDayPage))
+        server.enqueue(gbkHtmlResponse(twoDayPage))
+        server.enqueue(gbkHtmlResponse(page(1, listOf(970), ranked = true).replace("一天", "周")))
+        repo.refresh(twoDays, minVisibleItems = 1)
+        assertTrue(repo.refresh(week, minVisibleItems = 1) is ThreadListError.SiteError)
+        repo.refresh(week, minVisibleItems = 1)
+        assertEquals("960", repo.observeThreadList(twoDays).first().items.single().tid)
+        assertEquals("970", repo.observeThreadList(week).first().items.single().tid)
+        assertEquals("902", repo.observeThreadList(hot).first().items.first().tid)
+        assertEquals(path.replace("86400", "172800"), server.takeRequest().target)
+        repeat(2) { assertEquals(path.replace("86400", "604800"), server.takeRequest().target) }
+    }
+
+    @Test
+    fun cacheTrimAndLru_preserveLiveCollectorAndReleaseInactiveQueries() = runBlocking {
+        val repo = createRepository()
+        val query = ThreadListQuery(fid = 2)
+        fun enqueueRow(tid: String) {
+            val row = syntheticRowHtml(rawHref = "viewthread.php?tid=$tid", title = "P_$tid")
+            server.enqueue(gbkHtmlResponse(syntheticForumHtml(rows = listOf(row), currentPage = 1, lastPage = 1)))
+        }
+        enqueueRow("501")
+        repo.refresh(query)
+        repo.observeThreadList(query).test {
+            assertEquals("501", awaitItem().items.single().tid)
+            repo.trimMemory()
+            repeat(25) { repo.observeThreadList(ThreadListQuery(fid = 100 + it)).first() }
+            enqueueRow("502")
+            repo.refresh(query)
+            var next = awaitItem()
+            while (next.isLoading) next = awaitItem()
+            assertEquals("502", next.items.single().tid)
+            cancelAndIgnoreRemainingEvents()
+        }
+        repo.trimMemory()
+        assertEquals(0, repo.observeThreadList(query).first().fetchedPage)
     }
 
     @Test

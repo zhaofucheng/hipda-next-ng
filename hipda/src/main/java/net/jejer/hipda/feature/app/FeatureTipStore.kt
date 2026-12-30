@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 enum class FeatureTip(val prefKey: String) {
     FORUM_LIST("forum_list_done"),
     THREAD_DETAIL("thread_detail_done"),
+    READ_LATER_SWIPE("read_later_swipe_done"),
 }
 
 interface FeatureTipStore {

@@ -52,7 +52,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DohSettingsBlockTest {
     private val network = MutableStateFlow(DohStatus())
-    private var settings by mutableStateOf(AppSettings())
+    // Follow-system disables node tests. Start in a mode that allows selection and measurements.
+    private var settings by mutableStateOf(AppSettings(directConnectMode = DirectConnectMode.IPV4_ONLY))
     private var visible by mutableStateOf(true)
     private var targets by mutableStateOf(listOf("forum.example.org", "img.example.org"))
     private val success = DohMeasurement(listOf(24L))

@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import net.jejer.hipda.data.account.SavedAccount
+import net.jejer.hipda.data.message.NotifyRepository
+import net.jejer.hipda.data.message.UnreadSmsPeers
 import net.jejer.hipda.data.message.SmsLastMessagePreview
 import net.jejer.hipda.data.message.SmsRepository
 import net.jejer.hipda.data.network.ChallengeDetector
@@ -40,15 +42,35 @@ class SmsPreviewBackfillTest {
 
     private fun row(uid: String) = SmsConversationItem(uid, "Peer$uid", null, "10:00", "", false)
 
-    private fun TestScope.viewModel(repo: SmsRepository): MessagesListViewModel {
+    private fun TestScope.viewModel(repo: SmsRepository, notify: NotifyRepository = FakeNotifyRepository()): MessagesListViewModel {
         val gateway = SiteAccessGateway(
             OkHttpClient(), ChallengeDetector(), ChallengeSolver { SolveResult.Cancelled },
             clock = System::currentTimeMillis, gatewayScope = backgroundScope,
         )
-        val vm = MessagesListViewModel(repo, FakeNotifyRepository(), auth, gateway)
+        val vm = MessagesListViewModel(repo, notify, auth, gateway)
         backgroundScope.launch { vm.uiState.collect {} }
         vm.bindEntry(ShellSidebarEntry.Sms)
         return vm
+    }
+
+    @Test
+    fun previewTracksNewSummaryAndUnreadDotWaitsForSuccessfulDetail() = runTest(dispatcher) {
+        val peers = MutableStateFlow(UnreadSmsPeers("10000", mapOf("1" to "A"), 1))
+        val notify = object : NotifyRepository by FakeNotifyRepository(initialSmsUnread = 1) {
+            override val unreadSmsPeers = peers
+        }
+        val vm = viewModel(FakeSmsRepository(initialConversations = listOf(row("1").copy(isNew = true, summary = "A"))), notify)
+        runCurrent()
+        peers.value = UnreadSmsPeers("10000", mapOf("1" to "B"), 1)
+        runCurrent()
+        assertEquals("B", vm.uiState.value.sms.items.single().summary)
+        vm.onConversationOpening("1")
+        runCurrent()
+        assertTrue(vm.uiState.value.sms.items.single().isNew)
+        peers.value = UnreadSmsPeers("10000", emptyMap(), 0)
+        runCurrent()
+        assertTrue(!vm.uiState.value.sms.items.single().isNew)
+        assertEquals("B", vm.uiState.value.sms.items.single().summary)
     }
 
     @Test
@@ -77,7 +99,7 @@ class SmsPreviewBackfillTest {
         assertEquals(listOf("4"), calls)
         assertEquals("hit", vm.uiState.value.sms.previews["3"]?.snippet)
         assertTrue(vm.uiState.value.sms.loadingPreviews.isEmpty())
-        vm.markConversationLocallyRead("1")
+        vm.onConversationOpening("1")
         visible.value = listOf("6")
         runCurrent()
         visible.value = listOf("1", "4", "6")

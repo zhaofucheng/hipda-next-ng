@@ -53,6 +53,7 @@ import net.jejer.hipda.data.settings.AppSettings
 import net.jejer.hipda.feature.common.SmsConversationArgs
 import net.jejer.hipda.feature.common.UiErrorAction
 import net.jejer.hipda.parser.SampleTestLoader
+import net.jejer.hipda.parser.common.PromptCounts
 import net.jejer.hipda.ui.shell.ShellSidebarEntry
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
@@ -281,6 +282,25 @@ class MessagesViewModelMockWebServerTest {
 
         stateCollector.cancel()
         eventCollector.cancel()
+    }
+
+    @Test
+    fun messagesList_markShownLeavesUnloadedCountWithoutAllReadEventOrSecondFetch() = runTest(mainDispatcher) {
+        val stack = createStack(loggedIn = true)
+        stack.notifyRepo.updateFromPageMeta(PromptCounts(thread = 4))
+        val vm = MessagesListViewModel(stack.smsRepo, stack.notifyRepo, stack.authRepo, stack.gateway)
+        val events = mutableListOf<MessagesListEvent>()
+        backgroundScope.launch { vm.uiState.collect {} }
+        backgroundScope.launch { vm.events.collect { events += it } }
+        server.enqueue(gbkHtmlResponse(syntheticThreeNotifyHtml()))
+        vm.bindEntry(ShellSidebarEntry.Notify)
+        waitUntil { vm.uiState.value.notify.entries.size == 3 && vm.uiState.value.notify.hasLoadedOnce }
+        assertEquals(4, vm.uiState.value.notifyUnreadCount)
+        vm.markAllNotificationsRead()
+        waitUntil { vm.uiState.value.notifyUnreadCount == 1 && !vm.uiState.value.notify.isMarkingAllRead }
+        assertTrue(vm.uiState.value.notify.entries.all { it.isRead })
+        assertTrue(events.isEmpty())
+        assertEquals(1, server.requestCount)
     }
 
     @Test
