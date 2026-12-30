@@ -66,6 +66,7 @@ import net.jejer.hipda.ui.designsystem.HiColorPresets
 import net.jejer.hipda.ui.designsystem.HiFontSizeStep
 import net.jejer.hipda.ui.designsystem.HiTheme
 import net.jejer.hipda.ui.designsystem.HiThemeMode
+import net.jejer.hipda.ui.designsystem.topbar.hiTopBarStyle
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,14 +96,14 @@ class SearchTopCompactTest {
     @Test
     fun searchInput_defaultFontStep_visualHeightIs42dp_touchHeightAtLeast48dp_andClearButtonDoesNotStretch() =
         withAnimatorDurationScale(0f) {
-            var surfaceArgb = 0
+            var topBarArgb = 0
             var containerHighArgb = 0
             var query by mutableStateOf("")
 
             setContent {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     val cs = MaterialTheme.colorScheme
-                    surfaceArgb = cs.surface.toArgb()
+                    topBarArgb = hiTopBarStyle().background.toArgb()
                     containerHighArgb = cs.surfaceContainerHigh.toArgb()
                     SearchScreenContent(uiState = SearchUiState(query = query))
                 }
@@ -115,18 +116,18 @@ class SearchTopCompactTest {
             val emptyVisualSpan = measureVerticalSpanOfColor(
                 bmp = inputNode.captureToImage().asAndroidBitmap(),
                 targetArgb = containerHighArgb,
-                bgArgb = surfaceArgb,
+                bgArgb = topBarArgb,
             )
             assertNotNull("空态搜索框应绘制 surfaceContainerHigh 胶囊背景", emptyVisualSpan)
             val emptyVisualHeightDp = with(density) { (emptyVisualSpan!!.last - emptyVisualSpan.first + 1).toDp().value }
             assertEquals("默认字号下空态搜索框视觉高应为 42dp（±1）", 42f, emptyVisualHeightDp, 1f)
 
-            // 胶囊圆角验证：42dp 视觉框最左上角像素必须是外底色 surface（证明全圆角胶囊）
+            // 全圆角胶囊的左上角应透出顶栏底色
             val bmp = inputNode.captureToImage().asAndroidBitmap()
             val topY = emptyVisualSpan!!.first
             assertTrue(
-                "搜索框左上角外缘应为 surface（全圆角胶囊）",
-                colorDist(bmp.getPixel(1, topY + 1), surfaceArgb) <= 18,
+                "搜索框左上角外缘应显示顶栏底色",
+                colorDist(bmp.getPixel(1, topY + 1), topBarArgb) <= 18,
             )
 
             // 输入非空文本出现清除按钮后，视觉高仍保持 42dp 且清除按钮触控区 >= 48dp
@@ -137,7 +138,7 @@ class SearchTopCompactTest {
             val nonEmptyVisualSpan = measureVerticalSpanOfColor(
                 bmp = inputNode.captureToImage().asAndroidBitmap(),
                 targetArgb = containerHighArgb,
-                bgArgb = surfaceArgb,
+                bgArgb = topBarArgb,
             )
             assertNotNull("非空态搜索框应绘制 surfaceContainerHigh 胶囊背景", nonEmptyVisualSpan)
             val nonEmptyVisualHeightDp = with(density) { (nonEmptyVisualSpan!!.last - nonEmptyVisualSpan.first + 1).toDp().value }
@@ -149,7 +150,7 @@ class SearchTopCompactTest {
         withAnimatorDurationScale(0f) {
             var fontStep by mutableStateOf(HiFontSizeStep.DEFAULT)
             var query by mutableStateOf("")
-            var surfaceArgb = 0
+            var topBarArgb = 0
             var containerHighArgb = 0
 
             setContent {
@@ -159,7 +160,7 @@ class SearchTopCompactTest {
                     fontSizeStep = fontStep,
                 ) {
                     val cs = MaterialTheme.colorScheme
-                    surfaceArgb = cs.surface.toArgb()
+                    topBarArgb = hiTopBarStyle().background.toArgb()
                     containerHighArgb = cs.surfaceContainerHigh.toArgb()
                     SearchScreenContent(uiState = SearchUiState(query = query))
                 }
@@ -170,7 +171,7 @@ class SearchTopCompactTest {
             val defaultSpan = measureVerticalSpanOfColor(
                 bmp = onNode(editableFieldMatcher).captureToImage().asAndroidBitmap(),
                 targetArgb = containerHighArgb,
-                bgArgb = surfaceArgb,
+                bgArgb = topBarArgb,
             )!!
             val defaultVisualPx = defaultSpan.last - defaultSpan.first + 1
 
@@ -182,7 +183,7 @@ class SearchTopCompactTest {
             val step10Span = measureVerticalSpanOfColor(
                 bmp = onNode(editableFieldMatcher).captureToImage().asAndroidBitmap(),
                 targetArgb = containerHighArgb,
-                bgArgb = surfaceArgb,
+                bgArgb = topBarArgb,
             )!!
             val step10VisualPx = step10Span.last - step10Span.first + 1
             assertEquals("30sp 下搜索框外层高度应与默认相同", defaultNode.size.height, step10Node.size.height)
@@ -202,7 +203,7 @@ class SearchTopCompactTest {
             val nonEmptyStep10Span = measureVerticalSpanOfColor(
                 bmp = onNode(editableFieldMatcher).captureToImage().asAndroidBitmap(),
                 targetArgb = containerHighArgb,
-                bgArgb = surfaceArgb,
+                bgArgb = topBarArgb,
             )!!
             assertEquals("30sp 非空输入视觉高应与默认相同", defaultVisualPx, nonEmptyStep10Span.last - nonEmptyStep10Span.first + 1)
         }
@@ -266,14 +267,14 @@ class SearchTopCompactTest {
 
     @Test
     fun searchInput_veryLongSingleLineText_neverWrapsOrExpandsHeight() = withAnimatorDurationScale(0f) {
-        var surfaceArgb = 0
+        var topBarArgb = 0
         var containerHighArgb = 0
         var query by mutableStateOf("")
 
         setContent {
             HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                 val cs = MaterialTheme.colorScheme
-                surfaceArgb = cs.surface.toArgb()
+                topBarArgb = hiTopBarStyle().background.toArgb()
                 containerHighArgb = cs.surfaceContainerHigh.toArgb()
                 SearchScreenContent(uiState = SearchUiState(query = query))
             }
@@ -284,7 +285,7 @@ class SearchTopCompactTest {
         val emptyVisualPx = measureVerticalSpanOfColor(
             onNode(editableFieldMatcher).captureToImage().asAndroidBitmap(),
             containerHighArgb,
-            surfaceArgb,
+            topBarArgb,
         )!!.let { it.last - it.first + 1 }
 
         query = "这是一段超长单行搜索词用来验证即使超过屏幕宽度也绝不会换行撑高搜索框高度_LongSingleLineSearchQuery_0123456789".repeat(3)
@@ -297,7 +298,7 @@ class SearchTopCompactTest {
         val longVisualPx = measureVerticalSpanOfColor(
             onNode(editableFieldMatcher).captureToImage().asAndroidBitmap(),
             containerHighArgb,
-            surfaceArgb,
+            topBarArgb,
         )!!.let { it.last - it.first + 1 }
         assertEquals("长文本不得撑高搜索框视觉高度", emptyVisualPx, longVisualPx)
     }
@@ -306,7 +307,7 @@ class SearchTopCompactTest {
     @Config(qualifiers = FeatureScreenshotQualifiers.NARROW_340_800, fontScale = 1.3f)
     fun narrow340_step10_fontScale130_placeholderAndSearchControlsStaySingleLineWithoutOverflow() =
         withAnimatorDurationScale(0f) {
-            var surfaceArgb = 0
+            var topBarArgb = 0
             var containerHighArgb = 0
             var showBack by mutableStateOf(false)
 
@@ -317,7 +318,7 @@ class SearchTopCompactTest {
                     fontSizeStep = HiFontSizeStep.STEP_10,
                 ) {
                     val cs = MaterialTheme.colorScheme
-                    surfaceArgb = cs.surface.toArgb()
+                    topBarArgb = hiTopBarStyle().background.toArgb()
                     containerHighArgb = cs.surfaceContainerHigh.toArgb()
                     SearchScreenContent(
                         uiState = SearchUiState(),
@@ -346,7 +347,7 @@ class SearchTopCompactTest {
             val inputSpan = measureVerticalSpanOfColor(
                 onNode(editableFieldMatcher).captureToImage().asAndroidBitmap(),
                 containerHighArgb,
-                surfaceArgb,
+                topBarArgb,
             )!!
             val inputVisualPx = inputSpan.last - inputSpan.first + 1
             assertTrue(
@@ -400,7 +401,7 @@ class SearchTopCompactTest {
     @Test
     fun topFilterChips_unselectedOutlinedTransparent_selectedFilledNoBorder_andExpandedPanelCapsulesUnchanged() =
         withAnimatorDurationScale(0f) {
-            var surfaceArgb = 0
+            var topBarArgb = 0
             var surfaceContainerLowArgb = 0
             var surfaceContainerHighArgb = 0
             var secondaryContainerArgb = 0
@@ -411,7 +412,7 @@ class SearchTopCompactTest {
             setContent {
                 HiTheme(themeMode = HiThemeMode.LIGHT, seed = HiColorPresets.Brand.toSeed()) {
                     val cs = MaterialTheme.colorScheme
-                    surfaceArgb = cs.surface.toArgb()
+                    topBarArgb = hiTopBarStyle().background.toArgb()
                     surfaceContainerLowArgb = cs.surfaceContainerLow.toArgb()
                     surfaceContainerHighArgb = cs.surfaceContainerHigh.toArgb()
                     secondaryContainerArgb = cs.secondaryContainer.toArgb()
@@ -431,33 +432,33 @@ class SearchTopCompactTest {
             val minVisual32Px = with(density) { 32.dp.toPx() } - 1f
             val borderThicknessPx = with(density) { 1.dp.roundToPx() }.coerceAtLeast(1)
 
-            // 1. 顶部未选中芯片「筛选」：透明底（surface）、1dp outlineVariant 描边、文字 onSurfaceVariant + labelLarge(14sp)、视觉高 >= 32dp、触控区 >= 48dp、8dp 圆角
+            // 1. 顶部未选中芯片「筛选」：透明底（透出顶栏底色）、1dp outlineVariant 描边、文字 onSurfaceVariant + labelLarge(14sp)、视觉高 >= 32dp、触控区 >= 48dp、8dp 圆角
             val unselectedChip = onNodeWithText("筛选").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
             val unselTextLayout = getTextLayoutResult(onNodeWithText("筛选", useUnmergedTree = true).fetchSemanticsNode())
             assertEquals("顶部未选中芯片字色应为 onSurfaceVariant", onSurfaceVariant, unselTextLayout.layoutInput.style.color)
             assertEquals("顶部未选中芯片字号应保持 labelLarge (14sp)", 14.sp, unselTextLayout.layoutInput.style.fontSize)
             val unselBmp = unselectedChip.captureToImage().asAndroidBitmap()
-            val unselBorderSpan = measureVerticalSpanOfColor(unselBmp, outlineVariantArgb, surfaceArgb)
+            val unselBorderSpan = measureVerticalSpanOfColor(unselBmp, outlineVariantArgb, topBarArgb)
             assertNotNull("顶部未选中芯片必须绘制 outlineVariant 描边", unselBorderSpan)
             val unselVisualHeightPx = unselBorderSpan!!.last - unselBorderSpan.first + 1
             assertTrue(
                 "顶部未选中芯片视觉高(${unselVisualHeightPx}px)必须 >= 32dp(${minVisual32Px}px)",
                 unselVisualHeightPx >= minVisual32Px,
             )
-            // 内部非文字区（左侧内边距处，距左缘 4dp、垂直居中）必须透出透明底 surface，绝非 surfaceContainerHigh
+            // 在左侧内边距取样，未选中时应透出顶栏底色
             val innerPadX = with(density) { 4.dp.roundToPx() }
             val midY = (unselBorderSpan.first + unselBorderSpan.last) / 2
             val unselInteriorPx = unselBmp.getPixel(innerPadX, midY)
             assertTrue(
-                "顶部未选中芯片必须为透明底（surface），不得填充 surfaceContainerHigh",
-                colorDist(unselInteriorPx, surfaceArgb) <= 12 && colorDist(unselInteriorPx, surfaceContainerHighArgb) > 10,
+                "顶部未选中芯片必须为透明底（透出顶栏底色），不得填充 surfaceContainerHigh",
+                colorDist(unselInteriorPx, topBarArgb) <= 12 && colorDist(unselInteriorPx, surfaceContainerHighArgb) > 10,
             )
-            // 顶部水平边中点为 outlineVariant 描边，外角为 surface（8dp 圆角）
+            // 顶部水平边中点为 outlineVariant 描边，外角透出顶栏底色（8dp 圆角）
             val topBorderPx = unselBmp.getPixel(unselBmp.width / 2, unselBorderSpan.first)
             assertTrue("顶部未选中芯片上边缘应为 outlineVariant 描边", colorDist(topBorderPx, outlineVariantArgb) <= 24)
             assertTrue(
                 "顶部未选中芯片外角应为圆角透明底",
-                colorDist(unselBmp.getPixel(0, unselBorderSpan.first), surfaceArgb) <= 12,
+                colorDist(unselBmp.getPixel(0, unselBorderSpan.first), topBarArgb) <= 12,
             )
 
             // 2. 顶部选中芯片「Discovery」：secondaryContainer 实底、无 outlineVariant 描边、文字 onSecondaryContainer + labelLarge(14sp)、视觉高 >= 32dp、8dp 圆角
@@ -470,7 +471,7 @@ class SearchTopCompactTest {
             assertEquals("顶部选中芯片字色应为 onSecondaryContainer", onSecondaryContainer, selTextLayout.layoutInput.style.color)
             assertEquals("顶部选中芯片字号应保持 labelLarge (14sp)", 14.sp, selTextLayout.layoutInput.style.fontSize)
             val selBmp = selectedChip.captureToImage().asAndroidBitmap()
-            val selFillSpan = measureVerticalSpanOfColor(selBmp, secondaryContainerArgb, surfaceArgb)
+            val selFillSpan = measureVerticalSpanOfColor(selBmp, secondaryContainerArgb, topBarArgb)
             assertNotNull("顶部选中芯片必须填充 secondaryContainer 底色", selFillSpan)
             val selVisualHeightPx = selFillSpan!!.last - selFillSpan.first + 1
             assertTrue(
