@@ -1,6 +1,6 @@
 # HiPDA NG+ 使用指南
 
-[返回项目主页](../README.md) · [下载正式版](https://github.com/zhaofucheng/hipda-next-ng/releases/latest) · [操作图解](guides/README.md) · [常用操作](../hipda/src/main/assets/usage-help.txt) · [更新记录](../hipda/src/main/assets/release-notes.txt)
+[返回项目主页](../README.md) · [下载正式版](https://github.com/zhaofucheng/hipda-next-ng/releases/latest) · [操作图解](guides/README.md) · [常用操作](usage-help.txt) · [更新记录](release-notes.txt)
 
 ## 安装和更新
 
@@ -10,7 +10,7 @@
 
 以后可以在「设置 › 关于 › 检查更新」升级。应用会校验下载文件的 SHA-256 和签名，安装仍需系统确认。网络中断时，支持续传的下载进度最多保留 24 小时。检查或下载失败时，点「前往反馈帖」可直接查看首楼有无附件。论坛附件需要手动安装，请确认来源。遇到签名不一致时，请先确认已装版本的来源，避免卸载导致本地数据丢失。
 
-**升级到 v1.9.2**　直接升级会保留有效设置。为减少新旧配置叠加造成的显示或操作异常，建议先记下常用配置，再到「设置 › 图片与存储」底部选择「恢复所有设置」。这一步可选。外观、布局、网络和通知偏好会恢复默认，登录、草稿、历史、收藏、关注和待读都会保留。[查看完整更新记录](../hipda/src/main/assets/release-notes.txt)
+**升级到 v1.9.2**　直接升级会保留有效设置。为减少新旧配置叠加造成的显示或操作异常，建议先记下常用配置，再到「设置 › 图片与存储」底部选择「恢复所有设置」。这一步可选。外观、布局、网络和通知偏好会恢复默认，登录、草稿、历史、收藏、关注和待读都会保留。[查看完整更新记录](release-notes.txt)
 
 ## 操作图解
 

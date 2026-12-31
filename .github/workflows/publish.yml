@@ -1,0 +1,98 @@
+name: Verify and publish Android release
+on:
+  push:
+    branches: ['delivery/v*', 'delivery/check-*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: public-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+
+      - name: Identify delivery or check the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          current=$(git rev-parse FETCH_HEAD)
+          latest=$(gh release view --json tagName -q .tagName)
+          gh release download "$latest" -p update.json -D "$RUNNER_TEMP"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" =~ ^delivery/(v[0-9]+(\.[0-9]+)+)$ ]]; then
+            tag=${BASH_REMATCH[1]}
+            docs=$(git rev-parse HEAD^)
+            test "$(git rev-parse HEAD^^)" = "$current"
+            test "$(git show -s --format=%P HEAD)" = "$docs"
+            test "$(git show -s --format=%P "$docs")" = "$current"
+            git diff --exit-code "$current" "$docs" -- .github
+            git ls-tree -r --name-only "$docs" > "$RUNNER_TEMP/tree"
+            if grep -Ev '^(README\.md|\.github/workflows/publish\.yml|docs/(README\.md|icon\.png|(usage-help|license|release-notes)\.txt|guides/README\.md|(screenshots|guides)/[a-zA-Z0-9._-]+\.png))$' "$RUNNER_TEMP/tree"; then
+              echo "Unexpected file in documentation commit"; exit 1
+            fi
+            test "$(git show "$docs:docs/release-notes.txt" | sed -n '1p')" = "$tag"
+            test "$(git show "$docs:docs/guides/README.md" | wc -c)" -gt 0
+            diff -u <(printf '%s\n' "HiPDA-NG-Plus-$tag.apk" release.md update.json) <(git diff --name-only "$docs" HEAD)
+            test "$(jq -r .versionCode update.json)" -gt "$(jq -r .versionCode "$RUNNER_TEMP/update.json")"
+            echo "DOCS_COMMIT=$docs" >> "$GITHUB_ENV"
+          else
+            test "$GITHUB_SHA" = "$current"
+            tag=$latest
+            cp "$RUNNER_TEMP/update.json" update.json
+            gh release download "$tag" -p "HiPDA-NG-Plus-$tag.apk"
+            gh release view "$tag" --json body -q .body > release.md
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Check signature, package and both update channels
+        run: |
+          set -euo pipefail
+          apk="HiPDA-NG-Plus-$TAG.apk"
+          tools=$(ls -1d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" | grep -Fi 'certificate SHA-256 digest: 94a98b607ab176c4dda6199fe9de8a18d502db8151730bb965bb4beb8769b00b'
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/package.txt"
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          tag = os.environ["TAG"]
+          apk = Path(f"HiPDA-NG-Plus-{tag}.apk")
+          data = json.loads(Path("update.json").read_bytes())
+          assert data["versionName"] == tag[1:]
+          assert data["apkUrl"] == f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/{apk.name}"
+          assert data["sha256"] == hashlib.sha256(apk.read_bytes()).hexdigest()
+          assert data["size"] == apk.stat().st_size
+          info = (Path(os.environ["RUNNER_TEMP"]) / "package.txt").read_text()
+          assert info.startswith(f"package: name='net.jejer.hipda.ngnext' versionCode='{data['versionCode']}' versionName='{tag[1:]}'")
+          assert int(re.search(r"(?:minSdkVersion|sdkVersion):'(\d+)'", info)[1]) == data["minSdk"]
+          body = Path("release.md").read_text()
+          marker = re.findall(r"<!-- hipda-update:(.*?) -->", body)
+          assert len(marker) == 1 and json.loads(marker[0]) == {k:data[k] for k in ("versionCode","minSdk","sha256","size")}
+          assert body.split("<!-- hipda-update:")[0].strip() == data["notes"].strip()
+          print(f"Verified {tag}, {data['size']} bytes")
+          PY
+
+      - name: Publish the verified package and advance public documentation
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/delivery/v') && env.DOCS_COMMIT != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$DOCS_COMMIT"
+          test -z "$(git ls-remote --refs origin "refs/tags/$TAG")"
+          gh release create "$TAG" "HiPDA-NG-Plus-$TAG.apk" update.json --target "$DOCS_COMMIT" \
+            --title "HiPDA NG+ $TAG" --notes-file release.md --latest
+          git push origin "$DOCS_COMMIT:refs/heads/main"
+
+      - name: Remove this completed delivery branch
+        if: github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/delivery/check-') || env.DOCS_COMMIT != '')
+        run: |
+          git push --force-with-lease="$GITHUB_REF:$GITHUB_SHA" origin ":$GITHUB_REF"

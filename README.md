@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="hipda/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="84" height="84" alt="HiPDA NG+ 图标">
+<img src="docs/icon.png" width="84" height="84" alt="HiPDA NG+ 图标">
 
 <h1>HiPDA NG+</h1>
 
 <p><strong>专注 HiPDA，灵动好用。</strong></p>
-<p>为 HiPDA（4D4Y）坛友打造的开源非官方 Android 客户端，保留熟悉的 NG 经典质感。<br>
+<p>为 HiPDA（4D4Y）坛友打造的非官方 Android 客户端，保留熟悉的 NG 经典质感。<br>
 长按速览首楼、稍后待读随时接续、全帖逐页搜索、实时所见即所得发帖，并原生适配手机、折叠屏、平板与墨水屏。</p>
 
 <p>
@@ -18,8 +18,8 @@
   <a href="https://github.com/zhaofucheng/hipda-next-ng/releases/latest"><strong>下载正式版 APK</strong></a>
   &nbsp; · &nbsp; <a href="docs/guides/README.md"><strong>操作图解</strong></a>
   &nbsp; · &nbsp; <a href="docs/README.md">安装与界面预览</a>
-  &nbsp; · &nbsp; <a href="hipda/src/main/assets/usage-help.txt">文字版指南</a>
-  &nbsp; · &nbsp; <a href="hipda/src/main/assets/release-notes.txt">更新记录</a>
+  &nbsp; · &nbsp; <a href="docs/usage-help.txt">文字版指南</a>
+  &nbsp; · &nbsp; <a href="docs/release-notes.txt">更新记录</a>
 </p>
 
 <picture>
@@ -87,4 +87,4 @@
 
 本项目基于 [hipda-next](https://github.com/mailwmj/hipda-next) 的 Kotlin 与 Jetpack Compose 实现，沿用其自适应分栏和毛玻璃界面。感谢 [HiPDA·NG](https://github.com/GreenSkinMonster/hipda) 和原作者 jejer 的 HiPDA 简洁版留下的经典设计，也感谢 [LinDo](https://github.com/lucaslus/LinDo) 与 [kudo-android](https://github.com/woliubang256/kudo-android) 带来的交互灵感。
 
-感谢 [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)、[Shapes](https://github.com/Kyant0/Shapes)、[OkHttp](https://github.com/square/okhttp)、[Jsoup](https://jsoup.org/)、[Coil](https://github.com/coil-kt/coil) 和 [Android Jetpack](https://developer.android.com/jetpack) 等开源项目。详见 [第三方许可](hipda/src/main/assets/license.txt)。
+感谢 [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)、[Shapes](https://github.com/Kyant0/Shapes)、[OkHttp](https://github.com/square/okhttp)、[Jsoup](https://jsoup.org/)、[Coil](https://github.com/coil-kt/coil) 和 [Android Jetpack](https://developer.android.com/jetpack) 等开源项目。详见 [第三方许可](docs/license.txt)。
