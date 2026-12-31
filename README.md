@@ -22,8 +22,6 @@
   &nbsp; · &nbsp; <a href="docs/release-notes.txt">更新记录</a>
 </p>
 
-<p>下方为 v1.9.3 功能预览。正在使用 v1.9.2？<a href="https://github.com/zhaofucheng/hipda-next-ng/blob/1139390cffd57e5c72cac9fbe90f0d25d9781f18/docs/README.md">查看当前正式版指南</a></p>
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-wide-3pane-dark.png">
   <img width="90%" src="docs/screenshots/hero-wide-3pane-light.png" alt="宽屏三栏并排显示侧边栏、帖子列表和正文">

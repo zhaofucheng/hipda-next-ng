@@ -1,7 +1,5 @@
 # HiPDA NG+ 使用指南
 
-> **v1.9.3 功能预览**　新版尚未发布。使用 v1.9.2 的坛友请看[正式版指南](https://github.com/zhaofucheng/hipda-next-ng/blob/1139390cffd57e5c72cac9fbe90f0d25d9781f18/docs/README.md)。
-
 [返回项目主页](../README.md) · [下载正式版](https://github.com/zhaofucheng/hipda-next-ng/releases/latest) · [操作图解](guides/README.md) · [常用操作](usage-help.txt) · [更新记录](release-notes.txt)
 
 ## 安装和更新

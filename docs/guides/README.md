@@ -1,7 +1,5 @@
 # HiPDA NG+ 操作图解
 
-> **v1.9.3 功能预览**　新版尚未发布。使用 v1.9.2 的坛友请看[正式版图解](https://github.com/zhaofucheng/hipda-next-ng/blob/1139390cffd57e5c72cac9fbe90f0d25d9781f18/docs/guides/README.md)。
-
 [逛版块](#逛版块)　·　[读帖子](#读帖子)　·　[侧边栏](#侧边栏)　·　[阅读设置](#阅读设置)
 
 点图可放大或保存。图中使用 v1.9.3 的实际界面和示例数据。
