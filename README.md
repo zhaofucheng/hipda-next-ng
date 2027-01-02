@@ -18,6 +18,7 @@
 <p>
   <a href="https://github.com/zhaofucheng/hipda-next-ng/releases/latest"><strong>下载正式版 APK</strong></a>
   &nbsp; · &nbsp; <a href="docs/guides/README.md"><strong>操作图解</strong></a>
+  &nbsp; · &nbsp; <a href="docs/guides/00-symbols.png">图标速查</a>
   &nbsp; · &nbsp; <a href="docs/README.md">安装与界面预览</a>
   &nbsp; · &nbsp; <a href="docs/usage-help.txt">文字版指南</a>
   &nbsp; · &nbsp; <a href="docs/release-notes.txt">更新记录</a>
@@ -25,14 +26,21 @@
 
 </div>
 
-## 1.9.6 有哪些新用法？
+## 逛论坛，先认这几个标记
 
-- **在列表里看整帖评论**　点顶栏的摘要按钮，再点作者行的「评论 30」。上拉展开，点评论正文回复对方，点底部「参与评论」回复主题。只看评论会保留列表位置和 `+3 ›` 标记。[看评论面板](docs/guides/196-comments.png)
-- **追新回复，顺手回看一楼**　点 `+3 ›` 进帖，再点分界线上的「查看主帖」。看完选「继续阅读」回到原处，有「看新增」时也可直达新回复。[了解阅读分界](docs/README.md#怎样追新回复又不漏掉上次没读完的内容)
-- **单手点按翻屏**　在「设置 › 阅读与交互 › 悬浮与翻页」开启「点按翻屏」。点帖内阅读区左侧 1/3 看上一屏，右侧 2/3 看下一屏。也可改为上下分区，或只在墨水屏启用。[看分区示意](docs/guides/196-paging.png)
-- **把搜索放到手边**　点侧栏「常用」里的四格「更多」就能找到搜索。点「常用」旁的＋可把搜索移到常用区。[看侧栏入口](docs/guides/196-more.png)
+**小蓝点 · 有新内容**　刷新后，点顶部「有新内容」找到第一条带点的未读帖。**`+3 ›` · 新增回复**　这帖你读过，后来又多了 3 条回复。
 
-本页按 1.9.6 编写。可下载的正式版以[发布页](https://github.com/zhaofucheng/hipda-next-ng/releases/latest)为准。[查看完整更新记录](docs/release-notes.txt)
+<p align="center">
+  <a href="docs/guides/00-symbols.png"><img src="docs/guides/00-symbols.png" width="46%" alt="有新内容的小蓝点、缓存闪电、楼号箭头等 20 个图标速查"></a>
+  <a href="docs/guides/01-forum.png"><img src="docs/guides/01-forum.png" width="46%" alt="同一条帖子，点标题继续读，点新增回复追新，点评论查看全部回复"></a>
+</p>
+
+- **在列表里看整帖评论**　点顶栏的摘要按钮，再点作者行的「评论 30」。上拉展开，点评论正文回复对方，点底部「参与评论」回复主题。只看评论会保留列表位置和 `+3 ›` 标记。[看评论面板](docs/guides/04-comments.png)
+- **追新回复，顺手回看一楼**　点 `+3 ›` 进帖，再点分界线上的「查看主帖」。看完选「继续阅读」回到原处，有「看新增」时也可直达新回复。[看懂两个楼号](docs/guides/05-boundary.png)
+- **单手点按翻屏**　在「设置 › 阅读与交互 › 悬浮与翻页」开启「点按翻屏」。点帖内阅读区左侧 1/3 看上一屏，右侧 2/3 看下一屏。也可改为上下分区，或只在墨水屏启用。[看分区示意](docs/guides/09-paging.png)
+- **把搜索放到手边**　点侧栏「常用」里的四格「更多」就能找到搜索。点「常用」旁的＋可把搜索移到常用区。[看侧栏入口](docs/guides/11-sidebar.png)
+
+[看全部操作图解](docs/guides/README.md) · [看完整更新记录](docs/release-notes.txt)
 
 ## 从三个地方开始定制
 
@@ -43,14 +51,14 @@
     <th width="34%"><a href="docs/guides/README.md#侧边栏">侧栏 ＋ · 排入口</a></th>
   </tr>
   <tr>
-    <td valign="top"><img src="docs/guides/195-palette.png" alt="调色盘中选择背景、主题色、侧栏透明度和新增回复字色"></td>
-    <td valign="top"><img src="docs/guides/195-type.png" alt="Aa 中关闭同步标题，列表标题 17sp、正文 19sp，标题使用粗体"></td>
-    <td valign="top"><img src="docs/guides/196-links.png" alt="编辑常用和更多里的入口"><br><img src="docs/guides/196-shortcuts.png" alt="编辑侧栏快捷开关，添加翻屏、墨水屏配色和阅读选项"></td>
+    <td valign="top"><a href="docs/guides/15-palette.png"><img src="docs/guides/15-palette.png" alt="选背景和主题色，单独调整新增回复的底色和字色"></a></td>
+    <td valign="top"><a href="docs/guides/14-type.png"><img src="docs/guides/14-type.png" alt="关掉同步标题，示例中列表标题 17 sp，正文 19 sp"></a></td>
+    <td valign="top"><a href="docs/guides/11-sidebar.png"><img src="docs/guides/11-sidebar.png" alt="在常用和更多之间移动入口，把搜索拖到第一行"></a></td>
   </tr>
   <tr>
     <td valign="top">喜欢清爽的列表？给新增回复换个字色，关掉数字底色，保留可点的箭头。</td>
     <td valign="top">标题想多放几个字，正文想看得大一点？关闭「同步标题」，分开调。</td>
-    <td valign="top">常看收藏？点绿色加号把「收藏关注」放回常用，拖到第一行。</td>
+    <td valign="top">常用搜索？点绿色加号把「搜索」放进常用，拖到第一行。</td>
   </tr>
 </table>
 
@@ -61,9 +69,9 @@
 - **找新帖和热帖**　点顶栏时间或下拉箭头。新帖可选最近 1、4、8 或 24 小时，热帖可选近一天、近两天或近一周。
 - **长按速览首楼**　长文右侧有细滚动条。长按标题或正文选字复制，点图片放大，点楼主头像看资料。底栏可关注、收藏、加入待读或直达末楼。
 - **少刷到不想看的内容**　点速览右上角的「隐藏」，这条帖子就从版块、新帖和热帖中移出。主动搜索仍能找到。误点可撤销，也可在「不感兴趣」里恢复。
-- **识别列表标记**　点「有新内容」查看刷新后出现的未读主题，也可能是有新回复的旧帖。圆点标出这些主题，闪电表示帖子第一页已有缓存。标题变淡表示读过，回复数前的 `+3 ›` 表示又多了 3 条回复。
+- **闪电和淡色标题**　闪电表示第一页已有缓存，图片仍可能联网。读过的标题会变淡，深浅可在「设置 › 外观」里调。
 - **自定义顶栏**　点「更多」里的图钉，最多固定 5 个按钮。版块、新帖和热帖共用一组，帖内单独设置。窄屏放不下的按钮仍在「更多」里。
-- **留到稍后读**　点帖内书签，加入待读并退出帖子。待读默认保留 30 条。点齿轮可调整上限或关闭「末页提醒移出待读」。左右滑动移出单条。[看懂列表标记和待读](docs/guides/README.md#逛版块)
+- **留到稍后读**　点帖内书签，加入待读并退出帖子。待读默认保留 30 条。点齿轮可调整上限或关闭「末页提醒移出待读」。左右滑动移出单条。[看懂待读里的书签和齿轮](docs/guides/README.md#稍后待读)
 
 ## 追长帖，读得连贯也找得准
 
@@ -109,7 +117,7 @@
 
 1. 前往 [最新正式版](https://github.com/zhaofucheng/hipda-next-ng/releases/latest)，展开 **Assets** 下载 `HiPDA-NG-Plus-v*.apk`（Android 7.0+）。包名为 `net.jejer.hipda.ngnext`，可与 hipda-next、HiPDA·NG 并存安装。
 2. 登录论坛后，可在「设置 › 关于 › 检查更新」升级。支持转后台下载和断线续传，校验 SHA-256 与签名后提示安装。若下载停滞，可直达反馈帖 1 楼取附件。
-3. 「设置 › 帮助」支持离线阅读、选字和复制全文。想看截图，打开「设置 › 关于 › 操作图解」。遇到问题可在「设置 › 关于 › 问题反馈」公开回复论坛反馈帖，或点「查看原帖」浏览已有讨论（请勿填写隐私信息）。
+3. 「设置 › 帮助」支持离线阅读、选字和复制全文。想查图标和手势，打开「设置 › 关于 › 操作图解」。遇到问题可在「设置 › 关于 › 问题反馈」公开回复论坛反馈帖，或点「查看原帖」浏览已有讨论（请勿填写隐私信息）。
 
 更多截图、权限说明与常见问题见 [使用指南](docs/README.md)。
 
